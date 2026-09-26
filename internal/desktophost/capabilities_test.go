@@ -1,0 +1,162 @@
+//go:build (linux && !android) || windows
+
+package desktophost
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"net/netip"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	LC "github.com/metacubex/mihomo/listener/config"
+	pb "github.com/seanbao/netpilot/internal/contract/gen/netpilot/v1"
+	core "github.com/seanbao/netpilot/mobile/netpilot"
+	"google.golang.org/protobuf/proto"
+)
+
+type unavailableTun struct{ t *testing.T }
+
+func (unavailableTun) Available() bool { return false }
+func (u unavailableTun) Open(LC.Tun) (io.Closer, error) {
+	u.t.Fatal("attempted to open a privileged adapter despite missing capabilities")
+	return nil, nil
+}
+
+func TestTUNAndAdoptedPolicyAdmission(t *testing.T) {
+	s := startTest(t, isolated(t))
+	c := connect(t, s.Ready(), 'C')
+	id := saveProfile(t, c)
+	s.host.mu.Lock()
+	s.host.engine.options.TUN = true
+	if s.host.engine.tunAdapter.Available() {
+		s.host.engine.tunAdapter = unavailableTun{t}
+	}
+	s.host.mu.Unlock()
+	snapshot := func() *pb.HostDurableSnapshot {
+		return result(t, c, request(t, 219, &pb.HostSnapshotRequest{})).GetGetHostSnapshot().Durable
+	}
+	start := func(policy string) *pb.ResponseEnvelope {
+		snap := snapshot()
+		return exchange(t, c, request(t, 212, &pb.StartTunnelRequest{ProfileId: id, SmartRouting: proto.Bool(false),
+			ExpectedRoutingPolicySha256: policy, ExpectedHostStateVersion: snap.HostStateVersion, ExpectedTunnel: snap.TunnelLifecycle.Session}))
+	}
+	if r := start(""); r.GetError().GetCode() != pb.ErrorCode_ERROR_CODE_PERMISSION_DENIED || snapshot().TunnelLifecycle.Session.GetSession() != nil {
+		t.Fatalf("unprivileged TUN was admitted: %v", r.GetError())
+	}
+	s.host.mu.Lock()
+	s.host.engine.options.TUN = false
+	s.host.mu.Unlock()
+	cfg := func() *pb.RuntimeConfigResponse {
+		return result(t, c, request(t, 110, &pb.RuntimeConfigRequest{ProfileId: id})).GetGetRuntimeConfig()
+	}
+	snap := snapshot()
+	adopt := request(t, 132, &pb.AdoptLegacyRoutingPolicyAuthorityRequest{ExpectedCatalogStateVersion: cfg().StateVersion,
+		LegacySmartRouting: proto.Bool(true), LegacyPreferencesGeneration: snap.Preferences.Generation, LegacyHostStateVersion: snap.HostStateVersion})
+	if exchange(t, c, adopt).GetError().GetCode() != pb.ErrorCode_ERROR_CODE_UNSUPPORTED_OPERATION {
+		t.Fatal("public IPC admitted a host-internal migration witness")
+	}
+	// Emulate opening an existing Core store with adopted policy authority.
+	b, err := proto.Marshal(adopt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var migrated pb.ResponseEnvelope
+	if err := proto.Unmarshal(core.DesktopExecutor().Execute(t.Context(), b), &migrated); err != nil || migrated.GetError() != nil {
+		t.Fatalf("creating adopted Core state: %v %v", err, migrated.GetError())
+	}
+	hash := cfg().GetRoutingPolicy().GetPolicySha256()
+	if hash == "" || start(digest([]byte("stale"))).GetError().GetCode() != pb.ErrorCode_ERROR_CODE_CONFLICT {
+		t.Fatal("adopted policy did not enforce the original Start expectation")
+	}
+	r := start(hash)
+	if err := r.GetError(); err != nil {
+		t.Fatal(err)
+	}
+	applied := r.GetExecute().GetStartTunnel().Tunnel.Lifecycle.ArtifactApply.AppliedArtifact
+	if applied.GetRoutingPolicySha256() != hash || !applied.GetSmartRouting() {
+		t.Fatal("start did not apply Core's adopted policy")
+	}
+	snap = snapshot()
+	reload := result(t, c, request(t, 205, &pb.ApplyTunnelPreferencesRequest{SmartRouting: proto.Bool(false),
+		ExpectedHostStateVersion: snap.HostStateVersion, ExpectedPreferencesGeneration: snap.Preferences.Generation, ExpectedTunnel: snap.TunnelLifecycle.Session})).GetApplyTunnelPreferences()
+	if reload.Tunnel.Lifecycle.ArtifactApply.AppliedArtifact.GetRoutingPolicySha256() != hash {
+		t.Fatal("reload lost Core policy authority")
+	}
+	stopProfile(t, c, reload.Tunnel)
+}
+
+func activityRef(op pb.Operation) *pb.ActivityRequestRef {
+	now := time.Now().UnixMilli()
+	end := now + 60000
+	return &pb.ActivityRequestRef{LogicalId: proto.String(fmt.Sprintf("a1:%d:%d:%d:%s", op, now, end, randomHex(16))),
+		Operation: op.Enum(), CreatedUnixMs: &now, ExpiresUnixMs: &end, PayloadFingerprint: proto.String(digest([]byte("{}")))}
+}
+
+func TestDesktopContentAndPermissionReceipts(t *testing.T) {
+	s := startTest(t, isolated(t))
+	c := connect(t, s.Ready(), 'C')
+	ref := activityRef(207)
+	p := result(t, c, request(t, 207, &pb.EnsureNotificationPermissionRequest{Action: &pb.EnsureNotificationPermissionRequest_Begin{
+		Begin: &pb.BeginEnsureNotificationPermissionRequest{Ref: ref}}})).GetEnsureNotificationPermission()
+	if p.GetCompleted() == nil || p.GetCompleted().GetRequired() || p.GetCompleted().GetGranted() || p.GetCompleted().GetRequested() {
+		t.Fatalf("invalid desktop permission receipt: %v", p)
+	}
+	content := []byte("mode: rule\nrules:\n  - MATCH,DIRECT\n")
+	path := filepath.Join(t.TempDir(), "picked.yaml")
+	if err := os.WriteFile(path, content, 0600); err != nil {
+		t.Fatal(err)
+	}
+	s.host.mu.Lock()
+	s.host.picker = true
+	s.host.pick = func(context.Context) (string, error) { return path, nil }
+	s.host.mu.Unlock()
+	ref = activityRef(211)
+	begin := request(t, 211, &pb.PickProfileFileRequest{Action: &pb.PickProfileFileRequest_Begin{Begin: &pb.BeginPickProfileFileRequest{Ref: ref}}})
+	pick := result(t, c, begin).GetPickProfileFile()
+	deadline := time.Now().Add(3 * time.Second)
+	for pick.GetReceipt().GetState() == pb.ActivityRequestState_ACTIVITY_REQUEST_STATE_PENDING && time.Now().Before(deadline) {
+		time.Sleep(time.Millisecond)
+		pick = result(t, c, request(t, 211, &pb.PickProfileFileRequest{Action: &pb.PickProfileFileRequest_Query{Query: &pb.QueryActivityRequest{Ref: ref}}})).GetPickProfileFile()
+	}
+	file := pick.GetCompleted()
+	if file.GetSourceName() != "picked.yaml" || file.GetContentLease().GetDescriptor_().GetContentSha256() != digest(content) {
+		t.Fatalf("file picker did not stage the selected file: %v", pick)
+	}
+	if replay := result(t, c, begin).GetPickProfileFile(); !replay.Receipt.GetReplayed() || !proto.Equal(replay.GetCompleted(), file) {
+		t.Fatal("file picker replay lost the existing content lease")
+	}
+	preview := request(t, 103, &pb.ImportProfileRequest{SourceName: file.GetSourceName(), ContentDescriptor: file.ContentLease.Descriptor_})
+	preview.ProfileContentLease = file.ContentLease
+	result(t, c, preview)
+
+	const url = "https://example.com/profile.yaml"
+	sub := &pb.FetchProfileSubscriptionRequest{Url: url, ExpectedUrlSha256: digest([]byte("unrelated"))}
+	if e := exchange(t, c, request(t, 224, sub)).GetError(); e.GetCode() != pb.ErrorCode_ERROR_CODE_INVALID_ARGUMENT {
+		t.Fatal("subscription accepted wrong fingerprint")
+	}
+	for _, target := range []string{"127.0.0.1", "169.254.169.254", "::1"} {
+		if ip := netip.MustParseAddr(target); permittedAddress(ip, false) || permittedAddress(ip, true) {
+			t.Fatalf("subscription allowed %s", target)
+		}
+	}
+	origin := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.Write(content) }))
+	defer origin.Close()
+	// Keep TLS and hostname verification intact while sending the fixture to
+	// loopback without modifying DNS, trust roots or the production dial policy.
+	transport := origin.Client().Transport.(*http.Transport).Clone()
+	transport.DialContext = func(ctx context.Context, network, _ string) (net.Conn, error) {
+		return new(net.Dialer).DialContext(ctx, network, origin.Listener.Addr().String())
+	}
+	sub.ExpectedUrlSha256 = digest([]byte(url))
+	fetched, err := fetchSubscription(t.Context(), sub, &http.Client{Transport: transport})
+	if err != nil || fetched.GetLease().GetDescriptor_().GetContentSha256() != digest(content) || fetched.SourceUrlSha256 != sub.ExpectedUrlSha256 {
+		t.Fatalf("subscription staging: %v, %v", fetched, err)
+	}
+}

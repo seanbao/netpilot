@@ -1,0 +1,192 @@
+//go:build (linux && !android) || windows
+
+package desktophost
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net"
+	"net/netip"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/metacubex/mihomo/dns"
+	"github.com/seanbao/netpilot/internal/appservice"
+	pb "github.com/seanbao/netpilot/internal/contract/gen/netpilot/v1"
+	"github.com/seanbao/netpilot/internal/model"
+	native "github.com/seanbao/netpilot/mobile/mihomo"
+	"google.golang.org/protobuf/encoding/protojson"
+)
+
+type networkObservation struct {
+	verification *pb.RuntimeTargetVerificationContext
+	nextAttempt  time.Time
+	signature    string
+	generation   uint64
+	source       *pb.RuntimeDNSCaptureSource
+	v4, v6       bool
+}
+
+func observeNetwork() (string, bool, bool, error) {
+	interfaces, err := net.Interfaces()
+	if err != nil {
+		return "", false, false, err
+	}
+	var facts []string
+	var v4, v6 bool
+	for _, i := range interfaces {
+		if i.Flags&net.FlagUp == 0 || i.Flags&net.FlagLoopback != 0 || i.Name == "NetPilot" {
+			continue
+		}
+		addresses, err := i.Addrs()
+		if err != nil {
+			return "", false, false, err
+		}
+		for _, addr := range addresses {
+			p, err := netip.ParsePrefix(addr.String())
+			if err != nil || !p.Addr().IsGlobalUnicast() {
+				continue
+			}
+			v4 = v4 || p.Addr().Is4()
+			v6 = v6 || p.Addr().Is6()
+			facts = append(facts, fmt.Sprintf("%d/%s/%s", i.Index, i.Name, p))
+		}
+	}
+	servers, err := dns.DesktopSystemServers()
+	if err != nil || len(servers) == 0 || (!v4 && !v6) {
+		return "", false, false, errors.New("no observed desktop underlay")
+	}
+	slices.Sort(facts)
+	facts = append(facts, servers...)
+	return digest([]byte(strings.Join(facts, "\n"))), v4, v6, nil
+}
+
+// Changes to the observed underlay revoke outstanding native work. The v1
+// field android_network_generation carries this desktop observation counter.
+func (e *engine) syncNetwork() error {
+	sig, v4, v6, err := observeNetwork()
+	n := &e.network
+	if sig != n.signature || err != nil {
+		_ = native.ClearDNSCaptureContext(e.epoch)
+		native.ClearRoutePlanSnapshot()
+		n.verification = nil
+		n.nextAttempt = time.Time{}
+		n.signature = sig
+		n.generation++
+		n.source = nil
+	}
+	if err != nil {
+		return err
+	}
+	if n.source != nil {
+		return nil
+	}
+	source, err := native.PublishDesktopDNS(e.epoch, "sha256:"+e.applied.ConfigSha256, n.generation)
+	if err != nil {
+		return err
+	}
+	n.source = &pb.RuntimeDNSCaptureSource{CaptureId: source.CaptureID, OwnerEpoch: source.OwnerEpoch, ArtifactSha256: source.ArtifactSHA256, AndroidNetworkGeneration: source.AndroidNetworkGeneration, NetworkGeneration: source.NetworkGeneration, DnsEpoch: source.DNSEpoch, NetworkContextId: source.NetworkContextID, DnsContextId: source.DNSContextID}
+	n.v4, n.v6 = v4, v6
+	return nil
+}
+
+// The background lifecycle owner installs Core's plan. OP226 Context only
+// reads an already installed source and never changes Core or native state.
+func (e *engine) refreshPlan(ctx context.Context) {
+	if err := e.syncNetwork(); err != nil {
+		return
+	}
+	n := &e.network
+	now := time.Now()
+	if n.verification != nil && now.Add(time.Second).UnixMilli() < n.verification.ValidUntilUnixMs {
+		return
+	}
+	if now.Before(n.nextAttempt) {
+		return
+	}
+	n.nextAttempt = now.Add(5 * time.Second)
+	v, err := e.buildVerificationContext(ctx, e.profile)
+	if err != nil {
+		n.verification = nil
+		return
+	}
+	n.verification = v
+}
+func (e *engine) buildVerificationContext(ctx context.Context, id string) (*pb.RuntimeTargetVerificationContext, error) {
+	cfg, err := appservice.DefaultService().RuntimeConfig(ctx, model.ListRuntimeConfigRequest{ProfileID: id})
+	if err != nil {
+		return nil, err
+	}
+	g := e.network.generation
+	network := &pb.RuntimeNetworkContextSnapshot{AndroidNetworkGeneration: g, Revision: g, DnsEpoch: g, RouteEpoch: g, Transport: pb.RuntimeNetworkTransport_RUNTIME_NETWORK_TRANSPORT_OTHER, Ipv4Available: e.network.v4, Ipv6Available: e.network.v6}
+	r := callCore(ctx, &pb.ExecuteRequest{Operation: &pb.ExecuteRequest_BuildRoutePlanSnapshot{BuildRoutePlanSnapshot: &pb.BuildRoutePlanSnapshotRequest{ArtifactSha256: "sha256:" + e.applied.ConfigSha256, Context: &pb.RuntimePathPlanningContext{ProfileId: id, ExpectedStateVersion: &pb.StateVersion{Lineage: cfg.StateVersion.Lineage, Generation: cfg.StateVersion.Generation}, NetworkContext: network}}}})
+	if r.GetError() != nil {
+		return nil, wireFailure{r.GetError()}
+	}
+	plan := r.GetExecute().GetBuildRoutePlanSnapshot()
+	if plan == nil {
+		return nil, errors.New("Core did not issue a route snapshot")
+	}
+	if _, err = native.InstallRoutePlanSnapshotForOwnerJSON(string(plan.CanonicalSnapshotJson), e.epoch); err != nil {
+		return nil, err
+	}
+	b, err := native.RoutePlanSnapshotStatusJSON()
+	var state native.RoutePlanSnapshotStatus
+	if err != nil || json.Unmarshal([]byte(b), &state) != nil || !state.Installed || state.ContentSHA256 != plan.ContentSha256 || state.OwnerEpoch != e.epoch || state.ValidUntilUnixMS <= time.Now().UnixMilli() {
+		return nil, errors.New("route snapshot is no longer current")
+	}
+	return &pb.RuntimeTargetVerificationContext{ProfileId: id, Source: e.network.source, RouteSnapshotSha256: plan.ContentSha256, RouteSnapshotGeneration: plan.Generation, ValidUntilUnixMs: state.ValidUntilUnixMS}, nil
+}
+
+func (e *engine) verify(ctx context.Context, q *pb.VerifyRuntimeTargetRequest) (*pb.VerifyRuntimeTargetResponse, error) {
+	if c := q.GetContext(); c != nil {
+		if !requestID.MatchString(c.ProfileId) {
+			return nil, invalid("invalid verification profile")
+		}
+		out := &pb.VerifyRuntimeTargetResponse{ProfileId: c.ProfileId, ManualScope: "manual_target_no_app_identity", Disposition: "unavailable", ReasonCode: "context_unavailable"}
+		if v := e.network.verification; v != nil && v.ProfileId == c.ProfileId && time.Now().UnixMilli() < v.ValidUntilUnixMs {
+			out.Context = v
+			out.Disposition = "ready"
+			out.ReasonCode = "context_observed"
+		}
+		return out, nil
+	}
+	var input any
+	var fn func(string) (string, error)
+	switch {
+	case q.GetBegin() != nil:
+		if e.in == nil || q.GetBegin().ProfileId != e.profile {
+			return nil, conflict("target verification requires the running profile")
+		}
+		if err := e.syncNetwork(); err != nil {
+			return nil, unavailable("verification underlay unavailable")
+		}
+		input = q.GetBegin()
+		fn = native.BeginTargetVerificationJSON
+	case q.GetQuery() != nil:
+		input = q.GetQuery()
+		fn = native.TargetVerificationStatusJSON
+	case q.GetCancel() != nil:
+		input = q.GetCancel()
+		fn = native.CancelTargetVerificationJSON
+	default:
+		return nil, invalid("missing verification action")
+	}
+	// Native's in-process DTO uses protobuf source names and numeric uint64s.
+	b, err := json.Marshal(input)
+	if err != nil {
+		return nil, err
+	}
+	reply, err := fn(string(b))
+	if err != nil {
+		return nil, invalid("native verifier rejected the request")
+	}
+	out := new(pb.VerifyRuntimeTargetResponse)
+	if err = protojson.Unmarshal([]byte(reply), out); err != nil {
+		return nil, err
+	}
+	return out, nil
+}

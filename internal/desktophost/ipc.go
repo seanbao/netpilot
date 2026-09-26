@@ -1,0 +1,284 @@
+//go:build (linux && !android) || windows
+
+package desktophost
+
+import (
+	"bytes"
+	"context"
+	"crypto/subtle"
+	"encoding/binary"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/netip"
+	"os"
+	"sync"
+	"time"
+
+	"github.com/metacubex/mihomo/tunnel/statistic"
+	"google.golang.org/protobuf/encoding/protojson"
+)
+
+type Ready struct {
+	Version   int    `json:"version"`
+	Transport string `json:"transport"`
+	Address   string `json:"address"`
+	TokenFile string `json:"token_file,omitempty"`
+	DataDir   string `json:"data_dir"`
+}
+
+type Server struct {
+	host      *Coordinator
+	listener  net.Listener
+	ready     Ready
+	token     string
+	ctx       context.Context
+	cancel    context.CancelFunc
+	mu        sync.Mutex
+	clients   map[net.Conn]struct{}
+	wg        sync.WaitGroup
+	closeOnce sync.Once
+	closeErr  error
+}
+
+func Start(opts Options) (*Server, error) {
+	o, err := paths(opts)
+	if err != nil {
+		return nil, err
+	}
+	h, err := openCoordinator(o)
+	if err != nil {
+		return nil, err
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	s := &Server{host: h, ctx: ctx, cancel: cancel, clients: make(map[net.Conn]struct{}), ready: Ready{Version: 1, DataDir: o.DataDir}}
+	if o.Listen != "" {
+		ap, parseErr := netip.ParseAddrPort(o.Listen)
+		if parseErr != nil || ap.Addr() != netip.MustParseAddr("127.0.0.1") {
+			err = errors.New("TCP IPC requires 127.0.0.1 and a numeric port")
+		} else {
+			s.listener, err = net.Listen("tcp4", o.Listen)
+		}
+		if err == nil {
+			s.token = randomHex(32)
+			err = writeToken(o.TokenFile, s.token)
+			if err == nil {
+				s.ready.TokenFile = o.TokenFile
+			}
+		}
+		s.ready.Transport = "tcp"
+	} else {
+		s.listener, err = unixListener(o.Socket)
+		s.ready.Transport = "unix"
+	}
+	if err != nil {
+		cancel()
+		if s.listener != nil {
+			s.listener.Close()
+		}
+		return nil, errors.Join(err, h.Close())
+	}
+	s.ready.Address = s.listener.Addr().String()
+	s.wg.Add(2)
+	go s.accept()
+	go s.monitor()
+	return s, nil
+}
+func writeToken(path, token string) error {
+	if st, err := os.Lstat(path); err == nil {
+		if !st.Mode().IsRegular() || st.Size() != 65 {
+			return errors.New("unexpected file at token path")
+		}
+		old, err := os.ReadFile(path)
+		if err != nil || len(old) != 65 || old[64] != '\n' {
+			return errors.New("invalid stale token file")
+		}
+		for _, c := range old[:64] {
+			if !(c >= '0' && c <= '9' || c >= 'a' && c <= 'f') {
+				return errors.New("invalid stale token file")
+			}
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	return atomicPrivateWrite(path, []byte(token+"\n"))
+}
+func (s *Server) Ready() Ready          { return s.ready }
+func (s *Server) Done() <-chan struct{} { return s.ctx.Done() }
+func (s *Server) Close() error {
+	s.closeOnce.Do(func() {
+		s.cancel()
+		s.listener.Close()
+		s.mu.Lock()
+		for conn := range s.clients {
+			_ = conn.Close()
+		}
+		s.mu.Unlock()
+		s.wg.Wait()
+		if s.ready.TokenFile != "" {
+			s.closeErr = os.Remove(s.ready.TokenFile)
+		}
+		s.closeErr = errors.Join(s.closeErr, s.host.Close())
+	})
+	return s.closeErr
+}
+func (s *Server) accept() {
+	defer s.wg.Done()
+	defer s.cancel()
+	for {
+		conn, err := s.listener.Accept()
+		if err != nil {
+			return
+		}
+		s.mu.Lock()
+		if s.ctx.Err() != nil || len(s.clients) >= 32 {
+			conn.Close()
+			s.mu.Unlock()
+			continue
+		}
+		s.clients[conn] = struct{}{}
+		s.wg.Add(1)
+		s.mu.Unlock()
+		go func() {
+			defer s.wg.Done()
+			defer func() { conn.Close(); s.mu.Lock(); delete(s.clients, conn); s.mu.Unlock() }()
+			s.serve(conn)
+		}()
+	}
+}
+func (s *Server) monitor() {
+	defer s.wg.Done()
+	ticker := time.NewTicker(time.Second)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-s.ctx.Done():
+			return
+		case <-ticker.C:
+			h := s.host
+			h.mu.Lock()
+			if h.engine.in != nil {
+				h.engine.refreshPlan(s.ctx)
+			}
+			h.mu.Unlock()
+		}
+	}
+}
+func (s *Server) serve(c net.Conn) {
+	c.SetDeadline(time.Now().Add(4 * time.Second))
+	if s.ready.Transport == "tcp" {
+		var proof [65]byte
+		if _, err := io.ReadFull(c, proof[:]); err != nil || subtle.ConstantTimeCompare(proof[:64], []byte(s.token)) != 1 || proof[64] != '\n' {
+			return
+		}
+	} else if !sameUser(c) {
+		return
+	}
+	var mode [1]byte
+	if _, err := io.ReadFull(c, mode[:]); err != nil {
+		return
+	}
+	c.SetDeadline(time.Time{})
+	switch mode[0] {
+	case 'Q':
+		s.cancel()
+	case 'E':
+		s.events(c)
+	case 'C':
+		for {
+			data, err := readFrame(c, maxRequest)
+			if err != nil {
+				return
+			}
+			reply := s.host.Execute(s.ctx, data)
+			c.SetWriteDeadline(time.Now().Add(10 * time.Second))
+			if err := writeFrame(c, reply); err != nil {
+				return
+			}
+		}
+	}
+}
+func readFrame(r io.Reader, limit uint32) ([]byte, error) {
+	var header [4]byte
+	if _, err := io.ReadFull(r, header[:]); err != nil {
+		return nil, err
+	}
+	n := binary.BigEndian.Uint32(header[:])
+	if n == 0 || n > limit {
+		return nil, errors.New("invalid IPC frame length")
+	}
+	buf := make([]byte, int(n))
+	_, err := io.ReadFull(r, buf)
+	return buf, err
+}
+func writeFrame(w io.Writer, b []byte) error {
+	if len(b) == 0 || len(b) > maxResponse {
+		return fmt.Errorf("invalid IPC response size %d", len(b))
+	}
+	var head [4]byte
+	binary.BigEndian.PutUint32(head[:], uint32(len(b)))
+	_, err := io.Copy(w, io.MultiReader(bytes.NewReader(head[:]), bytes.NewReader(b)))
+	return err
+}
+
+type connectionSample struct {
+	ID       string `json:"id"`
+	Upload   int64  `json:"upload_bytes"`
+	Download int64  `json:"download_bytes"`
+}
+type desktopEvent struct {
+	Type            string             `json:"type"`
+	Status          json.RawMessage    `json:"status"`
+	Mixed           string             `json:"mixed_proxy,omitempty"`
+	TUN             bool               `json:"tun_active"`
+	SystemProxy     bool               `json:"system_proxy_active"`
+	Upload          int64              `json:"upload_bytes"`
+	Download        int64              `json:"download_bytes"`
+	Connections     []connectionSample `json:"connections"`
+	ConnectionCount int                `json:"connection_count"`
+}
+
+func (h *Coordinator) event() (desktopEvent, <-chan struct{}) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	event := desktopEvent{Type: "snapshot", Connections: []connectionSample{}}
+	event.Status, _ = (protojson.MarshalOptions{UseProtoNames: true}).Marshal(h.status())
+	if e := &h.engine; e.in != nil {
+		event.Mixed = e.in.listener.Address()
+		event.TUN = e.tun != nil
+		event.SystemProxy = e.options.SystemProxy
+		event.Upload, event.Download = statistic.DefaultManager.Total()
+		statistic.DefaultManager.Range(func(t statistic.Tracker) bool {
+			event.ConnectionCount++
+			if len(event.Connections) < 128 {
+				info := t.Info()
+				event.Connections = append(event.Connections, connectionSample{t.ID(), info.UploadTotal.Load(), info.DownloadTotal.Load()})
+			}
+			return true
+		})
+	}
+	return event, h.changed
+}
+func (s *Server) events(c net.Conn) {
+	ticker := time.NewTicker(time.Second)
+	defer ticker.Stop()
+	for {
+		e, changed := s.host.event()
+		data, err := json.Marshal(e)
+		if err != nil {
+			return
+		}
+		c.SetWriteDeadline(time.Now().Add(5 * time.Second))
+		if writeFrame(c, data) != nil {
+			return
+		}
+		select {
+		case <-s.ctx.Done():
+			return
+		case <-changed:
+		case <-ticker.C:
+		}
+	}
+}

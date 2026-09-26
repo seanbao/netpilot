@@ -1,0 +1,297 @@
+//go:build (linux && !android) || windows
+
+package desktophost
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"net"
+	"net/netip"
+	"path/filepath"
+	"strconv"
+	"time"
+
+	"github.com/metacubex/mihomo/config"
+	C "github.com/metacubex/mihomo/constant"
+	"github.com/metacubex/mihomo/hub/executor"
+	LC "github.com/metacubex/mihomo/listener/config"
+	"github.com/metacubex/mihomo/listener/sing_tun"
+	"github.com/metacubex/mihomo/tunnel"
+	"github.com/metacubex/mihomo/tunnel/statistic"
+	"github.com/seanbao/netpilot/internal/appservice"
+	pb "github.com/seanbao/netpilot/internal/contract/gen/netpilot/v1"
+	"github.com/seanbao/netpilot/internal/model"
+	native "github.com/seanbao/netpilot/mobile/mihomo"
+	"google.golang.org/protobuf/encoding/protojson"
+	"google.golang.org/protobuf/proto"
+)
+
+type tunAdapter interface {
+	Available() bool
+	Open(LC.Tun) (io.Closer, error)
+}
+type nativeTun struct{}
+
+func (nativeTun) Available() bool { return tunAvailable() }
+func (nativeTun) Open(t LC.Tun) (io.Closer, error) {
+	l, err := sing_tun.New(t, tunnel.Tunnel)
+	if err != nil {
+		return nil, err
+	}
+	return l, nil
+}
+
+type engine struct {
+	options          Options
+	tunAdapter       tunAdapter
+	proxy            systemProxy
+	in               *ingress
+	tun              io.Closer
+	loaded           bool
+	profile, epoch   string
+	applied          *pb.TunnelArtifactIdentity
+	started          time.Time
+	selectorRevision uint64
+	network          networkObservation
+}
+
+func buildCapability() *pb.TunnelArtifactHostExecutionCapability {
+	return &pb.TunnelArtifactHostExecutionCapability{
+		CapabilityId: "netpilot.desktop.mihomo", Revision: 1, Platform: platformID(),
+		IngressMode: pb.TunnelArtifactIngressMode_TUNNEL_ARTIFACT_INGRESS_MODE_TUN,
+		Tun: &pb.TunnelArtifactTunExecutionCapability{
+			Addresses: []string{"198.18.0.1/30"}, Mtu: 1500, Stack: "system",
+			DnsCaptureMode: pb.TunnelArtifactDNSCaptureMode_TUNNEL_ARTIFACT_DNS_CAPTURE_MODE_HIJACK,
+			DnsAddresses:   []string{"198.18.0.2"}, AutoRoute: proto.Bool(true), StrictRoute: proto.Bool(false),
+		},
+		RouteAutoDetectInterface: proto.Bool(true),
+		RuleSetPolicy:            pb.TunnelArtifactRuleSetPolicy_TUNNEL_ARTIFACT_RULE_SET_POLICY_ENGINE_MANAGED_REMOTE,
+		OwnerRuleResolution:      pb.TunnelArtifactOwnerRuleResolution_TUNNEL_ARTIFACT_OWNER_RULE_RESOLUTION_UNAVAILABLE,
+	}
+}
+
+// The version-one artifact contains a disabled, Host-owned TUN. Only the
+// explicitly requested OS adapter may acquire it. YAML cannot add listeners,
+// enable forwarding/iptables, expose a controller, or change OS proxy settings.
+func parseDesktopConfig(yaml string) (*config.Config, error) {
+	raw, err := config.UnmarshalRawConfig([]byte(yaml))
+	if err != nil {
+		return nil, err
+	}
+	if raw.Profile.StoreSelected {
+		return nil, errors.New("Mihomo selector cache must be disabled")
+	}
+	raw.Port, raw.SocksPort, raw.MixedPort, raw.RedirPort, raw.TProxyPort = 0, 0, 0, 0, 0
+	raw.AllowLan = false
+	raw.BindAddress = "127.0.0.1"
+	raw.Listeners, raw.Tunnels = nil, nil
+	raw.ShadowSocksConfig, raw.VmessConfig = "", ""
+	raw.TuicServer = config.RawTuicServer{}
+	raw.IPTables = config.RawIPTables{}
+	raw.Tun = config.RawTun{}
+	raw.DNS.Listen = ""
+	raw.NTP.Enable = false
+	raw.GeoAutoUpdate = false
+	return config.ParseRawConfig(raw)
+}
+
+func (e *engine) load(ctx context.Context, id string, smart *bool, policy string, epoch string) (err error) {
+	list, err := appservice.DefaultService().ListProfiles(ctx)
+	if err != nil {
+		return err
+	}
+	if id == "" || list.ActiveProfileID != id {
+		return errors.New("start requires the active Core profile")
+	}
+	if e.options.TUN && !e.tunAdapter.Available() {
+		return failure(pb.ErrorCode_ERROR_CODE_PERMISSION_DENIED, "TUN requires a supported driver and network administration privileges")
+	}
+	st, err := appservice.DefaultService().RuntimeConfig(ctx, model.ListRuntimeConfigRequest{ProfileID: id})
+	if err != nil {
+		return err
+	}
+	// OP212 can carry both an original preference and a policy expectation.
+	// OP109 takes exactly the fence belonging to the current Core authority.
+	if bundle := st.RoutingPolicy; bundle != nil && bundle.MigrationState == model.RoutingPolicyMigrationAdopted {
+		if policy != "" && policy != bundle.PolicySHA256 {
+			return conflict("the expected routing policy changed")
+		}
+		policy, smart = bundle.PolicySHA256, nil
+	} else if policy != "" {
+		return conflict("this profile has no adopted routing policy")
+	}
+	artifact := &pb.PrepareTunnelArtifactRequest{
+		ProfileId: id, MinimumStateVersion: &pb.StateVersion{Lineage: st.StateVersion.Lineage, Generation: st.StateVersion.Generation},
+		Target: pb.TunnelArtifactTarget_TUNNEL_ARTIFACT_TARGET_MIHOMO, HostExecutionCapability: buildCapability(),
+		SmartRouting: smart, ExpectedPolicySha256: policy,
+	}
+	r := callCore(ctx, &pb.ExecuteRequest{Operation: &pb.ExecuteRequest_PrepareTunnelArtifact{PrepareTunnelArtifact: artifact}})
+	if r.GetError() != nil {
+		return wireFailure{r.GetError()}
+	}
+	a := r.GetExecute().GetPrepareTunnelArtifact()
+	if a == nil {
+		return errors.New("missing Core artifact")
+	}
+	cfg, err := parseDesktopConfig(a.ConfigYaml)
+	if err != nil {
+		return errors.New("Mihomo could not parse the Core artifact")
+	}
+	reloading := e.in != nil
+	if !reloading {
+		e.in, err = newIngress(net.JoinHostPort("127.0.0.1", strconv.Itoa(e.options.MixedPort)))
+		if err != nil {
+			return err
+		}
+	}
+	// Any failure after publication retires every owned resource. A failed
+	// pre-publication reload retains the old engine, listener and selectors.
+	published := false
+	defer func() {
+		if err != nil && (!reloading || published) {
+			err = errors.Join(err, e.stop())
+		}
+	}()
+	if err = native.ApplyDesktopConfig(cfg); err != nil {
+		if executor.IsPostPublishError(err) {
+			e.loaded = true
+			published = true
+		}
+		return errors.New("Mihomo configuration apply failed")
+	}
+	published = true
+	e.loaded = true
+	overrides := map[string]string{}
+	if st.SelectorOverrides != nil {
+		for _, s := range st.SelectorOverrides.Selections {
+			overrides[s.GroupName] = s.SelectedMember
+		}
+		e.selectorRevision = st.SelectorOverrides.ControlRevision
+	} else {
+		e.selectorRevision = 0
+	}
+	b, _ := json.Marshal(overrides)
+	if _, err = native.ApplyInitialSelectorOverridesJSON(string(b)); err != nil {
+		return err
+	}
+	if _, err = tunnel.CaptureRouteAuthorityCatalog(); err != nil {
+		return err
+	}
+	if e.options.TUN && e.tun == nil {
+		c := artifact.HostExecutionCapability.Tun
+		e.tun, err = e.tunAdapter.Open(LC.Tun{Enable: true, Stack: C.TunSystem, Device: "NetPilot", AutoRoute: c.GetAutoRoute(), StrictRoute: c.GetStrictRoute(), AutoDetectInterface: true, MTU: c.Mtu, Inet4Address: []netip.Prefix{netip.MustParsePrefix(c.Addresses[0])}, DNSHijack: []string{"any:53"}})
+		if err != nil {
+			return errors.New("could not open desktop TUN")
+		}
+	}
+	if err = native.BindDesktopIngress(e.in, a.ConfigYaml, epoch, "sha256:"+a.ConfigHash); err != nil {
+		return err
+	}
+	if !reloading {
+		if err = e.in.openUDP(); err != nil {
+			return err
+		}
+	}
+	if !reloading && e.options.SystemProxy {
+		addr, err := net.ResolveTCPAddr("tcp4", e.in.listener.Address())
+		if err != nil {
+			return err
+		}
+		if err = e.proxy.enable(ctx, addr); err != nil {
+			return err
+		}
+	}
+	e.epoch, e.profile = epoch, id
+	if evidence := a.GetRoutingPolicyEvidence(); evidence != nil {
+		smart = evidence.DynamicRulesEnabled
+	}
+	e.applied = &pb.TunnelArtifactIdentity{ConfigSha256: a.ConfigHash, SourceStateVersion: a.SourceStateVersion, SmartRouting: smart, RoutingPolicySha256: policy}
+	e.network = networkObservation{}
+	e.refreshPlan(ctx)
+	if !reloading {
+		e.started = time.Now()
+		close(e.in.ready)
+	}
+	return nil
+}
+
+func (e *engine) stop() error {
+	proxyErr := e.proxy.restore()
+	if e.in == nil && !e.loaded {
+		return proxyErr
+	}
+	native.RetireDesktopIngress()
+	var cleanup error
+	if e.in != nil {
+		cleanup = e.in.Close()
+		e.in = nil
+	}
+	if e.tun != nil {
+		cleanup = errors.Join(cleanup, e.tun.Close())
+		e.tun = nil
+	}
+	tunnel.CloseRouteScopedUDPAssociations()
+	statistic.DefaultManager.Range(func(t statistic.Tracker) bool { _ = t.Close(); return true })
+	if e.loaded {
+		cfg, err := config.Parse(nil)
+		if err == nil {
+			err = executor.ApplyConfig(cfg, true)
+		}
+		cleanup = errors.Join(cleanup, err)
+		e.loaded = err != nil
+	}
+	statistic.DefaultManager.ResetStatistic()
+	statistic.DefaultManager.ResetNodeTraffic()
+	statistic.DefaultManager.ResetRecentlyClosed()
+	e.applied = nil
+	e.epoch, e.profile = "", ""
+	e.network = networkObservation{}
+	return errors.Join(proxyErr, cleanup)
+}
+
+func (e *engine) readSelectors(q *pb.ReadLiveSelectorGroupsRequest) (*pb.ReadLiveSelectorGroupsResponse, error) {
+	if e.in == nil {
+		return &pb.ReadLiveSelectorGroupsResponse{}, nil
+	}
+	if q.GetProfileId() != "" && q.GetProfileId() != e.profile {
+		return nil, errors.New("profile does not own the running listener")
+	}
+	data, err := native.ReadLiveSelectorGroupsJSON(e.epoch)
+	if err != nil {
+		return nil, err
+	}
+	result := new(pb.ReadLiveSelectorGroupsResponse)
+	err = protojson.Unmarshal([]byte(data), result)
+	return result, err
+}
+
+func (e *engine) selectGroup(q *pb.SetSelectorGroupSelectionRequest, receipt *pb.SetSelectorGroupSelectionResponse) error {
+	if e.in == nil || e.profile != q.ProfileId || receipt.ControlRevision <= e.selectorRevision {
+		return nil
+	}
+	var group, member string
+	if s := q.GetSelect(); s != nil {
+		group, member = s.GroupName, s.MemberName
+	} else if reset := q.GetResetGroup(); reset != nil {
+		group = reset.GroupName
+	}
+	_, err := native.ApplySelectorGroupSelectionJSON(e.epoch, group, member, q.GetResetGroup() != nil, q.GetResetAll() != nil, q.GetCloseExistingConnections())
+	if err == nil {
+		e.selectorRevision = receipt.ControlRevision
+		e.network.verification = nil
+		e.network.nextAttempt = time.Time{}
+	}
+	return err
+}
+
+func configureEngine(dataDir string) error {
+	home := filepath.Join(dataDir, "mihomo")
+	if err := privateDirectory(home); err != nil {
+		return err
+	}
+	C.SetHomeDir(home)
+	C.SetConfig(filepath.Join(home, "config.yaml"))
+	return nil
+}

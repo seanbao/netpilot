@@ -1,0 +1,262 @@
+//go:build (linux && !android) || windows
+
+package desktophost
+
+import (
+	"cmp"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"slices"
+	"time"
+
+	"github.com/metacubex/mihomo/tunnel/statistic"
+	"github.com/seanbao/netpilot/internal/appservice"
+	pb "github.com/seanbao/netpilot/internal/contract/gen/netpilot/v1"
+	"github.com/seanbao/netpilot/internal/controlv1"
+	"google.golang.org/protobuf/proto"
+)
+
+// Only OS command receipts, preferences and host generations are persisted
+// here. All profile, selection and routing data are read from Core SQLite.
+type hostState struct {
+	Lineage                       string
+	Generation, SessionGeneration uint64
+	Prefs                         *pb.UiPreferences
+	Commands                      map[string]*pb.HostCommandReceipt
+}
+
+func (h *Coordinator) openState() error {
+	data, err := os.ReadFile(h.statePath)
+	switch {
+	case errors.Is(err, os.ErrNotExist):
+		h.state = hostState{Lineage: "h1:" + randomHex(16), Prefs: &pb.UiPreferences{SmartRouting: proto.Bool(true), LanguageTag: "system", Generation: 1, ExperienceMode: pb.ExperienceMode_EXPERIENCE_MODE_SIMPLE}, Commands: map[string]*pb.HostCommandReceipt{}}
+	case err != nil:
+		return err
+	default:
+		if err := json.Unmarshal(data, &h.state); err != nil {
+			return err
+		}
+		if h.state.Commands == nil || h.state.Prefs == nil || h.state.Lineage == "" {
+			return errors.New("invalid desktop host state")
+		}
+	}
+	h.state.Generation++
+	now := time.Now().UnixMilli()
+	h.prune(now)
+	for _, c := range h.state.Commands {
+		if c.State == pb.MutationState_MUTATION_STATE_RUNNING {
+			// The process died after reservation. Its sockets are gone and the
+			// system-proxy recovery ran before reading this journal.
+			c.State = pb.MutationState_MUTATION_STATE_UNKNOWN
+			c.Phase = pb.HostCommandPhase_HOST_COMMAND_PHASE_SETTLED
+			c.UpdatedUnixMs = now
+			c.HostStateVersion = h.version()
+		}
+	}
+	return h.save()
+}
+func (h *Coordinator) save() error {
+	data, err := json.Marshal(h.state)
+	if err != nil {
+		return err
+	}
+	return atomicPrivateWrite(h.statePath, data)
+}
+func (h *Coordinator) prune(now int64) {
+	for k, c := range h.state.Commands {
+		if c.GetRef().GetExpiresUnixMs() <= now {
+			delete(h.state.Commands, k)
+		}
+	}
+}
+func (h *Coordinator) version() *pb.HostStateVersion {
+	return &pb.HostStateVersion{Lineage: h.state.Lineage, Generation: h.state.Generation}
+}
+func (h *Coordinator) unsettled(now int64) []*pb.HostCommandReceipt {
+	var commands []*pb.HostCommandReceipt
+	for _, command := range h.state.Commands {
+		if command.Ref.ExpiresUnixMs <= now {
+			continue
+		}
+		switch command.State {
+		case pb.MutationState_MUTATION_STATE_RESERVED, pb.MutationState_MUTATION_STATE_RUNNING, pb.MutationState_MUTATION_STATE_UNKNOWN:
+			item := proto.CloneOf(command)
+			item.HostStateVersion = h.version()
+			commands = append(commands, item)
+		}
+	}
+	slices.SortFunc(commands, func(a, b *pb.HostCommandReceipt) int {
+		return cmp.Or(cmp.Compare(b.Ref.CreatedUnixMs, a.Ref.CreatedUnixMs), cmp.Compare(a.Ref.LogicalId, b.Ref.LogicalId))
+	})
+	return commands
+}
+func (h *Coordinator) expectation() *pb.TunnelSessionExpectation {
+	if h.cursor == nil {
+		return &pb.TunnelSessionExpectation{Current: &pb.TunnelSessionExpectation_Absent{Absent: true}}
+	}
+	return &pb.TunnelSessionExpectation{Current: &pb.TunnelSessionExpectation_Session{Session: h.cursor}}
+}
+func (h *Coordinator) status() *pb.TunnelStatusResponse {
+	now := time.Now()
+	e := &h.engine
+	running := e.in != nil
+	l := &pb.TunnelLifecycleSnapshot{State: pb.TunnelLifecycleState_TUNNEL_LIFECYCLE_STATE_STOPPED, Session: h.expectation(), HostStateVersion: h.version(), ArtifactApply: &pb.TunnelArtifactApplySnapshot{State: pb.TunnelArtifactApplyState_TUNNEL_ARTIFACT_APPLY_STATE_NOT_REQUIRED, RecoveryRequired: proto.Bool(false)}}
+	rt := &pb.TunnelRuntimeSnapshot{HostRuntimeActive: proto.Bool(running), IngressActive: proto.Bool(running), NativeOwnerConfirmed: proto.Bool(running), ControlEndpointActive: proto.Bool(false), ObservedUnixMs: proto.Int64(now.UnixMilli()), Transition: &pb.TunnelTransitionSnapshot{Phase: pb.TunnelTransitionPhase_TUNNEL_TRANSITION_PHASE_IDLE}}
+	if running {
+		l.State = pb.TunnelLifecycleState_TUNNEL_LIFECYCLE_STATE_RUNNING
+		l.ProfileId = proto.String(e.profile)
+		l.ArtifactApply = &pb.TunnelArtifactApplySnapshot{State: pb.TunnelArtifactApplyState_TUNNEL_ARTIFACT_APPLY_STATE_APPLIED, AppliedArtifact: e.applied, DesiredArtifact: e.applied, TargetCoreStateVersion: e.applied.SourceStateVersion, AppliedCoreStateVersion: e.applied.SourceStateVersion, RecoveryRequired: proto.Bool(false)}
+		rt.ActiveSinceUnixMs = proto.Int64(e.started.UnixMilli())
+		rt.ActiveElapsedMs = proto.Uint64(uint64(time.Since(e.started).Milliseconds()))
+		traffic := &pb.RuntimeSessionNodeTraffic{Nodes: map[string]*pb.RuntimeNodeTraffic{}}
+		for node, v := range statistic.DefaultManager.SnapshotWithRecentlyClosed(0).NodeTraffic {
+			traffic.Nodes[node] = &pb.RuntimeNodeTraffic{UploadBytes: uint64(v.Upload), DownloadBytes: uint64(v.Download)}
+		}
+		rt.Monitor = &pb.RuntimeMonitorStatus{ConnectionState: pb.RuntimeMonitorConnectionState_RUNTIME_MONITOR_CONNECTION_STATE_CONNECTED, SessionNodeTraffic: traffic, RouteAuthoritySource: &pb.RouteAuthoritySource{OwnerEpoch: e.epoch, ProfileId: e.profile, ArtifactSha256: "sha256:" + e.applied.ConfigSha256}}
+	}
+	return &pb.TunnelStatusResponse{Lifecycle: l, Runtime: rt}
+}
+
+func (h *Coordinator) command(ctx context.Context, r *pb.RequestEnvelope, op pb.Operation, payload proto.Message) (*pb.ExecuteResponse, error) {
+	ref := r.MutationRef
+	start, end, err := appservice.MutationWindow(ref.GetLogicalId())
+	now := time.Now().UnixMilli()
+	b, encodeErr := controlv1.CanonicalMutationPayload(payload)
+	if err != nil || encodeErr != nil || ref.GetOperation() != op || ref.CreatedUnixMs != start || ref.ExpiresUnixMs != end || start > now+120000 || end <= now || ref.PayloadFingerprint != digest(b) {
+		return nil, invalid("invalid desktop command reference or fingerprint")
+	}
+	h.prune(now)
+	if prior := h.state.Commands[ref.LogicalId]; prior != nil {
+		if !proto.Equal(prior.Ref, ref) {
+			return nil, conflict("command identity was already used")
+		}
+		if prior.TerminalError != nil {
+			return nil, wireFailure{prior.TerminalError}
+		}
+		if prior.State != pb.MutationState_MUTATION_STATE_COMMITTED {
+			return nil, unavailable("command outcome uncertain")
+		}
+		c := proto.CloneOf(prior)
+		c.Replayed = true
+		return h.commandResponse(op, c), nil
+	}
+	e := r.GetExecute()
+	var version *pb.HostStateVersion
+	switch op {
+	case 212:
+		q := e.GetStartTunnel()
+		version = q.ExpectedHostStateVersion
+		if h.engine.in != nil || !proto.Equal(q.ExpectedTunnel, h.expectation()) {
+			return nil, conflict("start tunnel expectation changed")
+		}
+		if q.ProfileId == "" {
+			return nil, invalid("start requires a profile")
+		}
+	case 213:
+		q := e.GetStopTunnel()
+		version = q.ExpectedHostStateVersion
+		if q.Reason < pb.TunnelStopReason_TUNNEL_STOP_REASON_USER || q.Reason > pb.TunnelStopReason_TUNNEL_STOP_REASON_RECOVERY {
+			return nil, invalid("invalid stop reason")
+		}
+		if h.cursor == nil || !proto.Equal(q.ExpectedTunnel, h.cursor) {
+			return nil, conflict("stop tunnel expectation changed")
+		}
+	case 205:
+		q := e.GetApplyTunnelPreferences()
+		version = q.ExpectedHostStateVersion
+		if q.SmartRouting == nil {
+			return nil, invalid("missing smart routing preference")
+		}
+		if q.ExpectedPreferencesGeneration != h.state.Prefs.Generation || !proto.Equal(q.ExpectedTunnel, h.expectation()) {
+			return nil, conflict("preferences or tunnel changed")
+		}
+	}
+	if !proto.Equal(version, h.version()) {
+		return nil, conflict("host state version changed")
+	}
+	if len(h.state.Commands) >= 1024 {
+		return nil, unavailable("desktop command journal is full")
+	}
+	c := &pb.HostCommandReceipt{Ref: ref, State: pb.MutationState_MUTATION_STATE_RUNNING, Phase: pb.HostCommandPhase_HOST_COMMAND_PHASE_PREPARING, UpdatedUnixMs: now, HostStateVersion: h.version(), TunnelSession: h.cursor}
+	h.state.Commands[ref.LogicalId] = c
+	if err = h.save(); err != nil {
+		delete(h.state.Commands, ref.LogicalId)
+		return nil, failure(pb.ErrorCode_ERROR_CODE_PERSISTENCE_FAILED, "could not reserve desktop command")
+	}
+	switch op {
+	case 212:
+		q := e.GetStartTunnel()
+		gen := h.state.SessionGeneration + 1
+		smart := q.SmartRouting
+		if smart == nil {
+			smart = h.state.Prefs.SmartRouting
+		}
+		err = h.engine.load(ctx, q.ProfileId, smart, q.ExpectedRoutingPolicySha256, fmt.Sprintf("rm1:%s:%d", randomHex(16), gen))
+		if err == nil {
+			h.state.SessionGeneration = gen
+			h.cursor = &pb.TunnelSessionCursor{Ref: &pb.TunnelSessionRef{OpaqueId: randomHex(32), Generation: gen}, Revision: 1, UpdatedUnixMs: time.Now().UnixMilli()}
+			c.TunnelSession = h.cursor
+		}
+	case 213:
+		err = h.engine.stop()
+		h.cursor = nil
+	case 205:
+		q := e.GetApplyTunnelPreferences()
+		if h.cursor != nil {
+			err = h.engine.load(ctx, h.engine.profile, q.SmartRouting, "", fmt.Sprintf("rm1:%s:%d", randomHex(16), h.cursor.Ref.Generation))
+			if err == nil {
+				h.cursor = proto.CloneOf(h.cursor)
+				h.cursor.Revision++
+				h.cursor.UpdatedUnixMs = time.Now().UnixMilli()
+			}
+		}
+		if err == nil {
+			h.state.Prefs.SmartRouting = proto.Bool(q.GetSmartRouting())
+			h.state.Prefs.Generation++
+		}
+	}
+	if h.engine.in == nil {
+		h.cursor = nil
+	}
+	h.state.Generation++
+	c.HostStateVersion = h.version()
+	c.Phase = pb.HostCommandPhase_HOST_COMMAND_PHASE_SETTLED
+	c.UpdatedUnixMs = time.Now().UnixMilli()
+	c.TerminalUnixMs = c.UpdatedUnixMs
+	c.State = pb.MutationState_MUTATION_STATE_COMMITTED
+	if err != nil {
+		c.State = pb.MutationState_MUTATION_STATE_REJECTED_TERMINAL
+		c.TerminalError = &pb.StructuredError{Code: pb.ErrorCode_ERROR_CODE_FAILED_PRECONDITION, Origin: pb.ErrorOrigin_ERROR_ORIGIN_PLATFORM_HOST, Message: "desktop tunnel command failed"}
+		var w wireFailure
+		if errors.As(err, &w) {
+			c.TerminalError = w.detail
+		}
+	}
+	h.signal()
+	if saveErr := h.save(); saveErr != nil {
+		_ = h.engine.stop()
+		h.cursor = nil
+		c.State = pb.MutationState_MUTATION_STATE_UNKNOWN
+		c.TerminalError = nil
+		return nil, failure(pb.ErrorCode_ERROR_CODE_PERSISTENCE_FAILED, "desktop command settlement failed; query the original command")
+	}
+	if c.TerminalError != nil {
+		return nil, wireFailure{c.TerminalError}
+	}
+	return h.commandResponse(op, c), nil
+}
+func (h *Coordinator) commandResponse(op pb.Operation, c *pb.HostCommandReceipt) *pb.ExecuteResponse {
+	out := new(pb.ExecuteResponse)
+	switch op {
+	case 212:
+		out.Result = &pb.ExecuteResponse_StartTunnel{StartTunnel: &pb.StartTunnelResponse{Command: c, Tunnel: h.status()}}
+	case 213:
+		out.Result = &pb.ExecuteResponse_StopTunnel{StopTunnel: &pb.StopTunnelResponse{Command: c, Tunnel: h.status()}}
+	case 205:
+		out.Result = &pb.ExecuteResponse_ApplyTunnelPreferences{ApplyTunnelPreferences: &pb.ApplyTunnelPreferencesResponse{Command: c, Tunnel: h.status(), Preferences: h.state.Prefs}}
+	}
+	return out
+}

@@ -1,0 +1,506 @@
+//go:build (linux && !android) || windows
+
+package desktophost
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"os"
+	"path/filepath"
+	"regexp"
+	"runtime"
+	"runtime/debug"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/seanbao/netpilot/internal/appservice"
+	pb "github.com/seanbao/netpilot/internal/contract/gen/netpilot/v1"
+	"github.com/seanbao/netpilot/internal/controlv1"
+	core "github.com/seanbao/netpilot/mobile/netpilot"
+	"google.golang.org/protobuf/proto"
+)
+
+const maxRequest = 64 << 10
+const maxResponse = 2 << 20
+
+var processOwner sync.Mutex
+var requestID = regexp.MustCompile(`^[A-Za-z0-9._:-]{1,64}$`)
+var traceParent = regexp.MustCompile(`^00-([0-9a-f]{32})-([0-9a-f]{16})-[0-9a-f]{2}$`)
+var traceKey = regexp.MustCompile(`^(?:[a-z][a-z0-9_*/-]{0,255}|[a-z0-9][a-z0-9_*/-]{0,240}@[a-z][a-z0-9_*/-]{0,13})$`)
+
+type wireFailure struct{ detail *pb.StructuredError }
+
+func (w wireFailure) Error() string { return w.detail.Message }
+func failure(c pb.ErrorCode, msg string) error {
+	return wireFailure{&pb.StructuredError{Code: c, Origin: pb.ErrorOrigin_ERROR_ORIGIN_PLATFORM_HOST, Message: msg}}
+}
+func invalid(msg string) error     { return failure(pb.ErrorCode_ERROR_CODE_INVALID_ARGUMENT, msg) }
+func conflict(msg string) error    { return failure(pb.ErrorCode_ERROR_CODE_CONFLICT, msg) }
+func unavailable(msg string) error { return failure(pb.ErrorCode_ERROR_CODE_UNAVAILABLE, msg) }
+func unsupported() error {
+	return failure(pb.ErrorCode_ERROR_CODE_UNSUPPORTED_OPERATION, "capability unavailable on this desktop")
+}
+func digest(b []byte) string { s := sha256.Sum256(b); return "sha256:" + hex.EncodeToString(s[:]) }
+func platformID() pb.Platform {
+	if runtime.GOOS == "windows" {
+		return pb.Platform_PLATFORM_WINDOWS
+	}
+	return pb.Platform_PLATFORM_LINUX
+}
+
+func buildVersion() string {
+	if info, ok := debug.ReadBuildInfo(); ok {
+		if info.Main.Version != "" && info.Main.Version != "(devel)" {
+			return info.Main.Version
+		}
+		for _, setting := range info.Settings {
+			if setting.Key == "vcs.revision" {
+				return "dev+" + setting.Value
+			}
+		}
+	}
+	return "dev"
+}
+
+type Coordinator struct {
+	mu        sync.Mutex
+	requestMu sync.Mutex
+	pending   map[string]bool
+	completed []string
+	workers   sync.WaitGroup
+	engine    engine
+	state     hostState
+	statePath string
+	locks     []*os.File
+	cursor    *pb.TunnelSessionCursor
+	activity  map[string]*activityRecord
+	pick      func(context.Context) (string, error)
+	picker    bool
+	changed   chan struct{}
+	closed    bool
+}
+
+func openCoordinator(o Options) (*Coordinator, error) {
+	if !processOwner.TryLock() {
+		return nil, errors.New("Mihomo already belongs to a desktop coordinator")
+	}
+	h := &Coordinator{changed: make(chan struct{}), activity: make(map[string]*activityRecord), pending: make(map[string]bool),
+		picker: pickerAvailable(), pick: pickFile, statePath: filepath.Join(o.DataDir, "desktop-host.json")}
+	h.engine = engine{options: o, tunAdapter: nativeTun{}, proxy: systemProxy{backend: nativeProxy{}}}
+	success := false
+	defer func() {
+		if !success {
+			h.releaseLocks()
+		}
+	}()
+	for _, dir := range slices.Compact([]string{o.DataDir, o.RuntimeDir}) {
+		f, err := lockDirectory(dir)
+		if err != nil {
+			return nil, err
+		}
+		h.locks = append(h.locks, f)
+	}
+	proxyLock, err := h.engine.proxy.recoverOrClaim(o.SystemProxy)
+	if err != nil {
+		return nil, err
+	}
+	if proxyLock != nil {
+		h.locks = append(h.locks, proxyLock)
+	}
+	if o.SystemProxy && !proxyAvailable() {
+		return nil, errors.New("system proxy unavailable in this desktop session")
+	}
+	if err := configureEngine(o.DataDir); err != nil {
+		return nil, err
+	}
+	if err := h.openState(); err != nil {
+		return nil, err
+	}
+	if err := appservice.ReplaceDefaultStore(o.DataDir); err != nil {
+		return nil, err
+	}
+	success = true
+	return h, nil
+}
+
+func (h *Coordinator) releaseLocks() {
+	for _, f := range h.locks {
+		f.Close()
+	}
+	processOwner.Unlock()
+}
+func (h *Coordinator) Close() error {
+	h.mu.Lock()
+	if h.closed {
+		h.mu.Unlock()
+		return nil
+	}
+	h.closed = true
+	close(h.changed)
+	for _, a := range h.activity {
+		if a.cancel != nil {
+			a.cancel()
+		}
+	}
+	h.mu.Unlock()
+	h.workers.Wait()
+	defer h.releaseLocks()
+	return errors.Join(h.engine.stop(), appservice.DefaultService().Close())
+}
+func (h *Coordinator) signal() { close(h.changed); h.changed = make(chan struct{}) }
+
+// A cancel read must be able to observe a request while the lifecycle lock is held.
+func (h *Coordinator) cancelDisposition(id string) pb.CancelDisposition {
+	h.requestMu.Lock()
+	defer h.requestMu.Unlock()
+	switch {
+	case h.pending[id]:
+		return pb.CancelDisposition_CANCEL_DISPOSITION_NOT_CANCELLABLE
+	case slices.Contains(h.completed, id):
+		return pb.CancelDisposition_CANCEL_DISPOSITION_ALREADY_COMPLETED
+	default:
+		return pb.CancelDisposition_CANCEL_DISPOSITION_NOT_FOUND
+	}
+}
+
+func (h *Coordinator) register(id string) bool {
+	h.requestMu.Lock()
+	defer h.requestMu.Unlock()
+	if h.pending[id] {
+		return false
+	}
+	h.pending[id] = true
+	return true
+}
+
+func (h *Coordinator) finish(id string) {
+	h.requestMu.Lock()
+	defer h.requestMu.Unlock()
+	delete(h.pending, id)
+	h.completed = append(h.completed, id)
+	if len(h.completed) > 256 {
+		h.completed = h.completed[1:]
+	}
+}
+
+func callCore(ctx context.Context, op *pb.ExecuteRequest) *pb.ResponseEnvelope {
+	r := &pb.RequestEnvelope{ProtocolVersion: proto.Uint32(pb.ProtocolVersion), SchemaFingerprint: proto.String(pb.SchemaFingerprint), RequestId: proto.String("desktop-internal"), DeadlineUnixMs: proto.Int64(time.Now().Add(time.Minute).UnixMilli()), Request: &pb.RequestEnvelope_Execute{Execute: op}}
+	b, _ := proto.Marshal(r)
+	out := new(pb.ResponseEnvelope)
+	_ = proto.Unmarshal(core.DesktopExecutor().Execute(ctx, b), out)
+	return out
+}
+
+func validTrace(t *pb.TraceContext) bool {
+	if t == nil {
+		return true
+	}
+	m := traceParent.FindStringSubmatch(t.GetTraceparent())
+	if m == nil || m[1] == strings.Repeat("0", 32) || m[2] == strings.Repeat("0", 16) {
+		return false
+	}
+	if t.Tracestate == nil {
+		return true
+	}
+	s := t.GetTracestate()
+	parts := strings.Split(s, ",")
+	if len(s) > 512 || len(parts) > 32 {
+		return false
+	}
+	seen := map[string]bool{}
+	for _, p := range parts {
+		k, v, ok := strings.Cut(strings.Trim(p, " \t"), "=")
+		if !ok || !traceKey.MatchString(k) || seen[k] || v == "" || len(v) > 256 || v[0] == ' ' {
+			return false
+		}
+		for _, ch := range v {
+			if ch < 32 || ch > 126 || ch == '=' {
+				return false
+			}
+		}
+		seen[k] = true
+	}
+	return true
+}
+func response(r *pb.RequestEnvelope) *pb.ResponseEnvelope {
+	id := r.GetRequestId()
+	if !requestID.MatchString(id) {
+		id = "invalid-request"
+	}
+	out := &pb.ResponseEnvelope{ProtocolVersion: proto.Uint32(pb.ProtocolVersion), SchemaFingerprint: proto.String(pb.SchemaFingerprint), RequestId: &id, CompletedUnixMs: proto.Int64(time.Now().UnixMilli())}
+	if validTrace(r.GetTraceContext()) {
+		out.TraceContext = r.GetTraceContext()
+	}
+	return out
+}
+func errorBytes(r *pb.RequestEnvelope, err error) []byte {
+	out := response(r)
+	var w wireFailure
+	if !errors.As(err, &w) {
+		w = wireFailure{&pb.StructuredError{Code: pb.ErrorCode_ERROR_CODE_FAILED_PRECONDITION, Origin: pb.ErrorOrigin_ERROR_ORIGIN_PLATFORM_HOST, Message: "desktop operation could not be completed"}}
+	}
+	out.Response = &pb.ResponseEnvelope_Error{Error: w.detail}
+	return controlv1.EncodeDesktopResponse(out)
+}
+func isCore(op pb.Operation) bool { return op >= 100 && op <= 166 }
+
+// These Core ports accept telemetry, planning inputs or a migration witness
+// issued by the host itself. A Flutter client cannot attest to those facts.
+func hostInternal(op pb.Operation) bool {
+	switch op {
+	case 117, 118, 122, 123, 132, 133, 141, 144:
+		return true
+	}
+	return false
+}
+func requiresRef(op pb.Operation) bool {
+	switch op {
+	case 104, 106, 107, 108, 111, 112, 113, 114, 115, 116, 132, 137, 138, 140, 143, 148, 149, 152, 153, 154, 156, 159, 160, 163, 164, 165, 166, 205, 212, 213:
+		return true
+	}
+	return false
+}
+func operation(exec *pb.ExecuteRequest) (pb.Operation, proto.Message) {
+	if exec == nil {
+		return 0, nil
+	}
+	m := exec.ProtoReflect()
+	f := m.WhichOneof(m.Descriptor().Oneofs().ByName("operation"))
+	if f == nil {
+		return 0, nil
+	}
+	return pb.Operation(f.Number()), m.Get(f).Message().Interface()
+}
+func (h *Coordinator) enabled(op pb.Operation) bool {
+	if isCore(op) {
+		return !hostInternal(op)
+	}
+	switch op {
+	case 167, 203, 205, 206, 207, 212, 213, 214, 216, 218, 219, 224, 226:
+		return true
+	case 211:
+		return h.picker
+	}
+	return false
+}
+func (h *Coordinator) negotiate(q *pb.NegotiateRequest) (*pb.NegotiateResponse, error) {
+	if !slices.Contains(q.SupportedProtocolVersions, pb.ProtocolVersion) || q.GetSchemaFingerprint() != pb.SchemaFingerprint || q.Platform != platformID() {
+		return nil, failure(pb.ErrorCode_ERROR_CODE_PROTOCOL_MISMATCH, "incompatible desktop negotiation")
+	}
+	if strings.TrimSpace(q.ClientName) == "" || len(q.ClientName) > 128 || strings.TrimSpace(q.ClientVersion) == "" || len(q.ClientVersion) > 128 {
+		return nil, invalid("missing or invalid desktop client identity")
+	}
+	ops := q.RequestedOperations
+	if len(ops) == 0 {
+		for n := range pb.Operation_name {
+			if n != 0 {
+				ops = append(ops, pb.Operation(n))
+			}
+		}
+		slices.Sort(ops)
+	}
+	features := []string{"binary_exchange", "structured_errors", "typed_platform_reads", "desktop.mixed", "desktop.events", "desktop.traffic"}
+	features = append(features, platformFeatures()...)
+	if h.engine.tunAdapter.Available() {
+		features = append(features, "desktop.tun.available")
+	}
+	if proxyAvailable() {
+		features = append(features, "desktop.system_proxy.available")
+	}
+	n := &pb.NegotiateResponse{
+		SelectedProtocolVersion: proto.Uint32(pb.ProtocolVersion), SchemaFingerprint: proto.String(pb.SchemaFingerprint),
+		Platform: platformID(), PlatformVersion: platformVersion(), CoreVersion: buildVersion(), DiagnosticSchemaVersion: 1,
+		Features: features, Limits: &pb.TransportLimits{MaxRequestBytes: maxRequest, MaxResponseBytes: maxResponse, MaxInFlightRequests: 1, DefaultDeadlineMs: 5000},
+	}
+	seen := map[pb.Operation]bool{}
+	for _, op := range ops {
+		if seen[op] {
+			return nil, invalid("duplicate requested operation")
+		}
+		seen[op] = true
+		if _, ok := pb.Operation_name[int32(op)]; !ok || op == 0 {
+			return nil, invalid("unknown requested operation")
+		}
+		c := &pb.OperationCapability{Operation: op, Enabled: h.enabled(op), Owner: pb.OperationOwner_OPERATION_OWNER_PLATFORM_HOST, MutationRefRequired: requiresRef(op)}
+		if hostInternal(op) {
+			c.Owner = pb.OperationOwner_OPERATION_OWNER_HOST_INTERNAL
+		} else if isCore(op) {
+			c.Owner = pb.OperationOwner_OPERATION_OWNER_CORE
+		}
+		if c.Enabled {
+			c.MaxRequestBytes = maxRequest
+			c.MaxResponseBytes = maxResponse
+		}
+		if op == 109 || op == 126 {
+			c.TunnelArtifactHostExecutionCapability = buildCapability()
+		}
+		n.Operations = append(n.Operations, c)
+	}
+	return n, nil
+}
+
+// Execute serializes Core commits and their native consequences. Frames contain
+// unmodified generated protobuf envelopes on both sides of this boundary.
+func (h *Coordinator) Execute(ctx context.Context, input []byte) []byte {
+	r, err := controlv1.DecodeDesktopRequest(input)
+	if err != nil {
+		return errorBytes(nil, invalid("invalid Control-V1 request"))
+	}
+	if r.GetProtocolVersion() != pb.ProtocolVersion || r.GetSchemaFingerprint() != pb.SchemaFingerprint {
+		return errorBytes(r, failure(pb.ErrorCode_ERROR_CODE_PROTOCOL_MISMATCH, "control schema or version mismatch"))
+	}
+	if !requestID.MatchString(r.GetRequestId()) || !validTrace(r.TraceContext) {
+		return errorBytes(r, invalid("invalid request correlation"))
+	}
+	deadline := time.UnixMilli(r.GetDeadlineUnixMs())
+	if (r.GetNegotiate() != nil || r.GetCancel() != nil) && r.DeadlineUnixMs == nil {
+		deadline = time.Now().Add(5 * time.Second)
+	}
+	if deadline.After(time.Now().Add(2 * time.Minute)) {
+		return errorBytes(r, failure(pb.ErrorCode_ERROR_CODE_DEADLINE_EXCEEDED, "invalid deadline"))
+	}
+	ctx, cancel := context.WithDeadline(ctx, deadline)
+	defer cancel()
+	if q := r.GetCancel(); q != nil {
+		if ctx.Err() != nil {
+			return errorBytes(r, failure(pb.ErrorCode_ERROR_CODE_DEADLINE_EXCEEDED, "request deadline elapsed"))
+		}
+		if !requestID.MatchString(q.TargetRequestId) || q.TargetRequestId == r.GetRequestId() || r.MutationRef != nil || r.ProfileContentLease != nil {
+			return errorBytes(r, invalid("invalid cancel request"))
+		}
+		out := response(r)
+		out.Response = &pb.ResponseEnvelope_Cancel{Cancel: &pb.CancelResponse{TargetRequestId: q.TargetRequestId, Disposition: h.cancelDisposition(q.TargetRequestId)}}
+		return controlv1.EncodeDesktopResponse(out)
+	}
+	if !h.register(r.GetRequestId()) {
+		return errorBytes(r, conflict("request ID is already in flight"))
+	}
+	defer h.finish(r.GetRequestId())
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if ctx.Err() != nil {
+		return errorBytes(r, failure(pb.ErrorCode_ERROR_CODE_DEADLINE_EXCEEDED, "request deadline elapsed"))
+	}
+	if h.closed {
+		return errorBytes(r, unavailable("desktop host is closing"))
+	}
+	op, payload := operation(r.GetExecute())
+	if !isCore(op) && (r.ProfileContentLease != nil || requiresRef(op) != (r.MutationRef != nil)) {
+		return errorBytes(r, invalid("invalid control attachments"))
+	}
+	out := response(r)
+	switch {
+	case r.GetNegotiate() != nil:
+		n, err := h.negotiate(r.GetNegotiate())
+		if err != nil {
+			return errorBytes(r, err)
+		}
+		out.Response = &pb.ResponseEnvelope_Negotiate{Negotiate: n}
+	case payload == nil:
+		return errorBytes(r, invalid("missing operation"))
+	case !h.enabled(op):
+		return errorBytes(r, unsupported())
+	case isCore(op):
+		e := r.GetExecute()
+		if q := e.GetInitializeCore(); q != nil && (q.DataDir != h.engine.options.DataDir || h.engine.in != nil) {
+			return errorBytes(r, invalid("Core is bound to the daemon data directory and must be stopped for initialization"))
+		}
+		if op == 102 && h.engine.in != nil {
+			return errorBytes(r, conflict("stop the desktop tunnel before closing Core"))
+		}
+		if (op == 109 && !proto.Equal(e.GetPrepareTunnelArtifact().HostExecutionCapability, buildCapability())) || (op == 126 && !proto.Equal(e.GetPreviewProfileArtifact().HostExecutionCapability, buildCapability())) {
+			return errorBytes(r, invalid("unexpected desktop artifact capability"))
+		}
+		bytes := core.DesktopExecutor().Execute(ctx, input)
+		if op == 166 {
+			var reply pb.ResponseEnvelope
+			if proto.Unmarshal(bytes, &reply) == nil {
+				if committed := reply.GetExecute().GetSetSelectorGroupSelection(); committed != nil {
+					if err := h.engine.selectGroup(e.GetSetSelectorGroupSelection(), committed); err != nil {
+						return errorBytes(r, unavailable("Core committed the selection but native application failed; query the mutation and retry"))
+					}
+					h.signal()
+				}
+			}
+		}
+		return bytes
+	default:
+		result, err := h.executeHost(ctx, r, op, payload)
+		if err != nil {
+			return errorBytes(r, err)
+		}
+		out.Response = &pb.ResponseEnvelope_Execute{Execute: result}
+	}
+	out.CompletedUnixMs = proto.Int64(time.Now().UnixMilli())
+	return controlv1.EncodeDesktopResponse(out)
+}
+func (h *Coordinator) executeHost(ctx context.Context, r *pb.RequestEnvelope, op pb.Operation, payload proto.Message) (*pb.ExecuteResponse, error) {
+	e := r.GetExecute()
+	out := new(pb.ExecuteResponse)
+	switch op {
+	case 167:
+		g, err := h.engine.readSelectors(e.GetReadLiveSelectorGroups())
+		if err != nil {
+			return nil, err
+		}
+		out.Result = &pb.ExecuteResponse_ReadLiveSelectorGroups{ReadLiveSelectorGroups: g}
+	case 203:
+		out.Result = &pb.ExecuteResponse_LoadUiPreferences{LoadUiPreferences: &pb.LoadUiPreferencesResponse{Preferences: h.state.Prefs}}
+	case 205, 212, 213:
+		return h.command(ctx, r, op, payload)
+	case 206:
+		out.Result = &pb.ExecuteResponse_GetNotificationPermissionStatus{GetNotificationPermissionStatus: permission()}
+	case 207, 211:
+		return h.activityRequest(ctx, e, op)
+	case 214:
+		out.Result = &pb.ExecuteResponse_GetTunnelStatus{GetTunnelStatus: h.status()}
+	case 216:
+		ref := e.GetQueryHostCommand().Ref
+		if ref == nil {
+			return nil, invalid("missing command reference")
+		}
+		c := h.state.Commands[ref.LogicalId]
+		if c == nil {
+			return nil, failure(pb.ErrorCode_ERROR_CODE_NOT_FOUND, "unknown desktop command")
+		}
+		if !proto.Equal(c.Ref, ref) {
+			return nil, conflict("command reference mismatch")
+		}
+		out.Result = &pb.ExecuteResponse_QueryHostCommand{QueryHostCommand: &pb.QueryHostCommandResponse{Command: c}}
+	case 218:
+		out.Result = &pb.ExecuteResponse_GetHostDiagnostics{GetHostDiagnostics: &pb.HostDiagnosticsResponse{Diagnostics: &pb.HostDiagnosticsSnapshot{
+			App:            &pb.HostApplicationDiagnostics{ApplicationId: proto.String("netpilot-desktopd"), VersionName: proto.String(buildVersion())},
+			ObservedUnixMs: proto.Int64(time.Now().UnixMilli()),
+		}}}
+	case 219:
+		s := h.status()
+		now := time.Now().UnixMilli()
+		out.Result = &pb.ExecuteResponse_GetHostSnapshot{GetHostSnapshot: &pb.HostSnapshotResponse{
+			Durable: &pb.HostDurableSnapshot{
+				HostStateVersion: h.version(), Preferences: h.state.Prefs, TunnelLifecycle: s.Lifecycle,
+				NonterminalPublicCommands: h.unsettled(now), DedupeFloorUnixMs: now - (30 * 24 * time.Hour).Milliseconds(), CapturedUnixMs: now,
+			},
+			Runtime: s.Runtime,
+		}}
+	case 224:
+		q := e.GetFetchProfileSubscription()
+		sub, err := fetchSubscription(ctx, q, fetchClient(q.TrustedLanHttps))
+		if err != nil {
+			return nil, err
+		}
+		out.Result = &pb.ExecuteResponse_FetchProfileSubscription{FetchProfileSubscription: sub}
+	case 226:
+		v, err := h.engine.verify(ctx, e.GetVerifyRuntimeTarget())
+		if err != nil {
+			return nil, err
+		}
+		out.Result = &pb.ExecuteResponse_VerifyRuntimeTarget{VerifyRuntimeTarget: v}
+	default:
+		return nil, unsupported()
+	}
+	return out, nil
+}
