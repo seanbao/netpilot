@@ -126,6 +126,19 @@ class AndroidOrdinaryRouteObservationHookupTest {
         }
     }
 
+    @Test fun `busy native source defers the same batch until validated receipts arrive`() {
+        val fixture = PumpFixture()
+        fixture.corrupt = { it.remove("rows"); it.put("retry", true) }
+        assertFalse(fixture.drain())
+        assertEquals(listOf("persist"), fixture.actions)
+        assertEquals(2, fixture.pump.status().pendingItems)
+        assertEquals(0L, fixture.pump.status().ordinaryAcceptedItems)
+        fixture.corrupt = {}
+        assertTrue(fixture.drain())
+        assertEquals(listOf("persist", "persist", "core", "ack"), fixture.actions)
+        assertEquals(2L, fixture.pump.status().acknowledgedItems)
+    }
+
     @Test fun `persist failure retains exact pending and ACK failure never reports twice`() {
         val failed = PumpFixture()
         failed.persistFailure = true
@@ -148,6 +161,9 @@ class AndroidOrdinaryRouteObservationHookupTest {
     @Test fun `wrong batch order row class and reason cannot swallow legacy or ACK`() {
         for (change in listOf<(JSONObject) -> Unit>(
             { it.put("batch_token", "wrong") },
+            { it.remove("rows"); it.put("retry", true); it.put("batch_token", "wrong") },
+            { it.remove("rows"); it.put("retry", false) },
+            { it.put("retry", true) },
             { it.getJSONArray("rows").getJSONObject(0).put("sequence", 2) },
             { it.getJSONArray("rows").getJSONObject(1).put("disposition", "accepted").put("reason_code", "ordinary_native_history_only") },
             { it.getJSONArray("rows").getJSONObject(0).put("reason_code", "tls_success") },

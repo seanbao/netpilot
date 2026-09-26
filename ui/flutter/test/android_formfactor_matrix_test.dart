@@ -12,6 +12,7 @@ import 'package:netpilot/activity/target_details_page.dart';
 import 'package:netpilot/activity/target_evidence_page.dart';
 import 'package:netpilot/activity/target_verification_page.dart';
 import 'package:netpilot/app/netpilot_theme.dart';
+import 'package:netpilot/app_operation_state.dart';
 import 'package:netpilot/app_route.dart';
 import 'package:netpilot/app_scope/app_vpn_scope_page.dart';
 import 'package:netpilot/app_strings.dart';
@@ -205,6 +206,42 @@ class _Screen {
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   setUpAll(loadProductTestFonts);
+  for (final scale in [1.0, 1.2, 1.3]) {
+    testWidgets('English rail labels fit on one line at ${scale}x',
+        (tester) async {
+      final screen =
+          _Screen(tester, const Size(838, 840), AppLanguage.en, scale);
+      for (final route in [
+        HomeRoute.home,
+        HomeRoute.activity,
+        HomeRoute.advancedProfiles
+      ]) {
+        await screen.show(HomeShell(
+          route: route,
+          operation: const UiOperationState.idle(),
+          onRouteSelected: (_) {},
+          page: const SizedBox.expand(),
+        ));
+        for (final label in ['Connect', 'Access', 'Setup']) {
+          final paragraph = screen.whole(find.text(label));
+          final boxes = paragraph.getBoxesForSelection(
+              TextSelection(baseOffset: 0, extentOffset: label.length));
+          expect(boxes, hasLength(1), reason: '$label at ${scale}x on $route');
+          expect(boxes.single.left, greaterThanOrEqualTo(-0.001));
+          expect(boxes.single.right,
+              lessThanOrEqualTo(paragraph.size.width + 0.001));
+        }
+        final pane = _key('home-workspace-body');
+        final paneWidth = tester.getSize(pane).width;
+        if (scale == 1) expect(paneWidth, screen.size.width - 68);
+        expect(
+            TargetEvidencePage.supportsInlineDetail(
+                tester.element(pane), paneWidth),
+            scale == 1,
+            reason: 'The split decision must use the space beside the rail');
+      }
+    });
+  }
   for (final size in _sizes) {
     for (final language in AppLanguage.values) {
       for (final scale in [1.0, if (size.width == 360) 1.2, 1.3]) {

@@ -62,12 +62,18 @@ internal object AndroidOrdinaryRouteObservation : AndroidOrdinaryRouteObservatio
 internal data class AndroidOrdinaryRouteObservationRow(val sequence: Long, val disposition: String, val reason: String)
 internal data class AndroidOrdinaryRouteObservationReceipt(val rows: List<AndroidOrdinaryRouteObservationRow>) {
     companion object {
-        fun decode(encoded: String, batch: AndroidNativeRouteAttemptBatch): AndroidOrdinaryRouteObservationReceipt {
+        /** Null means Native deferred this exact batch and issued no receipts. */
+        fun decode(encoded: String, batch: AndroidNativeRouteAttemptBatch): AndroidOrdinaryRouteObservationReceipt? {
             require(encoded.toByteArray(Charsets.UTF_8).size <= 64 * 1024)
             val root = BoundedNativeJSON(encoded).objectValue()
-            root.keysExactly(setOf("buffer_epoch", "batch_token", "last_sequence", "rows"))
             require(root.string("buffer_epoch") == batch.epoch && root.string("batch_token") == batch.token &&
                 root.uint64("last_sequence") == batch.lastSequence) { "ordinary persistence receipt belongs to another pending batch" }
+            if ("retry" in root) {
+                root.keysExactly(setOf("buffer_epoch", "batch_token", "last_sequence", "retry"))
+                require(root.boolean("retry"))
+                return null
+            }
+            root.keysExactly(setOf("buffer_epoch", "batch_token", "last_sequence", "rows"))
             val rows = root.array("rows", 128).map { value ->
                 val row = value.nativeObject()
                 row.keysExactly(setOf("sequence", "disposition", "reason_code"))

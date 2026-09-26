@@ -3,6 +3,7 @@ package appservice
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math"
 	"os"
@@ -181,7 +182,12 @@ func TestOrdinaryTargetObservationSubMillisecondClearNeverReintroducesExactRemov
 	}
 }
 
-func (w *ordinaryObservationTestWitness) Current() bool { return w.live }
+func (w *ordinaryObservationTestWitness) CheckCurrent() error {
+	if !w.live {
+		return ErrRuntimeOrdinaryTargetObservation
+	}
+	return nil
+}
 func (w *ordinaryObservationTestWitness) Source() RuntimeOrdinaryTargetObservationSource {
 	w.reads++
 	source := w.source
@@ -541,6 +547,9 @@ func TestOrdinaryTargetObservationPrivateSourceMismatchDTOAndFinalGuard(t *testi
 			before := cloneStateFile(svc.stateStore().state)
 			version := svc.stateStore().versionLocked()
 			got, err := svc.ReportRuntimeOrdinaryTargetObservations(t.Context(), []RuntimeOrdinaryTargetObservationWitness{witness}, time.UnixMilli(now))
+			if scenario == "private-facet-changed" && !errors.Is(err, ErrRuntimeOrdinaryTargetObservation) {
+				t.Fatalf("changed authenticated source must fail the final check: %v", err)
+			}
 			if got.AcceptedCount != 0 || svc.stateStore().versionLocked() != version || !reflect.DeepEqual(before, svc.stateStore().state) {
 				t.Fatal("unverified source minted ordinary history", got, err)
 			}

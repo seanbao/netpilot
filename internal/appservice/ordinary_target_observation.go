@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"math"
 	"net/netip"
 	"reflect"
@@ -16,6 +17,10 @@ import (
 )
 
 var ErrRuntimeOrdinaryTargetObservation = errors.New("ordinary target observation: private original source is unavailable or differs")
+
+// The original batch can be checked again after a nonblocking reader lost a
+// lock. Storage errors, elapsed deadlines and source mismatches stay distinct.
+var ErrRuntimeOrdinaryObservationBusy = fmt.Errorf("ordinary observation lock busy: %w", context.DeadlineExceeded)
 
 // ValidateRuntimeOrdinaryObservationBinding checks the independently compiled
 // Core subject before the trusted Host apply/network lane seals Native custody.
@@ -66,11 +71,11 @@ func (s *Service) ValidateRuntimeOriginalAppliedObservationBinding(ctx context.C
 }
 
 // This Go-only composition port authenticates the complete exact original
-// source AND facts. Current must consult retained private Native custody and
+// source AND facts. CheckCurrent must consult retained private Native custody and
 // the original Host apply owner, not compare supplied labels or call into Core.
 // No serialized event, lease, name or bool can implement this interface.
 type RuntimeOrdinaryTargetObservationWitness interface {
-	Current() bool
+	CheckCurrent() error
 	Source() RuntimeOrdinaryTargetObservationSource
 	Facts() RuntimeOrdinaryTargetObservationFacts
 }
@@ -137,21 +142,33 @@ func cloneOrdinaryFacts(facts RuntimeOrdinaryTargetObservationFacts) RuntimeOrdi
 	return facts
 }
 
-func readOrdinaryWitness(w RuntimeOrdinaryTargetObservationWitness) (source RuntimeOrdinaryTargetObservationSource, facts RuntimeOrdinaryTargetObservationFacts, valid bool) {
+func readOrdinaryWitness(w RuntimeOrdinaryTargetObservationWitness) (source RuntimeOrdinaryTargetObservationSource, facts RuntimeOrdinaryTargetObservationFacts, err error) {
 	defer func() {
 		if recover() != nil {
-			valid = false
+			err = ErrRuntimeOrdinaryTargetObservation
 		}
 	}()
-	if w == nil || reflect.ValueOf(w).Kind() == reflect.Pointer && reflect.ValueOf(w).IsNil() || !w.Current() {
-		return source, facts, false
+	if w == nil || reflect.ValueOf(w).Kind() == reflect.Pointer && reflect.ValueOf(w).IsNil() {
+		return source, facts, ErrRuntimeOrdinaryTargetObservation
 	}
-	return w.Source(), cloneOrdinaryFacts(w.Facts()), true
+	if err := w.CheckCurrent(); err != nil {
+		return source, facts, err
+	}
+	return w.Source(), cloneOrdinaryFacts(w.Facts()), nil
 }
 
-func ordinaryWitnessStillExact(w RuntimeOrdinaryTargetObservationWitness, source RuntimeOrdinaryTargetObservationSource, facts RuntimeOrdinaryTargetObservationFacts) bool {
-	currentSource, currentFacts, ok := readOrdinaryWitness(w)
-	return ok && currentSource == source && reflect.DeepEqual(currentFacts, facts)
+func recheckOrdinaryWitness(ctx context.Context, w RuntimeOrdinaryTargetObservationWitness, source RuntimeOrdinaryTargetObservationSource, facts RuntimeOrdinaryTargetObservationFacts) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	currentSource, currentFacts, err := readOrdinaryWitness(w)
+	if err != nil {
+		return err
+	}
+	if currentSource != source || !reflect.DeepEqual(currentFacts, facts) {
+		return ErrRuntimeOrdinaryTargetObservation
+	}
+	return nil
 }
 
 func validateOrdinarySource(source RuntimeOrdinaryTargetObservationSource) error {
@@ -422,7 +439,7 @@ func (s *Service) ReportRuntimeOrdinaryTargetObservations(ctx context.Context, w
 	}
 	store := s.stateStore()
 	if !store.mu.TryLock() {
-		return RuntimeTargetReportResult{}, context.DeadlineExceeded
+		return RuntimeTargetReportResult{}, ErrRuntimeOrdinaryObservationBusy
 	}
 	defer store.mu.Unlock()
 	if err := store.ensureWritableLocked(); err != nil {
@@ -455,10 +472,13 @@ func (s *Service) ReportRuntimeOrdinaryTargetObservations(ctx context.Context, w
 		return ordinarySourceConfigMatchesLocked(store, source, nowMS)
 	}
 	for _, w := range witnesses {
-		source, facts, valid := readOrdinaryWitness(w)
+		source, facts, err := readOrdinaryWitness(w)
+		if errors.Is(err, ErrRuntimeOrdinaryObservationBusy) {
+			return RuntimeTargetReportResult{}, err
+		}
 		event := facts.Event
 		receipt := RuntimeTargetEventReceipt{AttemptID: event.AttemptID, Stage: event.Stage, ProducerTargetEpoch: event.TargetEpoch, Disposition: "rejected", ReasonCode: "ordinary_source_unavailable"}
-		if !valid || !configs.accepts(source, nowMS, verifyConfig) || validateOrdinaryFacts(source, facts, nowMS) != nil {
+		if err != nil || !configs.accepts(source, nowMS, verifyConfig) || validateOrdinaryFacts(source, facts, nowMS) != nil {
 			result.RejectedCount++
 			result.Receipts = append(result.Receipts, receipt)
 			continue
@@ -485,8 +505,8 @@ func (s *Service) ReportRuntimeOrdinaryTargetObservations(ctx context.Context, w
 			}
 		}
 		if duplicate {
-			if !ordinaryWitnessStillExact(w, source, facts) {
-				return RuntimeTargetReportResult{}, ErrRuntimeOrdinaryTargetObservation
+			if err := recheckOrdinaryWitness(ctx, w, source, facts); err != nil {
+				return RuntimeTargetReportResult{}, err
 			}
 			if conflict {
 				receipt.ReasonCode = "conflicting_duplicate"
@@ -546,8 +566,8 @@ func (s *Service) ReportRuntimeOrdinaryTargetObservations(ctx context.Context, w
 		result.Receipts[i].Disposition, result.Receipts[i].ReasonCode = "ignored", "ordinary_history_retention_lost"
 	}
 	for _, c := range accepted {
-		if ctx.Err() != nil || !ordinaryWitnessStillExact(c.w, c.source, c.facts) {
-			return RuntimeTargetReportResult{}, ErrRuntimeOrdinaryTargetObservation
+		if err := recheckOrdinaryWitness(ctx, c.w, c.source, c.facts); err != nil {
+			return RuntimeTargetReportResult{}, err
 		}
 	}
 	validation := stateFile{Profiles: store.state.Profiles, RuntimeTargetLearning: value}
@@ -558,8 +578,8 @@ func (s *Service) ReportRuntimeOrdinaryTargetObservations(ctx context.Context, w
 		return RuntimeTargetReportResult{}, err
 	}
 	for _, c := range accepted {
-		if ctx.Err() != nil || !ordinaryWitnessStillExact(c.w, c.source, c.facts) {
-			return RuntimeTargetReportResult{}, ErrRuntimeOrdinaryTargetObservation
+		if err := recheckOrdinaryWitness(ctx, c.w, c.source, c.facts); err != nil {
+			return RuntimeTargetReportResult{}, err
 		}
 	}
 	result.SourceStateVersion = store.versionLocked()

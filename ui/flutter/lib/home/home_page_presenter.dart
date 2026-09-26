@@ -17,6 +17,7 @@ import '../bridge/target_verification_models.dart';
 import '../bridge/daily_use_models.dart';
 import '../bridge/models.dart';
 import '../design/connection_controls.dart';
+import '../design/experience_navigation.dart' show homeNavigationRailWidth;
 import '../config/config_node_field.dart';
 import '../config/config_policy_presets.dart';
 import '../config/config_widgets.dart';
@@ -161,10 +162,18 @@ class HomePagePresenter {
   Widget build(BuildContext context, {(String, String)? customPolicyOwner}) {
     final state = controller.state;
     if (state.route == HomeRoute.home && customPolicyOwner == null) {
-      return LayoutBuilder(
-          builder: (context, pane) => _buildPage(context, HomeRoute.home,
-              inlineTargetDetail: TargetEvidencePage.supportsInlineDetail(
-                  context, pane.maxWidth)));
+      return LayoutBuilder(builder: (context, pane) {
+        // The shell supplies the actual safe-area pane. An unconstrained
+        // presenter uses the same rail width as the shell.
+        final paneWidth = pane.hasBoundedWidth
+            ? pane.maxWidth
+            : MediaQuery.sizeOf(context).width -
+                MediaQuery.paddingOf(context).horizontal -
+                homeNavigationRailWidth(context);
+        return _buildPage(context, HomeRoute.home,
+            inlineTargetDetail:
+                TargetEvidencePage.supportsInlineDetail(context, paneWidth));
+      });
     }
     return _buildPage(context,
         customPolicyOwner == null ? state.route : HomeRoute.advancedPolicy,

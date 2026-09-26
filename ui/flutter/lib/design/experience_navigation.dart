@@ -9,6 +9,15 @@ import 'experience_strings.dart';
 const connectionDestinationIdentifier = 'netpilot.nav.home';
 const activityDestinationIdentifier = 'netpilot.nav.activity';
 const profilesDestinationIdentifier = 'netpilot.nav.profiles';
+const _railLabelSize = 11.0;
+
+double _compactRailWidth(TextScaler scaler) =>
+    (68 * scaler.scale(_railLabelSize) / _railLabelSize).clamp(68.0, 88.0);
+
+double homeNavigationRailWidth(BuildContext context) =>
+    MediaQuery.sizeOf(context).width >= NetPilotLayout.navigationRailMinWidth
+        ? _compactRailWidth(MediaQuery.textScalerOf(context))
+        : 0;
 
 /// Three daily tasks map to existing authoritative controller routes.
 class ExperienceNavigation extends StatelessWidget {
@@ -83,7 +92,9 @@ class ExperienceNavigation extends StatelessWidget {
             top: false,
             child: rail
                 ? SizedBox(
-                    width: extended ? 168 : 68,
+                    width: extended
+                        ? 168
+                        : _compactRailWidth(MediaQuery.textScalerOf(context)),
                     child: SingleChildScrollView(
                       padding: EdgeInsets.symmetric(
                           vertical: 10, horizontal: extended ? 8 : 6),
@@ -189,7 +200,7 @@ class _TaskDestination extends StatelessWidget {
       label,
       textAlign: rail && extended ? TextAlign.start : TextAlign.center,
       style: Theme.of(context).textTheme.labelSmall?.copyWith(
-            fontSize: rail && !extended ? 11 : 12,
+            fontSize: rail && !extended ? _railLabelSize : 12,
             color: foreground,
             fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
           ),

@@ -1,7 +1,6 @@
 package mihomo
 
 import (
-	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
@@ -16,6 +15,7 @@ import (
 	"time"
 
 	"github.com/metacubex/mihomo/tunnel"
+	"github.com/seanbao/netpilot/internal/appservice"
 )
 
 const routeAttemptBufferCapacity = 512
@@ -189,9 +189,7 @@ func (w *RouteAttemptObservationBatchWitness) SourceFacts() []RouteAttemptObserv
 	}
 	facts := make([]RouteAttemptObservationRowSourceFacts, len(w.facts.Entries))
 	for i, row := range w.facts.Entries {
-		s := row.dns.source
-		facts[i] = RouteAttemptObservationRowSourceFacts{Sequence: row.Sequence, OwnerEpoch: row.owner.OwnerEpoch, ArtifactSHA256: row.owner.ArtifactSHA256, RuntimeToken: row.owner.RuntimeToken,
-			NetworkContextID: s.NetworkContextID, DNSContextID: s.DNSContextID, DNSCaptureID: s.CaptureID, AndroidNetworkGeneration: s.AndroidNetworkGeneration, NetworkGeneration: s.NetworkGeneration, DNSEpoch: s.DNSEpoch, Match: row.witness.SourceFacts()}
+		facts[i] = row.sourceFacts()
 	}
 	return facts
 }
@@ -229,12 +227,6 @@ func (w *RouteAttemptObservationBatchWitness) Rows() []*tunnel.RouteAttemptObser
 	}
 	return rows
 }
-func (w *RouteAttemptObservationBatchWitness) rowAt(index int) *tunnel.RouteAttemptObservationWitness {
-	if w == nil || w.self != w || index < 0 || index >= len(w.facts.Entries) {
-		return nil
-	}
-	return w.facts.Entries[index].witness
-}
 func (w *RouteAttemptObservationBatchWitness) Authentic() bool {
 	if w == nil || w.self != w || w.buffer == nil || w.pending == nil || len(w.facts.Entries) == 0 {
 		return false
@@ -246,16 +238,25 @@ func (w *RouteAttemptObservationBatchWitness) Authentic() bool {
 	}
 	return true
 }
-func observationOwnerCurrent(owner *routeAuthorityOwner, dns *dnsCaptureState) bool {
-	if owner == nil || dns == nil || currentRouteAuthorityOwner.Load() != owner || !operations.TryLock() {
-		return false
+func checkObservationOwner(owner *routeAuthorityOwner, dns *dnsCaptureState) error {
+	if owner == nil || dns == nil || currentRouteAuthorityOwner.Load() != owner {
+		return appservice.ErrRuntimeOrdinaryTargetObservation
+	}
+	if !operations.TryLock() {
+		return appservice.ErrRuntimeOrdinaryObservationBusy
 	}
 	defer operations.Unlock()
-	if dnsCapture != dns || dns.revoked.Load() || owner.ArtifactSHA256 != dnsLoadedArtifactSHA256 || owner.RuntimeToken != dnsRuntimeToken || !state.mu.TryRLock() {
-		return false
+	if currentRouteAuthorityOwner.Load() != owner || dnsCapture != dns || dns.revoked.Load() || owner.ArtifactSHA256 != dnsLoadedArtifactSHA256 || owner.RuntimeToken != dnsRuntimeToken {
+		return appservice.ErrRuntimeOrdinaryTargetObservation
+	}
+	if !state.mu.TryRLock() {
+		return appservice.ErrRuntimeOrdinaryObservationBusy
 	}
 	defer state.mu.RUnlock()
-	return state.initialized && state.configLoaded && state.tun == owner.tun
+	if !state.initialized || !state.configLoaded || state.tun != owner.tun {
+		return appservice.ErrRuntimeOrdinaryTargetObservation
+	}
+	return nil
 }
 func (w *RouteAttemptObservationBatchWitness) NativeCurrent() bool {
 	if !w.Authentic() || !w.buffer.mu.TryLock() {
@@ -267,7 +268,7 @@ func (w *RouteAttemptObservationBatchWitness) NativeCurrent() bool {
 		return false
 	}
 	for _, row := range w.facts.Entries {
-		if !row.witness.NativeCurrent() || !observationOwnerCurrent(row.owner, row.dns) {
+		if !row.witness.NativeCurrent() || checkObservationOwner(row.owner, row.dns) != nil {
 			return false
 		}
 	}
@@ -278,27 +279,40 @@ func (w *RouteAttemptObservationBatchWitness) NativeCurrent() bool {
 // sources. One unknown row must not lend custody to another row or prevent an
 // independently retained current original row from being inspected.
 func (w *RouteAttemptObservationBatchWitness) rowNativeCurrent(index int) bool {
-	if w == nil || w.self != w || w.buffer == nil || w.pending == nil || index < 0 || index >= len(w.facts.Entries) || !w.buffer.mu.TryLock() {
-		return false
+	return w.checkRowNativeCurrent(index) == nil
+}
+
+func (w *RouteAttemptObservationBatchWitness) checkRowNativeCurrent(index int) error {
+	if w == nil || w.self != w || w.buffer == nil || w.pending == nil || index < 0 || index >= len(w.facts.Entries) {
+		return appservice.ErrRuntimeOrdinaryTargetObservation
+	}
+	if !w.buffer.mu.TryLock() {
+		return appservice.ErrRuntimeOrdinaryObservationBusy
 	}
 	current := w.buffer.pending == w.pending && w.buffer.epoch == w.facts.BufferEpoch
 	w.buffer.mu.Unlock()
 	if !current {
-		return false
+		return appservice.ErrRuntimeOrdinaryTargetObservation
 	}
 	row := w.facts.Entries[index]
-	return row.witness != nil && row.witness.Authentic() && row.witness.NativeCurrent() && observationOwnerCurrent(row.owner, row.dns)
+	if row.witness == nil || !row.witness.Authentic() || !row.witness.NativeCurrent() {
+		return appservice.ErrRuntimeOrdinaryTargetObservation
+	}
+	return checkObservationOwner(row.owner, row.dns)
 }
 
 func (w *RouteAttemptObservationBatchWitness) rowSourceFacts(index int) (RouteAttemptObservationRowSourceFacts, bool) {
 	if !w.rowNativeCurrent(index) {
 		return RouteAttemptObservationRowSourceFacts{}, false
 	}
-	row := w.facts.Entries[index]
+	return w.facts.Entries[index].sourceFacts(), true
+}
+
+func (row *routeAttemptBufferEntry) sourceFacts() RouteAttemptObservationRowSourceFacts {
 	s := row.dns.source
 	return RouteAttemptObservationRowSourceFacts{Sequence: row.Sequence, OwnerEpoch: row.owner.OwnerEpoch, ArtifactSHA256: row.owner.ArtifactSHA256, RuntimeToken: row.owner.RuntimeToken,
 		NetworkContextID: s.NetworkContextID, DNSContextID: s.DNSContextID, DNSCaptureID: s.CaptureID, AndroidNetworkGeneration: s.AndroidNetworkGeneration,
-		NetworkGeneration: s.NetworkGeneration, DNSEpoch: s.DNSEpoch, Match: row.witness.SourceFacts()}, true
+		NetworkGeneration: s.NetworkGeneration, DNSEpoch: s.DNSEpoch, Match: row.witness.SourceFacts()}
 }
 func (b *routeAttemptObservationBuffer) readWitness(limit int) (*RouteAttemptObservationBatchWitness, error) {
 	if limit < 1 || limit > routeAttemptBatchLimit {
@@ -359,7 +373,7 @@ func resolvePendingOriginalSources(entries []routeAttemptBufferEntry) ([]routeAt
 		return nil, nil
 	}
 	if !operations.TryLock() {
-		return nil, context.DeadlineExceeded
+		return nil, appservice.ErrRuntimeOrdinaryObservationBusy
 	}
 	defer operations.Unlock()
 	var enriched []routeAttemptBufferEntry

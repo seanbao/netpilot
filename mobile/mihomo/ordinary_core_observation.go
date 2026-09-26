@@ -66,7 +66,14 @@ func bindOrdinaryCoreObservationLocked(profile routing.ProfileIdentity, configur
 }
 
 func (b *ordinaryCoreObservationBinding) current() bool {
-	return b != nil && b.self == b && currentOrdinaryCoreObservationBinding.Load() == b && observationOwnerCurrent(b.owner, b.dns)
+	return b.checkCurrent() == nil
+}
+
+func (b *ordinaryCoreObservationBinding) checkCurrent() error {
+	if b == nil || b.self != b || currentOrdinaryCoreObservationBinding.Load() != b {
+		return appservice.ErrRuntimeOrdinaryTargetObservation
+	}
+	return checkObservationOwner(b.owner, b.dns)
 }
 
 // This adapter can only retain an existing private pending Native row. The
@@ -90,12 +97,24 @@ func (*ordinaryCoreObservationWitness) UnmarshalJSON([]byte) error {
 	return errors.New("ordinary Core observation cannot be restored")
 }
 func (w *ordinaryCoreObservationWitness) Current() bool {
-	if w == nil || w.self != w || w.batch == nil || !w.binding.current() || !w.batch.rowNativeCurrent(w.index) {
-		return false
+	return w.CheckCurrent() == nil
+}
+
+func (w *ordinaryCoreObservationWitness) CheckCurrent() error {
+	if w == nil || w.self != w || w.batch == nil {
+		return appservice.ErrRuntimeOrdinaryTargetObservation
 	}
-	row := w.batch.rowAt(w.index)
-	source, ok := w.batch.rowSourceFacts(w.index)
-	return ok && row != nil && row == w.row && source == w.original && row.NativeCurrent()
+	if err := w.binding.checkCurrent(); err != nil {
+		return err
+	}
+	if err := w.batch.checkRowNativeCurrent(w.index); err != nil {
+		return err
+	}
+	entry := &w.batch.facts.Entries[w.index]
+	if entry.witness != w.row || entry.sourceFacts() != w.original || !w.row.NativeCurrent() {
+		return appservice.ErrRuntimeOrdinaryTargetObservation
+	}
+	return nil
 }
 func (w *ordinaryCoreObservationWitness) Source() appservice.RuntimeOrdinaryTargetObservationSource {
 	if w == nil || w.self != w {
@@ -117,19 +136,16 @@ func (w *ordinaryCoreObservationWitness) Facts() appservice.RuntimeOrdinaryTarge
 }
 
 func prepareOrdinaryCoreObservation(batch *RouteAttemptObservationBatchWitness, index int, binding *ordinaryCoreObservationBinding) (*ordinaryCoreObservationWitness, error) {
-	if batch == nil || !binding.current() || !batch.rowNativeCurrent(index) {
-		return nil, appservice.ErrRuntimeOrdinaryTargetObservation
+	if err := binding.checkCurrent(); err != nil {
+		return nil, err
 	}
-	row := batch.rowAt(index)
-	if row == nil {
-		return nil, appservice.ErrRuntimeOrdinaryTargetObservation
+	if err := batch.checkRowNativeCurrent(index); err != nil {
+		return nil, err
 	}
-	original, ok := batch.rowSourceFacts(index)
-	if !ok {
-		return nil, appservice.ErrRuntimeOrdinaryTargetObservation
-	}
-	match := original.Match
 	retained := batch.facts.Entries[index]
+	row := retained.witness
+	original := retained.sourceFacts()
+	match := original.Match
 	observation := row.Facts()
 	if retained.owner != binding.owner || retained.dns != binding.dns || observation.StartedUnixNS < binding.createdUnixNS {
 		return nil, appservice.ErrRuntimeOrdinaryTargetObservation
@@ -164,8 +180,8 @@ func prepareOrdinaryCoreObservation(batch *RouteAttemptObservationBatchWitness, 
 	}
 	w := &ordinaryCoreObservationWitness{batch: batch, row: row, index: index, original: original, binding: binding, source: source, facts: facts}
 	w.self = w
-	if !w.Current() {
-		return nil, appservice.ErrRuntimeOrdinaryTargetObservation
+	if err := w.CheckCurrent(); err != nil {
+		return nil, err
 	}
 	return w, nil
 }

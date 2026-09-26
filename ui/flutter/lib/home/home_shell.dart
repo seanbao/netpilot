@@ -84,7 +84,7 @@ class HomeShell extends StatelessWidget {
     final compactReleaseBadge = largeText || width < 340 || narrowScaled;
     final compactBusy =
         operation.busy && MediaQuery.sizeOf(context).height < 440;
-    final wide = width >= NetPilotLayout.navigationRailMinWidth;
+    final wide = homeNavigationRailWidth(context) > 0;
     final paired = FoldableWorkspace.hasCompanionOf(context);
     final title = paired
         ? switch (route.primaryDestination) {

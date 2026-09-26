@@ -92,7 +92,7 @@ func (c *ordinaryObservationBridge) bind(service *appservice.Service, encoded st
 // Persist never ACKs. The existing Host pump remains the single exact ACK
 // owner after it also settles scoped/manual/legacy rows in this pending batch.
 func PersistOrdinaryRouteObservationsJSON(bufferEpoch, batchToken string, lastSequence int64) (string, error) {
-	return productionOrdinaryObservationBridge.persist(appservice.DefaultService(), routeAttemptObservations, bufferEpoch, batchToken, uint64(lastSequence))
+	return productionOrdinaryObservationBridge.persistForHost(appservice.DefaultService(), routeAttemptObservations, bufferEpoch, batchToken, uint64(lastSequence))
 }
 
 type ordinaryObservationBridgeRow struct {
@@ -104,7 +104,25 @@ type ordinaryObservationBridgeResult struct {
 	BufferEpoch  string                         `json:"buffer_epoch"`
 	BatchToken   string                         `json:"batch_token"`
 	LastSequence uint64                         `json:"last_sequence"`
-	Rows         []ordinaryObservationBridgeRow `json:"rows"`
+	Rows         []ordinaryObservationBridgeRow `json:"rows,omitempty"`
+	Retry        bool                           `json:"retry,omitempty"`
+}
+
+// A busy read produces no receipts. Bind the retry to the same frozen batch
+// even when contention occurred before the private witnesses could be read.
+func (c *ordinaryObservationBridge) persistForHost(service *appservice.Service, buffer *routeAttemptObservationBuffer, epoch, token string, last uint64) (string, error) {
+	encoded, err := c.persist(service, buffer, epoch, token, last)
+	if !errors.Is(err, appservice.ErrRuntimeOrdinaryObservationBusy) {
+		return encoded, err
+	}
+	buffer.mu.Lock()
+	pending := buffer.pending
+	buffer.mu.Unlock()
+	if pending == nil || pending.BufferEpoch != epoch || pending.BatchToken != token || pending.LastSequence != last {
+		return "", appservice.ErrRuntimeOrdinaryTargetObservation
+	}
+	retry, err := json.Marshal(ordinaryObservationBridgeResult{BufferEpoch: epoch, BatchToken: token, LastSequence: last, Retry: true})
+	return string(retry), err
 }
 
 func ordinaryObservationIsNative(o tunnel.RouteAttemptObservation) bool {
@@ -113,8 +131,11 @@ func ordinaryObservationIsNative(o tunnel.RouteAttemptObservation) bool {
 }
 
 func (c *ordinaryObservationBridge) persist(service *appservice.Service, buffer *routeAttemptObservationBuffer, epoch, token string, last uint64) (string, error) {
-	if c == nil || service == nil || buffer == nil || !c.mu.TryLock() {
+	if c == nil || service == nil || buffer == nil {
 		return "", appservice.ErrRuntimeOrdinaryTargetObservation
+	}
+	if !c.mu.TryLock() {
+		return "", appservice.ErrRuntimeOrdinaryObservationBusy
 	}
 	defer c.mu.Unlock()
 	batch, err := buffer.readWitness(128)
@@ -153,6 +174,9 @@ func (c *ordinaryObservationBridge) persist(service *appservice.Service, buffer 
 				// Current can fail because a TryLock/source fence is busy. A live
 				// retained original row is retried without ACK or rebasing until
 				// its original window ends; it is not silently discarded.
+				if errors.Is(e, appservice.ErrRuntimeOrdinaryObservationBusy) {
+					return "", e
+				}
 				return "", context.DeadlineExceeded
 			}
 		}

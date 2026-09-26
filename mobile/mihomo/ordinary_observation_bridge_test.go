@@ -341,6 +341,68 @@ func TestOrdinaryObservationBridgeIdenticalBindNeverRenews(t *testing.T) {
 	ordinaryBridgeAssertPending(t, x.buffer, batch)
 }
 
+// Interleave the producer's operations lock after Core has read the real
+// native row. Holding it through the next check makes the race deterministic.
+type contendedOrdinaryWitness struct {
+	*ordinaryCoreObservationWitness
+	lockAfterRead int
+	locked        bool
+}
+
+func (w *contendedOrdinaryWitness) Facts() appservice.RuntimeOrdinaryTargetObservationFacts {
+	facts := w.ordinaryCoreObservationWitness.Facts()
+	w.lockAfterRead--
+	if w.lockAfterRead == 0 {
+		operations.Lock()
+		w.locked = true
+	}
+	return facts
+}
+
+func TestOrdinaryPersistenceContentionAcrossCommit(t *testing.T) {
+	for _, tc := range []struct {
+		name          string
+		lockAfterRead int
+	}{
+		{"before save", 1},
+		{"after save", 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			x := newOrdinaryBridgeTestFixture(t)
+			ordinaryBridgeActualUDP(t, x)
+			batch := ordinaryBridgePending(t, x.buffer)
+			original, err := prepareOrdinaryCoreObservation(batch, 0, x.binding)
+			if err != nil {
+				t.Fatal(err)
+			}
+			w := &contendedOrdinaryWitness{ordinaryCoreObservationWitness: original, lockAfterRead: tc.lockAfterRead}
+			report := func() (appservice.RuntimeTargetReportResult, error) {
+				return x.f.service.ReportRuntimeOrdinaryTargetObservations(t.Context(), []appservice.RuntimeOrdinaryTargetObservationWitness{w}, time.Now())
+			}
+			result, err := report()
+			if !w.locked {
+				t.Fatal("Core never read the original witness")
+			}
+			operations.Unlock()
+			if !errors.Is(err, appservice.ErrRuntimeOrdinaryObservationBusy) || len(result.Receipts) != 0 {
+				t.Fatalf("busy original source must retain the batch without a receipt: %+v, %v", result, err)
+			}
+			ordinaryBridgeAssertPending(t, x.buffer, batch)
+			result, err = report()
+			if err != nil || len(result.Receipts) != 1 {
+				t.Fatal(result, err)
+			}
+			want := "accepted"
+			if tc.lockAfterRead == 2 {
+				want = "duplicate"
+			}
+			if got := result.Receipts[0].Disposition; got != want {
+				t.Fatalf("retry of the original row = %q, want %q", got, want)
+			}
+		})
+	}
+}
+
 func TestOrdinaryObservationBridgeBusyPreservesOriginalPendingForRetry(t *testing.T) {
 	for _, kind := range []string{"operations", "row-ring"} {
 		t.Run(kind, func(t *testing.T) {
@@ -366,10 +428,16 @@ func TestOrdinaryObservationBridgeBusyPreservesOriginalPendingForRetry(t *testin
 			if kind == "operations" {
 				operations.Lock()
 				pending := batch.Facts()
-				encoded, e := x.bridge.persist(x.f.service, x.buffer, pending.BufferEpoch, pending.BatchToken, pending.LastSequence)
+				encoded, e := x.bridge.persistForHost(x.f.service, x.buffer, pending.BufferEpoch, pending.BatchToken, pending.LastSequence)
+				_, wrongToken := x.bridge.persistForHost(x.f.service, x.buffer, pending.BufferEpoch, "wrong", pending.LastSequence)
 				operations.Unlock()
-				if !errors.Is(e, context.DeadlineExceeded) || encoded != "" {
+				var retry ordinaryObservationBridgeResult
+				if e != nil || json.Unmarshal([]byte(encoded), &retry) != nil || !retry.Retry || retry.Rows != nil ||
+					retry.BufferEpoch != pending.BufferEpoch || retry.BatchToken != pending.BatchToken || retry.LastSequence != pending.LastSequence {
 					t.Fatal("busy original source was terminally discarded/accepted", encoded, e)
+				}
+				if !errors.Is(wrongToken, appservice.ErrRuntimeOrdinaryTargetObservation) {
+					t.Fatal("busy original source hid a foreign token", wrongToken)
 				}
 			} else {
 				// The private row-current port is nonblocking. The existing

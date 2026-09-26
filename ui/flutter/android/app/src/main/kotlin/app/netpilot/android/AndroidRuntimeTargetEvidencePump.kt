@@ -98,7 +98,9 @@ internal class AndroidRuntimeTargetEvidencePump(
             // rebuild its source from today's Host context.
             val encoded = native.ordinaryPersist(work.batch.epoch, work.batch.token, work.batch.lastSequence)
             if (!isCurrent()) return false
-            val classified = encoded?.let { AndroidOrdinaryRouteObservationReceipt.decode(it, work.batch) }
+            val classified = encoded?.let {
+                AndroidOrdinaryRouteObservationReceipt.decode(it, work.batch) ?: return false
+            }
             val remaining = if (classified == null) work.batch.entries else work.batch.entries.zip(classified.rows)
                 .filter { (_, row) -> row.disposition == "other" }.map { (entry, _) -> entry }
             val chunks = split(work.batch, work.provenance, work.network, remaining)
