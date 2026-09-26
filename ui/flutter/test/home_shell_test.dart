@@ -15,6 +15,34 @@ import 'package:netpilot/design/experience_navigation.dart';
 import 'support/tunnel_status_fixtures.dart';
 
 void main() {
+  testWidgets('navigation paints the new page once during its transition',
+      (tester) async {
+    var paints = 0;
+    Widget shell(HomeRoute route) => _wrap(
+          language: AppLanguage.en,
+          child: HomeShell(
+            route: route,
+            page: CustomPaint(
+                key: ValueKey(route), painter: _CountPaints(() => paints++)),
+            operation: const UiOperationState.idle(),
+            onRouteSelected: (_) {},
+          ),
+        );
+    await tester.pumpWidget(shell(HomeRoute.home));
+    await tester.pumpAndSettle();
+    paints = 0;
+    await tester.pumpWidget(shell(HomeRoute.activity));
+    for (var frame = 0; frame < 8; frame++) {
+      await tester.pump(const Duration(milliseconds: 16));
+    }
+    expect(paints, 1);
+    await tester.pumpAndSettle();
+    final page = find.byKey(const ValueKey(HomeRoute.activity));
+    final fade = find.ancestor(of: page, matching: find.byType(FadeTransition));
+    expect(tester.renderObject(page).parent,
+        same(tester.renderObject(fade.first)));
+  });
+
   testWidgets(
       'bottom marker retargets mid-flight and settles immediately with reduced motion',
       (tester) async {
@@ -815,6 +843,17 @@ void main() {
     await tester.tap(find.text('重试'));
     expect(retries, 1);
   });
+}
+
+class _CountPaints extends CustomPainter {
+  _CountPaints(this.record);
+  final VoidCallback record;
+
+  @override
+  void paint(Canvas canvas, Size size) => record();
+
+  @override
+  bool shouldRepaint(_CountPaints oldDelegate) => false;
 }
 
 Widget _wrap({

@@ -62,6 +62,10 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         widget.controllerFactory?.call() ??
         HomeController(bridge: widget.bridge!);
     WidgetsBinding.instance.addObserver(this);
+    final lifecycle = WidgetsBinding.instance.lifecycleState;
+    if (lifecycle != null && lifecycle != AppLifecycleState.detached) {
+      _controller.handleLifecycle(lifecycle.name);
+    }
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) {
         unawaited(_controller.start());
@@ -128,7 +132,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
           final page = presenter.build(context);
           void showConnectionEvidence() =>
               presenter.openStatusExplanation(context);
-          return PopScope<void>(
+          final shell = PopScope<void>(
             canPop: _controller.backRoute == null,
             onPopInvokedWithResult: (didPop, _) {
               if (!didPop) {
@@ -191,6 +195,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               appDiagnostics: state.hostDiagnostics?.app,
             ),
           );
+          return TickerMode(
+              enabled: state.lifecycleState == 'resumed', child: shell);
         },
       ),
     );

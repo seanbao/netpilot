@@ -6,11 +6,39 @@ import 'package:netpilot/bridge/models.dart';
 import 'package:netpilot/config/config_node_field.dart';
 import 'package:netpilot/home/current_status_explanation_sheet.dart';
 import 'package:netpilot/home/simple_home_page.dart';
+import 'package:netpilot/home/home_selector_group_sheet.dart';
 import 'package:netpilot/profile/profile_hydration_state.dart';
 
 import 'support/tunnel_status_fixtures.dart';
 
 void main() {
+  testWidgets(
+      'stopped selector inventory builds only nearby groups and reaches the last',
+      (tester) async {
+    final groups = [
+      for (var i = 0; i < 150; i++)
+        ProxyGroupView(name: 'Group $i', type: 'select')
+    ];
+    await tester.pumpWidget(_app(_home(stoppedSelectorGroups: groups)));
+    await tester.pumpAndSettle();
+    final mounted = find.byType(HomeStoppedSelectorGroup, skipOffstage: false);
+    expect(mounted.evaluate().length, inExclusiveRange(0, 30));
+    expect(find.text('Group 149'), findsNothing);
+    final viewport = find
+        .descendant(
+            of: find.byKey(const ValueKey('simple-home-page')),
+            matching: find.byType(Scrollable))
+        .first;
+    await tester.scrollUntilVisible(find.text('Group 149'), 750,
+        scrollable: viewport, maxScrolls: 80);
+    expect(find.text('Group 149'), findsOneWidget);
+    expect(mounted.evaluate().length, lessThan(30));
+    await tester
+        .tap(find.byKey(const ValueKey('home-selector-switch:Group 149')));
+    await tester.pumpAndSettle();
+    expect(find.byType(BottomSheet), findsOneWidget);
+  });
+
   testWidgets('live workspace gives the graph full width and keeps Stop pinned',
       (tester) async {
     tester.view.physicalSize = const Size(820, 800);
@@ -1613,6 +1641,7 @@ Widget _home({
   VoidCallback? onConfigureIntroducedProfileRouting,
   VoidCallback? onDismissProfileIntroduction,
   VoidCallback? onStart,
+  List<ProxyGroupView> stoppedSelectorGroups = const [],
   Widget? trafficOverview,
   Widget? ordinaryTrafficEntry,
   VoidCallback? onOpenConnectionDetails,
@@ -1633,6 +1662,7 @@ Widget _home({
       onConfigureIntroducedProfileRouting: onConfigureIntroducedProfileRouting,
       onDismissProfileIntroduction: onDismissProfileIntroduction,
       trafficOverview: trafficOverview,
+      stoppedSelectorGroups: stoppedSelectorGroups,
       ordinaryTrafficEntry: ordinaryTrafficEntry,
       onOpenConnectionDetails: onOpenConnectionDetails,
       stopInProgress: false,

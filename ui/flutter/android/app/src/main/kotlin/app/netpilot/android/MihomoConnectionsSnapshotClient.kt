@@ -3,6 +3,7 @@ package app.netpilot.android
 import io.nekohasekai.mihomo.Mihomo
 import org.json.JSONArray
 import org.json.JSONObject
+import java.text.ParsePosition
 import java.text.SimpleDateFormat
 import java.util.Locale
 import java.util.TimeZone
@@ -178,20 +179,20 @@ internal fun nativeObservedTargetHost(metadata: JSONObject): String {
 internal fun parseMihomoConnections(
     json: String,
     nowMs: Long,
-    parseTimestamp: (String, Long) -> Long = ::parseMihomoTimestamp,
+    parseTimestamp: (String, Long) -> Long = MihomoTimestampParser()::parseWithFallback,
 ): List<RuntimeConnectionSnapshot> = parseMihomoConnections(JSONObject(json), nowMs, parseTimestamp)
 
 internal fun parseMihomoNodeTraffic(root: JSONObject): Map<String, AndroidNodeTraffic>? {
     val nodes = root.optJSONObject("nodeTraffic") ?: return null
-    val result = mutableMapOf<String, AndroidNodeTraffic>()
-    for (name in nodes.keys()) {
-        val row = nodes.optJSONObject(name) ?: return null
-        val up = row.optLong("upload", -1)
-        val down = row.optLong("download", -1)
-        if (name.isBlank() || up < 0 || down < 0) return null
-        result[name] = AndroidNodeTraffic(up, down)
+    return buildMap(nodes.length()) {
+        for (name in nodes.keys()) {
+            val row = nodes.optJSONObject(name) ?: return null
+            val up = row.optLong("upload", -1)
+            val down = row.optLong("download", -1)
+            if (name.isBlank() || up < 0 || down < 0) return null
+            put(name, AndroidNodeTraffic(up, down))
+        }
     }
-    return result.toMap()
 }
 
 private fun parseMihomoConnections(
@@ -316,7 +317,7 @@ private fun joinMihomoDestination(host: String, port: String): String {
  */
 internal class MihomoConnectionTimestampCache(
     private val maxEntries: Int = 1_024,
-    private val parseValidTimestamp: (String) -> Long? = ::parseValidMihomoTimestamp,
+    private val parseValidTimestamp: (String) -> Long? = MihomoTimestampParser()::parse,
 ) {
     private val parsedByTimestamp = LinkedHashMap<String, Long>(16, 0.75f, true)
 
@@ -339,26 +340,37 @@ internal class MihomoConnectionTimestampCache(
     }
 }
 
-private fun parseMihomoTimestamp(value: String, fallbackMs: Long): Long =
-    parseValidMihomoTimestamp(value.trim()) ?: fallbackMs
-
 private val MIHOMO_SUB_MILLISECOND_DIGITS = Regex("(\\.\\d{3})\\d+(?=Z|[+-]\\d{2}:?\\d{2}$)")
 private val MIHOMO_TIMESTAMP_PATTERNS = listOf(
     "yyyy-MM-dd'T'HH:mm:ss.SSSXXX",
     "yyyy-MM-dd'T'HH:mm:ssXXX",
 )
 
-private fun parseValidMihomoTimestamp(normalized: String): Long? {
-    if (normalized.isBlank()) return null
-    val compact = normalized.replace(MIHOMO_SUB_MILLISECOND_DIGITS, "\$1")
-    for (pattern in MIHOMO_TIMESTAMP_PATTERNS) {
-        val parsed = runCatching {
-            SimpleDateFormat(pattern, Locale.ROOT).apply {
+// SimpleDateFormat is mutable. A cursor (or a standalone snapshot read) exclusively owns this parser.
+internal class MihomoTimestampParser(
+    createFormat: (String) -> SimpleDateFormat = { SimpleDateFormat(it, Locale.ROOT) },
+) {
+    private val formats by lazy(LazyThreadSafetyMode.NONE) {
+        MIHOMO_TIMESTAMP_PATTERNS.map { pattern ->
+            createFormat(pattern).apply {
                 isLenient = false
                 timeZone = TimeZone.getTimeZone("UTC")
-            }.parse(compact)?.time
-        }.getOrNull()
-        if (parsed != null && parsed > 0L) return parsed
+            }
+        }
     }
-    return null
+    private val position = ParsePosition(0)
+
+    fun parseWithFallback(value: String, fallbackMs: Long): Long = parse(value.trim()) ?: fallbackMs
+
+    fun parse(normalized: String): Long? {
+        if (normalized.isBlank()) return null
+        val compact = normalized.replace(MIHOMO_SUB_MILLISECOND_DIGITS, "\$1")
+        for (format in formats) {
+            position.index = 0
+            position.errorIndex = -1
+            val parsed = runCatching { format.parse(compact, position)?.time }.getOrNull()
+            if (parsed != null && parsed > 0L) return parsed
+        }
+        return null
+    }
 }

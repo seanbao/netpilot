@@ -50,6 +50,8 @@ class TunnelStatusPollingCoordinator {
   final TunnelStatusPeriodicTimerFactory _periodicTimerFactory;
 
   Timer? _pollTimer;
+  void Function()? _onPoll;
+  bool _foreground = true;
   final Map<TunnelStartupTimeoutKind, Timer> _startupTimeoutTimers = {};
   final Set<TunnelStartupTimeoutKind> _expiredStartupTimeouts = {};
   Set<TunnelStartupTimeoutKind> _enabledStartupTimeouts = const {};
@@ -68,6 +70,21 @@ class TunnelStatusPollingCoordinator {
 
   bool isPollingFor(TunnelStatusPollReason reason) => _reasons.contains(reason);
 
+  void setForeground(bool foreground) {
+    _foreground = foreground;
+    _syncPollTimer();
+  }
+
+  void _syncPollTimer() {
+    final callback = _onPoll;
+    if (_foreground && callback != null) {
+      _pollTimer ??= _periodicTimerFactory(_pollInterval, callback);
+    } else {
+      _pollTimer?.cancel();
+      _pollTimer = null;
+    }
+  }
+
   void start({
     TunnelStatusPollReason reason = TunnelStatusPollReason.tunnelLifecycle,
     required Set<TunnelStartupTimeoutKind> startupTimeoutKinds,
@@ -77,7 +94,8 @@ class TunnelStatusPollingCoordinator {
     required void Function(TunnelStartupTimeoutKind kind) onStartupTimeout,
   }) {
     _reasons.add(reason);
-    _pollTimer ??= _periodicTimerFactory(_pollInterval, onPoll);
+    _onPoll ??= onPoll;
+    _syncPollTimer();
     if (reason != TunnelStatusPollReason.tunnelLifecycle) {
       return;
     }
@@ -102,8 +120,8 @@ class TunnelStatusPollingCoordinator {
     if (_reasons.isNotEmpty) {
       return;
     }
-    _pollTimer?.cancel();
-    _pollTimer = null;
+    _onPoll = null;
+    _syncPollTimer();
   }
 
   void dispose() {

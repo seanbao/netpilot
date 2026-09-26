@@ -4,7 +4,10 @@ import 'dart:ui' show SemanticsAction;
 import 'dart:ui' show Tristate;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart'
+    show PictureLayer, RenderCustomPaint, RenderRepaintBoundary;
 import 'package:flutter_test/flutter_test.dart';
+import 'package:netpilot/activity/access_path_map.dart';
 import 'package:netpilot/activity/target_recent_result.dart';
 import 'package:netpilot/app/netpilot_theme.dart';
 import 'package:netpilot/app_strings.dart';
@@ -136,7 +139,10 @@ void main() {
       probe: false,
     );
     var snapshot = trafficSnapshot(owner, [first], observedNodes: {'node-520'});
-    Widget app(int bytes) => AppStringsScope(
+    final traffic = ValueNotifier<Map<String, RuntimeNodeTrafficView>?>(
+        {'node-520': (upload: 1024, download: 4)});
+    addTearDown(traffic.dispose);
+    Widget app() => AppStringsScope(
           language: AppLanguage.en,
           onLanguageChanged: (_) {},
           child: MaterialApp(
@@ -147,16 +153,14 @@ void main() {
                   profile: profile,
                   minimumStateVersion: targetFixtureVersion,
                   liveWorkspace: true,
-                  sessionNodeTraffic: {
-                    'node-520': (upload: bytes, download: 4)
-                  },
+                  sessionNodeTraffic: traffic,
                   read: (_) async => snapshot,
                 ),
               ),
             ),
           ),
         );
-    await tester.pumpWidget(app(1024));
+    await tester.pumpWidget(app());
     await tester.pumpAndSettle();
     HomeNetworkScene scene() => tester
         .widget<HomeLiveConnections>(find.byType(HomeLiveConnections))
@@ -180,11 +184,53 @@ void main() {
       'proxy:node-003',
     ]);
 
-    await tester.pumpWidget(app(2048));
+    final rowWidget = originalRow.widget;
+    final circuit = find.byType(AccessPathCircuit);
+    final circuitWidget = tester.widget(circuit);
+    final bar = find.descendant(
+        of: find.byKey(const ValueKey('proxy:node-520')),
+        matching: find.byKey(const ValueKey('home-node-traffic-fill')));
+    final barPaint = tester.renderObject<RenderCustomPaint>(bar);
+    final boundary = barPaint.parent! as RenderRepaintBoundary;
+    final originalFill = barPaint.painter!;
+    final barPicture = boundary.debugLayer!.firstChild;
+    expect(barPicture, isA<PictureLayer>());
+    for (var tick = 1; tick <= 10; tick++) {
+      traffic.value = {'node-520': (upload: 2048 + tick, download: 4)};
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(tester.widget(circuit), same(circuitWidget));
+      expect(tester.widget(row), same(rowWidget));
+    }
     await tester.pumpAndSettle();
     expect(scene(), same(initial));
     expect(tester.element(row), same(originalRow));
     expect(find.text('↑2.0 KB ↓4 B'), findsOneWidget);
+    expect(barPaint.painter!.shouldRepaint(originalFill), isFalse);
+    expect(boundary.debugLayer!.firstChild, same(barPicture));
+    traffic.value = {
+      'node-520': (upload: 2048, download: 4),
+      'node-000': (upload: 8192, download: 0)
+    };
+    await tester.pump();
+    await tester.pumpAndSettle();
+    expect(barPaint.painter!.shouldRepaint(originalFill), isTrue);
+    expect(boundary.debugLayer!.firstChild, isNot(same(barPicture)));
+
+    // A separately decoded snapshot at the same version and with the same
+    // custody, counters and path must leave the displayed evidence intact.
+    snapshot = trafficSnapshot(owner, [first], observedNodes: {'node-520'});
+    await tester.pump(const Duration(seconds: 8));
+    await tester.pump();
+    expect(scene(), same(initial));
+    expect(tester.widget(row), same(rowWidget));
+
+    snapshot = trafficSnapshot(owner, [first],
+        observedNodes: {'node-520'}, routeSource: RuntimeRouteSource.yaml);
+    await tester.pump(const Duration(seconds: 8));
+    await tester.pump();
+    expect(scene(), isNot(same(initial)));
+    expect(scene().connections.single.observation.routeSource,
+        RuntimeRouteSource.yaml);
 
     snapshot =
         trafficSnapshot(owner, [first, second], observedNodes: {'node-520'});
@@ -939,9 +985,9 @@ void main() {
             owner: owner,
             profile: profile,
             minimumStateVersion: targetFixtureVersion,
-            sessionNodeTraffic: const {
+            sessionNodeTraffic: const AlwaysStoppedAnimation({
               'Edge': (upload: 123, download: 456),
-            },
+            }),
             read: (_) async => snapshot,
           ),
         ),

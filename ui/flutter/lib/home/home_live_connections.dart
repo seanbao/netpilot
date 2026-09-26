@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import '../activity/access_path_map.dart';
@@ -135,7 +136,7 @@ class HomeLiveConnections extends StatefulWidget {
   });
 
   final HomeNetworkScene scene;
-  final Map<String, RuntimeNodeTrafficView>? sessionTraffic;
+  final ValueListenable<Map<String, RuntimeNodeTrafficView>?>? sessionTraffic;
   final ValueChanged<HomeNetworkNode> onInspectNode;
   final ValueChanged<HomeNetworkConnection> onInspectLine;
   final VoidCallback onBrowseNodes, onBrowseLines, onOpenMap;
@@ -307,98 +308,110 @@ class _HomeLiveConnectionsState extends State<HomeLiveConnections> {
           current && attentionCount == 0 && reroutedCount == 0
               ? widget.onConfigureAdaptiveRouting
               : null;
-      final sessionTraffic = widget.sessionTraffic;
-      final aggregate = !current || textScale > 1 || !(wide || book)
-          ? null
-          : sessionTraffic != null
-              ? sessionTraffic.values.fold<RuntimeNodeTrafficView>(
-                  (upload: 0, download: 0),
-                  (sum, part) => (
-                        upload: sum.upload + part.upload,
-                        download: sum.download + part.download
-                      ))
-              : active == 0
-                  ? null
-                  : (
-                      upload: projection.activeUpload,
-                      download: projection.activeDownload
-                    );
-      final pilot = current &&
-              (projection.lines.isNotEmpty ||
-                  adaptiveAction != null ||
-                  aggregate != null)
-          ? _PilotStatusStrip(
-              tone: attentionCount == 0
-                  ? ExperienceTone.action
-                  : projection.hasError
-                      ? ExperienceTone.error
-                      : ExperienceTone.caution,
-              label: projection.lines.isEmpty
-                  ? text('等待本次连接的访问记录', 'Waiting for access records')
-                  : attentionCount > 0 && reroutedCount > 0
-                      ? text('发现 $attentionCount 条异常/降速 · 已换线 $reroutedCount 条',
-                          '$attentionCount need attention · $reroutedCount rerouted')
-                      : attentionCount > 0
-                          ? text(
-                              '发现 $attentionCount 条异常/降速',
-                              attentionCount == 1
-                                  ? '1 connection needs attention'
-                                  : '$attentionCount connections need attention')
-                          : reroutedCount > 0
-                              ? text(
-                                  '本次有 $reroutedCount 条连接换过线路',
-                                  reroutedCount == 1
-                                      ? '1 connection was rerouted this session'
-                                      : '$reroutedCount connections were rerouted this session')
-                              : projection.hasUnknownSource
-                                  ? text('暂无异常回退 · 部分选路来源待确认',
-                                      'No recorded fallback · Some routes are unconfirmed')
-                                  : text('原配置直通运行 · 暂无异常回退',
-                                      'Configured routes active · No fallback observed'),
-              details: [
-                if (projection.fallbackCount > 0)
-                  text('首包回退 ${projection.fallbackCount} 次',
-                      'First-packet fallbacks: ${projection.fallbackCount}'),
-                if (projection.comparisonCount > 0)
-                  text('根据传输记录选线 ${projection.comparisonCount} 次',
-                      'Selected using transfer history: ${projection.comparisonCount}'),
-                if (projection.trialCount > 0)
-                  text('获准试用 ${projection.trialCount} 条',
-                      'Approved trials: ${projection.trialCount}'),
-                if (attentionCount == 0 &&
-                    reroutedCount == 0 &&
-                    projection.lines.isNotEmpty)
-                  text('$active 条活跃', '$active active'),
-              ],
-              traffic: aggregate,
-              trafficIsSessionTotal: sessionTraffic != null,
-              isAdaptiveAction: adaptiveAction != null,
-              action: attentionCount > 0
-                  ? text('立即筛选', 'Filter now')
-                  : reroutedCount > 0
-                      ? text('查看换线', 'View reroutes')
-                      : adaptiveAction != null
-                          ? text('开启智能选路', 'Enable smart routing')
-                          : text('查看拓扑', 'View topology'),
-              onPressed: attentionCount > 0
-                  ? () => _showFilter(_ConnectionFilter.attention)
-                  : reroutedCount > 0
-                      ? () => _showFilter(_ConnectionFilter.rerouted)
-                      : adaptiveAction ?? widget.onOpenMap,
-              onOpenProblem: attentionCount == 0
-                  ? null
-                  : () => openLine(projection.attention.first),
-              onOpenImpact: reroutedCount == 0
-                  ? null
-                  : () => showAutopilotImpactSheet(
-                        context,
-                        rerouted: projection.rerouted,
-                        fallbackCount: projection.fallbackCount,
-                        comparisonCount: projection.comparisonCount,
-                        onOpenLine: openLine,
-                      ),
-            )
-          : null;
+      final showTotals = current && textScale <= 1 && (wide || book);
+      final traffic = widget.sessionTraffic ??
+          const AlwaysStoppedAnimation<Map<String, RuntimeNodeTrafficView>?>(
+              null);
+      Widget buildPilot(Map<String, RuntimeNodeTrafficView>? sessionTraffic) {
+        final aggregate = !showTotals
+            ? null
+            : sessionTraffic != null
+                ? sessionTraffic.values.fold<RuntimeNodeTrafficView>(
+                    (upload: 0, download: 0),
+                    (sum, part) => (
+                          upload: sum.upload + part.upload,
+                          download: sum.download + part.download
+                        ))
+                : active == 0
+                    ? null
+                    : (
+                        upload: projection.activeUpload,
+                        download: projection.activeDownload
+                      );
+        return current &&
+                (projection.lines.isNotEmpty ||
+                    adaptiveAction != null ||
+                    aggregate != null)
+            ? _PilotStatusStrip(
+                tone: attentionCount == 0
+                    ? ExperienceTone.action
+                    : projection.hasError
+                        ? ExperienceTone.error
+                        : ExperienceTone.caution,
+                label: projection.lines.isEmpty
+                    ? text('等待本次连接的访问记录', 'Waiting for access records')
+                    : attentionCount > 0 && reroutedCount > 0
+                        ? text(
+                            '发现 $attentionCount 条异常/降速 · 已换线 $reroutedCount 条',
+                            '$attentionCount need attention · $reroutedCount rerouted')
+                        : attentionCount > 0
+                            ? text(
+                                '发现 $attentionCount 条异常/降速',
+                                attentionCount == 1
+                                    ? '1 connection needs attention'
+                                    : '$attentionCount connections need attention')
+                            : reroutedCount > 0
+                                ? text(
+                                    '本次有 $reroutedCount 条连接换过线路',
+                                    reroutedCount == 1
+                                        ? '1 connection was rerouted this session'
+                                        : '$reroutedCount connections were rerouted this session')
+                                : projection.hasUnknownSource
+                                    ? text('暂无异常回退 · 部分选路来源待确认',
+                                        'No recorded fallback · Some routes are unconfirmed')
+                                    : text('原配置直通运行 · 暂无异常回退',
+                                        'Configured routes active · No fallback observed'),
+                details: [
+                  if (projection.fallbackCount > 0)
+                    text('首包回退 ${projection.fallbackCount} 次',
+                        'First-packet fallbacks: ${projection.fallbackCount}'),
+                  if (projection.comparisonCount > 0)
+                    text('根据传输记录选线 ${projection.comparisonCount} 次',
+                        'Selected using transfer history: ${projection.comparisonCount}'),
+                  if (projection.trialCount > 0)
+                    text('获准试用 ${projection.trialCount} 条',
+                        'Approved trials: ${projection.trialCount}'),
+                  if (attentionCount == 0 &&
+                      reroutedCount == 0 &&
+                      projection.lines.isNotEmpty)
+                    text('$active 条活跃', '$active active'),
+                ],
+                traffic: aggregate,
+                trafficIsSessionTotal: sessionTraffic != null,
+                isAdaptiveAction: adaptiveAction != null,
+                action: attentionCount > 0
+                    ? text('立即筛选', 'Filter now')
+                    : reroutedCount > 0
+                        ? text('查看换线', 'View reroutes')
+                        : adaptiveAction != null
+                            ? text('开启智能选路', 'Enable smart routing')
+                            : text('查看拓扑', 'View topology'),
+                onPressed: attentionCount > 0
+                    ? () => _showFilter(_ConnectionFilter.attention)
+                    : reroutedCount > 0
+                        ? () => _showFilter(_ConnectionFilter.rerouted)
+                        : adaptiveAction ?? widget.onOpenMap,
+                onOpenProblem: attentionCount == 0
+                    ? null
+                    : () => openLine(projection.attention.first),
+                onOpenImpact: reroutedCount == 0
+                    ? null
+                    : () => showAutopilotImpactSheet(
+                          context,
+                          rerouted: projection.rerouted,
+                          fallbackCount: projection.fallbackCount,
+                          comparisonCount: projection.comparisonCount,
+                          onOpenLine: openLine,
+                        ),
+              )
+            : const SizedBox.shrink();
+      }
+
+      final pilot = showTotals
+          ? ValueListenableBuilder(
+              valueListenable: traffic,
+              builder: (_, totals, __) => buildPilot(totals))
+          : buildPilot(null);
       final telemetryBadge = current && (!slim || reroutedCount > 0)
           ? Container(
               padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2.5),
@@ -512,11 +525,60 @@ class _HomeLiveConnectionsState extends State<HomeLiveConnections> {
           20;
       const tileGap = 6.0;
       final twoColumns = matrixWidth >= 224 && !scaled;
-      final maxNodeBytes = projection.nodes.fold<int>(0, (peak, node) {
-        final t = widget.sessionTraffic?[node.name];
-        final total = t == null ? 0 : t.upload + t.download;
-        return total > peak ? total : peak;
-      });
+      Widget buildNodeGrid(Map<String, RuntimeNodeTrafficView>? totals) {
+        final maxNodeBytes = projection.nodes.fold<int>(0, (peak, node) {
+          final t = totals?[node.name];
+          final total = t == null ? 0 : t.upload + t.download;
+          return total > peak ? total : peak;
+        });
+        Widget nodeTile(HomeNetworkNode node) => KeyedSubtree(
+              key: ValueKey((node.kind, node.name)),
+              child: _NodeCell(
+                key: ValueKey(node.id),
+                node: node,
+                lines: projection.byNode[node.id] ?? const [],
+                traffic: totals?[node.name],
+                probe: current && node.configured
+                    ? _measurements[(
+                        node.kind == HomeNetworkNodeKind.group
+                            ? 'proxy_group'
+                            : 'node',
+                        node.name
+                      )]
+                    : null,
+                maxTrafficBytes: maxNodeBytes,
+                current: current,
+                onTap: () => widget.onInspectNode(node),
+                selectorControl: _selectorControl(node),
+              ),
+            );
+        final tiles = projection.nodes.map(nodeTile).toList();
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          spacing: tileGap,
+          children: [
+            if (twoColumns)
+              for (var index = 0; index < tiles.length; index += 2)
+                IntrinsicHeight(
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    spacing: tileGap,
+                    children: [
+                      Expanded(child: tiles[index]),
+                      Expanded(
+                        child: index + 1 < tiles.length
+                            ? tiles[index + 1]
+                            : const SizedBox.shrink(),
+                      ),
+                    ],
+                  ),
+                )
+            else
+              ...tiles,
+          ],
+        );
+      }
+
       final browseNodes = _PanelLink(
         label: text('节点', 'Nodes'),
         tooltip: text('全部节点', 'All nodes'),
@@ -524,56 +586,13 @@ class _HomeLiveConnectionsState extends State<HomeLiveConnections> {
         icon: Icons.hub_outlined,
       );
       final showProbe = current && widget.onProbePaths != null;
-      Widget nodeTile(HomeNetworkNode node) => KeyedSubtree(
-            key: ValueKey((node.kind, node.name)),
-            child: _NodeCell(
-              key: ValueKey(node.id),
-              node: node,
-              lines: projection.byNode[node.id] ?? const [],
-              traffic: widget.sessionTraffic?[node.name],
-              probe: current && node.configured
-                  ? _measurements[(
-                      node.kind == HomeNetworkNodeKind.group
-                          ? 'proxy_group'
-                          : 'node',
-                      node.name
-                    )]
-                  : null,
-              maxTrafficBytes: maxNodeBytes,
-              current: current,
-              onTap: () => widget.onInspectNode(node),
-              selectorControl: _selectorControl(node),
-            ),
-          );
-      final tiles = projection.nodes.map(nodeTile).toList();
       final matrix = AeroGridEntrance(
           order: 1,
           child: panel(
             text('出口与策略组', 'Exits and groups'),
-            Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              spacing: tileGap,
-              children: [
-                if (twoColumns)
-                  for (var index = 0; index < tiles.length; index += 2)
-                    IntrinsicHeight(
-                      child: Row(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        spacing: tileGap,
-                        children: [
-                          Expanded(child: tiles[index]),
-                          Expanded(
-                            child: index + 1 < tiles.length
-                                ? tiles[index + 1]
-                                : const SizedBox.shrink(),
-                          ),
-                        ],
-                      ),
-                    )
-                else
-                  ...tiles,
-              ],
-            ),
+            ValueListenableBuilder(
+                valueListenable: traffic,
+                builder: (_, totals, __) => buildNodeGrid(totals)),
             showProbe
                 ? Wrap(alignment: WrapAlignment.end, spacing: 3, children: [
                     _PanelLink(
@@ -746,7 +765,7 @@ class _HomeLiveConnectionsState extends State<HomeLiveConnections> {
         return Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              if (pilot != null) pilot,
+              pilot,
               IntrinsicHeight(
                 child: Row(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -761,7 +780,7 @@ class _HomeLiveConnectionsState extends State<HomeLiveConnections> {
             ]);
       }
       return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        if (pilot != null) pilot,
+        pilot,
         routeMap,
         const SizedBox(height: 8),
         if (book)
@@ -1440,13 +1459,18 @@ class _NodeCell extends StatelessWidget {
                               ? Duration.zero
                               : const Duration(milliseconds: 420),
                           curve: ExperienceMotion.curve,
-                          builder: (context, factor, _) => CustomPaint(
-                            painter: _NodeTrafficPainter(
-                              factor.clamp(0.0, 1.0),
-                              hasAttention
-                                  ? attentionTone.palette(theme.colorScheme).$2
-                                  : NetPilotTheme.brand,
-                              Directionality.of(context),
+                          builder: (context, factor, _) => RepaintBoundary(
+                            child: CustomPaint(
+                              key: const ValueKey('home-node-traffic-fill'),
+                              painter: _NodeTrafficPainter(
+                                factor.clamp(0.0, 1.0),
+                                hasAttention
+                                    ? attentionTone
+                                        .palette(theme.colorScheme)
+                                        .$2
+                                    : NetPilotTheme.brand,
+                                Directionality.of(context),
+                              ),
                             ),
                           ),
                         ),

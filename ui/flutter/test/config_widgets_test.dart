@@ -1114,6 +1114,47 @@ void main() {
     );
   });
 
+  testWidgets(
+      'import preview reuses the profile analysis and refreshes capability changes',
+      (tester) async {
+    _useLargeViewport(tester);
+    var profile = _profile(warnings: const [
+      'profile contains PROCESS/UID routing rules or referenced classical rules that Core cannot audit; tunnel startup requires Host connection-owner resolution'
+    ]);
+    Future<void> show({bool ownerRules = false}) =>
+        tester.pumpWidget(_wrap(ImportProfilePreviewDialog(
+            profile: profile,
+            androidConnectionOwnerRulesAvailable: ownerRules)));
+    final structure = find.byWidgetPredicate(
+        (w) => w.runtimeType.toString() == '_ImportYamlStructureXRay');
+    final assessment = find.byType(ProfileImportAssessmentCard);
+    await show();
+    final original = tester.widget(structure);
+    final initial =
+        tester.widget<ProfileImportAssessmentCard>(assessment).presentation;
+    await show();
+    expect(tester.widget(structure), same(original));
+    expect(tester.widget<ProfileImportAssessmentCard>(assessment).presentation,
+        same(initial));
+    await show(ownerRules: true);
+    expect(tester.widget(structure), same(original));
+    expect(
+        tester
+            .widget<ProfileImportAssessmentCard>(assessment)
+            .presentation
+            .readiness,
+        isNot(initial.readiness));
+    profile = _profile();
+    await show(ownerRules: true);
+    expect(tester.widget(structure), isNot(same(original)));
+    expect(
+        tester
+            .widget<ProfileImportAssessmentCard>(assessment)
+            .presentation
+            .ownerRules,
+        isNull);
+  });
+
   testWidgets('ImportProfilePreviewDialog returns confirmation result',
       (tester) async {
     _useLargeViewport(tester);

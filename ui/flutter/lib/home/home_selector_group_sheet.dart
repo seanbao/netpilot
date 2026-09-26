@@ -51,44 +51,36 @@ Widget _dynamicPill(BuildContext context) => ExperienceStatusPill(
       tone: ExperienceTone.neutral,
     );
 
-class HomeStoppedSelectorGroups extends StatelessWidget {
-  const HomeStoppedSelectorGroups(
-      {super.key, required this.groups, this.overrides});
+class HomeStoppedSelectorGroup extends StatelessWidget {
+  const HomeStoppedSelectorGroup(
+      {super.key, required this.group, this.overrides});
 
-  final Iterable<ProxyGroupView> groups;
+  final ProxyGroupView group;
   final SelectorGroupOverridesView? overrides;
 
   @override
-  Widget build(BuildContext context) => Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          for (final group in groups)
-            Padding(
-              padding: const EdgeInsets.only(top: 8),
-              child: ExperienceSection(
-                child: Padding(
-                  padding: const EdgeInsets.all(10),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(group.name,
-                          style: Theme.of(context).textTheme.titleSmall),
-                      HomeSelectorGroupControl(
-                        group: group,
-                        manualSelection: overrides?.selections[group.name],
-                        onSwitch: () => showSelectorGroupSheet(
-                          context,
-                          group: group,
-                          overrides:
-                              overrides ?? SelectorGroupOverridesView.empty,
-                        ),
-                      ),
-                    ],
+  Widget build(BuildContext context) => Padding(
+        padding: const EdgeInsets.only(top: 8),
+        child: ExperienceSection(
+          child: Padding(
+            padding: const EdgeInsets.all(10),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(group.name, style: Theme.of(context).textTheme.titleSmall),
+                HomeSelectorGroupControl(
+                  group: group,
+                  manualSelection: overrides?.selections[group.name],
+                  onSwitch: () => showSelectorGroupSheet(
+                    context,
+                    group: group,
+                    overrides: overrides ?? SelectorGroupOverridesView.empty,
                   ),
                 ),
-              ),
+              ],
             ),
-        ],
+          ),
+        ),
       );
 }
 

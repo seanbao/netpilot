@@ -43,7 +43,6 @@ import 'ordinary_traffic_entry.dart';
 import 'home_traffic_overview.dart';
 import 'home_network_inspector.dart';
 import 'home_network_scene.dart';
-import 'home_selector_group_sheet.dart';
 import 'home_selector_selection_result.dart';
 import '../rules/ordinary_traffic_scope.dart';
 
@@ -630,93 +629,85 @@ class HomePagePresenter {
       final stoppedSelectors = state.tunnelStatus.lifecycle.state ==
                   TunnelLifecycleStateView.stopped &&
               !state.tunnelStatusUnconfirmed
-          ? profile?.proxyGroups.where((group) =>
-              group.type.toLowerCase() == 'select' &&
-              (group.proxies.isEmpty ||
-                  selectorOverrides?.selections.containsKey(group.name) ==
-                      true))
+          ? profile?.proxyGroups
+              .where((group) =>
+                  group.type.toLowerCase() == 'select' &&
+                  (group.proxies.isEmpty ||
+                      selectorOverrides?.selections.containsKey(group.name) ==
+                          true))
+              .toList(growable: false)
           : null;
       return SimpleHomePage(
         connectionInHeader: true,
         networkWorkspaceActive: mapOwner != null && liveVersion != null,
         trafficOverview: mapOwner == null || liveVersion == null
-            ? stoppedSelectors?.isNotEmpty == true
-                ? Column(children: [
-                    if (profile!.nodes.isNotEmpty)
-                      ConfiguredNodeField(nodes: profile.nodes),
-                    HomeStoppedSelectorGroups(
-                        groups: stoppedSelectors!,
-                        overrides: selectorOverrides),
-                  ])
-                : profile == null || profile.nodes.isEmpty
+            ? profile == null || profile.nodes.isEmpty
+                ? null
+                : ConfiguredNodeField(nodes: profile.nodes)
+            : HomeTrafficOverview(
+                owner: mapOwner,
+                liveWorkspace: true,
+                snapshotAuthorityConfirmed: liveOwner != null,
+                minimumStateVersion: liveVersion,
+                profile: profile,
+                runtimeConfig: workspace.runtimeConfig,
+                sessionNodeTraffic:
+                    liveOwner == null ? null : controller.sessionNodeTraffic,
+                pathProbeResult: workspace.pathProbeResult,
+                readLiveSelectorGroups: controller.readLiveSelectorGroups,
+                recheckSelectorAuthority: () =>
+                    controller.syncTunnelStatus(ensureFreshAfterActive: true),
+                onSelectGroupMember: liveOwner == null || profile == null
                     ? null
-                    : ConfiguredNodeField(nodes: profile.nodes)
-            : ValueListenableBuilder<Map<String, RuntimeNodeTrafficView>?>(
-                valueListenable: controller.sessionNodeTraffic,
-                builder: (context, traffic, _) => HomeTrafficOverview(
-                  owner: mapOwner,
-                  liveWorkspace: true,
-                  snapshotAuthorityConfirmed: liveOwner != null,
-                  minimumStateVersion: liveVersion,
-                  profile: profile,
-                  runtimeConfig: workspace.runtimeConfig,
-                  sessionNodeTraffic: liveOwner == null ? null : traffic,
-                  pathProbeResult: workspace.pathProbeResult,
-                  readLiveSelectorGroups: controller.readLiveSelectorGroups,
-                  recheckSelectorAuthority: () =>
-                      controller.syncTunnelStatus(ensureFreshAfterActive: true),
-                  onSelectGroupMember: liveOwner == null || profile == null
-                      ? null
-                      : (action, {required closeExistingConnections}) async {
-                          if (!currentLiveScope()) {
-                            return const HomeSelectorSelectionResult(
-                                HomeSelectorSelectionStatus.failed);
-                          }
-                          return controller.setSelectorGroupSelection(action,
-                              closeExistingConnections:
-                                  closeExistingConnections);
-                        },
-                  hasSavedSelectorGroupGrant: profile == null ||
-                          controller.enhancementGrants == null
-                      ? null
-                      : (groupName) => controller.hasSavedSelectorGroupGrant(
-                          profile.id, groupName),
-                  probeInProgress: probeInProgress,
-                  onProbePaths: liveOwner == null ||
-                          interactionsBlocked && !probeInProgress
-                      ? null
-                      : () {
-                          final latest = controller.state;
-                          if (currentLiveScope() &&
-                              !latest.operation.busy &&
-                              !latest.tunnelMutationBlocked) {
-                            controller.probePaths();
-                          }
-                        },
-                  onConfigureAdaptiveRouting: liveOwner != null &&
-                          canGuideRouting &&
-                          !interactionsBlocked
-                      ? () => openEnhancementGrants(
-                          showPresetsFirst: true, requireLiveScope: true)
-                      : null,
-                  read: controller.readHomeTraffic,
-                  onOpen: openTarget,
-                  onOpenWorkspaceTarget: openTarget != null &&
-                          onFocusTarget != null &&
-                          inlineTargetDetail
-                      ? (target) {
-                          if (currentLiveScope()) onFocusTarget!(target);
+                    : (action, {required closeExistingConnections}) async {
+                        if (!currentLiveScope()) {
+                          return const HomeSelectorSelectionResult(
+                              HomeSelectorSelectionStatus.failed);
                         }
-                      : null,
-                  onCheck: checkObserved,
-                  onAdjustRouting: adjustObserved,
-                  onRestoreRouting: restoreObserved,
-                  onViewConfiguredNodeConnections:
-                      liveOwner == null ? null : openConfiguredNodeTraffic,
-                  onOpenConfiguration: () =>
-                      controller.selectRoute(HomeRoute.advancedProfiles),
-                ),
+                        return controller.setSelectorGroupSelection(action,
+                            closeExistingConnections: closeExistingConnections);
+                      },
+                hasSavedSelectorGroupGrant:
+                    profile == null || controller.enhancementGrants == null
+                        ? null
+                        : (groupName) => controller.hasSavedSelectorGroupGrant(
+                            profile.id, groupName),
+                probeInProgress: probeInProgress,
+                onProbePaths:
+                    liveOwner == null || interactionsBlocked && !probeInProgress
+                        ? null
+                        : () {
+                            final latest = controller.state;
+                            if (currentLiveScope() &&
+                                !latest.operation.busy &&
+                                !latest.tunnelMutationBlocked) {
+                              controller.probePaths();
+                            }
+                          },
+                onConfigureAdaptiveRouting:
+                    liveOwner != null && canGuideRouting && !interactionsBlocked
+                        ? () => openEnhancementGrants(
+                            showPresetsFirst: true, requireLiveScope: true)
+                        : null,
+                read: controller.readHomeTraffic,
+                onOpen: openTarget,
+                onOpenWorkspaceTarget: openTarget != null &&
+                        onFocusTarget != null &&
+                        inlineTargetDetail
+                    ? (target) {
+                        if (currentLiveScope()) onFocusTarget!(target);
+                      }
+                    : null,
+                onCheck: checkObserved,
+                onAdjustRouting: adjustObserved,
+                onRestoreRouting: restoreObserved,
+                onViewConfiguredNodeConnections:
+                    liveOwner == null ? null : openConfiguredNodeTraffic,
+                onOpenConfiguration: () =>
+                    controller.selectRoute(HomeRoute.advancedProfiles),
               ),
+        stoppedSelectorGroups: stoppedSelectors ?? const [],
+        selectorOverrides: selectorOverrides,
         introduceProfile: introduceProfile,
         introducedProfileRoutingAvailable: canGuideRouting,
         onConfigureIntroducedProfileRouting: canGuideRouting &&

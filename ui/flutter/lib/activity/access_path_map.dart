@@ -1,6 +1,5 @@
 import 'dart:async';
 import 'dart:math' as math;
-import 'dart:ui' show PathMetric;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
@@ -164,6 +163,31 @@ class _AccessPathMapState extends State<AccessPathMap>
       });
     _hasTargetSelection = !widget.startInOverview;
     _index = math.max(0, _preferredIndex());
+  }
+
+  // Only the currently visible plot is retained, including during a zoom.
+  ({
+    Size box,
+    Offset source,
+    List<Offset> ends,
+    List<AccessPathRouteVisual?> visuals,
+    _MapPlot plot
+  })? _lastPlot;
+
+  _MapPlot _visiblePlot(Size box, Offset source, List<Offset> ends,
+      List<AccessPathRouteVisual?> visuals) {
+    final last = _lastPlot;
+    if (last != null &&
+        last.box == box &&
+        last.source == source &&
+        listEquals(last.ends, ends) &&
+        listEquals(last.visuals, visuals)) {
+      return last.plot;
+    }
+    final plot = _layoutPlot(box, source, ends, visuals);
+    _lastPlot =
+        (box: box, source: source, ends: ends, visuals: visuals, plot: plot);
+    return plot;
   }
 
   int _preferredIndex() => widget.targets
@@ -1135,7 +1159,7 @@ class _AccessPathMapState extends State<AccessPathMap>
                                 Offset.lerp(anchor, end, openness)!
                             ]
                           : rest;
-                      final plot = _layoutPlot(box, source, ends, visuals);
+                      final plot = _visiblePlot(box, source, ends, visuals);
                       final (
                         relayNames: relayNames,
                         relays: relays,
@@ -1153,7 +1177,7 @@ class _AccessPathMapState extends State<AccessPathMap>
                               visible.length <= 3 &&
                               direct.length == 1 &&
                               zoom == null
-                          ? lines[direct.single].branch.computeMetrics().first
+                          ? lines[direct.single].branchMetrics.first
                           : null;
                       final directLabel = singleDirect
                           ?.getTangentForOffset(singleDirect.length * .54)
@@ -1290,7 +1314,8 @@ class _AccessPathMapState extends State<AccessPathMap>
                               alwaysIncludeSemantics: true,
                               child: Stack(children: [
                                 Positioned.fill(
-                                  child: TweenAnimationBuilder<double>(
+                                  child: RepaintBoundary(
+                                      child: TweenAnimationBuilder<double>(
                                     key: ValueKey((
                                       focusedTarget != null
                                           ? selected.identity
@@ -1316,7 +1341,7 @@ class _AccessPathMapState extends State<AccessPathMap>
                                         emphasized: focusedTarget,
                                       ),
                                     ),
-                                  ),
+                                  )),
                                 ),
                                 if (animateReroutes)
                                   Positioned.fill(
@@ -1324,7 +1349,7 @@ class _AccessPathMapState extends State<AccessPathMap>
                                       for (final (i, target) in visible.indexed)
                                         if (target.result.routeSource ==
                                             RuntimeRouteSource.netpilot)
-                                          lines[i].branch,
+                                          lines[i],
                                     ]),
                                   ),
                                 for (final (i, end) in ends.indexed)
@@ -1870,6 +1895,7 @@ class _FlowLine {
   final List<Rect> relayStamps;
   final Path? trunk;
   final Path branch;
+  late final branchMetrics = branch.computeMetrics().toList(growable: false);
 
   bool hasSameGeometry(_FlowLine other) =>
       source == other.source &&
@@ -2567,7 +2593,7 @@ class _PathKey extends StatelessWidget {
 class _RerouteMotion extends StatefulWidget {
   const _RerouteMotion({required this.branches});
 
-  final List<Path> branches;
+  final List<_FlowLine> branches;
 
   @override
   State<_RerouteMotion> createState() => _RerouteMotionState();
@@ -2596,9 +2622,7 @@ class _RerouteMotionState extends State<_RerouteMotion>
         child: RepaintBoundary(
           key: const Key('access-map-reroute-motion'),
           child: CustomPaint(
-            painter: _RerouteMotionPainter(_progress, [
-              for (final branch in widget.branches) ...branch.computeMetrics(),
-            ]),
+            painter: _RerouteMotionPainter(_progress, widget.branches),
             willChange: true,
           ),
         ),
@@ -2610,7 +2634,10 @@ class _RerouteMotionPainter extends CustomPainter {
       : super(repaint: progress);
 
   final Animation<double> progress;
-  final List<PathMetric> branches;
+  final List<_FlowLine> branches;
+  late final metrics = [
+    for (final line in branches) ...line.branchMetrics,
+  ];
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -2621,7 +2648,7 @@ class _RerouteMotionPainter extends CustomPainter {
     final glow = Paint();
     final rim = Paint();
     final light = Paint();
-    for (final (index, branch) in branches.indexed) {
+    for (final (index, branch) in metrics.indexed) {
       final phase = (progress.value + .19 * index) % 1;
       final headOffset = branch.length * (.08 + .84 * phase);
       final point = branch.getTangentForOffset(headOffset)?.position;
@@ -2647,7 +2674,7 @@ class _RerouteMotionPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant _RerouteMotionPainter old) =>
-      old.progress != progress || old.branches != branches;
+      old.progress != progress || !listEquals(old.branches, branches);
 }
 
 class _FlowGridPainter extends CustomPainter {

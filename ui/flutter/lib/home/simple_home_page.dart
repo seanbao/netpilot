@@ -16,6 +16,7 @@ import 'adaptive_routing_presentation.dart';
 import 'current_status_explanation_sheet.dart';
 import 'home_status_explanation.dart';
 import 'home_traffic_overview.dart';
+import 'home_selector_group_sheet.dart';
 import 'routing_policy_presentation.dart';
 
 const simpleHomeStatusSemanticsIdentifier = 'netpilot.home.status';
@@ -74,6 +75,8 @@ class SimpleHomePage extends StatelessWidget {
     this.onOpenActivity,
     this.ordinaryTrafficEntry,
     this.trafficOverview,
+    this.stoppedSelectorGroups = const [],
+    this.selectorOverrides,
     this.networkWorkspaceActive = false,
     this.connectionInHeader = false,
     required this.onStart,
@@ -119,6 +122,8 @@ class SimpleHomePage extends StatelessWidget {
   final VoidCallback? onOpenActivity;
   final Widget? ordinaryTrafficEntry;
   final Widget? trafficOverview;
+  final List<ProxyGroupView> stoppedSelectorGroups;
+  final SelectorGroupOverridesView? selectorOverrides;
   final bool networkWorkspaceActive;
   final bool connectionInHeader;
   final VoidCallback onStart;
@@ -574,11 +579,8 @@ class SimpleHomePage extends StatelessWidget {
                     visible: showIntroductionAboveWorkspace &&
                         connectedForSetup &&
                         guideIncludesRouting,
-                    child: ListView(
-                      key: const ValueKey('simple-home-page'),
-                      restorationId: simpleHomeScrollSemanticsIdentifier,
-                      padding: NetPilotLayout.pagePadding,
-                      children: [
+                    child: _workspaceList(
+                      beforeGroups: [
                         if (healthNeedsAction) ...[
                           ExperienceMessage(
                             icon: Icons.troubleshoot,
@@ -625,8 +627,15 @@ class SimpleHomePage extends StatelessWidget {
                               )
                             else
                               overview,
-                            const SizedBox(height: 8),
+                            if (stoppedSelectorGroups.isEmpty)
+                              const SizedBox(height: 8),
                           ],
+                        ],
+                      ],
+                      afterGroups: [
+                        if (profile != null) ...[
+                          if (stoppedSelectorGroups.isNotEmpty)
+                            const SizedBox(height: 8),
                           if (introduction != null &&
                               showNetworkWorkspace &&
                               !guideIncludesRouting) ...[
@@ -722,6 +731,34 @@ class SimpleHomePage extends StatelessWidget {
         ),
       ),
     );
+  }
+
+  Widget _workspaceList(
+      {required List<Widget> beforeGroups, required List<Widget> afterGroups}) {
+    const key = ValueKey('simple-home-page');
+    if (stoppedSelectorGroups.isEmpty) {
+      return ListView(
+          key: key,
+          restorationId: simpleHomeScrollSemanticsIdentifier,
+          padding: NetPilotLayout.pagePadding,
+          children: [...beforeGroups, ...afterGroups]);
+    }
+    return CustomScrollView(
+        key: key,
+        restorationId: simpleHomeScrollSemanticsIdentifier,
+        slivers: [
+          SliverPadding(
+              padding: NetPilotLayout.pagePadding,
+              sliver: SliverMainAxisGroup(slivers: [
+                SliverList.list(children: beforeGroups),
+                SliverList.builder(
+                    itemCount: stoppedSelectorGroups.length,
+                    itemBuilder: (_, index) => HomeStoppedSelectorGroup(
+                        group: stoppedSelectorGroups[index],
+                        overrides: selectorOverrides)),
+                SliverList.list(children: afterGroups),
+              ])),
+        ]);
   }
 }
 

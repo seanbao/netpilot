@@ -888,7 +888,7 @@ void main() {
           scale: scale,
           profile: profile,
           connected: false,
-          child: HomeStoppedSelectorGroups(groups: [group]),
+          child: HomeStoppedSelectorGroup(group: group),
         );
         await tester
             .tap(find.byKey(ValueKey('home-selector-switch:${group.name}')));
@@ -1094,10 +1094,10 @@ void main() {
                       profile: profile,
                       minimumStateVersion: targetFixtureVersion,
                       liveWorkspace: true,
-                      sessionNodeTraffic: const {
+                      sessionNodeTraffic: const AlwaysStoppedAnimation({
                         'Edge Japan': (upload: 488, download: 183424),
                         'Edge West': (upload: 536, download: 2048),
-                      },
+                      }),
                       pathProbeResult: sample,
                       onProbePaths: () {},
                       read: (_) async => snapshot,

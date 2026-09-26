@@ -955,6 +955,27 @@ class ImportProfilePreviewDialog extends StatefulWidget {
 
 class _ImportProfilePreviewDialogState
     extends State<ImportProfilePreviewDialog> {
+  late var _structure = _ImportYamlStructureXRay(profile: widget.profile);
+  late var _assessment = _assessProfile();
+
+  ProfileImportPresentation _assessProfile() =>
+      profileImportPresentation(widget.profile,
+          androidConnectionOwnerRulesAvailable:
+              widget.androidConnectionOwnerRulesAvailable);
+
+  @override
+  void didUpdateWidget(ImportProfilePreviewDialog oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.profile != oldWidget.profile) {
+      _structure = _ImportYamlStructureXRay(profile: widget.profile);
+    }
+    if (widget.profile != oldWidget.profile ||
+        widget.androidConnectionOwnerRulesAvailable !=
+            oldWidget.androidConnectionOwnerRulesAvailable) {
+      _assessment = _assessProfile();
+    }
+  }
+
   late final TextEditingController _nameController;
   bool _showNameValidation = false;
   bool _showCopyNameConflict = false;
@@ -1017,9 +1038,7 @@ class _ImportProfilePreviewDialogState
     final theme = Theme.of(context);
     final profile = widget.profile;
     final isExactDuplicate = widget.exactDuplicateProfiles.isNotEmpty;
-    final presentation = profileImportPresentation(profile,
-        androidConnectionOwnerRulesAvailable:
-            widget.androidConnectionOwnerRulesAvailable);
+    final presentation = _assessment;
     final window = MediaQuery.sizeOf(context);
     final textScale = MediaQuery.textScalerOf(context).scale(1);
     final posture = NetPilotLayout.postureOf(window);
@@ -1113,9 +1132,7 @@ class _ImportProfilePreviewDialogState
       ],
     );
 
-    final structurePane = hasStructure && textScale <= 1.35
-        ? _ImportYamlStructureXRay(profile: profile)
-        : null;
+    final structurePane = hasStructure && textScale <= 1.35 ? _structure : null;
 
     final assessmentPane = Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,

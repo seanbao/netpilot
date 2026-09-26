@@ -171,47 +171,62 @@ void main() {
           family: 'any',
         ),
     ];
-    await tester.pumpWidget(AppStringsScope(
-      language: AppLanguage.zh,
-      onLanguageChanged: (_) {},
-      child: MaterialApp(
-        theme: NetPilotTheme.data(),
-        home: Scaffold(
-          body: AccessPathMap(
-            liveSession: true,
-            startInOverview: true,
-            routeVisuals: {
-              for (final destination in destinations)
-                destination: (
-                  relay: (id: 'proxy:gateway', label: 'Gateway'),
-                  lowerRate: false,
-                ),
-            },
-            targets: [
-              for (final (index, destination) in destinations.indexed)
-                (
-                  identity: destination,
-                  result: TargetRecentPresentation(
-                    '已收发数据',
-                    TargetResultCategory.checkPassed,
-                    Icons.swap_vert_rounded,
-                    path: 'Gateway',
-                    routeSource: switch (index) {
-                      < 3 => RuntimeRouteSource.yaml,
-                      < 6 => RuntimeRouteSource.netpilot,
-                      _ => RuntimeRouteSource.unknown,
-                    },
-                  ),
-                ),
-            ],
+    Widget app() => AppStringsScope(
+          language: AppLanguage.zh,
+          onLanguageChanged: (_) {},
+          child: MaterialApp(
+            theme: NetPilotTheme.data(),
+            home: Scaffold(
+              body: AccessPathMap(
+                liveSession: true,
+                startInOverview: true,
+                routeVisuals: {
+                  for (final destination in destinations)
+                    destination: (
+                      relay: (id: 'proxy:gateway', label: 'Gateway'),
+                      lowerRate: false,
+                    ),
+                },
+                targets: [
+                  for (final (index, destination) in destinations.indexed)
+                    (
+                      identity: destination,
+                      result: TargetRecentPresentation(
+                        '已收发数据',
+                        TargetResultCategory.checkPassed,
+                        Icons.swap_vert_rounded,
+                        path: 'Gateway',
+                        routeSource: switch (index) {
+                          < 3 => RuntimeRouteSource.yaml,
+                          < 6 => RuntimeRouteSource.netpilot,
+                          _ => RuntimeRouteSource.unknown,
+                        },
+                      ),
+                    ),
+                ],
+              ),
+            ),
           ),
-        ),
-      ),
-    ));
+        );
+    await tester.pumpWidget(app());
     await finishTransition();
     final motion = find.byKey(const Key('access-map-reroute-motion'));
     final canvas = find.byKey(const Key('access-map-canvas'));
     final wideReadings = find.byKey(const Key('access-map-wide-readings'));
+    final flowLayer = _paintLayer('_FlowPainter');
+    final motionLayer = _paintLayer('_RerouteMotionPainter');
+    CustomPainter painter(Finder finder) =>
+        tester.widget<CustomPaint>(finder).painter!;
+    final flow = painter(flowLayer), reroute = painter(motionLayer);
+    final boundary = tester.renderObject<RenderCustomPaint>(flowLayer).parent!
+        as RenderRepaintBoundary;
+    final picture = boundary.debugLayer!.firstChild;
+    await tester.pumpWidget(app());
+    expect(painter(flowLayer).shouldRepaint(flow), isFalse);
+    expect(painter(motionLayer).shouldRepaint(reroute), isFalse);
+    expect(boundary.debugLayer!.firstChild, same(picture));
+    await tester.pump(const Duration(milliseconds: 17));
+    expect(boundary.debugLayer!.firstChild, same(picture));
     final initialCanvas = tester.getRect(canvas);
     expect(tester.getTopLeft(wideReadings).dx, initialCanvas.right);
     expect(find.text('按原配置'), findsOneWidget);

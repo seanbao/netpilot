@@ -604,10 +604,11 @@ func (e *Executor) executeRuntimeConfig(
 		return nil, err
 	}
 	config, err := e.Service.RuntimeConfig(ctx, model.ListRuntimeConfigRequest{
-		ProfileID:        profileID,
-		MaxObservations:  observationLimit,
-		MaxMetricSamples: metricLimit,
-		MaxChangeHistory: changeLimit,
+		ProfileID:           profileID,
+		MaxObservations:     observationLimit,
+		MaxMetricSamples:    metricLimit,
+		MaxChangeHistory:    changeLimit,
+		ProfileIdentityOnly: true,
 	})
 	if err != nil {
 		if errors.Is(err, appservice.ErrProfileNotFound) {

@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import '../activity/access_path_map.dart';
@@ -77,7 +78,8 @@ class HomeTrafficOverview extends StatefulWidget {
   final bool snapshotAuthorityConfirmed;
   final bool liveWorkspace;
   final ProfileView? profile;
-  final Map<String, RuntimeNodeTrafficView>? sessionNodeTraffic;
+  final ValueListenable<Map<String, RuntimeNodeTrafficView>?>?
+      sessionNodeTraffic;
   final PathProbeResultView? pathProbeResult;
   final bool probeInProgress;
   final VoidCallback? onProbePaths;
@@ -411,6 +413,21 @@ class _HomeTrafficOverviewState extends State<HomeTrafficOverview>
         throw const FormatException(
             'Traffic preview profile or version changed');
       }
+      // OP110 can return new objects for the same live rows. A durable state
+      // version alone cannot identify them: live bytes and custody can change
+      // without a commit.
+      final previous = _snapshot;
+      if (_hasFreshSnapshot &&
+          previous != null &&
+          previous.stateVersion == snapshot.stateVersion &&
+          previous.selectorOverrides.controlRevision ==
+              snapshot.selectorOverrides.controlRevision &&
+          mapEquals(previous.selectorOverrides.selections,
+              snapshot.selectorOverrides.selections) &&
+          _sameRows(
+              previous.observations, snapshot.observations, _sameObservation)) {
+        return;
+      }
       final previousControlRevision = _selectorOverrides.controlRevision;
       setState(() {
         _snapshot = snapshot;
@@ -605,8 +622,9 @@ class _HomeTrafficOverviewState extends State<HomeTrafficOverview>
             : text('显示上次观察', 'Showing last observations');
 
     HomeNodeInspection nodeInspection(HomeNetworkNode node) {
-      final traffic =
-          widget.snapshotAuthorityConfirmed ? widget.sessionNodeTraffic : null;
+      final traffic = widget.snapshotAuthorityConfirmed
+          ? widget.sessionNodeTraffic?.value
+          : null;
       return (
         node: node,
         connections: routes.byNode[node.id] ?? const [],
@@ -1062,7 +1080,11 @@ class _HomeTrafficOverviewState extends State<HomeTrafficOverview>
         tween: Tween(begin: motion == Duration.zero ? 1 : .88, end: 1),
         duration: motion,
         curve: ExperienceMotion.curve,
-        child: graph(),
+        child: widget.sessionNodeTraffic == null
+            ? graph()
+            : ListenableBuilder(
+                listenable: widget.sessionNodeTraffic!,
+                builder: (_, __) => graph()),
         builder: (context, opacity, child) =>
             Opacity(opacity: opacity, child: child),
       );
@@ -1149,6 +1171,66 @@ class _HomeTrafficOverviewState extends State<HomeTrafficOverview>
         path: path.isEmpty ? null : path,
         routeSource: line.observation.routeSource);
   }
+}
+
+bool _sameRows<T>(List<T> a, List<T> b, bool Function(T, T) same) {
+  if (identical(a, b)) return true;
+  if (a.length != b.length) return false;
+  for (var i = 0; i < a.length; i++) {
+    if (!identical(a[i], b[i]) && !same(a[i], b[i])) return false;
+  }
+  return true;
+}
+
+bool _sameObservation(RuntimeObservationView a, RuntimeObservationView b) {
+  final p = a.provenance, q = b.provenance;
+  final d = a.routeDecision, e = b.routeDecision;
+  final t = a.transfer, u = b.transfer;
+  return a.id == b.id &&
+      a.profileId == b.profileId &&
+      a.state == b.state &&
+      a.network == b.network &&
+      a.host == b.host &&
+      a.destination == b.destination &&
+      a.rule == b.rule &&
+      a.outbound == b.outbound &&
+      a.outboundType == b.outboundType &&
+      a.uploadBytes == b.uploadBytes &&
+      a.downloadBytes == b.downloadBytes &&
+      a.createdAt == b.createdAt &&
+      a.observedAt == b.observedAt &&
+      a.closedAt == b.closedAt &&
+      a.suspect == b.suspect &&
+      a.reason == b.reason &&
+      a.routeSource == b.routeSource &&
+      listEquals(a.chain, b.chain) &&
+      p?.profileId == q?.profileId &&
+      p?.tunnelSession == q?.tunnelSession &&
+      p?.tunnelArtifact == q?.tunnelArtifact &&
+      p?.producerKind == q?.producerKind &&
+      p?.producerOpaqueId == q?.producerOpaqueId &&
+      p?.producerGeneration == q?.producerGeneration &&
+      d?.originalAdapter == e?.originalAdapter &&
+      d?.originalLeaf == e?.originalLeaf &&
+      d?.reason == e?.reason &&
+      d?.grantSha256 == e?.grantSha256 &&
+      t?.nativeOwnerEpoch == u?.nativeOwnerEpoch &&
+      t?.attemptId == u?.attemptId &&
+      (t == null ||
+          u != null &&
+              _sameRows(
+                  t.windows,
+                  u.windows,
+                  (x, y) =>
+                      x.sequence == y.sequence &&
+                      x.startedUnixNs == y.startedUnixNs &&
+                      x.observedUnixNs == y.observedUnixNs &&
+                      x.elapsedNs == y.elapsedNs &&
+                      x.uploadStartBytes == y.uploadStartBytes &&
+                      x.uploadEndBytes == y.uploadEndBytes &&
+                      x.downloadStartBytes == y.downloadStartBytes &&
+                      x.downloadEndBytes == y.downloadEndBytes &&
+                      x.terminal == y.terminal));
 }
 
 class _HomeNetworkChoices<T> extends StatefulWidget {

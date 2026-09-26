@@ -89,6 +89,33 @@ void main() {
   setUpAll(loadProductTestFonts);
 
   testWidgets(
+      'a result clock mounted inactive waits for resume and the earliest future expiry',
+      (tester) async {
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    final now = DateTime.now().millisecondsSinceEpoch;
+    var builds = 0;
+    await tester.pumpWidget(TargetResultClock(
+      boundaries: [now + 20000, now - 1, now + 5000, now + 18000],
+      builder: (_, __) {
+        builds++;
+        return const SizedBox();
+      },
+    ));
+    final initial = builds;
+    await tester.pump(const Duration(seconds: 6));
+    expect(builds, initial);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pump();
+    final resumed = builds;
+    expect(resumed, initial + 1);
+    await tester.pump(const Duration(seconds: 2));
+    expect(builds, resumed);
+    await tester.pump(const Duration(seconds: 4));
+    expect(builds, resumed + 1);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets(
       'reporting a problem focuses qualified failures and falls back as evidence expires',
       (tester) async {
     final client = _client();

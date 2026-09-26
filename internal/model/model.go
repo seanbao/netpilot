@@ -552,6 +552,9 @@ type ListRuntimeConfigRequest struct {
 	// never accepted from control.v1 callers and bypasses diagnostic log-level
 	// filtering only for the bounded health reducer.
 	IncludeHealthEvidence bool `json:"-"`
+	// OP110 maps only the profile ID and content hash. Other Core callers
+	// receive a detached copy of the entire parsed profile by default.
+	ProfileIdentityOnly bool `json:"-"`
 }
 
 type ProfileIDRequest struct {

@@ -15,6 +15,46 @@ const _settlementTimeout = {
 };
 
 void main() {
+  test(
+      'background transitions keep leases and startup deadlines with zero poll timers',
+      () {
+    final timers = <_FakeTimer>[], deadlines = <_FakeTimer>[];
+    final polling = TunnelStatusPollingCoordinator(
+        periodicTimerFactory: (d, callback) =>
+            (timers..add(_FakeTimer(d, callback))).last,
+        timerFactory: (d, callback) =>
+            (deadlines..add(_FakeTimer(d, callback))).last);
+    var polls = 0;
+    void start(TunnelStatusPollReason reason) => polling.start(
+        reason: reason,
+        startupTimeoutKinds: _settlementTimeout,
+        startupAttemptKey: _attemptOne,
+        snapshot: _resumedStartRequest,
+        onPoll: () => polls++,
+        onStartupTimeout: (_) {});
+    start(TunnelStatusPollReason.tunnelLifecycle);
+    polling.setForeground(false);
+    start(TunnelStatusPollReason.runtimeApply);
+    polling.setForeground(false);
+    expect(timers.single.isActive, isFalse);
+    expect(deadlines.single.isActive, isTrue);
+    timers.single.fire();
+    expect(polls, 0);
+    polling.setForeground(true);
+    polling.setForeground(true);
+    expect(timers, hasLength(2));
+    expect(polls, 0);
+    expect(polling.isPollingFor(TunnelStatusPollReason.runtimeApply), isTrue);
+    timers.last.fire();
+    expect(polls, 1);
+    polling.setForeground(false);
+    polling.stop();
+    polling.setForeground(true);
+    expect(timers, hasLength(2));
+    expect(deadlines.single.isActive, isFalse);
+    polling.dispose();
+  });
+
   test('starts one poll timer and keeps it across repeated starts', () {
     final periodicTimers = <_FakeTimer>[];
     final coordinator = TunnelStatusPollingCoordinator(

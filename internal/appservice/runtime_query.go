@@ -15,9 +15,10 @@ import (
 var ErrProfileNotFound = errors.New("profile not found")
 
 type runtimeConfigSnapshot struct {
-	static            *runtimeConfigStaticProjection
-	stateVersion      model.StateVersion
-	selectorOverrides *model.SelectorGroupOverridesSnapshot
+	static              *runtimeConfigStaticProjection
+	profileIdentityOnly bool
+	stateVersion        model.StateVersion
+	selectorOverrides   *model.SelectorGroupOverridesSnapshot
 	// Evidence is captured at query linearization. StateVersion covers the
 	// durable state; live observations may advance at that same version.
 	observations      []model.RuntimeObservation
@@ -101,6 +102,7 @@ func captureRuntimeConfigSnapshotAtLocked(
 	changes := sourceState.RuntimeChanges[profileID]
 	return runtimeConfigSnapshot{
 		static:                        static,
+		profileIdentityOnly:           req.ProfileIdentityOnly,
 		stateVersion:                  store.versionLocked(),
 		selectorOverrides:             stored.SelectorOverrides.snapshot(),
 		observations:                  observations,
@@ -120,12 +122,18 @@ func projectRuntimeConfigSnapshot(snapshot runtimeConfigSnapshot) *model.Runtime
 	caches := normalizeRequestDecisionCaches(profileID, static.paths, snapshot.decisionCache)
 	sortCaches(caches)
 	bundle := model.CloneRoutingPolicyBundle(*static.routingPolicy)
+	var profile *model.Profile
+	if snapshot.profileIdentityOnly && static.profile != nil {
+		profile = &model.Profile{ID: static.profile.ID, ContentSHA256: static.profile.ContentSHA256}
+	} else {
+		profile = cloneProfile(static.profile)
+	}
 	return &model.RuntimeConfig{
 		ProfileID:             profileID,
 		StateVersion:          snapshot.stateVersion,
 		ConfigurationRevision: static.configurationRevision,
 		SelectorOverrides:     snapshot.selectorOverrides,
-		Profile:               cloneProfile(static.profile),
+		Profile:               profile,
 		RuntimePolicy:         cloneRuntimePolicy(static.policy),
 		RoutingPolicy:         &bundle,
 		RuleOverlays:          cloneStateRuleOverlays(static.overlays),

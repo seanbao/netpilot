@@ -279,6 +279,19 @@ void main() {
       await Future<void>.delayed(Duration.zero);
     }
 
+    final inFlight = Completer<TunnelStatusView>();
+    bridge.statusReads.add(() => inFlight.future);
+    final sync = controller.syncTunnelStatus(ensureFreshAfterActive: true);
+    Future<TunnelStatusView> next() async => running(99);
+    bridge.statusReads.add(next);
+    await controller.readHomeTraffic(profile.id);
+    inFlight.complete(running(1));
+    await sync;
+    await pumpEventQueue();
+    expect(bridge.statusReads, [next]);
+    bridge.statusReads.clear();
+    controllerChanges = presentationChanges = byteChanges = 0;
+
     final traffic = running(2);
     await refresh(() async => traffic);
     expect(controller.state.tunnelStatus, same(traffic));
@@ -695,6 +708,18 @@ void main() {
     expect(MockBridge.runtimeConfigCallCount, runtimeReads);
     expect(controller.isRuntimeRefreshPeriodicActive, isFalse);
     expect(controller.isUiSessionHeartbeatActive, isFalse);
+    final shellContext = tester.element(find.byType(HomeShell));
+    for (final state in [
+      AppLifecycleState.inactive,
+      AppLifecycleState.hidden,
+      AppLifecycleState.paused,
+      AppLifecycleState.resumed
+    ]) {
+      tester.binding.handleAppLifecycleStateChanged(state);
+      await tester.pump();
+      expect(TickerMode.valuesOf(shellContext).enabled,
+          state == AppLifecycleState.resumed);
+    }
     final ui = MockBridge.hostDiagnosticsSnapshot.ui;
     expect(ui?.currentSession?.heartbeatCount ?? 0, 0);
     expect(ui?.currentInput?.pointerDownCount ?? 0, 0);

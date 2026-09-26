@@ -239,6 +239,8 @@ class _TargetResultClockState extends State<TargetResultClock>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    final lifecycle = WidgetsBinding.instance.lifecycleState;
+    _foreground = lifecycle == null || lifecycle == AppLifecycleState.resumed;
     _schedule();
   }
 
@@ -252,11 +254,12 @@ class _TargetResultClockState extends State<TargetResultClock>
     _timer?.cancel();
     if (!_foreground || widget.nowUnixMs != null) return;
     final now = _now;
-    final due = widget.boundaries.where((value) => value > now).toList()
-      ..sort();
-    if (due.isEmpty) return;
-    _timer =
-        Timer(Duration(milliseconds: (due.first - now).clamp(1, 30000)), () {
+    int? due;
+    for (final boundary in widget.boundaries) {
+      if (boundary > now && (due == null || boundary < due)) due = boundary;
+    }
+    if (due == null) return;
+    _timer = Timer(Duration(milliseconds: (due - now).clamp(1, 30000)), () {
       if (!mounted) return;
       setState(() {});
       _schedule();
@@ -265,7 +268,9 @@ class _TargetResultClockState extends State<TargetResultClock>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    _foreground = state == AppLifecycleState.resumed;
+    final foreground = state == AppLifecycleState.resumed;
+    if (_foreground == foreground) return;
+    _foreground = foreground;
     if (_foreground) setState(() {});
     _schedule();
   }

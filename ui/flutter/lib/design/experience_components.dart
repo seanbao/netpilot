@@ -326,24 +326,25 @@ class _ExperienceViewTransitionState extends State<ExperienceViewTransition>
   }
 
   @override
-  Widget build(BuildContext context) => FadeTransition(
-        opacity: _opacity,
-        alwaysIncludeSemantics: true,
-        child: AnimatedBuilder(
-          animation: _progress,
+  Widget build(BuildContext context) => AnimatedBuilder(
+        animation: _progress,
+        // Translate the existing opacity layer so the page keeps its recorded
+        // picture throughout the transition without another full-screen layer.
+        child: FadeTransition(
+          opacity: _opacity,
+          alwaysIncludeSemantics: true,
           child: widget.child,
-          builder: (context, child) {
-            final remaining = 1 - _progress.value;
-            final distance = _travel * remaining;
-            final rtl = Directionality.of(context) == TextDirection.rtl;
-            return Transform.translate(
-              offset: widget.axis == Axis.vertical
-                  ? Offset(0, distance)
-                  : Offset(rtl ? -distance : distance, 0),
-              child: child,
-            );
-          },
         ),
+        builder: (context, child) {
+          final distance = _travel * (1 - _progress.value);
+          final rtl = Directionality.of(context) == TextDirection.rtl;
+          return Transform.translate(
+            offset: widget.axis == Axis.vertical
+                ? Offset(0, distance)
+                : Offset(rtl ? -distance : distance, 0),
+            child: child,
+          );
+        },
       );
 
   @override

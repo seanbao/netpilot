@@ -7,8 +7,41 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.text.SimpleDateFormat
+import java.util.Locale
 
 class MihomoConnectionsSnapshotClientTest {
+    @Test
+    fun `distinct flow timestamps reuse two cursor-local formatters`() {
+        var formats = 0
+        val parser = MihomoTimestampParser {
+            formats++
+            SimpleDateFormat(it, Locale.ROOT)
+        }
+        assertEquals(0, formats)
+        repeat(120) { index ->
+            val seconds = (index % 60).toString().padStart(2, '0')
+            val fraction = if (index < 60) "" else ".123456789"
+            val expected = 1_784_192_400_000L + index % 60 * 1000L + if (index < 60) 0L else 123L
+            assertEquals(expected, parser.parseWithFallback("2026-07-16T17:00:$seconds${fraction}+08:00", 1L))
+            assertEquals(2L, parser.parseWithFallback("invalid", 2L))
+        }
+        assertEquals(2, formats)
+    }
+
+    @Test
+    fun `node totals detach a whole validated map including the empty snapshot`() {
+        val rows = JSONObject()
+        val root = JSONObject().put("nodeTraffic", rows)
+        assertEquals(emptyMap<String, AndroidNodeTraffic>(), parseMihomoNodeTraffic(root))
+        repeat(128) { rows.put("node-$it", JSONObject().put("upload", it).put("download", it + 1)) }
+        val published = checkNotNull(parseMihomoNodeTraffic(root))
+        rows.getJSONObject("node-127").put("upload", -1)
+        assertEquals(null, parseMihomoNodeTraffic(root))
+        assertEquals(128, published.size)
+        assertEquals(AndroidNodeTraffic(127, 128), published["node-127"])
+    }
+
     @Test
     fun `session node traffic remains present even without any connections`() {
         val root = JSONObject().put("connections", JSONArray()).put("nodeTraffic", JSONObject().put(

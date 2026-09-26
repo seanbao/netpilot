@@ -561,7 +561,9 @@ class HomeController extends ChangeNotifier {
         _tunnelStatus.lifecycle.state == TunnelLifecycleStateView.running) {
       // The Host holds cumulative node bytes. Refresh its status alongside
       // the recent Core rows even after connection startup has settled.
-      unawaited(syncTunnelStatus(ensureFreshAfterActive: true));
+      // A resume or authority invalidation already owns a fresh read. A
+      // passive traffic preview must not supersede it or queue a second one.
+      unawaited(syncTunnelStatus());
     }
     return _bridge.runtimeConfig(profileId, preview: true);
   }
@@ -655,10 +657,11 @@ class HomeController extends ChangeNotifier {
   void showAdvanced() => selectRoute(_lastAdvancedRoute);
 
   void handleLifecycle(String state) {
-    if (_disposed) {
+    if (_disposed || state == _lifecycleState) {
       return;
     }
     _lifecycleState = state;
+    _statusPolling.setForeground(state == 'resumed');
     if (state != 'resumed' && _profileSwitchInProgress) {
       ++_profileSwitchEpoch;
     }
