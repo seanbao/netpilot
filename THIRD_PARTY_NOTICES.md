@@ -682,3 +682,24 @@ and release approval remain separate and unfinished.
 - Exact selected artifact: `jspecify-1.0.0.jar`; SHA-256: `1fad6e6be7557781e4d33729d49ae1cdc8fdda6fe477bb0cc68ce351eafdfbab`; bytes: 3819
 - Original POM asset: `ui/flutter/assets/legal/MAVEN_org.jspecify_jspecify_1.0.0.pom`; SHA-256: `cdab929a3b95211f43d2090c5e2d0dfe8465960e378bc32b35841dab324433a6`; bytes: 1511
 - Standard terms: `ui/flutter/assets/legal/OKHTTP_LICENSE.txt`; shared exact POM/artifact source binding: `ui/flutter/assets/legal/MAVEN_DIRECT_PUBLISHER_DECLARATIONS.json`
+
+## github.com/metacubex/quic-go
+
+Mihomo links the MetaCubeX quic-go fork at `v0.59.1-0.20260606115121-0662b57ad5bf`.
+The Go module checksum is `h1:WvIp5pF+LLZwg0I6555eMVlKFrLrqQqPKob6XW6niyo=`.
+Its root MIT license credits the quic-go authors and Google, Inc.
+The APK includes the complete module license in `ui/flutter/assets/legal/QUIC_GO_LICENSE.txt`.
+
+The APK also includes the vendored MIT notices for the Mihomo transports described above in
+`ui/flutter/assets/legal/MIHOMO_FAKETCP_LICENSE.txt` and `ui/flutter/assets/legal/MIHOMO_KCPTUN_LICENSE.txt`.
+
+## Android native and Flutter notices
+
+`ui/flutter/assets/legal/ANDROID_GO_NOTICES.json` contains the original notice texts for the
+Go runtime and the modules linked into the Android bridge. Each text lists its versioned source
+paths. Help displays these notices. Run `python3 scripts/android_native_notices.py <aar> --check-sources`
+to compare them with the pinned source archives and repository replacements.
+
+Flutter packages ship their notices in `assets/flutter_assets/NOTICES.Z`. The Flutter SDK
+notice covers `flutter_localizations`. The engine contributes its individual component notices
+from `sky_engine/LICENSE` to that same archive.

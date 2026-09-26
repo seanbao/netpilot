@@ -136,16 +136,13 @@ class ProfileUpdateSettingsReview extends StatelessWidget {
         next.probeTimeoutMs,
       );
       if (old.probeExpected != next.probeExpected) {
-        bool standard(String value) =>
-            value == 'auto' ||
-            RegExp(r'^[1-5][0-9]{2}(?:[-,][1-5][0-9]{2})*$').hasMatch(value);
         String expected(String value) => value == 'auto'
             ? text('自动', 'Automatic')
-            : standard(value)
+            : isStandardProbeExpectation(value)
                 ? value
                 : text('自定义条件', 'Custom condition');
-        parameterChanges.add(!standard(old.probeExpected) &&
-                !standard(next.probeExpected)
+        parameterChanges.add(!isStandardProbeExpectation(old.probeExpected) &&
+                !isStandardProbeExpectation(next.probeExpected)
             ? text('自定义检查条件已变化。', 'Custom check condition changed.')
             : '${t.probeExpected}: ${expected(old.probeExpected)} → ${expected(next.probeExpected)}${status(true)}');
       }

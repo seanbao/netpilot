@@ -18,9 +18,9 @@ void main() {
       requests.add(path);
       return originalAsset(path);
     }).toList();
-    expect(entries, hasLength(14));
+    expect(entries, hasLength(18));
     expect(requests, netPilotBundledLicenseAssets.map((entry) => entry.path));
-    expect(requests.toSet(), hasLength(14));
+    expect(requests.toSet(), hasLength(18));
     for (var index = 0; index < entries.length; index++) {
       final spec = netPilotBundledLicenseAssets[index];
       final encoded = originalAsset(spec.path);
@@ -28,13 +28,26 @@ void main() {
       expect(raw.length, spec.bytes);
       expect(sha256.convert(raw).toString(), spec.sha256);
       final decoded = decodeBundledLicenseAsset(spec.path, encoded);
-      final expected = spec.modulePackage != null ||
-              spec.artifactRecord ||
-              spec.originalRecordMetadata != null
-          ? (jsonDecode(encoded) as Map<String, dynamic>)['original_text_utf8']
-              as String
-          : encoded;
-      expect(utf8.encode(decoded), utf8.encode(expected));
+      if (spec.path == 'assets/legal/ANDROID_GO_NOTICES.json') {
+        final data = jsonDecode(encoded) as Map<String, dynamic>;
+        for (final notice in data['notices'] as List<dynamic>) {
+          final text = notice['text'] as String;
+          expect(
+              sha256.convert(utf8.encode(text)).toString(), notice['sha256']);
+          expect(decoded, contains(text));
+          for (final label in notice['sources'] as List<dynamic>) {
+            expect(decoded, contains(label));
+          }
+        }
+      } else {
+        final expected = spec.modulePackage != null ||
+                spec.artifactRecord ||
+                spec.originalRecordMetadata != null
+            ? (jsonDecode(encoded)
+                as Map<String, dynamic>)['original_text_utf8'] as String
+            : encoded;
+        expect(utf8.encode(decoded), utf8.encode(expected));
+      }
       expect(entries[index].packages, spec.packages);
       expect(entries[index].paragraphs, isNotEmpty);
     }
@@ -43,6 +56,7 @@ void main() {
       'github.com/ncruces/go-sqlite3@v0.34.3',
       'github.com/ncruces/julianday@v1.0.0',
       'github.com/gofrs/uuid/v5@v5.4.0',
+      'github.com/metacubex/quic-go@v0.59.1-0.20260606115121-0662b57ad5bf',
       ...netPilotModuleRootLicenseAssets.values,
     ]) {
       expect(packages, contains('$name (module root LICENSE declaration)'));

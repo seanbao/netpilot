@@ -16,7 +16,15 @@ import org.junit.Test
 class AndroidTunnelTransitionActorTest {
     @Test
     fun exactTransitionsRemainStrictlySerialAndEqualNamesDoNotCoalesce() {
-        val actor = actor(capacity = 4, runningTimeoutMs = 1_000)
+        // Exercise the real serial worker while the test controls its deadlines.
+        val elapsed = { 0L }
+        val actor = AndroidTunnelTransitionActor(
+            capacity = 4,
+            startGraceMs = 50,
+            runningTimeoutMs = 1_000,
+            elapsedMs = elapsed,
+            deadlines = AdvancingDeadlinePort(elapsed),
+        )
         val entered = CountDownLatch(1)
         val release = CountDownLatch(1)
         val finished = CountDownLatch(3)

@@ -15,6 +15,40 @@ const _hostStateLineage = 'h1:22222222222222222222222222222222';
 void main() {
   const strings = AppStrings(AppLanguage.zh);
 
+  test('both export levels withhold unrestricted source and probe values', () {
+    const privateInputs = [
+      'https://sub-user:private-pass@subscriptions.example/uuid?token=secret',
+      'b7974d42-8024-46b7-b528-8d9edf681c7c',
+      'proxies:\n  - password: private-yaml-password',
+      'core_speed_prior:1122334455667788 private-cname.example 192.0.2.129',
+      'ClientHello=160301001c ServerHello=160303002c sni=private-tls.example',
+      'UDP private-association-sample 8a0b6c',
+      'Authorization preview private candidate and bearer token',
+    ];
+    for (final level in DiagnosticExportEvidenceLevel.values) {
+      for (final input in privateInputs) {
+        final report = _privacyReport(level,
+            profileSource: input,
+            routeName: input,
+            expected: input,
+            probeUrl: 'vmess://aGVsbG9zZWNyZXQ');
+        expect(report, isNot(contains(diagnosticValue(input))));
+        expect(report, isNot(contains('aGVsbG9zZWNyZXQ')));
+        final fields = _reportFields(report);
+        expect(fields['runtime_probe_expected'], '<redacted-free-text>');
+        if (level.includesConnectionEvidence) {
+          expect(fields['profile_source_present'], 'true');
+          expect(fields['path_probe_expected'], '<redacted-free-text>');
+          expect(fields['path_probe_1_path'],
+              fields['runtime_connection_1_chain']);
+          expect(fields['path_probe_1_tag'], fields['path_probe_1_path']);
+          expect(fields['path_probe_1_expected'], '<redacted-free-text>');
+          expect(fields['path_probe_url'], '<redacted-invalid-url>');
+        }
+      }
+    }
+  });
+
   test('report render context rejects split locale, limits, and clock', () {
     expect(
       () => DiagnosticReportRenderContextV1(
@@ -1054,7 +1088,8 @@ void main() {
       contains(
           'runtime_change_1_previous_cache_match=DOMAIN developers.google.cn'),
     );
-    expect(report, contains('runtime_change_1_previous_cache_path=Proxy'));
+    expect(report,
+        matches(RegExp(r'runtime_change_1_previous_cache_path=route-\d+')));
     expect(report, contains('runtime_change_1_previous_cache_source=runtime'));
     expect(report, contains('runtime_change_1_previous_metric_samples=1'));
     expect(report, contains('effective_rule_layers=5'));
@@ -1461,7 +1496,7 @@ void main() {
     for (final line in const [
       'tunnel_profile_id=profile',
       'profile_id=profile',
-      'profile_source=privacy-profile-source.yaml',
+      'profile_source_present=true',
       'android_vpn_system_dns_server_1=203.0.113.53',
       'control_endpoint_host=control.privacy.example.test',
       'flutter_session_id=privacy-current-ui-session',
@@ -1469,27 +1504,27 @@ void main() {
       'flutter_heartbeat_watchdog_last_stall_session_id=privacy-watchdog-ui-session',
       'path_probe_profile_id=profile',
       'path_probe_url=https://probe.example.test:8443',
-      'path_probe_1_path=Sensitive Route',
+      'path_probe_1_path=route-1',
       'path_probe_1_delay_ms=321',
       'path_probe_evidence_producer=rm1:feedfacefeedfacefeedfacefeedface',
       'compile_runtime_rule_1_source_id=privacy-rule-source-id',
       'compile_runtime_rule_1_match=DOMAIN-SUFFIX compiled.privacy.example.test',
-      'compile_runtime_rule_1_path=Sensitive Route',
+      'compile_runtime_rule_1_path=route-1',
       'runtime_change_1_match=DOMAIN change.privacy.example.test',
-      'runtime_change_1_selected_path=Sensitive Route',
+      'runtime_change_1_selected_path=route-1',
       'runtime_change_1_created_at=1711111133',
       'decision_cache_1_match=DOMAIN cache.privacy.example.test',
-      'decision_cache_1_path=Sensitive Route',
+      'decision_cache_1_path=route-1',
       'runtime_connection_1_host=privacy.example.test',
       'runtime_connection_1_destination=198.51.100.42:443',
       'runtime_connection_1_rule=DOMAIN-SUFFIX,privacy.example.test',
-      'runtime_connection_1_outbound=Sensitive Route',
+      'runtime_connection_1_outbound=route-1',
       'runtime_connection_1_created_at=1711111100',
       'runtime_connection_1_observed_at=1711111111',
       'runtime_connection_1_closed_at=1711111111',
       'runtime_connection_1_evidence_producer=rm1:feedfacefeedfacefeedfacefeedface',
       'runtime_metric_sample_1_match=DOMAIN-SUFFIX metric.privacy.example.test',
-      'runtime_metric_sample_1_path=Sensitive Route',
+      'runtime_metric_sample_1_path=route-1',
       'runtime_metric_sample_1_recorded_at=1711111122',
       'runtime_metric_sample_1_evidence_producer=rm1:feedfacefeedfacefeedfacefeedface',
     ]) {
@@ -1557,7 +1592,7 @@ void main() {
     expect(summary, contains('adaptive_route_plan_generation=23'));
     expect(summary, contains('adaptive_route_plan_primary_name_present=true'));
     expect(summary, isNot(contains('Sensitive Route')));
-    expect(full, contains('adaptive_route_plan_primary_name=Sensitive Route'));
+    expect(full, contains('adaptive_route_plan_primary_name=route-1'));
     expect(full, contains('adaptive_route_plan_outcome_winner=DIRECT'));
   });
 }
@@ -1582,6 +1617,10 @@ DiagnosticReportRenderContextV1 _reportRenderContext({
 String _privacyReport(
   DiagnosticExportEvidenceLevel level, {
   RuntimeMonitorStatusView? runtimeMonitor,
+  String profileSource = 'privacy-profile-source.yaml',
+  String? expected,
+  String? probeUrl,
+  String routeName = 'Sensitive Route',
 }) {
   final session = TunnelSessionCursorView(
     opaqueId: _tunnelSessionOpaqueId,
@@ -1598,7 +1637,7 @@ String _privacyReport(
     producerGeneration: 7,
     producerKind: 'connection_monitor',
   );
-  final sensitivePath = path(type: 'selector', name: 'Sensitive Route');
+  final sensitivePath = path(type: 'selector', name: routeName);
 
   return buildDiagnosticReport(
     DiagnosticReportInput(
@@ -1644,7 +1683,7 @@ String _privacyReport(
       ),
       profile: ProfileView(
         id: 'profile',
-        sourceName: 'privacy-profile-source.yaml',
+        sourceName: profileSource,
         configHash: 'privacy-safe-config-hash',
         engine: 'mihomo',
         nodes: const [],
@@ -1653,6 +1692,7 @@ String _privacyReport(
         warnings: const [],
       ),
       runtimeConfig: runtimeConfig(
+        probeExpected: expected ?? 'auto',
         decisionCache: [
           DecisionCacheView(
             id: 'privacy-cache-id',
@@ -1678,9 +1718,9 @@ String _privacyReport(
             host: 'privacy.example.test',
             destination: '198.51.100.42:443',
             rule: 'DOMAIN-SUFFIX,privacy.example.test',
-            outbound: 'Sensitive Route',
+            outbound: routeName,
             outboundType: 'selector',
-            chain: const ['Sensitive Route'],
+            chain: [routeName],
             uploadBytes: 123,
             downloadBytes: 456,
             createdAt: 1711111100,
@@ -1717,7 +1757,7 @@ String _privacyReport(
             targetId: 'privacy-target-id',
             matchKind: 'DOMAIN',
             matchValue: 'change.privacy.example.test',
-            selectedPath: 'Sensitive Route',
+            selectedPath: routeName,
             summary: 'privacy change summary',
             rollbackAction: 'restore_rule',
             createdAt: 1711111133,
@@ -1726,9 +1766,9 @@ String _privacyReport(
       ),
       pathProbeResult: PathProbeResultView(
         profileId: 'profile',
-        url:
+        url: probeUrl ??
             'https://probe-user:probe-pass@probe.example.test:8443/sensitive/path?token=private-query#private-fragment',
-        expected: '200-299',
+        expected: expected ?? '200-299',
         pathSource: 'available_paths',
         recordSamples: true,
         samplesRecorded: true,
@@ -1742,11 +1782,11 @@ String _privacyReport(
         results: [
           PathProbeItemView(
             path: sensitivePath,
-            tag: 'privacy-probe-tag',
+            tag: routeName,
             ok: true,
             delayMs: 321,
             statusCode: 204,
-            expected: '200-299',
+            expected: expected ?? '200-299',
             error: '',
           ),
         ],
@@ -1797,6 +1837,7 @@ ProfileView profile() {
 }
 
 RuntimeConfigView runtimeConfig({
+  String probeExpected = 'auto',
   List<RuleOverlayView> ruleOverlays = const [],
   List<DecisionCacheView> decisionCache = const [],
   List<RuntimeObservationView> observations = const [],
@@ -1823,7 +1864,7 @@ RuntimeConfigView runtimeConfig({
       cacheTtlSeconds: 604800,
       suspectThreshold: 2,
       probeTimeoutMs: 5000,
-      probeExpected: 'auto',
+      probeExpected: probeExpected,
       bandwidthBytes: 512 * 1024,
     ),
     availablePaths: paths,

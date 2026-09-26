@@ -1070,7 +1070,7 @@ void main() {
       data,
       contains('compile_runtime_rule_1_match=DOMAIN-SUFFIX fixed.example'),
     );
-    expect(data, contains('compile_runtime_rule_1_path=AUTO'));
+    expect(data, matches(RegExp(r'compile_runtime_rule_1_path=route-\d+')));
   });
 
   testWidgets('NetPilot shows localized bridge errors in Chinese', (
@@ -2247,9 +2247,9 @@ void main() {
     expect(data, contains('path_probe_1_delay_ms=12'));
     expect(data, contains('path_probe_1_status_code=200'));
     expect(data, contains('path_probe_1_expected=204'));
-    expect(data, contains('path_probe_2_path=AUTO'));
+    expect(data, matches(RegExp(r'path_probe_2_path=route-\d+')));
     expect(data, contains('path_probe_2_error=<redacted-free-text>'));
-    expect(data, contains('profile_source=mock-profile'));
+    expect(data, contains('profile_source_present=true'));
     expect(data, contains('profile_config_hash='));
     expect(data, contains('profile_nodes=2'));
     expect(data, contains('runtime_strategy=balanced'));

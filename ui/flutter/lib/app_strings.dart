@@ -922,8 +922,8 @@ class AppStrings {
   String get diagnosticExportFullEvidence =>
       isZh ? '完整连接证据' : 'Full connection evidence';
   String get diagnosticExportFullEvidenceBody => isZh
-      ? '包含配置来源标识、域名、目标地址、连接时间、探测站点、规则匹配值、路由路径和页面会话标识。自由文本、VPN 会话内部标识，以及 URL 的路径、查询和片段仍不会导出。分享前请自行确认接收方和保存期限。'
-      : 'Includes profile source identifiers, domains, target addresses, connection times, probe origins, rule match values, routing paths, and UI session identifiers. Free text, internal VPN session tokens, and URL paths, queries, and fragments remain excluded. Confirm the recipient and retention period before sharing.';
+      ? '包含配置标识、域名、目标地址、连接时间、探测站点、规则匹配值、仅在本报告内有效的路由别名和页面会话标识。配置来源名称、自由文本、VPN 会话内部标识，以及 URL 的路径、查询和片段仍不会导出。分享前请自行确认接收方和保存期限。'
+      : 'Includes profile IDs, domains, target addresses, connection times, probe origins, rule match values, report-local route aliases, and UI session identifiers. Profile source names, free text, internal VPN session tokens, and URL paths, queries, and fragments remain excluded. Confirm the recipient and retention period before sharing.';
   String get diagnosticsExported =>
       isZh ? '诊断日志已导出' : 'Diagnostics log exported';
   String get diagnosticsExportCancelled =>

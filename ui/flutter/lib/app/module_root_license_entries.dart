@@ -40,8 +40,30 @@ const netPilotBundledLicenseAssets = <BundledLicenseAsset>[
   BundledLicenseAsset(
       'assets/legal/THIRD_PARTY_NOTICES.md',
       <String>['NetPilot third-party notices'],
-      '47cc0bf79826b939bde780dea58470675984bdfa73bcd08cfbafdcfff16e1378',
-      52559),
+      '4231e1e7e59ccdafcdcd6825686fc88c3d890e3c1936da61930209c20cdb0bcb',
+      53764),
+  BundledLicenseAsset(
+      'assets/legal/ANDROID_GO_NOTICES.json',
+      <String>['Android Go runtime and linked module notices'],
+      '9e7d0d52b221259513d74906adccda99a47edf7ec5cb989cd3397707ddfff09b',
+      426461),
+  BundledLicenseAsset(
+      'assets/legal/QUIC_GO_LICENSE.txt',
+      <String>[
+        'github.com/metacubex/quic-go@v0.59.1-0.20260606115121-0662b57ad5bf (module root LICENSE declaration)'
+      ],
+      '77d0b7b53e8abb84cf4dd3f9945a7fdf27044240d2e8023966a721a9a46fe96e',
+      1091),
+  BundledLicenseAsset(
+      'assets/legal/MIHOMO_FAKETCP_LICENSE.txt',
+      <String>['Mihomo faketcp (tcpraw-derived)'],
+      '0f892a0c3a910e7c59ba0dfe4178f64bc4d64a2f476d5ce1a3906d65631ad517',
+      1128),
+  BundledLicenseAsset(
+      'assets/legal/MIHOMO_KCPTUN_LICENSE.txt',
+      <String>['Mihomo kcptun-derived code'],
+      '0013dccd233c44fdf6878ed92e23b230be685b5477cef0e821ad113b7e583783',
+      1071),
   BundledLicenseAsset(
       'assets/legal/GO_SQLITE3_LICENSE.txt',
       <String>[
@@ -218,10 +240,11 @@ bool _sameJson(Object? actual, Object? expected) {
 const _androidXFiveArtifactMetadata =
     "{\"schema\":\"netpilot.exact-maven-five-artifact-licenses.v1\",\"declared_expression\":\"Apache-2.0\",\"original_text_sha256\":\"809fa1ed21450f59827d1e9aec720bbc4b687434fa22283c6cb5dd82a47ab9c0\",\"original_text_size_bytes\":10175,\"artifact_bindings\":[{\"group\":\"androidx.annotation\",\"name\":\"annotation-jvm\",\"version\":\"1.9.1\",\"bom-ref\":\"maven:androidx.annotation:annotation-jvm:1.9.1\",\"purl\":\"pkg:maven/androidx.annotation/annotation-jvm@1.9.1\",\"artifact\":{\"name\":\"annotation-jvm-1.9.1.jar\",\"sha256\":\"1e343917ebf27ba96fe4dc52b1cad7fd32b738fbc6355bb6cd5b3b305d7212d0\",\"size\":60577},\"direct_publisher_pom\":{\"path\":\"ui/flutter/assets/legal/MAVEN_ANNOTATION_JVM_1.9.1.pom\",\"sha256\":\"89b99c218d60019316b50aab79816707bc21696c896a030e1b1ae038961bcb8e\",\"size_bytes\":1826,\"direct_license_statements\":[{\"distribution\":\"repo\",\"name\":\"The Apache Software License, Version 2.0\",\"url\":\"http://www.apache.org/licenses/LICENSE-2.0.txt\"}]},\"original_archive_member_chain\":[\"META-INF/androidx/annotation/annotation/LICENSE.txt\"],\"original_terms_sha256\":\"809fa1ed21450f59827d1e9aec720bbc4b687434fa22283c6cb5dd82a47ab9c0\",\"original_terms_size_bytes\":10175},{\"group\":\"androidx.exifinterface\",\"name\":\"exifinterface\",\"version\":\"1.4.1\",\"bom-ref\":\"maven:androidx.exifinterface:exifinterface:1.4.1\",\"purl\":\"pkg:maven/androidx.exifinterface/exifinterface@1.4.1\",\"artifact\":{\"name\":\"exifinterface-1.4.1.aar\",\"sha256\":\"17e17a6b86bb54074d3a7ecfa695ab920eaff4cf667a8371ed82e377580cfcf6\",\"size\":75523},\"direct_publisher_pom\":{\"path\":\"ui/flutter/assets/legal/MAVEN_EXIFINTERFACE_1.4.1.pom\",\"sha256\":\"944e867584e20748613cc7610bd5fa10a968cc98cb59fdfdb863e9f0201df289\",\"size_bytes\":2004,\"direct_license_statements\":[{\"distribution\":\"repo\",\"name\":\"The Apache Software License, Version 2.0\",\"url\":\"http://www.apache.org/licenses/LICENSE-2.0.txt\"}]},\"original_archive_member_chain\":[\"META-INF/androidx/exifinterface/exifinterface/LICENSE.txt\"],\"original_terms_sha256\":\"809fa1ed21450f59827d1e9aec720bbc4b687434fa22283c6cb5dd82a47ab9c0\",\"original_terms_size_bytes\":10175},{\"group\":\"androidx.room\",\"name\":\"room-common-jvm\",\"version\":\"2.7.0\",\"bom-ref\":\"maven:androidx.room:room-common-jvm:2.7.0\",\"purl\":\"pkg:maven/androidx.room/room-common-jvm@2.7.0\",\"artifact\":{\"name\":\"room-common-jvm-2.7.0.jar\",\"sha256\":\"b2a00b88c8b8d810d07ecbdf92fdff47db7f0ea884efe5c31cda7a526c9b1ae5\",\"size\":63047},\"direct_publisher_pom\":{\"path\":\"ui/flutter/assets/legal/MAVEN_ROOM_COMMON_JVM_2.7.0.pom\",\"sha256\":\"8ea01b5d78a7eee5697975ab5d0ef5b8aad1f9566dc915b1807858f6b9270be8\",\"size_bytes\":4795,\"direct_license_statements\":[{\"distribution\":\"repo\",\"name\":\"The Apache Software License, Version 2.0\",\"url\":\"http://www.apache.org/licenses/LICENSE-2.0.txt\"}]},\"original_archive_member_chain\":[\"META-INF/androidx/room/room-common/LICENSE.txt\"],\"original_terms_sha256\":\"809fa1ed21450f59827d1e9aec720bbc4b687434fa22283c6cb5dd82a47ab9c0\",\"original_terms_size_bytes\":10175},{\"group\":\"androidx.sqlite\",\"name\":\"sqlite-android\",\"version\":\"2.5.0\",\"bom-ref\":\"maven:androidx.sqlite:sqlite-android:2.5.0\",\"purl\":\"pkg:maven/androidx.sqlite/sqlite-android@2.5.0\",\"artifact\":{\"name\":\"sqlite-release.aar\",\"sha256\":\"2b02be3aed8d2994021afe072185af94e29422ffe8066df88868efaca1161ef0\",\"size\":39449},\"direct_publisher_pom\":{\"path\":\"ui/flutter/assets/legal/MAVEN_SQLITE_ANDROID_2.5.0.pom\",\"sha256\":\"e5dc07ce1a335bcd127c3d04b594dd2a83f61887a5e933327373866cc4edbf30\",\"size_bytes\":3184,\"direct_license_statements\":[{\"distribution\":\"repo\",\"name\":\"The Apache Software License, Version 2.0\",\"url\":\"http://www.apache.org/licenses/LICENSE-2.0.txt\"}]},\"original_archive_member_chain\":[\"META-INF/androidx/sqlite/sqlite/LICENSE.txt\"],\"original_terms_sha256\":\"809fa1ed21450f59827d1e9aec720bbc4b687434fa22283c6cb5dd82a47ab9c0\",\"original_terms_size_bytes\":10175},{\"group\":\"androidx.sqlite\",\"name\":\"sqlite-framework-android\",\"version\":\"2.5.0\",\"bom-ref\":\"maven:androidx.sqlite:sqlite-framework-android:2.5.0\",\"purl\":\"pkg:maven/androidx.sqlite/sqlite-framework-android@2.5.0\",\"artifact\":{\"name\":\"sqlite-framework-release.aar\",\"sha256\":\"850de703d95b91f504774981a90fa829799cdfc9eab203692d24a0c40d7e71e7\",\"size\":50435},\"direct_publisher_pom\":{\"path\":\"ui/flutter/assets/legal/MAVEN_SQLITE_FRAMEWORK_ANDROID_2.5.0.pom\",\"sha256\":\"8d1f2657347e05d7145990bdc84d091a296a2ce1eccc007c25e71ebaef02ceec\",\"size_bytes\":3434,\"direct_license_statements\":[{\"distribution\":\"repo\",\"name\":\"The Apache Software License, Version 2.0\",\"url\":\"http://www.apache.org/licenses/LICENSE-2.0.txt\"}]},\"original_archive_member_chain\":[\"META-INF/androidx/sqlite/sqlite-framework/LICENSE.txt\"],\"original_terms_sha256\":\"809fa1ed21450f59827d1e9aec720bbc4b687434fa22283c6cb5dd82a47ab9c0\",\"original_terms_size_bytes\":10175}],\"scope\":\"Only exact direct publisher POM statements and own artifact LICENSE members for the five listed artifacts; embedded/transitive/corresponding-source/notice completeness and legal compatibility remain separate.\",\"legal_review\":\"unknown\",\"rights_or_compatibility_approval\":false,\"embedded_or_transitive_coverage_claimed\":false}";
 
-String _checkedText(String text, String expectedSha256, int expectedBytes) {
+String _checkedText(String text, String expectedSha256, int expectedBytes,
+    {int maxBytes = 64 * 1024}) {
   final bytes = utf8.encode(text);
   if (bytes.isEmpty ||
-      bytes.length > 64 * 1024 ||
+      bytes.length > maxBytes ||
       bytes.length != expectedBytes ||
       sha256.convert(bytes).toString() != expectedSha256) {
     throw const FormatException('Bundled original license bytes changed');
@@ -268,6 +291,14 @@ String decodeBundledLicenseAsset(String asset, String encoded) {
     throw const FormatException('Unknown bundled license asset');
   }
   final entry = matching.single;
+  if (asset == 'assets/legal/ANDROID_GO_NOTICES.json') {
+    _checkedText(encoded, entry.sha256, entry.bytes, maxBytes: entry.bytes);
+    final data = jsonDecode(encoded) as Map<String, dynamic>;
+    return (data['notices'] as List<dynamic>).map((notice) {
+      final sources = (notice['sources'] as List<dynamic>).join('\n');
+      return '$sources\n\n${notice['text']}';
+    }).join('\n\n');
+  }
   _checkedText(encoded, entry.sha256, entry.bytes);
   if (entry.modulePackage != null) {
     return decodeModuleRootLicenseRecord(encoded, entry.modulePackage!);

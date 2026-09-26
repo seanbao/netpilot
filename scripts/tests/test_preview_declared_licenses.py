@@ -18,9 +18,10 @@ class PreviewDeclaredLicensesTest(unittest.TestCase):
         # not copied from P._DECLARED_LICENSES at test runtime.
         return [
             {"path": "LICENSE", "sha256": "3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986", "size": 35149},
-            {"path": "THIRD_PARTY_NOTICES.md", "sha256": "47cc0bf79826b939bde780dea58470675984bdfa73bcd08cfbafdcfff16e1378", "size": 52559},
+            {"path": "THIRD_PARTY_NOTICES.md", "sha256": "4231e1e7e59ccdafcdcd6825686fc88c3d890e3c1936da61930209c20cdb0bcb", "size": 53764},
             {"path": "ui/flutter/assets/legal/OKHTTP_LICENSE.txt", "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30", "size": 11358},
             {"path": "ui/flutter/assets/legal/OKIO_LICENSE.txt", "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30", "size": 11358},
+            {"path": "ui/flutter/assets/legal/QUIC_GO_LICENSE.txt", "sha256": "77d0b7b53e8abb84cf4dd3f9945a7fdf27044240d2e8023966a721a9a46fe96e", "size": 1091},
             {"path": "ui/flutter/assets/legal/GO_SQLITE3_LICENSE.txt", "sha256": "8929c89a593807bf0c042272adc7301376a661050876bd702ebdd36cd7c55d2b", "size": 1068},
             {"path": "ui/flutter/assets/legal/JULIANDAY_LICENSE.txt", "sha256": "38ae43959daf953a393a585b2988672cb65a5a541aca0d0be5e72595a0a16883", "size": 1068},
             {"path": "ui/flutter/assets/legal/GOFRS_UUID_LICENSE.txt", "sha256": "92a328e1d5f3269b42e2ce32b4494eafdb3132f204a911c5c95cf3d8465490e4", "size": 1082},
@@ -322,6 +323,7 @@ class PreviewDeclaredLicensesTest(unittest.TestCase):
                         self.assertEqual(self.values(component)["netpilot:license_review"],"unknown")
 
     go_modules = (
+        ("github.com/metacubex/quic-go", "v0.59.1-0.20260606115121-0662b57ad5bf", "h1:WvIp5pF+LLZwg0I6555eMVlKFrLrqQqPKob6XW6niyo=", "ui/flutter/assets/legal/QUIC_GO_LICENSE.txt"),
         ("github.com/ncruces/go-sqlite3", "v0.34.3", "h1:DYN5fylZd9C28Rgmo6ie8vbv1SB9/Ddy0kVBTEzM9nk=", "ui/flutter/assets/legal/GO_SQLITE3_LICENSE.txt"),
         ("github.com/ncruces/julianday", "v1.0.0", "h1:fH0OKwa7NWvniGQtxdJRxAgkBMolni2BjDHaWTxqt7M=", "ui/flutter/assets/legal/JULIANDAY_LICENSE.txt"),
         ("github.com/gofrs/uuid/v5", "v5.4.0", "h1:EfbpCTjqMuGyq5ZJwxqzn3Cbr2d0rUZU7v5ycAk/e/0=", "ui/flutter/assets/legal/GOFRS_UUID_LICENSE.txt"),
@@ -334,7 +336,7 @@ class PreviewDeclaredLicensesTest(unittest.TestCase):
                 "properties": P.properties({"evidence": "actual-aar-libgojni-buildinfo",
                     "go:module_sum_kind": "go-directory-checksum-not-file-sha256", "go:module_sum": module_sum})}
 
-    def test_three_exact_go_module_declarations_use_frozen_rows_only(self):
+    def test_exact_go_module_declarations_use_frozen_rows_only(self):
         for identity in self.go_modules:
             with self.subTest(module=identity[0]), \
                  mock.patch.object(P, "hash_file", side_effect=AssertionError("unexpected new file I/O")), \

@@ -277,6 +277,7 @@ class TargetPageClient extends old.Grants {
   int? targetDeadlineUnixMs;
   TargetIdentityView endpoint = cacheTarget;
   CacheIntentStore? store;
+  Completer<void>? beforeGrantPersistence;
   final savedSlots = <pb.EnhancementGrantSlot>[];
 
   @override
@@ -378,6 +379,7 @@ class TargetPageClient extends old.Grants {
   Future<pb.EnhancementGrantMutationResponse> send(
       PreparedEnhancementGrantMutation p,
       {required Future<void> Function() persistBeforeSend}) async {
+    if (beforeGrantPersistence case final gate?) await gate.future;
     await persistBeforeSend();
     if (store != null) {
       expect(store!.snapshot.intent!.enhancementGrantCommand.handle.toProto(),
@@ -910,7 +912,8 @@ void main() {
       expect(
           find.descendant(
               of: card,
-              matching: find.text('${cacheTarget.value}:8443 · TCP · Any IP family')),
+              matching:
+                  find.text('${cacheTarget.value}:8443 · TCP · Any IP family')),
           findsOneWidget);
       expect(
           find.descendant(
@@ -1075,6 +1078,53 @@ void main() {
     expect(c.prepares, 0);
     expect(c.sends, 0);
   });
+  testWidgets(
+      'a target switch closes its open review and clears its permission draft',
+      (t) async {
+    final client = TargetPageClient()..ambiguous = false;
+    final owner = coordinator(client, CacheIntentStore());
+    addTearDown(owner.dispose);
+    await owner.refresh();
+    await showTarget(t, client, owner, targetOnly: true);
+    final quick = find.byKey(const Key('grant-quick-preview-fastest'));
+    await t.ensureVisible(quick);
+    await t.tap(quick);
+    await t.pumpAndSettle();
+    expect(find.byKey(const Key('grant-confirm')), findsOneWidget);
+    client.endpoint = cacheOtherTarget;
+    await showTarget(t, client, owner, targetOnly: true);
+    expect(find.byKey(const Key('grant-review-sheet')), findsNothing);
+    expect(find.byKey(const Key('grant-confirm')), findsNothing);
+    final preset =
+        t.widget<Semantics>(find.byKey(const Key('grant-preset-boost')));
+    expect(preset.properties.selected, isFalse);
+    expect(client.sends, 0);
+  });
+
+  testWidgets(
+      'retargeting while a revoke is pending prevents dispatch for the old target',
+      (t) async {
+    final client = TargetPageClient();
+    final slot = savedSlot(record('target'), 'active');
+    client.savedSlots.add(slot);
+    final owner = coordinator(client, CacheIntentStore());
+    addTearDown(owner.dispose);
+    await owner.refresh();
+    await showTarget(t, client, owner, targetOnly: true);
+    final gate = client.beforeGrantPersistence = Completer<void>();
+    await t.tap(find.text('Revoke'));
+    await t.pump();
+    expect(client.prepares, 1);
+    client.endpoint = cacheOtherTarget;
+    await showTarget(t, client, owner, targetOnly: true);
+    gate.complete();
+    await t.pumpAndSettle();
+    expect(client.sends, 0);
+    expect(slot.desiredState, 'active');
+    expect(find.text('Permission revoked.'), findsNothing);
+    expect(find.text('Revoke'), findsNothing);
+  });
+
   testWidgets('map editor revokes only the exact target’s saved permission',
       (t) async {
     final c = TargetPageClient();

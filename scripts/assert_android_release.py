@@ -19,6 +19,7 @@ try:
     from scripts.assert_android_legal_assets import (
         AndroidLegalAssetVerificationError,
         verify_android_legal_assets,
+        verify_android_native_notices,
     )
     from scripts.assert_mihomo_geodata_apk import (
         MihomoGeodataApkVerificationError,
@@ -28,6 +29,7 @@ except ModuleNotFoundError:  # Direct execution adds scripts/, not the repositor
     from assert_android_legal_assets import (  # type: ignore[no-redef]
         AndroidLegalAssetVerificationError,
         verify_android_legal_assets,
+        verify_android_native_notices,
     )
     from assert_mihomo_geodata_apk import (  # type: ignore[no-redef]
         MihomoGeodataApkVerificationError,
@@ -530,6 +532,7 @@ def main() -> int:
         verify_control_v1_protobuf_fields(args.apk)
         verify_mihomo_geodata_apk(args.apk)
         verify_android_legal_assets(args.apk)
+        verify_android_native_notices(args.apk, result.abi)
     except (
         AndroidReleaseVerificationError,
         AndroidLegalAssetVerificationError,

@@ -97,7 +97,19 @@ class DiagnosticReportInput {
   int get nowSeconds => renderContext.nowSeconds;
 }
 
+typedef _RouteLabel = String Function(String);
+
 String buildDiagnosticReport(DiagnosticReportInput input) {
+  // A subscription can put arbitrary text in an adapter name. Local aliases
+  // preserve path and chain relationships without persisting an identifier.
+  final aliases = <String, String>{};
+  String routeLabel(String name) {
+    if (const {'', 'DIRECT', 'REJECT', 'REJECT-DROP', 'PASS'}.contains(name)) {
+      return name;
+    }
+    return aliases.putIfAbsent(name, () => 'route-${aliases.length + 1}');
+  }
+
   final t = input.t;
   final status = input.status;
   final lifecycle = status.lifecycle;
@@ -206,7 +218,7 @@ String buildDiagnosticReport(DiagnosticReportInput input) {
         input.startupSelfTestError.isNotEmpty)
       'startup_self_test_error_present=true',
     if (monitor != null)
-      ..._runtimeMonitorLines(monitor, input.exportEvidenceLevel),
+      ..._runtimeMonitorLines(routeLabel, monitor, input.exportEvidenceLevel),
     'runtime_apply_state=${_runtimeApplyStateValue(lifecycle.artifactApply.state)}',
     if (lifecycle.artifactApply.targetCoreStateVersion case final target?)
       'runtime_apply_target_core_state_version=$target',
@@ -270,10 +282,11 @@ String buildDiagnosticReport(DiagnosticReportInput input) {
         index,
         input.exportEvidenceLevel,
       ),
-    ..._compileLines(input),
+    ..._compileLines(routeLabel, input),
   ];
   if (pathProbeResult != null) {
-    lines.addAll(_pathProbeLines(pathProbeResult, input.exportEvidenceLevel));
+    lines.addAll(_pathProbeLines(
+        routeLabel, pathProbeResult, input.exportEvidenceLevel));
   }
   final notificationPermission = input.notificationPermission;
   if (notificationPermission != null) {
@@ -286,7 +299,7 @@ String buildDiagnosticReport(DiagnosticReportInput input) {
     lines.addAll(_profileLines(profile, input.exportEvidenceLevel));
   }
   if (runtimeConfig != null) {
-    lines.addAll(_runtimeConfigLines(input, runtimeConfig));
+    lines.addAll(_runtimeConfigLines(routeLabel, input, runtimeConfig));
   }
   return lines.join('\n');
 }
@@ -350,6 +363,9 @@ String diagnosticFreeTextValue(String value) {
   return diagnosticValue(value).isEmpty ? '' : '<redacted-free-text>';
 }
 
+String _diagnosticProbeExpected(String value) =>
+    isStandardProbeExpectation(value) ? value : diagnosticFreeTextValue(value);
+
 String diagnosticUrlValue(String value) {
   final normalized = diagnosticValue(value);
   final schemeSeparator = normalized.indexOf('://');
@@ -357,7 +373,7 @@ String diagnosticUrlValue(String value) {
     return '<redacted-invalid-url>';
   }
   final scheme = normalized.substring(0, schemeSeparator);
-  if (!RegExp(r'^[A-Za-z][A-Za-z0-9+.-]*$').hasMatch(scheme)) {
+  if (!const {'http', 'https'}.contains(scheme.toLowerCase())) {
     return '<redacted-invalid-url>';
   }
   try {
@@ -964,6 +980,7 @@ String _sessionIdentityState(TunnelSessionIdentityView session) =>
     };
 
 List<String> _runtimeMonitorLines(
+  _RouteLabel routeLabel,
   RuntimeMonitorStatusView monitor,
   DiagnosticExportEvidenceLevel evidenceLevel,
 ) {
@@ -1014,7 +1031,7 @@ List<String> _runtimeMonitorLines(
           'adaptive_route_plan_primary_type=${diagnosticValue(value.type)}',
         if (evidenceLevel.includesConnectionEvidence &&
             plan.primary?.name.isNotEmpty == true)
-          'adaptive_route_plan_primary_name=${diagnosticValue(plan.primary!.name)}',
+          'adaptive_route_plan_primary_name=${routeLabel(plan.primary!.name)}',
         if (!evidenceLevel.includesConnectionEvidence &&
             plan.primary?.name.isNotEmpty == true)
           'adaptive_route_plan_primary_name_present=true',
@@ -1022,7 +1039,7 @@ List<String> _runtimeMonitorLines(
           'adaptive_route_plan_secondary_type=${diagnosticValue(value.type)}',
         if (evidenceLevel.includesConnectionEvidence &&
             plan.secondary?.name.isNotEmpty == true)
-          'adaptive_route_plan_secondary_name=${diagnosticValue(plan.secondary!.name)}',
+          'adaptive_route_plan_secondary_name=${routeLabel(plan.secondary!.name)}',
         if (!evidenceLevel.includesConnectionEvidence &&
             plan.secondary?.name.isNotEmpty == true)
           'adaptive_route_plan_secondary_name_present=true',
@@ -1037,9 +1054,9 @@ List<String> _runtimeMonitorLines(
       'adaptive_route_plan_outcome_hedged=${outcome.hedged}',
       'adaptive_route_plan_outcome_observed_unix_ms=${outcome.observedUnixMs}',
       if (evidenceLevel.includesConnectionEvidence)
-        'adaptive_route_plan_outcome_recommended=${diagnosticValue(outcome.recommendedAdapter)}',
+        'adaptive_route_plan_outcome_recommended=${routeLabel(outcome.recommendedAdapter)}',
       if (evidenceLevel.includesConnectionEvidence)
-        'adaptive_route_plan_outcome_winner=${diagnosticValue(outcome.winnerAdapter)}',
+        'adaptive_route_plan_outcome_winner=${routeLabel(outcome.winnerAdapter)}',
     ] else
       'adaptive_route_plan_outcome_observed=false',
   ];
@@ -1063,7 +1080,8 @@ List<String> _runtimeEventLines(
   ];
 }
 
-List<String> _compileLines(DiagnosticReportInput input) {
+List<String> _compileLines(
+    _RouteLabel routeLabel, DiagnosticReportInput input) {
   final exportCount = input.exportEvidenceLevel.includesConnectionEvidence
       ? (input.compiledRuntimeRules.length < 5
           ? input.compiledRuntimeRules.length
@@ -1081,6 +1099,7 @@ List<String> _compileLines(DiagnosticReportInput input) {
     'compile_runtime_rule_export_count=$exportCount',
     for (var index = 0; index < exportCount; index++)
       ..._compiledRuntimeRuleLines(
+        routeLabel,
         input.t,
         input.runtimeConfig,
         input.compiledRuntimeRules[index],
@@ -1090,6 +1109,7 @@ List<String> _compileLines(DiagnosticReportInput input) {
 }
 
 List<String> _compiledRuntimeRuleLines(
+  _RouteLabel routeLabel,
   AppStrings t,
   RuntimeConfigView? runtimeConfig,
   CompiledRuntimeRuleView rule,
@@ -1118,7 +1138,7 @@ List<String> _compiledRuntimeRuleLines(
     '${prefix}_source_label=${diagnosticValue(t.runtimeRuleSourceValue(rule.source))}',
     '${prefix}_layer=${diagnosticValue(ruleExplanationLayerKey(layer))}',
     '${prefix}_match=${diagnosticValue(diagnosticMatchKey(rule.matchKind, rule.matchValue))}',
-    '${prefix}_path=${diagnosticValue(rule.path.label)}',
+    '${prefix}_path=${routeLabel(rule.path.label)}',
     '${prefix}_rollback=${diagnosticValue(ruleExplanationRollbackKey(rollback))}',
     if (rollback != RuleExplanationRollback.none)
       '${prefix}_rollback_label=${diagnosticValue(_rollbackLabel(t, rollback))}',
@@ -1137,6 +1157,7 @@ String _rollbackLabel(AppStrings t, RuleExplanationRollback rollback) {
 }
 
 List<String> _pathProbeLines(
+  _RouteLabel routeLabel,
   PathProbeResultView result,
   DiagnosticExportEvidenceLevel evidenceLevel,
 ) {
@@ -1149,7 +1170,7 @@ List<String> _pathProbeLines(
     if (evidenceLevel.includesConnectionEvidence)
       'path_probe_url=${diagnosticUrlValue(result.url)}',
     if (evidenceLevel.includesConnectionEvidence)
-      'path_probe_expected=${diagnosticValue(result.expected)}',
+      'path_probe_expected=${_diagnosticProbeExpected(result.expected)}',
     'path_probe_source=${diagnosticValue(result.pathSource)}',
     'path_probe_results=${result.results.length}',
     if (result.pathCountTotal > 0)
@@ -1170,20 +1191,21 @@ List<String> _pathProbeLines(
       if (result.provenance case final provenance?)
         ..._runtimeEvidenceProvenanceLines(provenance, 'path_probe'),
     for (var index = 0; index < detailExportCount; index++)
-      ..._pathProbeItemLines(result.results[index], index),
+      ..._pathProbeItemLines(routeLabel, result.results[index], index),
   ];
 }
 
-List<String> _pathProbeItemLines(PathProbeItemView item, int index) {
+List<String> _pathProbeItemLines(
+    _RouteLabel routeLabel, PathProbeItemView item, int index) {
   final prefix = 'path_probe_${index + 1}';
   return [
-    '${prefix}_path=${diagnosticValue(item.path.label)}',
-    '${prefix}_tag=${diagnosticValue(item.tag)}',
+    '${prefix}_path=${routeLabel(item.path.label)}',
+    '${prefix}_tag=${routeLabel(item.tag)}',
     '${prefix}_ok=${item.ok}',
     if (item.delayMs >= 0) '${prefix}_delay_ms=${item.delayMs}',
     if (item.statusCode > 0) '${prefix}_status_code=${item.statusCode}',
     if (item.expected.isNotEmpty)
-      '${prefix}_expected=${diagnosticValue(item.expected)}',
+      '${prefix}_expected=${_diagnosticProbeExpected(item.expected)}',
     if (item.error.isNotEmpty)
       '${prefix}_error=${diagnosticFreeTextValue(item.error)}',
   ];
@@ -1197,7 +1219,7 @@ List<String> _profileLines(
     if (evidenceLevel.includesConnectionEvidence)
       'profile_id=${diagnosticValue(profile.id)}',
     if (evidenceLevel.includesConnectionEvidence)
-      'profile_source=${diagnosticValue(profile.sourceName)}',
+      'profile_source_present=${profile.sourceName.isNotEmpty}',
     if (profile.configHash.isNotEmpty)
       'profile_config_hash=${diagnosticValue(profile.configHash)}',
     'profile_engine=${diagnosticValue(profile.engine)}',
@@ -1210,6 +1232,7 @@ List<String> _profileLines(
 }
 
 List<String> _runtimeConfigLines(
+  _RouteLabel routeLabel,
   DiagnosticReportInput input,
   RuntimeConfigView sourceConfig,
 ) {
@@ -1240,10 +1263,10 @@ List<String> _runtimeConfigLines(
     'runtime_log_level=${diagnosticValue(config.runtimePolicy.logLevel)}',
     'runtime_cache_ttl_seconds=${config.runtimePolicy.cacheTtlSeconds}',
     'runtime_bandwidth_bytes=${config.runtimePolicy.bandwidthBytes}',
-    'runtime_probe_expected=${diagnosticValue(config.runtimePolicy.probeExpected)}',
+    'runtime_probe_expected=${_diagnosticProbeExpected(config.runtimePolicy.probeExpected)}',
     'runtime_candidate_path_count=${config.runtimePolicy.candidatePaths.length}',
     if (includeConnectionEvidence)
-      'runtime_candidate_paths=${diagnosticValue(config.runtimePolicy.candidatePaths.map((path) => path.label).join(','))}',
+      'runtime_candidate_paths=${config.runtimePolicy.candidatePaths.map((path) => routeLabel(path.label)).join(',')}',
     'available_paths=${config.availablePaths.length}',
     'rule_overlays=${config.ruleOverlays.length}',
     'decision_cache=${config.decisionCache.length}',
@@ -1364,7 +1387,8 @@ List<String> _runtimeConfigLines(
     lines.add('runtime_change_export_limit=$runtimeChangeExportLimit');
   }
   for (var index = 0; index < exportedChanges.length; index++) {
-    lines.addAll(_runtimeChangeLines(exportedChanges[index], index));
+    lines
+        .addAll(_runtimeChangeLines(routeLabel, exportedChanges[index], index));
   }
   final smartRouting = input.smartRouting;
   lines.add('effective_rule_stack_available=${smartRouting != null}');
@@ -1378,14 +1402,16 @@ List<String> _runtimeConfigLines(
       includeConnectionEvidence ? hostSummaries.length : 0;
   lines.add('runtime_host_summary_export_count=$hostSummaryExportCount');
   for (var index = 0; index < hostSummaryExportCount; index++) {
-    lines.addAll(_runtimeHostSummaryLines(hostSummaries[index], index));
+    lines.addAll(
+        _runtimeHostSummaryLines(routeLabel, hostSummaries[index], index));
   }
   final decisionCacheExportCount = includeConnectionEvidence
       ? (config.decisionCache.length < 5 ? config.decisionCache.length : 5)
       : 0;
   lines.add('decision_cache_export_count=$decisionCacheExportCount');
   for (var index = 0; index < decisionCacheExportCount; index++) {
-    lines.addAll(_decisionCacheLines(config.decisionCache[index], index));
+    lines.addAll(
+        _decisionCacheLines(routeLabel, config.decisionCache[index], index));
   }
   final observations = [...config.observations]
     ..sort((left, right) => right.lastEventAt.compareTo(left.lastEventAt));
@@ -1393,7 +1419,8 @@ List<String> _runtimeConfigLines(
       includeConnectionEvidence ? observations.length : 0;
   lines.add('runtime_connection_export_count=$observationExportCount');
   for (var index = 0; index < observationExportCount; index++) {
-    lines.addAll(_runtimeObservationLines(observations[index], index));
+    lines.addAll(
+        _runtimeObservationLines(routeLabel, observations[index], index));
   }
   final suspects = config.suspectObservations;
   final suspectExportCount = includeConnectionEvidence
@@ -1401,7 +1428,7 @@ List<String> _runtimeConfigLines(
       : 0;
   lines.add('runtime_suspect_export_count=$suspectExportCount');
   for (var index = 0; index < suspectExportCount; index++) {
-    lines.addAll(_runtimeSuspectLines(suspects[index], index));
+    lines.addAll(_runtimeSuspectLines(routeLabel, suspects[index], index));
   }
   final samples = [...config.metricSamples]
     ..sort((left, right) => right.recordedAt.compareTo(left.recordedAt));
@@ -1415,12 +1442,13 @@ List<String> _runtimeConfigLines(
     'runtime_metric_sample_failure_count=${samples.where((sample) => !sample.success).length}',
   );
   for (var index = 0; index < metricSampleExportCount; index++) {
-    lines.addAll(_metricSampleLines(samples[index], index));
+    lines.addAll(_metricSampleLines(routeLabel, samples[index], index));
   }
   return lines;
 }
 
-List<String> _runtimeChangeLines(RuntimeChangeView change, int index) {
+List<String> _runtimeChangeLines(
+    _RouteLabel routeLabel, RuntimeChangeView change, int index) {
   final prefix = 'runtime_change_${index + 1}';
   return [
     if (change.id.isNotEmpty) '${prefix}_id=${diagnosticValue(change.id)}',
@@ -1431,7 +1459,7 @@ List<String> _runtimeChangeLines(RuntimeChangeView change, int index) {
     if (change.matchKind.isNotEmpty)
       '${prefix}_match=${diagnosticValue(diagnosticMatchKey(change.matchKind, change.matchValue))}',
     if (change.selectedPath.isNotEmpty)
-      '${prefix}_selected_path=${diagnosticValue(change.selectedPath)}',
+      '${prefix}_selected_path=${routeLabel(change.selectedPath)}',
     if (change.summary.isNotEmpty)
       '${prefix}_summary=${diagnosticFreeTextValue(change.summary)}',
     if (change.rollbackAction.isNotEmpty)
@@ -1440,7 +1468,7 @@ List<String> _runtimeChangeLines(RuntimeChangeView change, int index) {
     if (change.previousRuntimePolicy != null) ...[
       '${prefix}_previous_policy_enabled=${change.previousRuntimePolicy!.enabled}',
       '${prefix}_previous_policy_strategy=${diagnosticValue(change.previousRuntimePolicy!.strategy)}',
-      '${prefix}_previous_policy_candidates=${diagnosticValue(change.previousRuntimePolicy!.candidatePaths.map((path) => path.label).join(','))}',
+      '${prefix}_previous_policy_candidates=${change.previousRuntimePolicy!.candidatePaths.map((path) => routeLabel(path.label)).join(',')}',
     ],
     '${prefix}_has_previous_rule=${change.previousRuleOverlay != null}',
     if (change.previousRuleOverlay != null) ...[
@@ -1452,7 +1480,7 @@ List<String> _runtimeChangeLines(RuntimeChangeView change, int index) {
     if (change.previousDecisionCache != null) ...[
       '${prefix}_previous_cache_id=${diagnosticValue(change.previousDecisionCache!.id)}',
       '${prefix}_previous_cache_match=${diagnosticValue(diagnosticMatchKey(change.previousDecisionCache!.matchKind, change.previousDecisionCache!.matchValue))}',
-      '${prefix}_previous_cache_path=${diagnosticValue(change.previousDecisionCache!.selectedPath.label)}',
+      '${prefix}_previous_cache_path=${routeLabel(change.previousDecisionCache!.selectedPath.label)}',
       '${prefix}_previous_cache_source=${diagnosticValue(change.previousDecisionCache!.source)}',
       '${prefix}_previous_metric_samples=${change.previousMetricSamples.length}',
     ],
@@ -1476,7 +1504,8 @@ List<String> _effectiveRuleStackLines({
   ];
 }
 
-List<String> _runtimeHostSummaryLines(RuntimeHostSummary summary, int index) {
+List<String> _runtimeHostSummaryLines(
+    _RouteLabel routeLabel, RuntimeHostSummary summary, int index) {
   final prefix = 'runtime_host_summary_${index + 1}';
   return [
     '${prefix}_host=${diagnosticValue(summary.host)}',
@@ -1486,7 +1515,7 @@ List<String> _runtimeHostSummaryLines(RuntimeHostSummary summary, int index) {
     '${prefix}_failed_samples=${summary.failedSampleCount}',
     '${prefix}_success_samples=${summary.successSampleCount}',
     if (summary.latestPath.isNotEmpty)
-      '${prefix}_latest_path=${diagnosticValue(summary.latestPath)}',
+      '${prefix}_latest_path=${routeLabel(summary.latestPath)}',
     if (summary.latestReason.isNotEmpty)
       '${prefix}_latest_reason=${diagnosticFreeTextValue(summary.latestReason)}',
     if (summary.lastEventAt > 0)
@@ -1494,11 +1523,12 @@ List<String> _runtimeHostSummaryLines(RuntimeHostSummary summary, int index) {
   ];
 }
 
-List<String> _decisionCacheLines(DecisionCacheView cache, int index) {
+List<String> _decisionCacheLines(
+    _RouteLabel routeLabel, DecisionCacheView cache, int index) {
   final prefix = 'decision_cache_${index + 1}';
   return [
     '${prefix}_match=${diagnosticValue(diagnosticMatchKey(cache.matchKind, cache.matchValue))}',
-    '${prefix}_path=${diagnosticValue(cache.selectedPath.label)}',
+    '${prefix}_path=${routeLabel(cache.selectedPath.label)}',
     if (cache.strategy.isNotEmpty)
       '${prefix}_strategy=${diagnosticValue(cache.strategy)}',
     if (cache.reason.isNotEmpty)
@@ -1518,6 +1548,7 @@ List<String> _decisionCacheLines(DecisionCacheView cache, int index) {
 }
 
 List<String> _runtimeObservationLines(
+  _RouteLabel routeLabel,
   RuntimeObservationView observation,
   int index,
 ) {
@@ -1533,11 +1564,11 @@ List<String> _runtimeObservationLines(
     if (observation.rule.isNotEmpty)
       '${prefix}_rule=${diagnosticValue(observation.rule)}',
     if (observation.outbound.isNotEmpty)
-      '${prefix}_outbound=${diagnosticValue(observation.outbound)}',
+      '${prefix}_outbound=${routeLabel(observation.outbound)}',
     if (observation.outboundType.isNotEmpty)
       '${prefix}_outbound_type=${diagnosticValue(observation.outboundType)}',
     if (observation.chain.isNotEmpty)
-      '${prefix}_chain=${diagnosticValue(observation.chain.join(','))}',
+      '${prefix}_chain=${observation.chain.map(routeLabel).join(',')}',
     '${prefix}_upload_bytes=${observation.uploadBytes}',
     '${prefix}_download_bytes=${observation.downloadBytes}',
     '${prefix}_suspect=${observation.suspect}',
@@ -1554,6 +1585,7 @@ List<String> _runtimeObservationLines(
 }
 
 List<String> _runtimeSuspectLines(
+  _RouteLabel routeLabel,
   RuntimeObservationView observation,
   int index,
 ) {
@@ -1566,7 +1598,7 @@ List<String> _runtimeSuspectLines(
     if (observation.destination.isNotEmpty)
       '${prefix}_destination=${diagnosticValue(observation.destination)}',
     if (observation.outbound.isNotEmpty)
-      '${prefix}_outbound=${diagnosticValue(observation.outbound)}',
+      '${prefix}_outbound=${routeLabel(observation.outbound)}',
     if (observation.outboundType.isNotEmpty)
       '${prefix}_outbound_type=${diagnosticValue(observation.outboundType)}',
     '${prefix}_upload_bytes=${observation.uploadBytes}',
@@ -1576,11 +1608,12 @@ List<String> _runtimeSuspectLines(
   ];
 }
 
-List<String> _metricSampleLines(MetricSampleView sample, int index) {
+List<String> _metricSampleLines(
+    _RouteLabel routeLabel, MetricSampleView sample, int index) {
   final prefix = 'runtime_metric_sample_${index + 1}';
   return [
     '${prefix}_match=${diagnosticValue(diagnosticMatchKey(sample.matchKind, sample.matchValue))}',
-    '${prefix}_path=${diagnosticValue(sample.path.label)}',
+    '${prefix}_path=${routeLabel(sample.path.label)}',
     '${prefix}_success=${sample.success}',
     if (sample.latencyMs > 0) '${prefix}_latency_ms=${sample.latencyMs}',
     if (sample.throughputBps > 0)

@@ -693,6 +693,7 @@ android-aar:
 			--aar "$$tmp_aar" --expected-abi "$(ANDROID_AAR_ABI)"; \
 		PYTHONDONTWRITEBYTECODE=1 python3 scripts/android_go_toolchain.py \
 			--verify-aar "$$tmp_aar"; \
+		PYTHONDONTWRITEBYTECODE=1 python3 scripts/android_native_notices.py "$$tmp_aar" --abi "$(ANDROID_AAR_ABI)"; \
 		mv -f "$$tmp_aar" "$(ANDROID_AAR_PATH)"; \
 		tmp_sources="$${tmp_aar%.aar}-sources.jar"; \
 		if [[ -f "$$tmp_sources" ]]; then \
@@ -711,6 +712,8 @@ verify-android-aar:
 		--aar "$(ANDROID_AAR_PATH)" --expected-abi "$(ANDROID_AAR_ABI)"
 	$(ENV) && PYTHONDONTWRITEBYTECODE=1 python3 scripts/android_go_toolchain.py \
 		--verify-aar "$(ANDROID_AAR_PATH)"
+	$(ENV) && PYTHONDONTWRITEBYTECODE=1 python3 scripts/android_native_notices.py \
+		"$(ANDROID_AAR_PATH)" --abi "$(ANDROID_AAR_ABI)"
 
 android-lint:
 	$(MAKE) verify-android-aar ANDROID_AAR_ABI=x86_64 ANDROID_AAR_VARIANT=standard

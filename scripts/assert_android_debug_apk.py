@@ -15,6 +15,7 @@ try:
     from scripts.assert_android_legal_assets import (
         AndroidLegalAssetVerificationError,
         verify_android_legal_assets,
+        verify_android_native_notices,
     )
     from scripts.assert_android_release import (
         AndroidReleaseVerificationError,
@@ -33,6 +34,7 @@ except ModuleNotFoundError:  # Direct execution adds scripts/, not the repositor
     from assert_android_legal_assets import (  # type: ignore[no-redef]
         AndroidLegalAssetVerificationError,
         verify_android_legal_assets,
+        verify_android_native_notices,
     )
     from assert_android_release import (  # type: ignore[no-redef]
         AndroidReleaseVerificationError,
@@ -275,6 +277,7 @@ def main() -> int:
         )
         verify_mihomo_geodata_apk(args.apk)
         verify_android_legal_assets(args.apk)
+        verify_android_native_notices(args.apk, result.abi)
     except (
         AndroidDebugApkVerificationError,
         AndroidLegalAssetVerificationError,

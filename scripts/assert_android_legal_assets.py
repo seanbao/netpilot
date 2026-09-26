@@ -4,9 +4,20 @@
 from __future__ import annotations
 
 import argparse
+import gzip
+import json
+import re
 from pathlib import Path
+import subprocess
 import sys
+import zlib
 from zipfile import BadZipFile, ZipFile
+
+
+if __package__:
+    from .android_native_notices import binary_components, check_inventory
+else:
+    from android_native_notices import binary_components, check_inventory
 
 
 REPOSITORY = Path(__file__).resolve().parents[1]
@@ -15,6 +26,10 @@ LEGAL_ASSETS = {
     "assets/flutter_assets/assets/legal/THIRD_PARTY_NOTICES.md": "THIRD_PARTY_NOTICES.md",
     "assets/flutter_assets/assets/legal/SOURCE.md": "SOURCE.md",
     "assets/flutter_assets/assets/legal/PRIVACY.md": "PRIVACY.md",
+    "assets/flutter_assets/assets/legal/ANDROID_GO_NOTICES.json": "ui/flutter/assets/legal/ANDROID_GO_NOTICES.json",
+    "assets/flutter_assets/assets/legal/QUIC_GO_LICENSE.txt": "ui/flutter/assets/legal/QUIC_GO_LICENSE.txt",
+    "assets/flutter_assets/assets/legal/MIHOMO_FAKETCP_LICENSE.txt": "third_party/mihomo/transport/hysteria/conns/faketcp/LICENSE",
+    "assets/flutter_assets/assets/legal/MIHOMO_KCPTUN_LICENSE.txt": "third_party/mihomo/transport/kcptun/LICENSE.md",
     "assets/flutter_assets/assets/legal/GO_SQLITE3_LICENSE.txt": "ui/flutter/assets/legal/GO_SQLITE3_LICENSE.txt",
     "assets/flutter_assets/assets/legal/JULIANDAY_LICENSE.txt": "ui/flutter/assets/legal/JULIANDAY_LICENSE.txt",
     "assets/flutter_assets/assets/legal/GOFRS_UUID_LICENSE.txt": "ui/flutter/assets/legal/GOFRS_UUID_LICENSE.txt",
@@ -85,6 +100,43 @@ class AndroidLegalAssetVerificationError(RuntimeError):
     """Raised when an APK omits or changes a required legal asset."""
 
 
+FLUTTER_NOTICES = "assets/flutter_assets/NOTICES.Z"
+# Runtime packages with their own labels. flutter_localizations shares the
+# Flutter SDK declaration, and sky_engine supplies individual engine notices.
+FLUTTER_NOTICE_PACKAGES = frozenset({
+    "characters", "clock", "collection", "crypto", "fixnum", "flutter", "intl",
+    "material_color_utilities", "meta", "path", "protobuf", "typed_data", "vector_math",
+})
+
+
+def verify_flutter_notices(archive: ZipFile) -> None:
+    if archive.namelist().count(FLUTTER_NOTICES) != 1:
+        raise AndroidLegalAssetVerificationError("APK must contain exactly one Flutter NOTICES.Z")
+    # Bound expansion when the verifier is run on a received APK.
+    with archive.open(FLUTTER_NOTICES) as packed, gzip.GzipFile(fileobj=packed) as compressed:
+        body = compressed.read(16 * 1024 * 1024 + 1)
+    if len(body) > 16 * 1024 * 1024:
+        raise AndroidLegalAssetVerificationError("Flutter notices exceed 16 MiB")
+    labels = set()
+    for section in re.split(r"^-{80}$", body.decode("utf-8"), flags=re.MULTILINE):
+        names, separator, terms = section.strip().partition("\n\n")
+        if separator and terms.strip():
+            labels.update(names.splitlines())
+    missing = FLUTTER_NOTICE_PACKAGES - labels
+    if missing:
+        raise AndroidLegalAssetVerificationError("missing Flutter package notices: " + ", ".join(sorted(missing)))
+
+
+def verify_android_native_notices(apk: Path, abi: str) -> None:
+    try:
+        inventory = binary_components(apk, abi)
+        with ZipFile(apk) as archive:
+            bundled = json.loads(archive.read("assets/flutter_assets/assets/legal/ANDROID_GO_NOTICES.json"))
+        check_inventory(inventory, bundled)
+    except (BadZipFile, KeyError, OSError, ValueError, subprocess.SubprocessError) as error:
+        raise AndroidLegalAssetVerificationError(f"cannot verify linked Android Go notices: {error}") from error
+
+
 def verify_android_legal_assets(
     apk: Path,
     repository: Path = REPOSITORY,
@@ -108,7 +160,8 @@ def verify_android_legal_assets(
                     raise AndroidLegalAssetVerificationError(
                         f"APK legal asset differs from source: {asset}"
                     )
-    except (BadZipFile, KeyError, OSError) as error:
+            verify_flutter_notices(archive)
+    except (BadZipFile, KeyError, OSError, EOFError, UnicodeError, zlib.error) as error:
         raise AndroidLegalAssetVerificationError(
             f"cannot inspect APK legal assets: {error}"
         ) from error

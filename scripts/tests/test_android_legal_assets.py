@@ -1,7 +1,9 @@
 from pathlib import Path
 import tempfile
 import unittest
+from unittest import mock
 from zipfile import ZipFile
+import gzip
 import hashlib
 import json
 import re
@@ -20,6 +22,26 @@ class AndroidLegalAssetsTest(unittest.TestCase):
         'GO_KRYPTO_LICENSE.json', 'BROTLI_LICENSE.json', 'AJG_FORM_LICENSE.json',
         'GENERIC_LIST_GO_LICENSE.json', 'BODGIT_PLUMBING_LICENSE.json', 'BODGIT_WINDOWS_LICENSE.json',
     )
+
+    def test_checks_package_headings_in_compressed_flutter_notices(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            apk = self._fixture(root, mutation="missing_flutter_package")
+            with self.assertRaisesRegex(AndroidLegalAssetVerificationError, "missing Flutter package notices: protobuf"):
+                verify_android_legal_assets(apk, root)
+
+    def test_native_inventory_rejects_another_version_even_when_notice_text_is_present(self):
+        inventory = {"go_version": "go1.26.8", "components": [{"path": "example.org/module", "version": "v1.0.0", "sum": "hash-a"}]}
+        with tempfile.TemporaryDirectory() as directory:
+            apk = Path(directory) / "example.apk"
+            with ZipFile(apk, "w") as archive:
+                archive.writestr("assets/flutter_assets/assets/legal/ANDROID_GO_NOTICES.json", json.dumps(inventory))
+            with mock.patch.object(source_guard, "binary_components", return_value=inventory):
+                source_guard.verify_android_native_notices(apk, "arm64-v8a")
+            changed = {"version": "v1.0.1", "path": "example.org/module", "sum": "hash-b"}
+            with mock.patch.object(source_guard, "binary_components", return_value={**inventory, "components": [changed]}):
+                with self.assertRaisesRegex(AndroidLegalAssetVerificationError, "differs from the linked Android binary"):
+                    source_guard.verify_android_native_notices(apk, "arm64-v8a")
 
     def test_all_six_original_records_are_real_assets_and_help_stream_is_consumed(self):
         repository=Path(source_guard.__file__).resolve().parents[1]
@@ -43,6 +65,7 @@ class AndroidLegalAssetsTest(unittest.TestCase):
         repository=Path(source_guard.__file__).resolve().parents[1]
         entry_source=(repository/'ui/flutter/lib/app/module_root_license_entries.dart').read_text()
         expected={
+            'QUIC_GO_LICENSE.txt':('77d0b7b53e8abb84cf4dd3f9945a7fdf27044240d2e8023966a721a9a46fe96e',1091),
             'GO_SQLITE3_LICENSE.txt':('8929c89a593807bf0c042272adc7301376a661050876bd702ebdd36cd7c55d2b',1068),
             'JULIANDAY_LICENSE.txt':('38ae43959daf953a393a585b2988672cb65a5a541aca0d0be5e72595a0a16883',1068),
             'GOFRS_UUID_LICENSE.txt':('92a328e1d5f3269b42e2ce32b4494eafdb3132f204a911c5c95cf3d8465490e4',1082),
@@ -50,7 +73,7 @@ class AndroidLegalAssetsTest(unittest.TestCase):
             'OKIO_LICENSE.txt':('cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30',11358),
             'ANDROIDX_WORK_ROOM_LICENSE.json':('4ee854ecaf2912094ebec750438ee0d6fe41983394573ed947e1e6dbf7a4a571',11422),
         }
-        self.assertEqual(len(LEGAL_ASSETS),66)
+        self.assertEqual(len(LEGAL_ASSETS),70)
         for name,(digest,size) in expected.items():
             source='ui/flutter/assets/legal/'+name
             self.assertEqual(LEGAL_ASSETS['assets/flutter_assets/assets/legal/'+name],source)
@@ -73,16 +96,16 @@ class AndroidLegalAssetsTest(unittest.TestCase):
         repository=Path(source_guard.__file__).resolve().parents[1]
         source=(repository/'ui/flutter/lib/app/module_root_license_entries.dart').read_text()
         rows=re.findall(r"BundledLicenseAsset\(\s*'([^']+)'\s*,\s*<String>\[(.*?)\]\s*,\s*'([0-9a-f]{64})'\s*,\s*([0-9]+)",source,re.S)
-        self.assertEqual(len(rows),14)
-        self.assertEqual(len({row[0] for row in rows}),14)
+        self.assertEqual(len(rows),18)
+        self.assertEqual(len({row[0] for row in rows}),18)
         packages=[]
         for asset,labels,digest,size in rows:
             original=(repository/'ui/flutter'/asset).read_bytes()
             self.assertEqual((hashlib.sha256(original).hexdigest(),len(original)),(digest,int(size)))
             self.assertIn('assets/flutter_assets/'+asset,LEGAL_ASSETS)
             packages.extend(re.findall(r"'([^']+)'",labels))
-        self.assertEqual(len(packages),62)
-        self.assertEqual(len(set(packages)),62)
+        self.assertEqual(len(packages),66)
+        self.assertEqual(len(set(packages)),66)
         self.assertEqual(len([name for name in packages if name.startswith('com.squareup.')]),3)
         self.assertEqual(len([name for name in packages if name.startswith('androidx.')]),40)
         collector=ast.parse((repository/'scripts/package_preview_candidate.py').read_bytes())
@@ -172,6 +195,11 @@ class AndroidLegalAssetsTest(unittest.TestCase):
             path.write_bytes(payload)
         apk = root / "fixture.apk"
         with ZipFile(apk, "w") as archive:
+            labels = set(source_guard.FLUTTER_NOTICE_PACKAGES)
+            if mutation == "missing_flutter_package":
+                labels.remove("protobuf")
+            notices = "\n".join(sorted(labels)) + "\n\nOriginal license terms.\n"
+            archive.writestr(source_guard.FLUTTER_NOTICES, gzip.compress(notices.encode()))
             for index, (asset, source) in enumerate(LEGAL_ASSETS.items()):
                 if mutation == "missing" and index == 0:
                     continue

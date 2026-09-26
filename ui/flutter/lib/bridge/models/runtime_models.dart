@@ -1185,6 +1185,11 @@ class RuntimeReloadView {
   }
 }
 
+final _probeStatusPattern = RegExp(r'^[1-5][0-9]{2}(?:[-,][1-5][0-9]{2})*$');
+
+bool isStandardProbeExpectation(String value) =>
+    value == 'auto' || _probeStatusPattern.hasMatch(value);
+
 class RuntimePolicyView {
   RuntimePolicyView({
     required this.enabled,

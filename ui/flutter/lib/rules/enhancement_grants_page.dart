@@ -308,11 +308,13 @@ class _EnhancementGrantsPageState extends State<EnhancementGrantsPage> {
   bool _rules = false;
   bool _targets = false;
   int _readEpoch = 0;
+  int _ownerEpoch = 0;
   int? _lastSourceReadUnixMs;
   _GrantInvalidation? _invalidation;
   bool get _snapshotStale => _invalidation != null;
   Timer? _deadlineTimer;
   StateSetter? _reviewSheetSetState;
+  ModalRoute<void>? _reviewSheetRoute;
   String? _draftScopeLabel;
   String? _outcome;
   bool _reviewSheetOpen = false;
@@ -515,9 +517,15 @@ class _EnhancementGrantsPageState extends State<EnhancementGrantsPage> {
     }
     final ownerChanged = oldWidget.profileId != widget.profileId ||
         oldWidget.initialTarget != widget.initialTarget ||
+        oldWidget.targetOnly != widget.targetOnly ||
+        oldWidget.ordinaryTraffic != widget.ordinaryTraffic ||
         oldWidget.restoreGrantSha256 != widget.restoreGrantSha256 ||
         oldWidget.operations != widget.operations;
     if (ownerChanged) {
+      _ownerEpoch++;
+      _readEpoch++;
+      _retireEditedReview();
+      _activity = null;
       _submittedGrant = null;
       _outcome = null;
       _outcomeSucceeded = false;
@@ -539,6 +547,27 @@ class _EnhancementGrantsPageState extends State<EnhancementGrantsPage> {
       _selectedTarget = null;
       if (ownerChanged) {
         _draftScopeLabel = null;
+        _draftOtherGroups.clear();
+        _within =
+            _proxyToDirect = _directToProxy = _activeProbe = _hedge = false;
+        _editingBoundaries = _showGroupChoices = false;
+        _tunnel = null;
+        _lastSourceReadUnixMs = null;
+        _ordinaryCatalogRead =
+            _ordinaryPaused = _ordinarySetupSaved = _readOnConnect = false;
+        _dailyDraft = null;
+        _dailyRuleCatalog = null;
+        _dailyRules = const [];
+        _targets = widget.initialTarget != null;
+        _rules = widget.ordinaryTraffic;
+        final ownerEpoch = _ownerEpoch;
+        final sheet = _reviewSheetRoute;
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (sheet != null && sheet.isActive) {
+            sheet.navigator?.removeRoute(sheet);
+          }
+          if (_current && ownerEpoch == _ownerEpoch) unawaited(_load());
+        });
       }
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) _updateReviewSheet();
@@ -1140,6 +1169,7 @@ class _EnhancementGrantsPageState extends State<EnhancementGrantsPage> {
     }
     final c = _choices!;
     final request = _previewDraft(c)..freeze();
+    final ownerEpoch = _ownerEpoch;
     final draftRevision = _draftRevision;
     final bindingAtSend = _knownSelectedBinding(request);
     final retained = _reviewSnapshot;
@@ -1196,7 +1226,7 @@ class _EnhancementGrantsPageState extends State<EnhancementGrantsPage> {
             _snapshotStale ||
             _deadlineElapsed ||
             _authorityRevision != originalAuthorityRevision) {
-          if (_current) _invalidateSnapshot();
+          if (_current && ownerEpoch == _ownerEpoch) _invalidateSnapshot();
           return;
         }
         final owner = source.tunnel.runtime.monitor?.routeAuthoritySource;
@@ -1246,7 +1276,7 @@ class _EnhancementGrantsPageState extends State<EnhancementGrantsPage> {
                 () => _sourceCurrent && _draftRevision == draftRevision)
             : await widget.client.choices(refreshRequest);
         if (fresh == null) {
-          if (_current) _invalidateSnapshot();
+          if (_current && ownerEpoch == _ownerEpoch) _invalidateSnapshot();
           return;
         }
         if (_draftRevision != draftRevision ||
@@ -1300,7 +1330,7 @@ class _EnhancementGrantsPageState extends State<EnhancementGrantsPage> {
             _authorityRevision != originalAuthorityRevision ||
             fresh.catalogIdentitySha256 != c.catalogIdentitySha256 ||
             !sameSelection()) {
-          if (_current) _invalidateSnapshot();
+          if (_current && ownerEpoch == _ownerEpoch) _invalidateSnapshot();
           return;
         }
         // Publish only the read snapshot whose complete source and selected
@@ -1382,14 +1412,14 @@ class _EnhancementGrantsPageState extends State<EnhancementGrantsPage> {
                 : _GrantInvalidation.configuration);
       }
     } catch (e) {
-      if (mounted) {
+      if (mounted && ownerEpoch == _ownerEpoch) {
         setState(() {
           _error = _readFailureMessage(e, preview: true);
           _errorCause = e;
         });
       }
     } finally {
-      if (mounted) {
+      if (mounted && ownerEpoch == _ownerEpoch) {
         setState(() {
           _activity = null;
         });
@@ -1410,6 +1440,7 @@ class _EnhancementGrantsPageState extends State<EnhancementGrantsPage> {
                 .split('.')
                 .first
             : null;
+    final ownerEpoch = _ownerEpoch;
     _reviewSheetOpen = true;
     try {
       await showModalBottomSheet<void>(
@@ -1423,6 +1454,16 @@ class _EnhancementGrantsPageState extends State<EnhancementGrantsPage> {
           enableDrag: false,
           builder: (sheetContext) =>
               StatefulBuilder(builder: (context, update) {
+                final route = ModalRoute.of<void>(sheetContext);
+                if (!mounted || ownerEpoch != _ownerEpoch) {
+                  WidgetsBinding.instance.addPostFrameCallback((_) {
+                    if (route != null && route.isActive) {
+                      route.navigator?.removeRoute(route);
+                    }
+                  });
+                  return const SizedBox.shrink();
+                }
+                _reviewSheetRoute = route;
                 _reviewSheetSetState = update;
                 final zh = context.appLanguage == AppLanguage.zh;
                 String s(String cn, String en) => zh ? cn : en;
@@ -1616,6 +1657,7 @@ class _EnhancementGrantsPageState extends State<EnhancementGrantsPage> {
                         ])));
               }));
     } finally {
+      _reviewSheetRoute = null;
       _reviewSheetSetState = null;
       _reviewSheetOpen = false;
     }
@@ -1731,8 +1773,11 @@ class _EnhancementGrantsPageState extends State<EnhancementGrantsPage> {
     });
     _updateReviewSheet();
     if (!committed && !rejected) return;
+    final ownerEpoch = _ownerEpoch;
     await operations.dismissReviewed(reviewed);
-    if (committed && !revoking) _markOrdinarySetupSaved();
+    if (mounted && ownerEpoch == _ownerEpoch && committed && !revoking) {
+      _markOrdinarySetupSaved();
+    }
   }
 
   String _operationFailureMessage(TargetOperationIntentSnapshotView? reviewed,
@@ -1972,6 +2017,7 @@ class _EnhancementGrantsPageState extends State<EnhancementGrantsPage> {
       _invalidateSnapshot();
       return;
     }
+    final ownerEpoch = _ownerEpoch;
     final review = _review;
     final epoch = _readEpoch;
     common.MutationRef? submitted;
@@ -2017,25 +2063,25 @@ class _EnhancementGrantsPageState extends State<EnhancementGrantsPage> {
                       review != null &&
                       review.validUntilUnixMs.toInt() > _nowMs &&
                       !_deadlineElapsed));
-      if (!mounted) return;
+      if (!mounted || ownerEpoch != _ownerEpoch) return;
       await _finishConfirmedGrantOutcome(submittedSnapshot(),
           displayedReview:
               command.hasConfirmEnhancementGrant() ? review : null);
-      if (mounted) {
+      if (mounted && ownerEpoch == _ownerEpoch) {
         setState(() {
           _review = null;
           _error = null;
         });
       }
     } catch (e) {
-      if (mounted) {
+      if (mounted && ownerEpoch == _ownerEpoch) {
         setState(() {
           _error = _operationFailureMessage(submittedSnapshot());
           _errorCause = e;
         });
       }
     } finally {
-      if (mounted) {
+      if (mounted && ownerEpoch == _ownerEpoch) {
         setState(() {
           _activity = null;
           _review = null;
@@ -2043,21 +2089,30 @@ class _EnhancementGrantsPageState extends State<EnhancementGrantsPage> {
         _updateReviewSheet();
       }
     }
-    if (_current && !_pending && _outcome != null) await _load();
+    if (_current &&
+        ownerEpoch == _ownerEpoch &&
+        !_pending &&
+        _outcome != null) {
+      await _load();
+    }
   }
 
   Future<void> _queryPending(TargetOperationIntentSnapshotView? reviewed,
       {pb.EnhancementGrantReview? displayedReview}) async {
     if (_busy || !_pending) return;
+    final ownerEpoch = _ownerEpoch;
     setState(() => _activity = _GrantActivity.querying);
     _updateReviewSheet();
     try {
       await widget.operations.refresh();
+      if (!mounted || ownerEpoch != _ownerEpoch) return;
       await _finishConfirmedGrantOutcome(reviewed,
           displayedReview: displayedReview);
-      if (mounted && !_pending) setState(() => _error = null);
+      if (mounted && ownerEpoch == _ownerEpoch && !_pending) {
+        setState(() => _error = null);
+      }
     } catch (e) {
-      if (mounted) {
+      if (mounted && ownerEpoch == _ownerEpoch) {
         setState(() {
           _error = _operationFailureMessage(reviewed,
               displayedReview: displayedReview);
@@ -2065,10 +2120,17 @@ class _EnhancementGrantsPageState extends State<EnhancementGrantsPage> {
         });
       }
     } finally {
-      if (mounted) setState(() => _activity = null);
+      if (mounted && ownerEpoch == _ownerEpoch) {
+        setState(() => _activity = null);
+      }
       _updateReviewSheet();
     }
-    if (_current && !_pending && _outcome != null) await _load();
+    if (_current &&
+        ownerEpoch == _ownerEpoch &&
+        !_pending &&
+        _outcome != null) {
+      await _load();
+    }
   }
 
   Widget _contextCallout(Widget child) => ExperienceSection(

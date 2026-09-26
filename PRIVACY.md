@@ -44,6 +44,9 @@ Ordinary screens omit node secrets and subscription credentials. Diagnostic summ
 amount of connection detail; full diagnostics may contain hostnames, timing, path, device, network,
 and runtime context. Redaction reduces exposure but is not anonymization.
 
+Custom routing paths receive aliases within each report. Profile source names
+and custom probe expectations are withheld.
+
 Export occurs only after a user action through Android's document provider. Once exported or shared,
 the file is outside App-private storage and is controlled by the selected provider and recipient.
 Review exported diagnostics before sharing them.
