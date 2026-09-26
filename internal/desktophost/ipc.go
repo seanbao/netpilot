@@ -34,6 +34,7 @@ type Server struct {
 	listener  net.Listener
 	ready     Ready
 	token     string
+	tokenFile os.FileInfo
 	ctx       context.Context
 	cancel    context.CancelFunc
 	mu        sync.Mutex
@@ -63,8 +64,8 @@ func Start(opts Options) (*Server, error) {
 		}
 		if err == nil {
 			s.token = randomHex(32)
-			err = writeToken(o.TokenFile, s.token)
-			if err == nil {
+			s.tokenFile, err = writeToken(o.TokenFile, s.token)
+			if s.tokenFile != nil {
 				s.ready.TokenFile = o.TokenFile
 			}
 		}
@@ -78,6 +79,9 @@ func Start(opts Options) (*Server, error) {
 		if s.listener != nil {
 			s.listener.Close()
 		}
+		if s.tokenFile != nil {
+			err = errors.Join(err, removeSameFile(s.ready.TokenFile, s.tokenFile))
+		}
 		return nil, errors.Join(err, h.Close())
 	}
 	s.ready.Address = s.listener.Addr().String()
@@ -86,31 +90,31 @@ func Start(opts Options) (*Server, error) {
 	go s.monitor()
 	return s, nil
 }
-func writeToken(path, token string) error {
+func writeToken(path, token string) (os.FileInfo, error) {
 	if st, err := os.Lstat(path); err == nil {
 		if !st.Mode().IsRegular() || st.Size() != 65 {
-			return errors.New("unexpected file at token path")
+			return nil, errors.New("unexpected file at token path")
 		}
-		old, err := os.ReadFile(path)
+		old, err := readPrivateFile(path, 65)
 		if err != nil || len(old) != 65 || old[64] != '\n' {
-			return errors.New("invalid stale token file")
+			return nil, errors.New("invalid stale token file")
 		}
 		for _, c := range old[:64] {
 			if !(c >= '0' && c <= '9' || c >= 'a' && c <= 'f') {
-				return errors.New("invalid stale token file")
+				return nil, errors.New("invalid stale token file")
 			}
 		}
 	} else if !errors.Is(err, os.ErrNotExist) {
-		return err
+		return nil, err
 	}
-	return atomicPrivateWrite(path, []byte(token+"\n"))
+	return publishPrivateFile(path, []byte(token+"\n"))
 }
 func (s *Server) Ready() Ready          { return s.ready }
 func (s *Server) Done() <-chan struct{} { return s.ctx.Done() }
 func (s *Server) Close() error {
 	s.closeOnce.Do(func() {
 		s.cancel()
-		s.listener.Close()
+		s.closeErr = s.listener.Close()
 		s.mu.Lock()
 		for conn := range s.clients {
 			_ = conn.Close()
@@ -118,7 +122,7 @@ func (s *Server) Close() error {
 		s.mu.Unlock()
 		s.wg.Wait()
 		if s.ready.TokenFile != "" {
-			s.closeErr = os.Remove(s.ready.TokenFile)
+			s.closeErr = errors.Join(s.closeErr, removeSameFile(s.ready.TokenFile, s.tokenFile))
 		}
 		s.closeErr = errors.Join(s.closeErr, s.host.Close())
 	})

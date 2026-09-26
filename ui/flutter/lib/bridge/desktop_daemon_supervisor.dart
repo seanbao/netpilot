@@ -52,6 +52,10 @@ final class DesktopDaemonReady {
         !File(path).isAbsolute) {
       throw const FormatException('Invalid desktop IPC endpoint');
     }
+    if (await FileSystemEntity.type(path, followLinks: false) !=
+        FileSystemEntityType.file) {
+      throw const FormatException('Expected a regular desktop session token');
+    }
     final token = await File(path).open();
     try {
       final proof = await token.read(66);
@@ -83,6 +87,18 @@ final class DesktopDaemonReady {
   }
 }
 
+final class DesktopDaemonInterruption implements Exception {
+  const DesktopDaemonInterruption(this.attempt, this.exhausted, this.reason);
+  final int attempt;
+  final bool exhausted;
+  final Object reason;
+
+  @override
+  String toString() => exhausted
+      ? 'Desktop service stopped. Retry the service. ($reason)'
+      : 'Restarting desktop service (attempt $attempt).';
+}
+
 final class DesktopDaemonSupervisor {
   DesktopDaemonSupervisor({
     this.executable,
@@ -105,6 +121,15 @@ final class DesktopDaemonSupervisor {
   Future<bool>? _closing;
   Process? _child;
   DesktopDaemonReady? _endpoint;
+  static const _restartLimit = 2;
+  int _restarts = 0;
+  DesktopDaemonInterruption? _interruption;
+  final _interruptions =
+      StreamController<DesktopDaemonInterruption>.broadcast();
+
+  int? get processId => _child?.pid;
+  DesktopDaemonInterruption? get interruption => _interruption;
+  Stream<DesktopDaemonInterruption> get interruptions => _interruptions.stream;
 
   static String locateExecutable() {
     final override = Platform.environment['NETPILOT_DESKTOPD_BIN'];
@@ -135,7 +160,39 @@ final class DesktopDaemonSupervisor {
     if (_closing != null) {
       return Future.error(StateError('Desktop daemon is closing'));
     }
-    return _starting ??= Future.microtask(_start);
+    return _starting ??= Future.microtask(() => _startWithRecovery(null));
+  }
+
+  // Only an explicit user retry opens a new restart budget. Polling status or
+  // attaching another event subscriber shares the same attempt and outcome.
+  Future<DesktopDaemonReady> retry() {
+    if (_interruption?.exhausted == true && _closing == null) {
+      _restarts = 0;
+      _starting = null;
+      _interruption = null;
+    }
+    return ready;
+  }
+
+  Future<DesktopDaemonReady> _startWithRecovery(Object? reason) async {
+    while (_closing == null) {
+      if (reason != null) {
+        final exhausted = _restarts >= _restartLimit;
+        if (!exhausted) _restarts++;
+        final issue = DesktopDaemonInterruption(_restarts, exhausted, reason);
+        _interruption = issue;
+        _interruptions.add(issue);
+        if (exhausted) throw issue;
+        await Future<void>.delayed(Duration(milliseconds: 350 * _restarts));
+        if (_closing != null) break;
+      }
+      try {
+        return await _start();
+      } catch (error) {
+        reason = error;
+      }
+    }
+    throw StateError('Desktop daemon is closing');
   }
 
   Future<DesktopDaemonReady> _start() async {
@@ -194,12 +251,18 @@ final class DesktopDaemonSupervisor {
           .then(DesktopDaemonReady.parse)
           .timeout(startupTimeout);
       _endpoint = endpoint;
+      _interruption = null;
       final running = child;
-      unawaited(running.exitCode.then((_) {
+      unawaited(running.exitCode.then((code) {
         if (identical(_child, running)) {
           _child = null;
-          _starting = null;
           _endpoint = null;
+          if (_closing == null) {
+            final next = _startWithRecovery('netpilot-desktopd exited ($code)');
+            _starting = next;
+            // An exit can arrive while there are no pending client requests.
+            next.ignore();
+          }
         }
       }));
       return endpoint;
@@ -207,7 +270,6 @@ final class DesktopDaemonSupervisor {
       if (child != null) await _terminate(child);
       _child = null;
       _endpoint = null;
-      _starting = null;
       final detail =
           utf8.decode(diagnostics.takeBytes(), allowMalformed: true).trim();
       throw StateError(
@@ -227,7 +289,9 @@ final class DesktopDaemonSupervisor {
   }
 
   /// Returns true when the child exits successfully via the IPC quit channel.
-  Future<bool> dispose() => _closing ??= _shutdown();
+  Future<bool> dispose() => _closing ??= _shutdown().whenComplete(() {
+        unawaited(_interruptions.close());
+      });
 
   Future<bool> _shutdown() async {
     final starting = _starting;
@@ -244,8 +308,7 @@ final class DesktopDaemonSupervisor {
       await socket.close();
       socket.destroy();
       final code = await child.exitCode.timeout(const Duration(seconds: 5));
-      if (code != 0) throw StateError('Desktop daemon exited with code $code');
-      return true;
+      return code == 0;
     } on TimeoutException {
       await _terminate(child);
     } on SocketException {

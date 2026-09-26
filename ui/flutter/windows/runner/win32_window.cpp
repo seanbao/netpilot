@@ -2,6 +2,9 @@
 
 #include <dwmapi.h>
 #include <flutter_windows.h>
+#include <windowsx.h>
+
+#include <algorithm>
 
 #include "resource.h"
 
@@ -16,7 +19,31 @@ namespace {
 #define DWMWA_USE_IMMERSIVE_DARK_MODE 20
 #endif
 
-constexpr const wchar_t kWindowClassName[] = L"FLUTTER_RUNNER_WIN32_WINDOW";
+constexpr wchar_t kWindowClassName[] = L"NetPilotDesktopWindow";
+constexpr wchar_t kSettings[] = L"Software\\NetPilot\\Desktop";
+constexpr UINT kTrayMessage = WM_APP + 1;
+constexpr UINT kActivateMessage = WM_APP + 2;
+const UINT kTaskbarCreated = RegisterWindowMessageW(L"TaskbarCreated");
+
+RECT WorkArea(HMONITOR monitor) {
+  MONITORINFO info{};
+  info.cbSize = sizeof(info);
+  if (GetMonitorInfoW(monitor, &info)) return info.rcWork;
+  RECT area{0, 0, GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN)};
+  SystemParametersInfoW(SPI_GETWORKAREA, 0, &area, 0);
+  return area;
+}
+
+LONG WindowExtent(LONG logical, LONG minimum, LONG available, UINT dpi) {
+  LONG maximum = std::max(1L, static_cast<LONG>(MulDiv(available, 96, dpi)));
+  logical = std::clamp(logical, std::min(minimum, maximum), maximum);
+  return std::min(available, static_cast<LONG>(MulDiv(logical, dpi, 96)));
+}
+
+void Present(HWND window) {
+  ShowWindow(window, IsIconic(window) ? SW_RESTORE : SW_SHOW);
+  SetForegroundWindow(window);
+}
 
 /// Registry key for app theme preference.
 ///
@@ -30,12 +57,6 @@ constexpr const wchar_t kGetPreferredBrightnessRegValue[] = L"AppsUseLightTheme"
 static int g_active_window_count = 0;
 
 using EnableNonClientDpiScaling = BOOL __stdcall(HWND hwnd);
-
-// Scale helper to convert logical scaler values to physical using passed in
-// scale factor
-int Scale(int source, double scale_factor) {
-  return static_cast<int>(source * scale_factor);
-}
 
 // Dynamically loads the |EnableNonClientDpiScaling| from the User32 module.
 // This API is only needed for PerMonitor V1 awareness mode.
@@ -131,13 +152,22 @@ bool Win32Window::Create(const std::wstring& title,
   const POINT target_point = {static_cast<LONG>(origin.x),
                               static_cast<LONG>(origin.y)};
   HMONITOR monitor = MonitorFromPoint(target_point, MONITOR_DEFAULTTONEAREST);
-  UINT dpi = FlutterDesktopGetDpiForMonitor(monitor);
-  double scale_factor = dpi / 96.0;
+  const UINT dpi = FlutterDesktopGetDpiForMonitor(monitor);
+  const RECT area = WorkArea(monitor);
+  SIZE saved{};
+  DWORD bytes = sizeof(saved);
+  if (RegGetValueW(HKEY_CURRENT_USER, kSettings, L"WindowSize", RRF_RT_REG_BINARY,
+                   nullptr, &saved, &bytes) != ERROR_SUCCESS || bytes != sizeof(saved)) {
+    saved = {static_cast<LONG>(size.width), static_cast<LONG>(size.height)};
+  }
+  const LONG width = WindowExtent(saved.cx, 800, area.right - area.left, dpi);
+  const LONG height = WindowExtent(saved.cy, 600, area.bottom - area.top, dpi);
 
   HWND window = CreateWindow(
       window_class, title.c_str(), WS_OVERLAPPEDWINDOW,
-      Scale(origin.x, scale_factor), Scale(origin.y, scale_factor),
-      Scale(size.width, scale_factor), Scale(size.height, scale_factor),
+      std::clamp(static_cast<LONG>(MulDiv(target_point.x, dpi, 96)), area.left, area.right - width),
+      std::clamp(static_cast<LONG>(MulDiv(target_point.y, dpi, 96)), area.top, area.bottom - height),
+      width, height,
       nullptr, nullptr, GetModuleHandle(nullptr), this);
 
   if (!window) {
@@ -151,6 +181,44 @@ bool Win32Window::Create(const std::wstring& title,
 
 bool Win32Window::Show() {
   return ShowWindow(window_handle_, SW_SHOWNORMAL);
+}
+
+bool Win32Window::RaiseExisting() {
+  HWND window = FindWindowW(kWindowClassName, L"NetPilot");
+  if (!window) return false;
+  DWORD pid = 0;
+  GetWindowThreadProcessId(window, &pid);
+  AllowSetForegroundWindow(pid);
+  return PostMessageW(window, kActivateMessage, 0, 0) != FALSE;
+}
+
+void Win32Window::AddTrayIcon() {
+  tray_.cbSize = sizeof(tray_);
+  tray_.hWnd = window_handle_;
+  tray_.uID = 1;
+  tray_.uFlags = NIF_ICON | NIF_TIP | NIF_MESSAGE | NIF_SHOWTIP;
+  tray_.uCallbackMessage = kTrayMessage;
+  tray_.hIcon = LoadIconW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(IDI_APP_ICON));
+  wcscpy_s(tray_.szTip, L"NetPilot");
+  if (Shell_NotifyIconW(NIM_ADD, &tray_)) {
+    tray_.uVersion = NOTIFYICON_VERSION_4;
+    Shell_NotifyIconW(NIM_SETVERSION, &tray_);
+  }
+}
+
+void Win32Window::ShowTrayMenu(POINT location) {
+  HMENU menu = CreatePopupMenu();
+  if (!menu) return;
+  AppendMenuW(menu, MF_STRING, 1, L"Show");
+  AppendMenuW(menu, MF_STRING, 2, L"Quit");
+  SetForegroundWindow(window_handle_);
+  const UINT command = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON,
+      location.x, location.y, 0, window_handle_, nullptr);
+  DestroyMenu(menu);
+  PostMessageW(window_handle_, WM_NULL, 0, 0);
+  if (command == 1) Present(window_handle_);
+  if (command == 2) PostMessageW(window_handle_, WM_CLOSE, 0, 0);
+  if (command == 0) Shell_NotifyIconW(NIM_SETFOCUS, &tray_);
 }
 
 // static
@@ -178,7 +246,42 @@ Win32Window::MessageHandler(HWND hwnd,
                             UINT const message,
                             WPARAM const wparam,
                             LPARAM const lparam) noexcept {
+  if (kTaskbarCreated && message == kTaskbarCreated) {
+    AddTrayIcon();
+    return 0;
+  }
   switch (message) {
+    case kActivateMessage:
+      Present(hwnd);
+      return 0;
+    case kTrayMessage:
+      switch (LOWORD(lparam)) {
+        case WM_CONTEXTMENU:
+        case WM_RBUTTONUP: {
+          POINT location{GET_X_LPARAM(wparam), GET_Y_LPARAM(wparam)};
+          if (LOWORD(lparam) == WM_RBUTTONUP || (location.x == -1 && location.y == -1)) {
+            GetCursorPos(&location);
+          }
+          ShowTrayMenu(location);
+          break;
+        }
+        case NIN_SELECT:
+        case NIN_KEYSELECT:
+        case WM_LBUTTONUP:
+          Present(hwnd);
+          break;
+      }
+      return 0;
+    case WM_GETMINMAXINFO: {
+      HMONITOR monitor = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+      const RECT area = WorkArea(monitor);
+      const UINT dpi = FlutterDesktopGetDpiForMonitor(monitor);
+      auto limits = reinterpret_cast<MINMAXINFO*>(lparam);
+      limits->ptMinTrackSize = {
+          WindowExtent(800, 800, area.right - area.left, dpi),
+          WindowExtent(600, 600, area.bottom - area.top, dpi)};
+      return 0;
+    }
     case WM_DESTROY:
       window_handle_ = nullptr;
       Destroy();
@@ -198,6 +301,14 @@ Win32Window::MessageHandler(HWND hwnd,
       return 0;
     }
     case WM_SIZE: {
+      if (wparam == SIZE_RESTORED) {
+        RECT outer{};
+        if (GetWindowRect(hwnd, &outer)) {
+          auto dpi = FlutterDesktopGetDpiForMonitor(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST));
+          normal_size_ = {MulDiv(outer.right - outer.left, 96, dpi),
+                          MulDiv(outer.bottom - outer.top, 96, dpi)};
+        }
+      }
       RECT rect = GetClientArea();
       if (child_content_ != nullptr) {
         // Size and position the child window.
@@ -264,12 +375,19 @@ void Win32Window::SetQuitOnClose(bool quit_on_close) {
 }
 
 bool Win32Window::OnCreate() {
-  // No-op; provided for subclasses.
+  AddTrayIcon();
   return true;
 }
 
 void Win32Window::OnDestroy() {
-  // No-op; provided for subclasses.
+  if (tray_.hWnd) {
+    Shell_NotifyIconW(NIM_DELETE, &tray_);
+    tray_ = {};
+    if (normal_size_.cx > 0 && normal_size_.cy > 0) {
+      RegSetKeyValueW(HKEY_CURRENT_USER, kSettings, L"WindowSize", REG_BINARY,
+                      &normal_size_, sizeof(normal_size_));
+    }
+  }
 }
 
 void Win32Window::UpdateTheme(HWND const window) {

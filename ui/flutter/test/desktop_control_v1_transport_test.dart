@@ -87,6 +87,112 @@ void main() {
     });
     tearDownAll(() => build.delete(recursive: true));
 
+    test('closing the GUI during restart backoff leaves the daemon stopped',
+        () async {
+      final dir = await Directory.systemTemp.createTemp('np6d-close-');
+      final supervisor = DesktopDaemonSupervisor(
+          executable: daemon,
+          dataDirectory: '${dir.path}/data',
+          runtimeDirectory: '${dir.path}/run',
+          environment: {'XDG_CONFIG_HOME': dir.path, 'LOCALAPPDATA': dir.path});
+      addTearDown(() async {
+        await supervisor.dispose();
+        await dir.delete(recursive: true);
+      });
+      await supervisor.ready;
+      final interrupted = supervisor.interruptions.first;
+      expect(
+          Process.killPid(
+              supervisor.processId!,
+              Platform.isWindows
+                  ? ProcessSignal.sigterm
+                  : ProcessSignal.sigkill),
+          true);
+      expect(
+          (await interrupted.timeout(const Duration(seconds: 5))).attempt, 1);
+      expect(await supervisor.dispose(), false);
+      expect(supervisor.processId, isNull);
+      await expectLater(supervisor.ready, throwsStateError);
+    });
+
+    test(
+        'daemon crash reconnects control and events twice, then waits for a user retry',
+        () async {
+      final dir = await Directory.systemTemp.createTemp('np6d-');
+      final supervisor = DesktopDaemonSupervisor(
+          executable: daemon,
+          useTcp: true,
+          dataDirectory: '${dir.path}/data',
+          runtimeDirectory: '${dir.path}/run',
+          environment: {
+            'XDG_CONFIG_HOME': '${dir.path}/config',
+            'LOCALAPPDATA': dir.path
+          });
+      final transport = DesktopControlV1Transport(supervisor);
+      final bridge = createNetPilotBridge(
+          hostBinding: transport.hostBinding,
+          tunnelAuthorityChanges: transport.tunnelAuthorityChanges);
+      var snapshot = Completer<DesktopProxySnapshot>();
+      final subscription = transport.events.listen((event) {
+        if (!snapshot.isCompleted) snapshot.complete(event);
+      }, onError: (Object _) {});
+      addTearDown(() async {
+        await subscription.cancel();
+        await transport.dispose();
+        await dir.delete(recursive: true);
+      });
+      const timeout = Duration(seconds: 8);
+      await snapshot.future.timeout(timeout);
+      final profile =
+          await bridge.saveProfile(_yaml, sourceName: 'recovery.yaml');
+      await bridge.activateProfile(profile.profileId);
+      final started = await bridge.startTunnel(
+          profileId: profile.profileId, smartRouting: false);
+      expect(started.runtime.ingressActive, true);
+      var ready = await supervisor.ready;
+      for (var attempt = 1; attempt <= 3; attempt++) {
+        final previousPid = supervisor.processId!;
+        final token = await File(ready.tokenFile!).readAsString();
+        final interrupted = supervisor.interruptions.first;
+        expect(
+            Process.killPid(
+                previousPid,
+                Platform.isWindows
+                    ? ProcessSignal.sigterm
+                    : ProcessSignal.sigkill),
+            true);
+        final issue = await interrupted.timeout(timeout);
+        expect(issue.attempt, attempt.clamp(1, 2));
+        expect(issue.exhausted, attempt == 3);
+        snapshot = Completer();
+        if (issue.exhausted) {
+          for (var i = 0; i < 3; i++) {
+            await expectLater(supervisor.ready, throwsA(same(issue)));
+          }
+          await Future<void>.delayed(const Duration(milliseconds: 1200));
+          expect(supervisor.processId, isNull);
+          expect(transport.latestSnapshot, isNull);
+          await transport.retryService();
+        }
+        // Wait for unsolicited events first: reads must not be what restarts the child.
+        expect((await snapshot.future.timeout(timeout)).mixedProxy, isNull);
+        ready = await supervisor.ready;
+        expect(supervisor.processId, isNot(previousPid));
+        expect(await File(ready.tokenFile!).readAsString(), isNot(token));
+        expect((await bridge.tunnelStatus()).lifecycle.state,
+            TunnelLifecycleStateView.stopped);
+      }
+      expect(
+          (await bridge.startTunnel(
+                  profileId: profile.profileId, smartRouting: false))
+              .runtime
+              .ingressActive,
+          true);
+      await transport.dispose();
+      expect(await supervisor.dispose(), true);
+      expect(supervisor.processId, isNull);
+    });
+
     for (final tcp in [if (Platform.isLinux) false, true]) {
       test(
           'real desktop bridge over ${tcp ? 'authenticated TCP' : 'Unix'} imports, switches, stops and quits',

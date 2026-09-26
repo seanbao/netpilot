@@ -9,8 +9,11 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
+	"runtime"
+	"strings"
 )
 
 // Options are process configuration. An empty mixed port requests an ephemeral port.
@@ -74,7 +77,12 @@ func paths(o Options) (Options, error) {
 		if filepath.Base(p) == p && p != "." && p != ".." {
 			p = filepath.Join(o.RuntimeDir, p)
 		}
-		if filepath.Dir(p) != o.RuntimeDir || filepath.Base(p) == ".desktop.lock" || filepath.Clean(p) != p {
+		base := filepath.Base(p)
+		reserved := base == ".desktop.lock"
+		if runtime.GOOS == "windows" {
+			reserved = strings.EqualFold(base, ".desktop.lock") || strings.Contains(base, ":") || strings.TrimRight(base, ". ") != base
+		}
+		if filepath.Dir(p) != o.RuntimeDir || !filepath.IsLocal(base) || reserved || filepath.Clean(p) != p {
 			return o, errors.New("IPC files must be distinct direct children of runtime-dir")
 		}
 		*file = p
@@ -87,28 +95,34 @@ func paths(o Options) (Options, error) {
 
 // Write the entire recovery record before making it visible or changing the OS.
 func atomicPrivateWrite(path string, data []byte) error {
+	_, err := publishPrivateFile(path, data)
+	return err
+}
+
+func publishPrivateFile(path string, data []byte) (os.FileInfo, error) {
 	dir := filepath.Dir(path)
 	f, err := privateTemp(dir)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer os.Remove(f.Name())
 	_, err = f.Write(data)
 	if err == nil {
 		err = f.Sync()
 	}
-	err = errors.Join(err, f.Close())
+	info, statErr := f.Stat()
+	err = errors.Join(err, statErr, f.Close())
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if err = replaceFile(f.Name(), path); err != nil {
-		return err
+		return nil, err
 	}
-	return syncDirectory(dir)
+	return info, syncDirectory(dir)
 }
 
 func lockDirectory(dir string) (*os.File, error) {
-	f, err := os.OpenFile(filepath.Join(dir, ".desktop.lock"), os.O_CREATE|os.O_RDWR, 0600)
+	f, err := openPrivateFile(filepath.Join(dir, ".desktop.lock"), true)
 	if err != nil {
 		return nil, err
 	}
@@ -117,4 +131,33 @@ func lockDirectory(dir string) (*os.File, error) {
 		return nil, fmt.Errorf("desktop directory already in use: %w", err)
 	}
 	return f, nil
+}
+
+func readPrivateFile(path string, limit int64) ([]byte, error) {
+	f, err := openPrivateFile(path, false)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	data, err := io.ReadAll(io.LimitReader(f, limit+1))
+	if int64(len(data)) > limit {
+		return nil, errors.New("desktop file exceeds its size limit")
+	}
+	return data, err
+}
+
+// Drop only the directory entry this session identified, while its runtime
+// directory lock is still held. A replacement belongs to a different owner.
+func removeSameFile(path string, owned os.FileInfo) error {
+	current, err := os.Lstat(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if !os.SameFile(owned, current) {
+		return errors.New("desktop IPC file was replaced")
+	}
+	return os.Remove(path)
 }

@@ -108,7 +108,7 @@ func (p systemProxy) restore() error {
 	if p.journal == "" {
 		return nil
 	}
-	data, err := os.ReadFile(p.journal)
+	data, err := readPrivateFile(p.journal, 64<<10)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil
 	}
@@ -118,6 +118,18 @@ func (p systemProxy) restore() error {
 	var changes []proxyChange
 	if err := json.Unmarshal(data, &changes); err != nil {
 		return err
+	}
+	// Validate the complete record before writing any account setting. Recovery
+	// may only restore keys that this backend would have changed, in that order.
+	keys := p.backend.settings(&net.TCPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 1})
+	if len(keys) != len(changes) {
+		return errors.New("incomplete system proxy recovery record")
+	}
+	for i, change := range changes {
+		if change.Applied.Key != keys[i].Key || change.Before.Key != change.Applied.Key ||
+			!change.Applied.Present || change.Applied.Kind != keys[i].Kind {
+			return errors.New("invalid system proxy recovery setting")
+		}
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()

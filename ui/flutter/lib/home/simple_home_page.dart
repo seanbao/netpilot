@@ -692,8 +692,10 @@ class SimpleHomePage extends StatelessWidget {
                             ),
                           ],
                         ],
-                        if (t.isDesktop && profile != null)
-                          const DesktopProxyTile(),
+                        if (t.isDesktop && profile != null) ...[
+                          const SizedBox(height: NetPilotSpacing.xs),
+                          const ExperienceSection(child: DesktopProxyTile()),
+                        ],
                         if (!t.isDesktop &&
                             profile != null &&
                             showQuickSettingsHint &&

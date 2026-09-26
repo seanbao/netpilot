@@ -10,6 +10,7 @@ import 'package:netpilot/app_route.dart';
 import 'package:netpilot/app_strings.dart';
 import 'package:netpilot/bridge/daily_use_models.dart';
 import 'package:netpilot/bridge/desktop_control_v1_transport.dart';
+import 'package:netpilot/bridge/desktop_daemon_supervisor.dart';
 import 'package:netpilot/bridge/mock_bridge.dart';
 import 'package:netpilot/bridge/mock_control_v1_client.dart';
 import 'package:netpilot/bridge/models.dart';
@@ -19,6 +20,8 @@ import 'package:netpilot/home/app_settings_sheet.dart';
 import 'package:netpilot/home/home_controller.dart';
 import 'package:netpilot/home/home_dialogs.dart';
 import 'package:netpilot/home/home_page_presenter.dart';
+import 'package:netpilot/home/home_screen.dart';
+import 'package:netpilot/design/experience_components.dart';
 import 'package:netpilot/home/home_shell.dart';
 import 'package:netpilot/platform/desktop/desktop_file_dialog.dart';
 import 'package:netpilot/platform/desktop/desktop_proxy_tile.dart';
@@ -56,6 +59,13 @@ class _Proxy implements DesktopProxyController {
   Stream<DesktopProxySnapshot> get events => const Stream.empty();
   bool? enabled;
   @override
+  DesktopDaemonInterruption? interruption;
+  @override
+  Future<void> retryService() async {
+    interruption = null;
+  }
+
+  @override
   Future<void> setSystemProxy(DesktopProxySnapshot source, bool value) async {
     expect(source, same(latestSnapshot));
     enabled = value;
@@ -63,9 +73,10 @@ class _Proxy implements DesktopProxyController {
 }
 
 Widget _app(Widget home, TargetPlatform platform,
-        {GlobalKey<NavigatorState>? key}) =>
+        {GlobalKey<NavigatorState>? key,
+        AppLanguage language = AppLanguage.en}) =>
     AppStringsScope(
-        language: AppLanguage.en,
+        language: language,
         desktopPlatform: platform,
         onLanguageChanged: (_) {},
         child: MaterialApp(
@@ -135,6 +146,66 @@ void main() {
     });
 
     if (desktop) {
+      for (final language in AppLanguage.values) {
+        for (final size in [
+          const Size(800, 600),
+          const Size(1180, 780),
+          const Size(1440, 900)
+        ]) {
+          testWidgets('$platform ${language.name} connected Home at $size',
+              (tester) async {
+            tester.view.devicePixelRatio = 1;
+            tester.view.physicalSize = size;
+            addTearDown(tester.view.resetPhysicalSize);
+            addTearDown(tester.view.resetDevicePixelRatio);
+            MockBridge.reset();
+            final bridge = testNetPilotBridge();
+            final saved = await bridge.saveProfile(sampleConfig,
+                sourceName: 'desktop.yaml');
+            await bridge.activateProfile(saved.profileId);
+            await bridge.startTunnel(
+                profileId: saved.profileId, smartRouting: false);
+            final controller = HomeController(bridge: bridge);
+            addTearDown(controller.dispose);
+            await controller.start();
+            await tester.pumpWidget(_app(
+                DesktopProxyScope(
+                    transport: _Proxy(),
+                    child: HomeScreen.withController(controller: controller)),
+                platform,
+                language: language));
+            await tester.pump();
+            await tester.pump(const Duration(milliseconds: 400));
+            final tile = find.byType(DesktopProxyTile);
+            final workspace = find
+                .descendant(
+                    of: find.byKey(const ValueKey('simple-home-page')),
+                    matching: find.byType(Scrollable))
+                .first;
+            await tester.scrollUntilVisible(tile, 220, scrollable: workspace);
+            await tester.pump();
+            final section = find.ancestor(
+                of: tile, matching: find.byType(ExperienceSection));
+            expect(section, findsOneWidget);
+            final bounds = tester.getRect(section);
+            final button = find.text(
+                language == AppLanguage.zh ? '复制代理命令' : 'Copy proxy command');
+            for (final item in [
+              find.text('127.0.0.1:4781'),
+              button,
+              find.descendant(of: tile, matching: find.byType(Switch))
+            ]) {
+              final rect = tester.getRect(item);
+              expect(bounds.contains(rect.center), isTrue);
+              expect(rect.left, greaterThanOrEqualTo(0));
+              expect(rect.right, lessThanOrEqualTo(size.width));
+            }
+            expect(button.hitTestable(), findsOneWidget);
+            expect(tester.takeException(), isNull);
+            await tester.pumpWidget(const SizedBox.shrink());
+          });
+        }
+      }
       testWidgets('$platform session totals require the exact running owner',
           (tester) async {
         final proxy = _Proxy();
@@ -249,6 +320,20 @@ void main() {
       await tester.pumpWidget(const SizedBox.shrink());
     });
   }
+
+  testWidgets(
+      'a stopped desktop service offers a retry and clears the obsolete endpoint',
+      (tester) async {
+    final proxy = _Proxy()
+      ..interruption = const DesktopDaemonInterruption(2, true, 'exit');
+    await tester.pumpWidget(_app(
+        DesktopProxyScope(transport: proxy, child: const DesktopProxyTile()),
+        TargetPlatform.linux));
+    expect(find.text('127.0.0.1:4781'), findsNothing);
+    expect(find.text('Copy proxy command'), findsNothing);
+    await tester.tap(find.text('Retry service'));
+    expect(proxy.interruption, isNull);
+  });
 
   testWidgets(
       'native desktop chooser opens, saves and cancels without a second dialog',

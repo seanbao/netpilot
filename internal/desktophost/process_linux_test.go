@@ -59,6 +59,73 @@ func TestUnixPeerAndMode(t *testing.T) {
 	}
 }
 
+func TestPrivateIPCPaths(t *testing.T) {
+	dir := t.TempDir()
+	link := filepath.Join(dir, "link")
+	if err := os.Symlink(dir, link); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{link, filepath.Join(link, "run")} {
+		if err := privateDirectory(path); err == nil {
+			t.Fatal("accepted linked runtime directory")
+		}
+	}
+	if _, err := unixListener(link); err == nil {
+		t.Fatal("accepted linked socket")
+	}
+	token := strings.Repeat("a", 64)
+	if _, err := writeToken(link, token); err == nil {
+		t.Fatal("accepted linked token")
+	}
+	if err := os.Symlink(link, filepath.Join(dir, ".desktop.lock")); err != nil {
+		t.Fatal(err)
+	}
+	if f, err := lockDirectory(dir); err == nil {
+		f.Close()
+		t.Fatal("accepted linked lock")
+	}
+	path := filepath.Join(dir, "old.token")
+	if err := os.WriteFile(path, []byte(token+"\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(path, 0644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := writeToken(path, token); err == nil {
+		t.Fatal("accepted non-private token")
+	}
+}
+
+func TestUnixSocketOwnershipAndCleanup(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "control.sock")
+	old, err := net.ListenUnix("unix", &net.UnixAddr{Name: path, Net: "unix"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	old.SetUnlinkOnClose(false)
+	defer old.Close()
+	if _, err := unixListener(path); err == nil {
+		t.Fatal("replaced a live listener")
+	}
+	old.Close()
+	current, err := unixListener(path)
+	if err != nil {
+		t.Fatalf("could not reclaim the dead socket: %v", err)
+	}
+	if err := os.Rename(path, path+".moved"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte("replacement"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := current.Close(); err == nil {
+		t.Fatal("socket replacement was not detected")
+	}
+	if data, err := os.ReadFile(path); err != nil || string(data) != "replacement" {
+		t.Fatal("shutdown removed a replacement")
+	}
+}
+
 // Exercise the built executable, its real signal handler and the gsettings
 // CLI. GLib's isolated keyfile backend prevents changes to the user's desktop.
 func TestDaemonSignalAndCrashRecovery(t *testing.T) {

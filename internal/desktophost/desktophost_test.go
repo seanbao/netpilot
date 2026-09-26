@@ -24,6 +24,7 @@ import (
 	pb "github.com/seanbao/netpilot/internal/contract/gen/netpilot/v1"
 	"github.com/seanbao/netpilot/internal/controlv1"
 	"golang.org/x/net/proxy"
+	"golang.org/x/sync/errgroup"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/reflect/protoreflect"
 )
@@ -93,26 +94,33 @@ func request(t *testing.T, op pb.Operation, payload proto.Message) *pb.RequestEn
 	}
 	return r
 }
-func exchange(t *testing.T, c net.Conn, r *pb.RequestEnvelope) *pb.ResponseEnvelope {
-	t.Helper()
+func framedExchange(c net.Conn, r *pb.RequestEnvelope) (*pb.ResponseEnvelope, error) {
 	b, err := proto.Marshal(r)
 	if err != nil {
-		t.Fatal(err)
+		return nil, err
 	}
 	c.SetDeadline(time.Now().Add(time.Minute))
-	if err = writeFrame(c, b); err != nil {
-		t.Fatal(err)
+	if err := writeFrame(c, b); err != nil {
+		return nil, err
 	}
 	b, err = readFrame(c, maxResponse)
 	if err != nil {
-		t.Fatal(err)
+		return nil, err
 	}
 	out := new(pb.ResponseEnvelope)
-	if err = proto.Unmarshal(b, out); err != nil {
-		t.Fatal(err)
+	if err := proto.Unmarshal(b, out); err != nil {
+		return nil, err
 	}
 	if out.GetRequestId() != r.GetRequestId() || out.GetSchemaFingerprint() != pb.SchemaFingerprint || out.GetCompletedUnixMs() <= 0 {
-		t.Fatal("invalid response correlation")
+		return nil, errors.New("invalid response correlation")
+	}
+	return out, nil
+}
+func exchange(t *testing.T, c net.Conn, r *pb.RequestEnvelope) *pb.ResponseEnvelope {
+	t.Helper()
+	out, err := framedExchange(c, r)
+	if err != nil {
+		t.Fatal(err)
 	}
 	return out
 }
@@ -208,8 +216,12 @@ func httpThrough(address, endpoint string) (string, error) {
 
 type memoryProxy struct{ values map[string]proxyValue }
 
-func (m memoryProxy) read(_ context.Context, k string) (proxyValue, error) { return m.values[k], nil }
-func (m memoryProxy) write(_ context.Context, v proxyValue) error          { m.values[v.Key] = v; return nil }
+func (m memoryProxy) read(_ context.Context, k string) (proxyValue, error) {
+	value := m.values[k]
+	value.Key = k
+	return value, nil
+}
+func (m memoryProxy) write(_ context.Context, v proxyValue) error { m.values[v.Key] = v; return nil }
 func (m memoryProxy) settings(a *net.TCPAddr) []proxyValue {
 	return []proxyValue{{Key: "server", Value: a.String(), Present: true}, {Key: "enable", Value: "1", Present: true}}
 }
@@ -410,6 +422,101 @@ func TestIPCAuthenticationAndFrameLimits(t *testing.T) {
 	case <-next.Done():
 	case <-time.After(3 * time.Second):
 		t.Fatal("authenticated supervisor shutdown was ignored")
+	}
+}
+
+func TestConcurrentControlAndEventStreamsAcrossReloadAndStop(t *testing.T) {
+	s := startTest(t, isolated(t))
+	c := connect(t, s.Ready(), 'C')
+	startProfile(t, c, saveProfile(t, c))
+	var clients errgroup.Group
+	for range 3 {
+		events := connect(t, s.Ready(), 'E')
+		nextEvent(t, events, true)
+		clients.Go(func() error {
+			for {
+				b, err := readFrame(events, maxResponse)
+				if err != nil {
+					return err
+				}
+				var e desktopEvent
+				if err := json.Unmarshal(b, &e); err != nil || e.Type != "snapshot" {
+					return errors.New("invalid subscriber frame")
+				}
+				if e.Mixed == "" {
+					if e.Owner != "" || e.SystemProxy {
+						return errors.New("subscriber retained a stopped session")
+					}
+					return nil
+				}
+			}
+		})
+	}
+	for range 4 {
+		client := connect(t, s.Ready(), 'C')
+		req := request(t, 214, &pb.TunnelStatusRequest{})
+		clients.Go(func() error {
+			for range 24 {
+				req.RequestId = proto.String(randomHex(8))
+				out, err := framedExchange(client, req)
+				if err != nil {
+					return err
+				}
+				status := out.GetExecute().GetGetTunnelStatus()
+				if status.GetLifecycle() == nil || status.Runtime.GetIngressActive() != (status.Lifecycle.State == pb.TunnelLifecycleState_TUNNEL_LIFECYCLE_STATE_RUNNING) {
+					return errors.New("inconsistent session state")
+				}
+			}
+			return nil
+		})
+	}
+	snap := result(t, c, request(t, 219, &pb.HostSnapshotRequest{})).GetGetHostSnapshot().Durable
+	reload := request(t, 205, &pb.ApplyTunnelPreferencesRequest{SmartRouting: proto.Bool(false), ExpectedPreferencesGeneration: snap.Preferences.Generation,
+		ExpectedTunnel: snap.TunnelLifecycle.Session, ExpectedHostStateVersion: snap.HostStateVersion})
+	current := result(t, c, reload).GetApplyTunnelPreferences().Tunnel
+	if !current.Runtime.GetIngressActive() || current.Lifecycle.Session.GetSession().Revision <= snap.TunnelLifecycle.Session.GetSession().Revision {
+		t.Fatal("reload did not publish the new running revision")
+	}
+	// Simultaneous mutations with the same revision fence must have one winner.
+	snap = result(t, c, request(t, 219, &pb.HostSnapshotRequest{})).GetGetHostSnapshot().Durable
+	requests := []*pb.RequestEnvelope{
+		request(t, 205, &pb.ApplyTunnelPreferencesRequest{SmartRouting: proto.Bool(false), ExpectedPreferencesGeneration: snap.Preferences.Generation,
+			ExpectedTunnel: snap.TunnelLifecycle.Session, ExpectedHostStateVersion: snap.HostStateVersion}),
+		request(t, 213, &pb.StopTunnelRequest{Reason: pb.TunnelStopReason_TUNNEL_STOP_REASON_USER,
+			ExpectedTunnel: snap.TunnelLifecycle.Session.GetSession(), ExpectedHostStateVersion: snap.HostStateVersion}),
+	}
+	var writers errgroup.Group
+	var replies [2]*pb.ResponseEnvelope
+	start := make(chan struct{})
+	for i, req := range requests {
+		client := connect(t, s.Ready(), 'C')
+		writers.Go(func() error {
+			<-start
+			reply, err := framedExchange(client, req)
+			replies[i] = reply
+			return err
+		})
+	}
+	close(start)
+	if err := writers.Wait(); err != nil {
+		t.Fatal(err)
+	}
+	commits, conflicts := 0, 0
+	for _, reply := range replies {
+		if reply.GetExecute() != nil {
+			commits++
+		} else if reply.GetError().GetCode() == pb.ErrorCode_ERROR_CODE_CONFLICT {
+			conflicts++
+		}
+	}
+	if commits != 1 || conflicts != 1 {
+		t.Fatalf("concurrent stop/reload returned %d commits and %d conflicts", commits, conflicts)
+	}
+	if reloaded := replies[0].GetExecute().GetApplyTunnelPreferences(); reloaded != nil {
+		stopProfile(t, c, reloaded.Tunnel)
+	}
+	if err := clients.Wait(); err != nil {
+		t.Fatal(err)
 	}
 }
 

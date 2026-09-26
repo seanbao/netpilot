@@ -42,17 +42,60 @@ func defaultRuntimeDir(data string) string {
 }
 func defaultEndpoint(o *Options) { o.Socket = filepath.Join(o.RuntimeDir, "control.sock") }
 func privateDirectory(path string) error {
-	if err := os.MkdirAll(path, 0700); err != nil {
-		return err
-	}
-	st, err := os.Lstat(path)
+	// Walk from the root without following links, including existing parents.
+	path, err := filepath.Abs(path)
 	if err != nil {
 		return err
 	}
-	if !st.IsDir() || st.Mode().Perm() != 0700 || st.Sys().(*syscall.Stat_t).Uid != uint32(os.Geteuid()) {
+	const flags = unix.O_PATH | unix.O_DIRECTORY | unix.O_NOFOLLOW | unix.O_CLOEXEC
+	fd, err := unix.Open("/", flags, 0)
+	if err != nil {
+		return err
+	}
+	defer func() { unix.Close(fd) }()
+	for _, name := range strings.FieldsFunc(path, func(r rune) bool { return r == '/' }) {
+		next, err := unix.Openat(fd, name, flags, 0)
+		if errors.Is(err, unix.ENOENT) {
+			if err = unix.Mkdirat(fd, name, 0700); err != nil && !errors.Is(err, unix.EEXIST) {
+				return err
+			}
+			next, err = unix.Openat(fd, name, flags, 0)
+		}
+		if err != nil {
+			return err
+		}
+		unix.Close(fd)
+		fd = next
+	}
+	var st unix.Stat_t
+	if err := unix.Fstat(fd, &st); err != nil {
+		return err
+	}
+	if st.Mode&07777 != 0700 || st.Uid != uint32(os.Geteuid()) {
 		return errors.New("directory must be owned by the current user with mode 0700")
 	}
 	return nil
+}
+
+func openPrivateFile(path string, createLock bool) (*os.File, error) {
+	flags := os.O_RDONLY
+	if createLock {
+		flags = os.O_RDWR | os.O_CREATE
+	}
+	f, err := os.OpenFile(path, flags|unix.O_NOFOLLOW|unix.O_NONBLOCK, 0600)
+	if err != nil {
+		return nil, err
+	}
+	var st unix.Stat_t
+	if err = unix.Fstat(int(f.Fd()), &st); err == nil &&
+		(st.Mode != unix.S_IFREG|0600 || st.Uid != uint32(os.Geteuid()) || st.Nlink != 1) {
+		err = errors.New("expected an owned, single-link regular file with mode 0600")
+	}
+	if err != nil {
+		f.Close()
+		return nil, err
+	}
+	return f, nil
 }
 func syncDirectory(path string) error {
 	f, err := os.Open(path)
@@ -69,6 +112,15 @@ func systemProxyDir() (string, error) {
 	return filepath.Join(dir, "netpilot", "desktop-proxy"), err
 }
 
+type ownedUnixListener struct {
+	*net.UnixListener
+	file os.FileInfo
+}
+
+func (l *ownedUnixListener) Close() error {
+	return errors.Join(l.UnixListener.Close(), removeSameFile(l.Addr().String(), l.file))
+}
+
 func unixListener(path string) (net.Listener, error) {
 	st, err := os.Lstat(path)
 	if err == nil {
@@ -83,7 +135,7 @@ func unixListener(path string) (net.Listener, error) {
 		if !errors.Is(dialErr, unix.ECONNREFUSED) {
 			return nil, dialErr
 		}
-		if err = os.Remove(path); err != nil {
+		if err = removeSameFile(path, st); err != nil {
 			return nil, err
 		}
 	} else if !errors.Is(err, os.ErrNotExist) {
@@ -93,11 +145,26 @@ func unixListener(path string) (net.Listener, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err = os.Chmod(path, 0600); err != nil {
+	l.SetUnlinkOnClose(false)
+	// Pin the socket inode before changing its mode. O_PATH works on sockets.
+	fd, err := unix.Open(path, unix.O_PATH|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+	if err != nil {
 		l.Close()
 		return nil, err
 	}
-	return l, nil
+	f := os.NewFile(uintptr(fd), path)
+	defer f.Close()
+	st, err = f.Stat()
+	if err != nil || st.Mode()&os.ModeSocket == 0 {
+		l.Close()
+		return nil, errors.New("could not identify bound Unix socket")
+	}
+	owned := &ownedUnixListener{l, st}
+	if err := os.Chmod("/proc/self/fd/"+strconv.Itoa(fd), 0600); err != nil {
+		owned.Close()
+		return nil, err
+	}
+	return owned, nil
 }
 func sameUser(c net.Conn) bool { return peerHasUID(c, uint32(os.Geteuid())) }
 func peerHasUID(c net.Conn, uid uint32) bool {

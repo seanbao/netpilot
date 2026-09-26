@@ -87,13 +87,26 @@ final class DesktopProxySnapshot {
 abstract interface class DesktopProxyController {
   DesktopProxySnapshot? get latestSnapshot;
   Stream<DesktopProxySnapshot> get events;
+  DesktopDaemonInterruption? get interruption;
+  Future<void> retryService();
   Future<void> setSystemProxy(DesktopProxySnapshot source, bool enabled);
 }
 
 final class DesktopControlV1Transport implements DesktopProxyController {
-  DesktopControlV1Transport(this.supervisor);
+  DesktopControlV1Transport(this.supervisor) {
+    _interruptions = supervisor.interruptions.listen((issue) {
+      if (_closed) return;
+      latestSnapshot = null;
+      _dropControl();
+      _eventSocket?.destroy();
+      _events.addError(issue);
+    });
+  }
 
   final DesktopDaemonSupervisor supervisor;
+  late final StreamSubscription<DesktopDaemonInterruption> _interruptions;
+  @override
+  DesktopDaemonInterruption? get interruption => supervisor.interruption;
   Future<void> _queue = Future.value();
   Socket? _control;
   StreamIterator<Uint8List>? _replies;
@@ -116,6 +129,17 @@ final class DesktopControlV1Transport implements DesktopProxyController {
   @override
   Stream<DesktopProxySnapshot> get events => _events.stream;
   Stream<void> get tunnelAuthorityChanges => events.map<void>((_) {});
+
+  @override
+  Future<void> retryService() async {
+    if (_closed) throw StateError('Desktop transport is closed');
+    final endpoint = supervisor.retry();
+    if (_events.hasListener) {
+      _eventSocket?.destroy();
+      unawaited(_readEvents(++_listenerGeneration));
+    }
+    await endpoint;
+  }
 
   ControlV1HostBinding get hostBinding => ControlV1HostBinding(
         platform: Platform.isWindows
@@ -232,12 +256,13 @@ final class DesktopControlV1Transport implements DesktopProxyController {
       } catch (error, stack) {
         if (listening()) {
           latestSnapshot = null;
-          _events.addError(error, stack);
+          _events.addError(interruption ?? error, stack);
         }
       } finally {
         socket?.destroy();
         if (identical(_eventSocket, socket)) _eventSocket = null;
       }
+      if (interruption?.exhausted == true) return;
       if (listening()) await Future<void>.delayed(const Duration(seconds: 1));
     }
   }
@@ -246,6 +271,7 @@ final class DesktopControlV1Transport implements DesktopProxyController {
 
   Future<void> _shutdown() async {
     _closed = true;
+    await _interruptions.cancel();
     _eventSocket?.destroy();
     _dropControl();
     // A paused subscriber must not delay daemon/OS cleanup.

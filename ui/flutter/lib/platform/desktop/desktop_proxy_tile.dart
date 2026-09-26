@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
 import '../../bridge/control_v1_transport.dart' show writePlatformClipboardText;
 
+import '../../app/netpilot_theme.dart';
 import '../../app_strings.dart';
+import '../../design/experience_components.dart';
 import '../../bridge/desktop_control_v1_transport.dart';
 import '../../bridge/models/tunnel_models.dart' show RuntimeNodeTrafficView;
 
@@ -77,63 +79,127 @@ class _DesktopProxyTileState extends State<DesktopProxyTile> {
       initialData: transport?.latestSnapshot,
       builder: (_, state) {
         final event = state.data;
-        final address = event?.mixedProxy;
+        final issue = transport?.interruption;
+        final address =
+            state.hasError || issue != null ? null : event?.mixedProxy;
         final os =
             t.desktopPlatform == TargetPlatform.windows ? 'Windows' : 'GNOME';
-        return ListTile(
-          leading: const Icon(Icons.lan_outlined),
-          title: Text(zh ? '本地 HTTP / SOCKS5 代理' : 'Local HTTP / SOCKS5 proxy'),
-          subtitle: address == null || state.hasError
-              ? Text(state.hasError
-                  ? (zh ? '桌面服务连接失败' : 'Desktop service unavailable')
-                  : (zh ? '连接后在此查看代理地址。' : 'Connect to see the proxy address.'))
-              : Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  SelectableText(address),
-                  Wrap(
-                      crossAxisAlignment: WrapCrossAlignment.center,
-                      spacing: 8,
-                      children: [
-                        Text(event!.systemProxyAvailable
+        final colors = Theme.of(context).colorScheme;
+        final styles = Theme.of(context).textTheme;
+        final description = issue?.exhausted == true
+            ? (zh ? '桌面服务已停止。请重试。' : 'Desktop service stopped. Please retry.')
+            : issue != null || state.hasError
+                ? (zh ? '正在重新连接桌面服务…' : 'Reconnecting to the desktop service…')
+                : (zh ? '连接后在此查看代理地址。' : 'Connect to see the proxy address.');
+        final info = Row(mainAxisSize: MainAxisSize.min, children: [
+          const ExperienceIconTile(Icons.lan_outlined,
+              tone: ExperienceTone.action),
+          const SizedBox(width: NetPilotSpacing.sm),
+          Flexible(
+              child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(zh ? '本地 HTTP / SOCKS5 代理' : 'Local HTTP / SOCKS5 proxy',
+                  style: styles.titleSmall),
+              if (address == null)
+                Text(description, style: styles.bodySmall)
+              else
+                SelectableText(address,
+                    style: styles.bodySmall
+                        ?.copyWith(color: colors.onSurfaceVariant)),
+            ],
+          )),
+        ]);
+        Widget? actions;
+        if (issue?.exhausted == true) {
+          actions = TextButton.icon(
+              icon: const Icon(Icons.refresh),
+              label: Text(zh ? '重试服务' : 'Retry service'),
+              onPressed: () async {
+                try {
+                  await transport!.retryService();
+                } catch (_) {
+                  _feedback(
+                      zh ? '桌面服务启动失败' : 'Could not start desktop service');
+                }
+              });
+        } else if (address != null && event != null) {
+          actions = Wrap(
+            crossAxisAlignment: WrapCrossAlignment.center,
+            spacing: NetPilotSpacing.sm,
+            children: [
+              MergeSemantics(
+                  child: Row(mainAxisSize: MainAxisSize.min, children: [
+                Flexible(
+                    child: Text(
+                        event.systemProxyAvailable
                             ? (zh ? '$os 系统代理' : '$os system proxy')
                             : (zh
                                 ? '$os 系统代理不可用'
-                                : '$os system proxy unavailable')),
-                        Switch(
-                            value: event.systemProxyActive,
-                            onChanged: !event.systemProxyAvailable || _changing
-                                ? null
-                                : (value) async {
-                                    setState(() => _changing = true);
-                                    try {
-                                      await transport!
-                                          .setSystemProxy(event, value);
-                                    } catch (_) {
-                                      _feedback(zh
-                                          ? '系统代理设置失败'
-                                          : 'Could not update system proxy');
-                                    } finally {
-                                      if (mounted) {
-                                        setState(() => _changing = false);
-                                      }
-                                    }
-                                  }),
-                        TextButton.icon(
-                            icon: const Icon(Icons.copy),
-                            label: Text(zh ? '复制代理命令' : 'Copy proxy command'),
-                            onPressed: () async {
-                              try {
-                                await writePlatformClipboardText(
-                                    desktopProxyCommand(
-                                        address, t.desktopPlatform!));
-                                _feedback(
-                                    zh ? '代理命令已复制' : 'Proxy command copied');
-                              } catch (_) {
-                                _feedback(
-                                    zh ? '无法访问剪贴板' : 'Clipboard unavailable');
+                                : '$os system proxy unavailable'),
+                        style: styles.bodySmall)),
+                const SizedBox(width: NetPilotSpacing.xxs),
+                Switch(
+                    value: event.systemProxyActive,
+                    onChanged: !event.systemProxyAvailable || _changing
+                        ? null
+                        : (value) async {
+                            setState(() => _changing = true);
+                            try {
+                              await transport!.setSystemProxy(event, value);
+                            } catch (_) {
+                              _feedback(zh
+                                  ? '系统代理设置失败'
+                                  : 'Could not update system proxy');
+                            } finally {
+                              if (mounted) {
+                                setState(() => _changing = false);
                               }
-                            }),
-                      ]),
-                ]),
+                            }
+                          }),
+              ])),
+              TextButton.icon(
+                  icon: const Icon(Icons.copy, size: 18),
+                  label: Text(zh ? '复制代理命令' : 'Copy proxy command'),
+                  onPressed: () async {
+                    try {
+                      await writePlatformClipboardText(
+                          desktopProxyCommand(address, t.desktopPlatform!));
+                      _feedback(zh ? '代理命令已复制' : 'Proxy command copied');
+                    } catch (_) {
+                      _feedback(zh ? '无法访问剪贴板' : 'Clipboard unavailable');
+                    }
+                  }),
+            ],
+          );
+        }
+        final controls = actions;
+        return Padding(
+          padding: const EdgeInsets.symmetric(
+              horizontal: NetPilotSpacing.md, vertical: NetPilotSpacing.xs),
+          child: LayoutBuilder(builder: (context, constraints) {
+            if (controls == null) return info;
+            final textScale = MediaQuery.textScalerOf(context).scale(14) / 14;
+            if (constraints.maxWidth >= 620 * textScale) {
+              return Row(children: [
+                Expanded(flex: 2, child: info),
+                const SizedBox(width: NetPilotSpacing.md),
+                Flexible(
+                    flex: 3,
+                    child: Align(
+                        alignment: Alignment.centerRight, child: controls))
+              ]);
+            }
+            return Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  info,
+                  const SizedBox(height: NetPilotSpacing.xxs),
+                  controls
+                ]);
+          }),
         );
       },
     );

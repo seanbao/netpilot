@@ -2,6 +2,7 @@
 #define RUNNER_WIN32_WINDOW_H_
 
 #include <windows.h>
+#include <shellapi.h>
 
 #include <functional>
 #include <memory>
@@ -38,6 +39,7 @@ class Win32Window {
 
   // Show the current window. Returns true if the window was successfully shown.
   bool Show();
+  static bool RaiseExisting();
 
   // Release OS resources associated with window.
   void Destroy();
@@ -89,6 +91,11 @@ class Win32Window {
 
   // Update the window frame's theme to match the system theme.
   static void UpdateTheme(HWND const window);
+
+  void AddTrayIcon();
+  void ShowTrayMenu(POINT location);
+  NOTIFYICONDATAW tray_{};
+  SIZE normal_size_{};
 
   bool quit_on_close_ = false;
 

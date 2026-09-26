@@ -68,6 +68,22 @@ func privateDirectory(path string) error {
 	if err != nil {
 		return err
 	}
+	for dir := filepath.Dir(path); ; dir = filepath.Dir(dir) {
+		name, err := windows.UTF16PtrFromString(dir)
+		if err != nil {
+			return err
+		}
+		attr, err := windows.GetFileAttributes(name)
+		if err == nil && attr&windows.FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+			return errors.New("desktop directory traverses a reparse point")
+		}
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+		if dir == filepath.Dir(dir) {
+			break
+		}
+	}
 	if err = os.MkdirAll(filepath.Dir(path), 0700); err != nil {
 		return err
 	}
@@ -93,9 +109,13 @@ func privateDirectory(path string) error {
 	if err != nil {
 		return err
 	}
+	return checkPrivateACL(actual, sid, true)
+}
+
+func checkPrivateACL(actual *windows.SECURITY_DESCRIPTOR, sid *windows.SID, directory bool) error {
 	owner, _, err := actual.Owner()
 	if err != nil || !sid.Equals(owner) {
-		return errors.New("desktop directory is owned by another account")
+		return errors.New("desktop path is owned by another account")
 	}
 	// Never adopt a directory whose contents could already have been written by another account.
 	acl, _, err := actual.DACL()
@@ -107,13 +127,58 @@ func privateDirectory(path string) error {
 		return err
 	}
 	var ace *windows.ACCESS_ALLOWED_ACE
-	if control&windows.SE_DACL_PROTECTED == 0 || acl.AceCount != 1 || windows.GetAce(acl, 0, &ace) != nil || ace.Header.AceType != windows.ACCESS_ALLOWED_ACE_TYPE ||
-		ace.Header.AceFlags&(windows.OBJECT_INHERIT_ACE|windows.CONTAINER_INHERIT_ACE) != (windows.OBJECT_INHERIT_ACE|windows.CONTAINER_INHERIT_ACE) ||
+	if acl.AceCount != 1 || windows.GetAce(acl, 0, &ace) != nil || ace.Header.AceType != windows.ACCESS_ALLOWED_ACE_TYPE ||
 		!sid.Equals((*windows.SID)(unsafe.Pointer(&ace.SidStart))) {
-		return errors.New("desktop directory needs a protected current-user DACL")
+		return errors.New("expected current-user-only access to desktop path")
 	}
-
+	const inherit = windows.OBJECT_INHERIT_ACE | windows.CONTAINER_INHERIT_ACE
+	if directory && (control&windows.SE_DACL_PROTECTED == 0 || ace.Header.AceFlags&inherit != inherit) {
+		return errors.New("desktop directory needs a protected, inheritable DACL")
+	}
 	return nil
+}
+
+func openPrivateFile(path string, createLock bool) (*os.File, error) {
+	sid, desc, err := privateSecurity(false)
+	if err != nil {
+		return nil, err
+	}
+	name, err := windows.UTF16PtrFromString(path)
+	if err != nil {
+		return nil, err
+	}
+	access, disposition := uint32(windows.GENERIC_READ), uint32(windows.OPEN_EXISTING)
+	if createLock {
+		access |= windows.GENERIC_WRITE
+		disposition = windows.OPEN_ALWAYS
+	}
+	share := uint32(windows.FILE_SHARE_READ | windows.FILE_SHARE_WRITE)
+	if !createLock {
+		share |= windows.FILE_SHARE_DELETE
+	}
+	h, err := windows.CreateFile(name, access, share,
+		&windows.SecurityAttributes{Length: uint32(unsafe.Sizeof(windows.SecurityAttributes{})), SecurityDescriptor: desc},
+		disposition, windows.FILE_FLAG_OPEN_REPARSE_POINT, 0)
+	if err != nil {
+		return nil, err
+	}
+	var info windows.ByHandleFileInformation
+	if err = windows.GetFileInformationByHandle(h, &info); err == nil {
+		if info.FileAttributes&(windows.FILE_ATTRIBUTE_DIRECTORY|windows.FILE_ATTRIBUTE_REPARSE_POINT) != 0 || info.NumberOfLinks != 1 {
+			err = errors.New("expected a single-link regular desktop file")
+		} else {
+			var actual *windows.SECURITY_DESCRIPTOR
+			actual, err = windows.GetSecurityInfo(h, windows.SE_FILE_OBJECT, windows.OWNER_SECURITY_INFORMATION|windows.DACL_SECURITY_INFORMATION)
+			if err == nil {
+				err = checkPrivateACL(actual, sid, false)
+			}
+		}
+	}
+	if err != nil {
+		windows.CloseHandle(h)
+		return nil, err
+	}
+	return os.NewFile(uintptr(h), path), nil
 }
 func syncDirectory(string) error { return nil }
 func replaceFile(from, to string) error {
@@ -220,7 +285,9 @@ func (nativeProxy) write(ctx context.Context, v proxyValue) error {
 var internetSetOption = windows.NewLazySystemDLL("wininet.dll").NewProc("InternetSetOptionW")
 
 func (nativeProxy) notify() error {
-	for _, option := range []uintptr{39, 37} {
+	const internetOptionSettingsChanged = 39
+	const internetOptionRefresh = 37
+	for _, option := range []uintptr{internetOptionSettingsChanged, internetOptionRefresh} {
 		r, _, err := internetSetOption.Call(0, option, 0, 0)
 		if r == 0 {
 			return err
@@ -243,12 +310,28 @@ func platformFeatures() []string {
 	}
 	return features
 }
-func pickerPath() string {
-	return filepath.Join(os.Getenv("SystemRoot"), "System32", "WindowsPowerShell", "v1.0", "powershell.exe")
+func pickerPath() (string, error) {
+	dir, err := windows.GetSystemDirectory()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(dir, "WindowsPowerShell", "v1.0", "powershell.exe"), nil
 }
-func pickerAvailable() bool { _, err := os.Stat(pickerPath()); return err == nil }
+func pickerAvailable() bool {
+	path, err := pickerPath()
+	if err != nil {
+		return false
+	}
+	st, err := os.Stat(path)
+	return err == nil && st.Mode().IsRegular()
+}
 func pickFile(ctx context.Context) (string, error) {
 	const dialog = `[Console]::OutputEncoding=[Text.UTF8Encoding]::new($false); Add-Type -AssemblyName System.Windows.Forms; $d=New-Object Windows.Forms.OpenFileDialog; if ($d.ShowDialog() -eq 'OK') { [Console]::Write($d.FileName) }; $d.Dispose()`
-	b, err := exec.CommandContext(ctx, pickerPath(), "-NoProfile", "-STA", "-Command", dialog).Output()
-	return strings.TrimSpace(string(b)), err
+	path, err := pickerPath()
+	if err != nil {
+		return "", err
+	}
+	b, err := exec.CommandContext(ctx, path, "-NoProfile", "-STA", "-Command", dialog).Output()
+	// The picker writes a UTF-8 path without a newline. Preserve valid spaces.
+	return strings.TrimSuffix(strings.TrimSuffix(string(b), "\n"), "\r"), err
 }

@@ -34,7 +34,7 @@ type hostState struct {
 }
 
 func (h *Coordinator) openState() error {
-	data, err := os.ReadFile(h.statePath)
+	data, err := readPrivateFile(h.statePath, 16<<20)
 	switch {
 	case errors.Is(err, os.ErrNotExist):
 		h.state = hostState{Lineage: "h1:" + randomHex(16), Prefs: &pb.UiPreferences{SmartRouting: proto.Bool(true), LanguageTag: "system", Generation: 1, ExperienceMode: pb.ExperienceMode_EXPERIENCE_MODE_SIMPLE}, Commands: map[string]*pb.HostCommandReceipt{}}

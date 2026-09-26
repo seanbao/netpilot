@@ -77,7 +77,7 @@ func validateIntent(i *pb.TargetOperationIntent) bool {
 }
 
 func loadIntent(path string) (*pb.TargetOperationIntentDiskRecord, error) {
-	f, err := os.Open(path)
+	f, err := openPrivateFile(path, false)
 	if errors.Is(err, os.ErrNotExist) {
 		return &pb.TargetOperationIntentDiskRecord{SchemaVersion: 1, Snapshot: &pb.TargetOperationIntentSnapshot{Revision: emptyIntentRevision}}, nil
 	}

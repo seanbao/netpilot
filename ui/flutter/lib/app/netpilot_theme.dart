@@ -46,6 +46,7 @@ abstract final class NetPilotLayout {
 /// One light AeroGrid 2026 workspace palette with crisp glacier surfaces and electric cobalt accents.
 abstract final class NetPilotTheme {
   static const Color canvas = Color(0xfff7f8fb);
+  static const Color surfaceCard = Colors.white;
   static const Color graphDeep = Color(0xfff8fafd);
   static const Color graphBlue = Color(0xffeff6ff);
   static const Color graphBorder = Color(0xffdce3ee);
@@ -100,7 +101,7 @@ abstract final class NetPilotTheme {
       onErrorContainer: const Color(0xff991b1b),
       surface: canvas,
       onSurface: ink,
-      surfaceContainerLowest: Colors.white,
+      surfaceContainerLowest: surfaceCard,
       surfaceContainerLow: fieldSurface,
       surfaceContainer: const Color(0xfff1f5f9),
       surfaceContainerHigh: const Color(0xffe8edf5),
