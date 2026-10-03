@@ -35,6 +35,7 @@ class HomeShell extends StatelessWidget {
     this.onRetryTunnelAuthority,
     required this.onRouteSelected,
     this.onOpenDiagnostics,
+    this.onOpenSettings,
     this.onRefresh,
     this.onPointerDown,
     this.onPointerUp,
@@ -55,6 +56,7 @@ class HomeShell extends StatelessWidget {
   final VoidCallback? onRetryTunnelAuthority;
   final ValueChanged<HomeRoute> onRouteSelected;
   final VoidCallback? onOpenDiagnostics;
+  final VoidCallback? onOpenSettings;
   final VoidCallback? onRefresh;
   // Explicit diagnostic hooks; the production HomeScreen leaves them unset.
   final VoidCallback? onPointerDown;
@@ -221,7 +223,7 @@ class HomeShell extends StatelessWidget {
             button: true,
             child: IconButton(
               tooltip: t.settings,
-              onPressed: openSettings,
+              onPressed: onOpenSettings ?? openSettings,
               icon: const Icon(Icons.settings_outlined),
             ),
           ),
@@ -387,7 +389,7 @@ class HomeShell extends StatelessWidget {
     if (t.isDesktop && onRefresh != null) {
       shell = DesktopShortcuts(
           onRoute: onRouteSelected,
-          onSettings: openSettings,
+          onSettings: onOpenSettings ?? openSettings,
           onRefresh: onRefresh!,
           child: shell);
     }

@@ -7,6 +7,18 @@ import 'package:flutter/services.dart';
 Future<void> writePlatformClipboardText(String text) =>
     Clipboard.setData(ClipboardData(text: text));
 
+enum PlatformHapticEffect {
+  selectionClick,
+  lightImpact,
+  mediumImpact;
+
+  Future<void> play() => switch (this) {
+        selectionClick => HapticFeedback.selectionClick(),
+        lightImpact => HapticFeedback.lightImpact(),
+        mediumImpact => HapticFeedback.mediumImpact(),
+      };
+}
+
 /// Reads the platform modifier state once for a desktop workspace key press.
 String? desktopControlKey(KeyEvent event) {
   final keyboard = HardwareKeyboard.instance;

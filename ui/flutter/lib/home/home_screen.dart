@@ -204,9 +204,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                 }
                 _controller.selectDestination(route);
               },
-              onOpenDiagnostics: () => presenter.openDetailDiagnostics(context),
+              onOpenSettings: () => presenter.openSettings(context),
               onBack: _controller.navigateBack,
-              appDiagnostics: state.hostDiagnostics?.app,
             ),
           );
           return TickerMode(

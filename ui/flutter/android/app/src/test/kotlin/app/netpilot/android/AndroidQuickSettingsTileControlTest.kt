@@ -28,6 +28,21 @@ class AndroidQuickSettingsTileControlTest {
     }
 
     @Test
+    fun `tile subtitle uses a localized status resource for every displayed phase`() {
+        val statuses = mapOf(
+            null to R.string.quick_settings_tile_state_working,
+            AndroidQuickSettingsTilePhase.Off to R.string.quick_settings_tile_state_off,
+            AndroidQuickSettingsTilePhase.On to R.string.quick_settings_tile_state_on,
+            AndroidQuickSettingsTilePhase.Starting to R.string.quick_settings_tile_state_starting,
+            AndroidQuickSettingsTilePhase.Stopping to R.string.quick_settings_tile_state_stopping,
+            AndroidQuickSettingsTilePhase.NeedsAttention to R.string.quick_settings_tile_state_needs_attention,
+        )
+        statuses.forEach { (phase, resource) ->
+            assertEquals("Subtitle for $phase", resource, phase.systemTileStatusResource())
+        }
+    }
+
+    @Test
     fun `framework bootstrap never uses a new Core selection or rebases its Host baseline`() {
         val old = offSnapshot(hostGeneration = 7, stopped = cursor(3))
         val newer = offSnapshot(hostGeneration = 8, stopped = cursor(3))

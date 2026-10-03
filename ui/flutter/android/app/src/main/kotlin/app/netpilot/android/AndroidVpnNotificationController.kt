@@ -400,7 +400,7 @@ internal class AndroidVpnNotificationController(
         builder
             .setContentTitle(title)
             .setContentText(text)
-            .setSmallIcon(android.R.drawable.stat_sys_upload_done)
+            .setSmallIcon(R.drawable.ic_quick_settings_netpilot)
             .setOngoing(true)
             .setCategory(Notification.CATEGORY_SERVICE)
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
@@ -636,7 +636,7 @@ internal class AndroidVpnNotificationController(
         builder
             .setContentTitle(title)
             .setContentText(text)
-            .setSmallIcon(android.R.drawable.stat_sys_upload_done)
+            .setSmallIcon(R.drawable.ic_quick_settings_netpilot)
             .setOngoing(true)
             .setContentIntent(openIntent)
         // A normal Start has no UpdateUiPreferences publication claim. Its

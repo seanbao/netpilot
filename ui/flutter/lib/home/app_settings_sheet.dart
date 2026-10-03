@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 
 import '../app/netpilot_theme.dart';
@@ -5,6 +6,7 @@ import '../app_strings.dart';
 import '../platform/desktop/desktop_proxy_tile.dart';
 import '../bridge/models.dart';
 import '../design/connection_controls.dart';
+import 'home_controller.dart';
 import 'home_network_inspector.dart';
 import '../design/experience_components.dart';
 
@@ -23,6 +25,7 @@ enum _SettingsSheetAction { acknowledgeQuickSettings }
 Future<void> showNetPilotSettingsSheet(
   BuildContext context, {
   HostApplicationDiagnosticsView? appDiagnostics,
+  HomeController? controller,
   bool openQuickSettingsGuide = false,
   Future<void> Function()? onQuickSettingsAcknowledged,
   VoidCallback? onOpenDiagnostics,
@@ -32,11 +35,23 @@ Future<void> showNetPilotSettingsSheet(
     barrierLabel: context.t.closeSettings,
     backgroundColor: NetPilotTheme.canvas,
     constraints: const BoxConstraints(maxWidth: 640),
-    builder: (_) => AppSettingsSheet(
-      appDiagnostics: appDiagnostics,
-      openQuickSettingsGuide: openQuickSettingsGuide,
-      onOpenDiagnostics: onOpenDiagnostics,
-    ),
+    builder: (_) {
+      AppSettingsSheet sheet(HostDiagnosticsView? diagnostics) =>
+          AppSettingsSheet(
+            appDiagnostics: diagnostics?.app ?? appDiagnostics,
+            batteryOptimization: diagnostics?.android?.batteryOptimization,
+            onOpenBatterySettings: controller?.openBatteryOptimizationSettings,
+            openQuickSettingsGuide: openQuickSettingsGuide,
+            onOpenDiagnostics: onOpenDiagnostics,
+          );
+
+      return controller == null
+          ? sheet(null)
+          : ListenableBuilder(
+              listenable: controller.presentationChanges,
+              builder: (context, _) => sheet(controller.state.hostDiagnostics),
+            );
+    },
   );
   if (!context.mounted) return;
   switch (action) {
@@ -51,17 +66,22 @@ class AppSettingsSheet extends StatelessWidget {
   const AppSettingsSheet({
     super.key,
     this.appDiagnostics,
+    this.batteryOptimization,
+    this.onOpenBatterySettings,
     this.openQuickSettingsGuide = false,
     this.onOpenDiagnostics,
   });
 
   final HostApplicationDiagnosticsView? appDiagnostics;
+  final AndroidBatteryOptimizationStateView? batteryOptimization;
+  final VoidCallback? onOpenBatterySettings;
   final bool openQuickSettingsGuide;
   final VoidCallback? onOpenDiagnostics;
 
   @override
   Widget build(BuildContext context) {
     final t = context.t;
+    final openBatterySettings = onOpenBatterySettings;
     return Semantics(
       identifier: appSettingsSemanticsIdentifier,
       container: true,
@@ -136,6 +156,18 @@ class AppSettingsSheet extends StatelessWidget {
                                         : null,
                                   ),
                                 ),
+                              if (!kIsWeb &&
+                                  !t.isDesktop &&
+                                  Theme.of(context).platform ==
+                                      TargetPlatform.android &&
+                                  openBatterySettings != null) ...[
+                                const Divider(
+                                    height: 1, indent: 16, endIndent: 16),
+                                _BatterySettingsTile(
+                                  state: batteryOptimization,
+                                  onOpen: openBatterySettings,
+                                ),
+                              ],
                               const Divider(
                                   height: 1, indent: 16, endIndent: 16),
                               Semantics(
@@ -277,6 +309,56 @@ class AppSettingsSheet extends StatelessWidget {
     final code = appDiagnostics?.versionCode;
     if (name.isEmpty) return null;
     return t.versionInformationValue(name, code);
+  }
+}
+
+class _BatterySettingsTile extends StatelessWidget {
+  const _BatterySettingsTile({required this.state, required this.onOpen});
+
+  final AndroidBatteryOptimizationStateView? state;
+  final VoidCallback onOpen;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = context.t;
+    final status = switch (state) {
+      AndroidBatteryOptimizationStateView.exempt =>
+        t.backgroundBatteryUnrestricted,
+      AndroidBatteryOptimizationStateView.notExempt =>
+        t.backgroundBatteryOptimized,
+      AndroidBatteryOptimizationStateView.notApplicable =>
+        t.backgroundBatteryNotApplicable,
+      null => t.backgroundBatteryUnavailable,
+    };
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        ListTile(
+          minTileHeight: 48,
+          leading: const ExperienceIconTile(
+            Icons.battery_saver_outlined,
+            tone: ExperienceTone.action,
+            size: 32,
+          ),
+          title: Text(t.backgroundReliability),
+          subtitle: Text(status),
+        ),
+        Padding(
+          padding: const EdgeInsetsDirectional.only(end: 12, bottom: 4),
+          child: Align(
+            alignment: AlignmentDirectional.centerEnd,
+            child: TextButton(
+              onPressed: onOpen,
+              style: TextButton.styleFrom(
+                minimumSize: const Size.square(48),
+                visualDensity: VisualDensity.standard,
+              ),
+              child: Text(t.openBackgroundBatterySettings),
+            ),
+          ),
+        ),
+      ],
+    );
   }
 }
 

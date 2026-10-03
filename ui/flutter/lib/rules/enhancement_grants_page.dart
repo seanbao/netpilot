@@ -18,6 +18,7 @@ import '../activity/target_operation_pending_card.dart';
 import '../activity/target_evidence_presentation.dart';
 import '../design/connection_controls.dart';
 import '../design/experience_components.dart';
+import '../design/netpilot_haptics.dart';
 import '../design/technical_details.dart';
 import 'daily_rule_draft.dart';
 import 'ordinary_traffic_scope.dart';
@@ -2030,6 +2031,9 @@ class _EnhancementGrantsPageState extends State<EnhancementGrantsPage> {
             _deadlineElapsed)) {
       _invalidateSnapshot();
       return;
+    }
+    if (command.hasConfirmEnhancementGrant() && !widget.ordinaryTraffic) {
+      unawaited(const NetPilotHaptics().mediumImpact());
     }
     final ownerEpoch = _ownerEpoch;
     final review = _review;

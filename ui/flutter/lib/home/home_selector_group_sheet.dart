@@ -1,9 +1,12 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../activity/target_evidence_presentation.dart';
 import '../app/netpilot_theme.dart';
 import '../bridge/models.dart';
 import '../design/experience_components.dart';
+import '../design/netpilot_haptics.dart';
 import 'home_network_inspector.dart';
 import 'home_selector_selection_result.dart';
 
@@ -291,6 +294,8 @@ class _SelectorGroupSheetState extends State<HomeSelectorMemberPicker> {
     if (!mounted) return;
     final snapshot = result.liveReadback;
     final live = snapshot?.groups[widget.group.name];
+    final confirmed = result.status == HomeSelectorSelectionStatus.confirmed ||
+        result.committedOverrides != null;
     setState(() {
       _busy = false;
       _outcome = result.committedOverrides != null
@@ -307,8 +312,7 @@ class _SelectorGroupSheetState extends State<HomeSelectorMemberPicker> {
       if (snapshot != null && widget.currentSelection == null) {
         _liveGroup = live;
       }
-      if (result.status == HomeSelectorSelectionStatus.confirmed ||
-          result.committedOverrides != null) {
+      if (confirmed) {
         _liveUnconfirmed = !selectorReadbackMatches(live, action);
         _confirmed = action;
       } else if (result.committed) {
@@ -316,6 +320,9 @@ class _SelectorGroupSheetState extends State<HomeSelectorMemberPicker> {
         _confirmed = null;
       }
     });
+    if (confirmed && action is SelectGroupMemberAction && !_liveUnconfirmed) {
+      unawaited(const NetPilotHaptics().selectionClick());
+    }
   }
 
   @override

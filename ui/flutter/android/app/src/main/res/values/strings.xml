@@ -2,10 +2,10 @@
 <resources>
     <string name="app_name">NetPilot</string>
     <string name="quick_settings_tile_label">NetPilot</string>
-    <string name="quick_settings_tile_state_off">Off</string>
-    <string name="quick_settings_tile_state_on">On</string>
-    <string name="quick_settings_tile_state_starting">Turning on</string>
-    <string name="quick_settings_tile_state_stopping">Checking disconnection</string>
+    <string name="quick_settings_tile_state_off">Disconnected</string>
+    <string name="quick_settings_tile_state_on">Connected</string>
+    <string name="quick_settings_tile_state_starting">Connecting</string>
+    <string name="quick_settings_tile_state_stopping">Disconnecting</string>
     <string name="quick_settings_tile_state_working">Working</string>
     <string name="quick_settings_tile_state_needs_attention">Needs attention</string>
     <string name="quick_settings_tile_content_description">NetPilot, %1$s</string>

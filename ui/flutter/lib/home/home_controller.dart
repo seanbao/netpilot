@@ -27,6 +27,7 @@ import '../bridge/runtime_dns_models.dart';
 import '../bridge/temporary_target_route_models.dart';
 import '../activity/target_operation_coordinator.dart';
 import '../bridge/ui_session_reporter_adapter.dart';
+import '../design/netpilot_haptics.dart';
 import '../diagnostics/diagnostic_export.dart';
 import '../diagnostics/diagnostic_export_action_coordinator.dart';
 import '../diagnostics/diagnostic_export_coordinator.dart';

@@ -111,6 +111,17 @@ class HomePagePresenter {
     );
   }
 
+  Future<void> openSettings(BuildContext context,
+          {bool openQuickSettingsGuide = false}) =>
+      showNetPilotSettingsSheet(
+        context,
+        appDiagnostics: controller.state.hostDiagnostics?.app,
+        controller: controller,
+        openQuickSettingsGuide: openQuickSettingsGuide,
+        onQuickSettingsAcknowledged: controller.acknowledgeQuickSettingsHint,
+        onOpenDiagnostics: () => openDetailDiagnostics(context),
+      );
+
   // A secondary page opened from a sheet or a target lives above that caller.
   // The main destinations continue to use the controller's route history.
   void openDetailDiagnostics(BuildContext context) {
@@ -797,13 +808,8 @@ class HomePagePresenter {
         onStop: runTunnelSecondaryAction,
         onOpenSystemSettings: controller.openAppSettings,
         showQuickSettingsHint: state.showQuickSettingsHint,
-        onOpenQuickSettingsGuide: () => showNetPilotSettingsSheet(
-          context,
-          appDiagnostics: state.hostDiagnostics?.app,
-          openQuickSettingsGuide: true,
-          onQuickSettingsAcknowledged: controller.acknowledgeQuickSettingsHint,
-          onOpenDiagnostics: () => openDetailDiagnostics(context),
-        ),
+        onOpenQuickSettingsGuide: () =>
+            openSettings(context, openQuickSettingsGuide: true),
         onAcknowledgeQuickSettingsHint: controller.acknowledgeQuickSettingsHint,
         onRetryProfileHydration: () => controller.retryProfileHydration(),
         runtimeRefreshInProgress: state.runtimeRefreshInProgress,

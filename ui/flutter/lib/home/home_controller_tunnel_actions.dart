@@ -141,6 +141,7 @@ extension HomeTunnelActions on HomeController {
     if (profile == null) {
       return;
     }
+    unawaited(const NetPilotHaptics().lightImpact());
     // The original Start intent owns this policy before recovery or permission
     // waits. Later workspace refreshes cannot replace its expectation.
     final expectedRoutingPolicySha256 =
@@ -372,6 +373,9 @@ extension HomeTunnelActions on HomeController {
       return;
     }
     final commandGeneration = ++_tunnelCommandGeneration;
+    if (expectedSessionCursor == null && preparing == null) {
+      unawaited(const NetPilotHaptics().lightImpact());
+    }
     // Stop supersedes the presentation lifetime of Start. The durable Start
     // command may still be reconciling in the bridge, but it must not keep the
     // UI busy or prevent this fenced Stop from being submitted.

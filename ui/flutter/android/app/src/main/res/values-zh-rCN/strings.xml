@@ -2,10 +2,10 @@
 <resources>
     <string name="app_name">NetPilot</string>
     <string name="quick_settings_tile_label">NetPilot</string>
-    <string name="quick_settings_tile_state_off">已关闭</string>
-    <string name="quick_settings_tile_state_on">已开启</string>
-    <string name="quick_settings_tile_state_starting">正在开启</string>
-    <string name="quick_settings_tile_state_stopping">断开待确认</string>
+    <string name="quick_settings_tile_state_off">已断开</string>
+    <string name="quick_settings_tile_state_on">已连接</string>
+    <string name="quick_settings_tile_state_starting">连接中</string>
+    <string name="quick_settings_tile_state_stopping">断开中</string>
     <string name="quick_settings_tile_state_working">正在处理</string>
     <string name="quick_settings_tile_state_needs_attention">需要处理</string>
     <string name="quick_settings_tile_content_description">NetPilot，%1$s</string>

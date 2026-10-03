@@ -246,7 +246,7 @@ class NetpilotQuickSettingsTileService : TileService() {
         if (destroyed) return
         val tile = qsTile ?: return
         val phase = snapshot?.phase
-        val stateText = getString(phase?.stateResource() ?: R.string.quick_settings_tile_state_working)
+        val stateText = getString(phase.systemTileStatusResource())
         tile.label = getString(R.string.quick_settings_tile_label)
         tile.state = phase.systemTileState()
         tile.contentDescription = getString(
@@ -304,15 +304,6 @@ class NetpilotQuickSettingsTileService : TileService() {
         }
     }
 
-    private fun AndroidQuickSettingsTilePhase.stateResource(): Int = when (this) {
-        AndroidQuickSettingsTilePhase.Off -> R.string.quick_settings_tile_state_off
-        AndroidQuickSettingsTilePhase.On -> R.string.quick_settings_tile_state_on
-        AndroidQuickSettingsTilePhase.Starting -> R.string.quick_settings_tile_state_starting
-        AndroidQuickSettingsTilePhase.Stopping -> R.string.quick_settings_tile_state_stopping
-        AndroidQuickSettingsTilePhase.NeedsAttention ->
-            R.string.quick_settings_tile_state_needs_attention
-    }
-
     private fun AndroidQuickSettingsTileOpenAppReason.messageResource(): Int = when (this) {
         AndroidQuickSettingsTileOpenAppReason.VpnPermissionRequired ->
             R.string.quick_settings_tile_vpn_permission_message
@@ -342,6 +333,15 @@ internal fun AndroidQuickSettingsTilePhase?.systemTileState(): Int = when (this)
     null -> Tile.STATE_UNAVAILABLE
     AndroidQuickSettingsTilePhase.On -> Tile.STATE_ACTIVE
     else -> Tile.STATE_INACTIVE
+}
+
+internal fun AndroidQuickSettingsTilePhase?.systemTileStatusResource(): Int = when (this) {
+    null -> R.string.quick_settings_tile_state_working
+    AndroidQuickSettingsTilePhase.Off -> R.string.quick_settings_tile_state_off
+    AndroidQuickSettingsTilePhase.On -> R.string.quick_settings_tile_state_on
+    AndroidQuickSettingsTilePhase.Starting -> R.string.quick_settings_tile_state_starting
+    AndroidQuickSettingsTilePhase.Stopping -> R.string.quick_settings_tile_state_stopping
+    AndroidQuickSettingsTilePhase.NeedsAttention -> R.string.quick_settings_tile_state_needs_attention
 }
 
 /** Process-owned lane prevents rapid tile taps from minting concurrent lifecycle commands. */

@@ -1011,6 +1011,16 @@ class AppStrings {
       isZh ? '已取消导出诊断日志' : 'Diagnostics log export cancelled';
   String get openSystemSettings => isZh ? '打开系统设置' : 'Open system settings';
   String get openBatterySettings => isZh ? '打开电池优化' : 'Open battery settings';
+  String get openBackgroundBatterySettings =>
+      isZh ? '打开电池设置' : openBatterySettings;
+  String get backgroundReliability => isZh ? '后台保活' : 'Background reliability';
+  String get backgroundBatteryUnrestricted =>
+      isZh ? batteryOptimizationIgnored : 'Unrestricted';
+  String get backgroundBatteryOptimized =>
+      isZh ? '可能受省电策略限制' : 'Battery optimized';
+  String get backgroundBatteryNotApplicable => isZh ? '不适用' : 'Not applicable';
+  String get backgroundBatteryUnavailable =>
+      isZh ? '暂无法读取状态' : 'Status unavailable';
   String get systemSettingsOpened => isZh
       ? '已打开系统设置。请检查通知、后台运行和电池优化。'
       : 'System settings opened. Check notifications, background execution, and battery optimization.';
