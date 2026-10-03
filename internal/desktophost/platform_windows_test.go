@@ -5,6 +5,7 @@ package desktophost
 import (
 	"net/netip"
 	"slices"
+	"strings"
 	"testing"
 	"unsafe"
 
@@ -44,6 +45,12 @@ func TestWindowsLoginRunValue(t *testing.T) {
 	if err := key.SetStringValue("Other", "untouched"); err != nil {
 		t.Fatal(err)
 	}
+	// A moved installation must still expose and remove its old Run value,
+	// even when the new location is too long to register.
+	exe = `C:\New NetPilot\netpilot.exe`
+	check(nil, true)
+	exe = `C:\` + strings.Repeat("directory\\", 32) + "netpilot.exe"
+	check(nil, true)
 	check(&off, false)
 	check(nil, false)
 	if _, _, err := key.GetStringValue("NetPilot"); err != registry.ErrNotExist {

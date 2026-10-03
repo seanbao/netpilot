@@ -162,12 +162,20 @@ func privateDirectory(path string) error {
 }
 
 func openPrivateDir(path string, create bool) (*privateDir, error) {
-	return openUserDir(path, create, true)
+	return openDesktopDir(path, create, privateStateDir)
 }
 
-// XDG autostart directories may be readable by other users. Use the same
-// pinned ancestor traversal as private state without changing their modes.
-func openUserDir(path string, create, requirePrivate bool) (*privateDir, error) {
+type desktopDirectory uint8
+
+const (
+	privateStateDir desktopDirectory = iota
+	loginConfigDir
+	loginExecutableDir
+)
+
+// Walk from the root using pinned, no-follow directories. System installs
+// may be root-owned and XDG autostart directories may be world-readable.
+func openDesktopDir(path string, create bool, kind desktopDirectory) (*privateDir, error) {
 	path, err := filepath.Abs(path)
 	if err != nil {
 		return nil, err
@@ -185,18 +193,27 @@ func openUserDir(path string, create, requirePrivate bool) (*privateDir, error) 
 	uid := uint32(os.Geteuid())
 	parts := strings.FieldsFunc(path, func(r rune) bool { return r == '/' })
 	var st unix.Stat_t
-	for i, name := range parts {
+	privateAncestor := false
+	for i := 0; ; i++ {
 		if err := unix.Fstat(fd, &st); err != nil {
 			return nil, err
 		}
 		// A directory owner can change its mode. Sticky shared parents (e.g.
 		// /tmp) protect only entries owned by a trusted user. The next fstat
 		// checks that owner on the opened child, including the private leaf.
-		if (st.Uid != 0 && st.Uid != uid) || (st.Mode&0022 != 0 && st.Mode&unix.S_ISVTX == 0) {
+		// User-local toolchains can be group-writable below an owner-only
+		// search boundary. Keep rejecting world-writable install directories.
+		privateInstall := kind == loginExecutableDir && privateAncestor && st.Mode&0002 == 0
+		if (st.Uid != 0 && st.Uid != uid) || (st.Mode&0022 != 0 && st.Mode&unix.S_ISVTX == 0 && !privateInstall) {
 			return nil, errors.New("desktop directory has a replaceable ancestor: " + path)
 		}
+		if i == len(parts) {
+			break
+		}
+		privateAncestor = privateAncestor || st.Mode&0011 == 0
+		name := parts[i]
 		openFlags := flags | unix.O_PATH
-		if i == len(parts)-1 {
+		if i == len(parts)-1 && kind != loginExecutableDir {
 			openFlags = flags | unix.O_RDONLY // also used for fsync after publication
 		}
 		next, err := unix.Openat(fd, name, openFlags, 0)
@@ -212,13 +229,10 @@ func openUserDir(path string, create, requirePrivate bool) (*privateDir, error) 
 		unix.Close(fd)
 		fd = next
 	}
-	if err := unix.Fstat(fd, &st); err != nil {
-		return nil, err
-	}
-	if requirePrivate && st.Mode&07777 != 0700 {
+	if kind == privateStateDir && st.Mode&07777 != 0700 {
 		return nil, errors.New("directory must be owned by the current user with mode 0700")
 	}
-	if st.Uid != uid || st.Mode&0022 != 0 {
+	if kind != loginExecutableDir && (st.Uid != uid || st.Mode&0022 != 0) {
 		return nil, errors.New("expected an owned directory writable only by the current user")
 	}
 	dir := &privateDir{os.NewFile(uintptr(fd), path)}

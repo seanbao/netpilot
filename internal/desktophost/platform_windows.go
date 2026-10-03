@@ -263,17 +263,10 @@ func unixListener(string) (net.Listener, error) {
 }
 func sameUser(net.Conn) bool { return false }
 
+var windowsTUNProbe = newWindowsTUNProbe(tun.ProbeWintun)
+
 func (nativeTun) Readiness() tunCapability {
-	if windows.RtlGetVersion().MajorVersion < 10 {
-		return tunCapability{TUNReason: "unsupported_platform"}
-	}
-	if !windows.GetCurrentProcessToken().IsElevated() {
-		return tunCapability{TUNReason: "requires_elevation"}
-	}
-	if err := tun.ProbeWintun(); err != nil {
-		return tunCapability{TUNReason: "driver_unavailable"}
-	}
-	return tunCapability{TUNAvailable: true, TUNReason: "ready"}
+	return windowsTUNProbe(windows.RtlGetVersion().MajorVersion, windows.GetCurrentProcessToken().IsElevated())
 }
 
 const internetSettings = `Software\Microsoft\Windows\CurrentVersion\Internet Settings`

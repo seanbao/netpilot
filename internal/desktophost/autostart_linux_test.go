@@ -139,3 +139,67 @@ func TestXDGLaunchAtLoginRejectsUnsafePaths(t *testing.T) {
 		}
 	}
 }
+
+func TestXDGLoginExecutablePermissions(t *testing.T) {
+	config := privateTestDir(t)
+	t.Setenv("XDG_CONFIG_HOME", config)
+	on := true
+	for _, tc := range []struct {
+		name               string
+		ancestorMode, mode os.FileMode
+	}{
+		{"shared ancestor", 0777, 0755},
+		{"group-writable executable", 0755, 0775},
+		{"world-writable executable", 0755, 0757},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			bundle := t.TempDir()
+			dir := filepath.Join(bundle, "app")
+			if err := os.Mkdir(dir, 0755); err != nil {
+				t.Fatal(err)
+			}
+			exe := filepath.Join(dir, "netpilot")
+			if err := os.WriteFile(exe, nil, 0700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Chmod(bundle, tc.ancestorMode); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Chmod(exe, tc.mode); err != nil {
+				t.Fatal(err)
+			}
+			h := Coordinator{engine: engine{options: Options{GUIExecutable: exe}}}
+			if _, err := h.launchAtLogin(&on); err == nil {
+				t.Fatal("registered a replaceable executable")
+			}
+			if _, err := os.Lstat(filepath.Join(config, "autostart", loginEntryName)); !errors.Is(err, os.ErrNotExist) {
+				t.Fatal("unexpected startup entry", err)
+			}
+		})
+	}
+}
+
+func TestXDGLoginCanDisablePreviousInstallation(t *testing.T) {
+	base := privateTestDir(t)
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(base, "config"))
+	exe := filepath.Join(base, "old-netpilot")
+	if err := os.WriteFile(exe, nil, 0700); err != nil {
+		t.Fatal(err)
+	}
+	h := Coordinator{engine: engine{options: Options{GUIExecutable: exe}}}
+	on, off := true, false
+	if active, err := h.launchAtLogin(&on); err != nil || !active {
+		t.Fatalf("enable = %v, %v", active, err)
+	}
+	h.engine.options.GUIExecutable = filepath.Join(base, "new-netpilot")
+	if active, err := h.launchAtLogin(nil); err != nil || !active {
+		t.Fatalf("previous installation must be visible: %v, %v", active, err)
+	}
+	h.engine.options.GUIExecutable = filepath.Join(base, "new=location", "netpilot")
+	if active, err := h.launchAtLogin(&off); err != nil || active {
+		t.Fatalf("disable = %v, %v", active, err)
+	}
+	if _, err := os.Lstat(filepath.Join(base, "config", "autostart", loginEntryName)); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("previous login entry survived removal", err)
+	}
+}

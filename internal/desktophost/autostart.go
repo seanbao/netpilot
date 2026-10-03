@@ -18,6 +18,11 @@ import (
 func (h *Coordinator) launchAtLogin(enabled *bool) (bool, error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	// The reserved OS entry survives moving the GUI. Reading or removing it
+	// must also work from an installation that cannot itself be registered.
+	if enabled == nil || !*enabled {
+		return platformLaunchAtLogin("", enabled)
+	}
 	path := h.engine.options.GUIExecutable
 	if path == "" {
 		daemon, err := os.Executable()
@@ -34,20 +39,8 @@ func (h *Coordinator) launchAtLogin(enabled *bool) (bool, error) {
 		!utf8.ValidString(path) || strings.IndexFunc(path, unicode.IsControl) >= 0 {
 		return false, errors.New("invalid desktop executable path")
 	}
-	if enabled != nil && *enabled {
-		info, err := os.Lstat(path)
-		if err != nil {
-			return false, err
-		}
-		if !info.Mode().IsRegular() || (runtime.GOOS == "linux" && info.Mode().Perm()&0111 == 0) {
-			return false, errors.New("expected a regular desktop executable")
-		}
-		if runtime.GOOS == "linux" {
-			resolved, err := filepath.EvalSymlinks(path)
-			if err != nil || resolved != path {
-				return false, errors.New("expected a desktop executable without symlink components")
-			}
-		}
+	if err := checkLoginExecutable(path); err != nil {
+		return false, err
 	}
 	return platformLaunchAtLogin(path, enabled)
 }

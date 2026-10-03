@@ -42,6 +42,19 @@ def stop(process):
         process.wait(timeout=10)
 
 
+class StatusNotifierLifetimeTest(unittest.TestCase):
+    def test_stop_does_not_dispatch_the_ui_during_teardown(self):
+        tests = Path(__file__).resolve().parent
+        flags = subprocess.check_output(["pkg-config", "--cflags", "--libs", "gio-2.0"], text=True).split()
+        with tempfile.TemporaryDirectory(prefix="np-tray-lifetime-") as tmp:
+            binary = Path(tmp) / "lifetime-test"
+            subprocess.run(["c++", "-std=c++14", f'-DAPPLICATION_ID="{APP}"',
+                            tests / "status_notifier_lifetime_test.cc", tests.parent / "status_notifier_item.cc",
+                            *flags, "-o", binary], check=True)
+            subprocess.run(["dbus-run-session", "--", binary], cwd=tmp, check=True, timeout=10,
+                           env=dict(os.environ, G_DEBUG="fatal-criticals"))
+
+
 class StatusNotifierTest(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory(prefix="np-tray-")

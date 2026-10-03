@@ -4,7 +4,7 @@
 #include <gio/gio.h>
 
 struct StatusNotifierItem {
-  GApplication* app;
+  GWeakRef* app_ref;  // Owned by the exported object registration.
   GDBusConnection* connection;
   guint object_id;
   guint watcher_id;

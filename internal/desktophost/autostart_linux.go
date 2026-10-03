@@ -7,12 +7,36 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 
 	"golang.org/x/sys/unix"
 )
 
 const loginEntryName = "app.netpilot.NetPilot.desktop"
+
+func checkLoginExecutable(path string) error {
+	dir, err := openDesktopDir(filepath.Dir(path), false, loginExecutableDir)
+	if err != nil {
+		return err
+	}
+	defer dir.Close()
+	f, err := dir.open(filepath.Base(path), unix.O_PATH)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	var st unix.Stat_t
+	if err := unix.Fstat(int(f.Fd()), &st); err != nil {
+		return err
+	}
+	if st.Mode&unix.S_IFMT != unix.S_IFREG || st.Mode&0022 != 0 ||
+		(st.Uid != 0 && st.Uid != uint32(os.Geteuid())) {
+		return errors.New("expected a protected desktop executable owned by the current user or root")
+	}
+	pinned := "/proc/self/fd/" + strconv.FormatUint(uint64(f.Fd()), 10)
+	return unix.Faccessat(unix.AT_FDCWD, pinned, unix.X_OK, unix.AT_EACCESS)
+}
 
 func desktopExec(path string) (string, error) {
 	if strings.Contains(path, "=") {
@@ -37,11 +61,15 @@ func platformLaunchAtLogin(path string, enabled *bool) (bool, error) {
 	if err != nil || !filepath.IsAbs(config) || slices.Contains(strings.Split(config, "/"), "..") {
 		return false, errors.New("expected an absolute XDG configuration directory without traversal")
 	}
-	command, err := desktopExec(path)
-	if err != nil {
-		return false, err
+	enabling := enabled != nil && *enabled
+	var command string
+	if enabling {
+		command, err = desktopExec(path)
+		if err != nil {
+			return false, err
+		}
 	}
-	dir, err := openUserDir(filepath.Join(config, "autostart"), enabled != nil && *enabled, false)
+	dir, err := openDesktopDir(filepath.Join(config, "autostart"), enabling, loginConfigDir)
 	if errors.Is(err, os.ErrNotExist) && (enabled == nil || !*enabled) {
 		return false, nil
 	}
@@ -95,7 +123,8 @@ func readLoginEntry(dir *privateDir, command string) (bool, os.FileInfo, error) 
 			keys[strings.TrimSpace(key)] = strings.TrimSpace(value)
 		}
 	}
-	matches := keys["Exec"] == command || (!strings.ContainsAny(command, ` "`) && keys["Exec"] == `"`+command+`"`)
+	matches := keys["Exec"] != "" && (command == "" || keys["Exec"] == command ||
+		(!strings.ContainsAny(command, ` "`) && keys["Exec"] == `"`+command+`"`))
 	return keys["Type"] == "Application" && matches &&
 		keys["Hidden"] != "true" && keys["X-GNOME-Autostart-enabled"] != "false", info, nil
 }

@@ -11,6 +11,7 @@ import (
 	"net/netip"
 	"path/filepath"
 	"strconv"
+	"sync"
 	"time"
 
 	"github.com/metacubex/mihomo/config"
@@ -36,6 +37,24 @@ type tunAdapter interface {
 type tunCapability struct {
 	TUNAvailable bool   `json:"tun_available"`
 	TUNReason    string `json:"tun_reason"`
+}
+
+func newWindowsTUNProbe(checkDLL func() error) func(uint32, bool) tunCapability {
+	// Snapshots arrive every second. A rejected load of the same embedded
+	// DLL must not repeatedly map the image in the daemon process.
+	probe := sync.OnceValue(checkDLL)
+	return func(majorVersion uint32, elevated bool) tunCapability {
+		switch {
+		case majorVersion < 10:
+			return tunCapability{TUNReason: "unsupported_platform"}
+		case !elevated:
+			return tunCapability{TUNReason: "requires_elevation"}
+		case probe() != nil:
+			return tunCapability{TUNReason: "driver_unavailable"}
+		default:
+			return tunCapability{TUNAvailable: true, TUNReason: "ready"}
+		}
+	}
 }
 
 type nativeTun struct{}

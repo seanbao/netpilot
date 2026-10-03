@@ -24,6 +24,28 @@ import (
 
 type unavailableTun struct{ t *testing.T }
 
+func TestWindowsTUNReadinessDoesNotRetryRejectedDLL(t *testing.T) {
+	calls := 0
+	probe := newWindowsTUNProbe(func() error {
+		calls++
+		return os.ErrPermission
+	})
+	if got := probe(6, true); got.TUNReason != "unsupported_platform" {
+		t.Fatal(got)
+	}
+	if got := probe(10, false); got.TUNReason != "requires_elevation" || calls != 0 {
+		t.Fatalf("ineligible probe = %+v, DLL checks = %d", got, calls)
+	}
+	for range 3 {
+		if got := probe(10, true); got != (tunCapability{TUNReason: "driver_unavailable"}) {
+			t.Fatal(got)
+		}
+	}
+	if calls != 1 {
+		t.Fatalf("DLL checks after repeated snapshots = %d", calls)
+	}
+}
+
 func (unavailableTun) Readiness() tunCapability {
 	return tunCapability{TUNReason: "requires_elevation"}
 }

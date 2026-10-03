@@ -35,17 +35,22 @@ void method_call(GDBusConnection*, const gchar*, const gchar*, const gchar*,
                  const gchar*, GVariant*, GDBusMethodInvocation* invocation,
                  gpointer data) {
   // Only Activate(ii) is exported. GDBus checks its signature before dispatch.
-  auto* item = static_cast<StatusNotifierItem*>(data);
-  if (item->app) g_application_activate(item->app);
+  g_autoptr(GApplication) app =
+      static_cast<GApplication*>(g_weak_ref_get(static_cast<GWeakRef*>(data)));
+  if (app) g_application_activate(app);
   g_dbus_method_invocation_return_value(invocation, nullptr);
 }
 
+void free_app_ref(gpointer data) {
+  g_weak_ref_clear(static_cast<GWeakRef*>(data));
+  g_free(data);
+}
+
 void watcher_appeared(GDBusConnection* connection, const gchar*,
-                      const gchar* owner, gpointer data) {
+                      const gchar* owner, gpointer) {
   // Register with this specific watcher incarnation. Its successor will
   // trigger a new appearance notification. The watcher drops the item when
   // GApplication releases its bus name on exit.
-  if (!static_cast<StatusNotifierItem*>(data)->app) return;
   g_dbus_connection_call(connection, owner, "/StatusNotifierWatcher", kWatcher,
                          "RegisterStatusNotifierItem",
                          g_variant_new("(s)", APPLICATION_ID),
@@ -61,30 +66,30 @@ void status_notifier_item_start(StatusNotifierItem* item, GApplication* app) {
   static const GDBusInterfaceVTable vtable = {method_call, get_property, nullptr, {}};
   g_autoptr(GDBusNodeInfo) node = g_dbus_node_info_new_for_xml(kItemXml, nullptr);
   g_autoptr(GError) error = nullptr;
+  auto* app_ref = g_new0(GWeakRef, 1);
+  g_weak_ref_init(app_ref, app);
   item->object_id = g_dbus_connection_register_object(
-      bus, kItemPath, node->interfaces[0], &vtable, item,
-      [](gpointer data) { static_cast<StatusNotifierItem*>(data)->object_id = 0; },
-      &error);
+      bus, kItemPath, node->interfaces[0], &vtable, app_ref, free_app_ref, &error);
   if (!item->object_id) {
+    free_app_ref(app_ref);
     g_warning("Could not export NetPilot tray item: %s", error->message);
     return;
   }
-  item->app = app;
+  item->app_ref = app_ref;
   item->connection = G_DBUS_CONNECTION(g_object_ref(bus));
   item->watcher_id = g_bus_watch_name_on_connection(
-      bus, kWatcher, G_BUS_NAME_WATCHER_FLAGS_NONE, watcher_appeared, nullptr, item,
-      [](gpointer data) { static_cast<StatusNotifierItem*>(data)->watcher_id = 0; });
+      bus, kWatcher, G_BUS_NAME_WATCHER_FLAGS_NONE, watcher_appeared, nullptr,
+      nullptr, nullptr);
 }
 
 void status_notifier_item_stop(StatusNotifierItem* item) {
   if (!item->connection) return;
-  item->app = nullptr;
+  // Queued calls retain their own weak reference. Detach the application
+  // before unregistering so shutdown never has to dispatch other GTK work.
+  g_weak_ref_set(item->app_ref, nullptr);
+  item->app_ref = nullptr;
   g_bus_unwatch_name(item->watcher_id);
   g_dbus_connection_unregister_object(item->connection, item->object_id);
-  // GIO may already have queued callbacks on the GTK main context. Drain
-  // both registrations' destroy notifications before the runner goes away.
-  while (item->watcher_id || item->object_id) {
-    g_main_context_iteration(g_main_context_get_thread_default(), TRUE);
-  }
+  item->watcher_id = item->object_id = 0;
   g_clear_object(&item->connection);
 }
