@@ -162,6 +162,12 @@ func privateDirectory(path string) error {
 }
 
 func openPrivateDir(path string, create bool) (*privateDir, error) {
+	return openUserDir(path, create, true)
+}
+
+// XDG autostart directories may be readable by other users. Use the same
+// pinned ancestor traversal as private state without changing their modes.
+func openUserDir(path string, create, requirePrivate bool) (*privateDir, error) {
 	path, err := filepath.Abs(path)
 	if err != nil {
 		return nil, err
@@ -209,8 +215,11 @@ func openPrivateDir(path string, create bool) (*privateDir, error) {
 	if err := unix.Fstat(fd, &st); err != nil {
 		return nil, err
 	}
-	if st.Mode&07777 != 0700 || st.Uid != uid {
+	if requirePrivate && st.Mode&07777 != 0700 {
 		return nil, errors.New("directory must be owned by the current user with mode 0700")
+	}
+	if st.Uid != uid || st.Mode&0022 != 0 {
+		return nil, errors.New("expected an owned directory writable only by the current user")
 	}
 	dir := &privateDir{os.NewFile(uintptr(fd), path)}
 	fd = -1
@@ -246,14 +255,19 @@ func (dir *privateDir) openPrivate(name string, createLock bool) (*os.File, erro
 	if createLock {
 		flags = unix.O_RDWR | unix.O_CREAT
 	}
+	return dir.openUserFile(name, flags, true)
+}
+
+func (dir *privateDir) openUserFile(name string, flags int, requirePrivate bool) (*os.File, error) {
 	f, err := dir.open(name, flags|unix.O_NONBLOCK)
 	if err != nil {
 		return nil, err
 	}
 	var st unix.Stat_t
 	if err = unix.Fstat(int(f.Fd()), &st); err == nil &&
-		(st.Mode != unix.S_IFREG|0600 || st.Uid != uint32(os.Geteuid()) || st.Nlink != 1) {
-		err = errors.New("expected an owned, single-link regular file with mode 0600")
+		(st.Mode&unix.S_IFMT != unix.S_IFREG || st.Mode&0022 != 0 || st.Uid != uint32(os.Geteuid()) || st.Nlink != 1 ||
+			(requirePrivate && st.Mode&07777 != 0600)) {
+		err = errors.New("unsafe desktop file type, ownership, links or permissions")
 	}
 	if err != nil {
 		f.Close()
@@ -357,18 +371,28 @@ func peerHasUID(c net.Conn, uid uint32) bool {
 	err = rc.Control(func(fd uintptr) { cred, _ = unix.GetsockoptUcred(int(fd), unix.SOL_SOCKET, unix.SO_PEERCRED) })
 	return err == nil && cred != nil && cred.Uid == uid
 }
-func tunAvailable() bool {
+func (nativeTun) Readiness() tunCapability {
+	fd, err := unix.Open("/dev/net/tun", unix.O_RDWR|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
+	if errors.Is(err, os.ErrPermission) {
+		return tunCapability{TUNReason: "requires_elevation"}
+	}
+	if err != nil {
+		return tunCapability{TUNReason: "device_unavailable"}
+	}
+	defer unix.Close(fd)
+	flags, err := unix.IoctlGetInt(fd, unix.TUNGETFEATURES)
+	if err != nil || flags&unix.IFF_TUN == 0 {
+		return tunCapability{TUNReason: "device_unavailable"}
+	}
 	h := unix.CapUserHeader{Version: unix.LINUX_CAPABILITY_VERSION_3}
 	var caps [2]unix.CapUserData
-	if unix.Capget(&h, &caps[0]) != nil || caps[0].Effective&(1<<unix.CAP_NET_ADMIN) == 0 {
-		return false
+	if unix.Capget(&h, &caps[0]) != nil {
+		return tunCapability{TUNReason: "probe_failed"}
 	}
-	f, err := os.OpenFile("/dev/net/tun", os.O_RDWR, 0)
-	if err != nil {
-		return false
+	if caps[0].Effective&(1<<unix.CAP_NET_ADMIN) == 0 {
+		return tunCapability{TUNReason: "requires_elevation"}
 	}
-	f.Close()
-	return true
+	return tunCapability{TUNAvailable: true, TUNReason: "ready"}
 }
 
 type nativeProxy struct{}

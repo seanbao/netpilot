@@ -1,0 +1,101 @@
+//go:build linux && !android
+
+package desktophost
+
+import (
+	"errors"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+
+	"golang.org/x/sys/unix"
+)
+
+const loginEntryName = "app.netpilot.NetPilot.desktop"
+
+func desktopExec(path string) (string, error) {
+	if strings.Contains(path, "=") {
+		return "", errors.New("desktop Exec paths cannot contain an equals sign")
+	}
+	// Desktop Entry string unescaping precedes Exec argument unquoting and
+	// field-code expansion. Preserve the executable as a single literal word.
+	arg := strings.ReplaceAll(path, "%", "%%")
+	if strings.ContainsAny(path, " \t\n\"'\\><~|&;$*?#()`") {
+		arg = `"` + strings.NewReplacer(`\`, `\\\\`, `"`, `\\"`, "$", `\\$`, "`", "\\\\`").Replace(arg) + `"`
+	}
+	if strings.Contains(path, "%") {
+		// GDesktopAppInfo looks up argv[0] before expanding literal %%.
+		// Pass this exceptional path as one argument, without a shell.
+		return "/usr/bin/env -- " + arg, nil
+	}
+	return arg, nil
+}
+
+func platformLaunchAtLogin(path string, enabled *bool) (bool, error) {
+	config, err := os.UserConfigDir()
+	if err != nil || !filepath.IsAbs(config) || slices.Contains(strings.Split(config, "/"), "..") {
+		return false, errors.New("expected an absolute XDG configuration directory without traversal")
+	}
+	command, err := desktopExec(path)
+	if err != nil {
+		return false, err
+	}
+	dir, err := openUserDir(filepath.Join(config, "autostart"), enabled != nil && *enabled, false)
+	if errors.Is(err, os.ErrNotExist) && (enabled == nil || !*enabled) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	defer dir.Close()
+	active, existing, err := readLoginEntry(dir, command)
+	if err != nil || enabled == nil {
+		return active, err
+	}
+	if *enabled {
+		entry := "[Desktop Entry]\nType=Application\nName=NetPilot\nExec=" + command + "\nX-GNOME-Autostart-enabled=true\n"
+		_, err = dir.publish(loginEntryName, []byte(entry))
+	} else if existing != nil {
+		if err = dir.removeSame(loginEntryName, existing); err == nil {
+			err = dir.sync()
+		}
+	}
+	if err != nil {
+		return false, err
+	}
+	active, _, err = readLoginEntry(dir, command)
+	return active, err
+}
+
+func readLoginEntry(dir *privateDir, command string) (bool, os.FileInfo, error) {
+	f, err := dir.openUserFile(loginEntryName, unix.O_RDONLY, false)
+	if errors.Is(err, os.ErrNotExist) {
+		return false, nil, nil
+	}
+	if err != nil {
+		return false, nil, err
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil {
+		return false, nil, err
+	}
+	data, err := readLimited(f, 64<<10)
+	if err != nil {
+		return false, nil, err
+	}
+	var inEntry bool
+	keys := make(map[string]string)
+	for line := range strings.SplitSeq(string(data), "\n") {
+		line = strings.TrimSpace(line)
+		if strings.HasPrefix(line, "[") {
+			inEntry = line == "[Desktop Entry]"
+		} else if key, value, ok := strings.Cut(line, "="); inEntry && ok {
+			keys[strings.TrimSpace(key)] = strings.TrimSpace(value)
+		}
+	}
+	matches := keys["Exec"] == command || (!strings.ContainsAny(command, ` "`) && keys["Exec"] == `"`+command+`"`)
+	return keys["Type"] == "Application" && matches &&
+		keys["Hidden"] != "true" && keys["X-GNOME-Autostart-enabled"] != "false", info, nil
+}

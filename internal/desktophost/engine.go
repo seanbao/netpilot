@@ -29,12 +29,17 @@ import (
 )
 
 type tunAdapter interface {
-	Available() bool
+	Readiness() tunCapability
 	Open(LC.Tun) (io.Closer, error)
 }
+
+type tunCapability struct {
+	TUNAvailable bool   `json:"tun_available"`
+	TUNReason    string `json:"tun_reason"`
+}
+
 type nativeTun struct{}
 
-func (nativeTun) Available() bool { return tunAvailable() }
 func (nativeTun) Open(t LC.Tun) (io.Closer, error) {
 	l, err := sing_tun.New(t, tunnel.Tunnel)
 	if err != nil {
@@ -109,7 +114,7 @@ func (h *Coordinator) load(ctx context.Context, id string, smart *bool, policy s
 	if id == "" || list.ActiveProfileID != id {
 		return errors.New("start requires the active Core profile")
 	}
-	if e.options.TUN && !e.tunAdapter.Available() {
+	if e.options.TUN && !e.tunAdapter.Readiness().TUNAvailable {
 		return failure(pb.ErrorCode_ERROR_CODE_PERMISSION_DENIED, "TUN requires a supported driver and network administration privileges")
 	}
 	st, err := appservice.DefaultService().RuntimeConfig(ctx, model.ListRuntimeConfigRequest{ProfileID: id})

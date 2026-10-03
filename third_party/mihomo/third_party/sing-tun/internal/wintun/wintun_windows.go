@@ -29,6 +29,15 @@ var (
 	procWintunGetRunningDriverVersion = modwintun.NewProc("WintunGetRunningDriverVersion")
 )
 
+func Probe() error {
+	for _, proc := range []*lazyProc{procWintunCreateAdapter, procWintunOpenAdapter, procWintunCloseAdapter, procWintunStartSession} {
+		if err := proc.Find(); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func closeAdapter(wintun *Adapter) {
 	syscall.SyscallN(procWintunCloseAdapter.Addr(), 1, wintun.handle, 0, 0)
 }

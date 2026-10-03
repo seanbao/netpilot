@@ -96,6 +96,40 @@ void main() {
     });
     tearDownAll(() => build.delete(recursive: true));
 
+    if (Platform.isLinux) {
+      test('login IPC persists the GUI entry and rejects a replacement symlink',
+          () async {
+        final dir = await _daemonTestDirectory('np-login-');
+        final supervisor = DesktopDaemonSupervisor(
+            executable: daemon,
+            dataDirectory: '${dir.path}/data',
+            runtimeDirectory: '${dir.path}/run',
+            environment: {'XDG_CONFIG_HOME': '${dir.path}/config'});
+        final transport = DesktopControlV1Transport(supervisor);
+        addTearDown(() async {
+          await transport.dispose();
+          await dir.delete(recursive: true);
+        });
+        final entry =
+            File('${dir.path}/config/autostart/app.netpilot.NetPilot.desktop');
+        expect(await transport.readLaunchAtLogin(), false);
+        expect(await entry.parent.exists(), false);
+        expect(await transport.setLaunchAtLogin(true), true);
+        expect(await entry.readAsString(),
+            contains('X-GNOME-Autostart-enabled=true'));
+        expect(await transport.readLaunchAtLogin(), true);
+        expect(await transport.setLaunchAtLogin(false), false);
+        expect(await entry.exists(), false);
+        final outside = File('${dir.path}/outside');
+        await outside.writeAsString('unchanged');
+        await Link(entry.path).create(outside.path);
+        await expectLater(transport.readLaunchAtLogin(), throwsStateError);
+        await expectLater(transport.setLaunchAtLogin(true), throwsStateError);
+        await expectLater(transport.setLaunchAtLogin(false), throwsStateError);
+        expect(await outside.readAsString(), 'unchanged');
+      });
+    }
+
     test('closing the GUI during restart backoff leaves the daemon stopped',
         () async {
       final dir = await _daemonTestDirectory('np6d-close-');
@@ -258,11 +292,11 @@ void main() {
           throw StateError('Daemon closed the event channel prematurely');
         }
 
-        expect(
-            (await nextSnapshot(running: false)
-                    .timeout(const Duration(seconds: 5)))
-                .systemProxyActive,
-            isFalse);
+        final stopped = await nextSnapshot(running: false)
+            .timeout(const Duration(seconds: 5));
+        expect(stopped.systemProxyActive, isFalse);
+        expect(stopped.tunActive, isFalse);
+        expect(stopped.tunReadiness, ready.tunReadiness);
         final initial =
             await Future.wait([bridge.tunnelStatus(), bridge.tunnelStatus()]);
         expect(

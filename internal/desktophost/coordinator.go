@@ -363,7 +363,7 @@ func (h *Coordinator) negotiate(q *pb.NegotiateRequest) (*pb.NegotiateResponse, 
 	}
 	features := []string{"binary_exchange", "structured_errors", "typed_platform_reads", "reserved_host_control_v1", "desktop.mixed", "desktop.events", "desktop.traffic"}
 	features = append(features, platformFeatures()...)
-	if h.engine.tunAdapter.Available() {
+	if h.engine.tunAdapter.Readiness().TUNAvailable {
 		features = append(features, "desktop.tun.available")
 	}
 	if h.canProxy {

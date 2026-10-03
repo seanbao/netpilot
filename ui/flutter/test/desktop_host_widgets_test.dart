@@ -43,7 +43,11 @@ class _HostWithDailyUse extends MockNetPilotControlV1Client {
 }
 
 class _Proxy implements DesktopProxyController {
-  _Proxy({bool restorePending = false})
+  _Proxy(
+      {bool restorePending = false,
+      bool tunActive = false,
+      bool? tunAvailable = false,
+      String? tunReason = 'requires_elevation'})
       : latestSnapshot = DesktopProxySnapshot.decode(
             Uint8List.fromList(utf8.encode(jsonEncode({
           'type': 'snapshot',
@@ -52,6 +56,9 @@ class _Proxy implements DesktopProxyController {
           'system_proxy_restore_pending': restorePending,
           'system_proxy_active': false,
           'system_proxy_available': true,
+          'tun_active': tunActive,
+          if (tunAvailable != null) 'tun_available': tunAvailable,
+          if (tunReason != null) 'tun_reason': tunReason,
           'owner_epoch': 'session',
           'upload_bytes': 107,
           'download_bytes': 15500,
@@ -61,6 +68,21 @@ class _Proxy implements DesktopProxyController {
   @override
   Stream<DesktopProxySnapshot> get events => const Stream.empty();
   bool? enabled;
+  bool launchAtLogin = false;
+  bool rejectLoginChange = false;
+  int loginReads = 0;
+  @override
+  Future<bool> readLaunchAtLogin() async {
+    loginReads++;
+    return launchAtLogin;
+  }
+
+  @override
+  Future<bool> setLaunchAtLogin(bool enabled) async {
+    if (rejectLoginChange) throw StateError('unavailable');
+    return launchAtLogin = enabled;
+  }
+
   @override
   DesktopDaemonInterruption? interruption;
   @override
@@ -195,6 +217,9 @@ void main() {
                 language == AppLanguage.zh ? '复制代理命令' : 'Copy proxy command');
             for (final item in [
               find.text('127.0.0.1:4781'),
+              find.text(language == AppLanguage.zh
+                  ? '当前模式：本地代理 · TUN 需管理员权限'
+                  : 'Mode: Local proxy · TUN requires elevation'),
               button,
               find.descendant(of: tile, matching: find.byType(Switch))
             ]) {
@@ -272,8 +297,16 @@ void main() {
 
     testWidgets('$platform settings expose the applicable connection controls',
         (tester) async {
-      await tester.pumpWidget(
-          _app(const AppSettingsSheet(openQuickSettingsGuide: true), platform));
+      final proxy = _Proxy();
+      await tester.pumpWidget(_app(
+          DesktopProxyScope(
+              transport: proxy,
+              child: const AppSettingsSheet(openQuickSettingsGuide: true)),
+          platform));
+      await tester.pumpAndSettle();
+      expect(find.text('Launch at login'),
+          desktop ? findsOneWidget : findsNothing);
+      expect(proxy.loginReads, desktop ? 1 : 0);
       expect(
           find.bySemanticsIdentifier(
               appSettingsQuickSettingsSemanticsIdentifier),
@@ -324,6 +357,105 @@ void main() {
     });
   }
 
+  for (final platform in [TargetPlatform.linux, TargetPlatform.windows]) {
+    for (final lang in AppLanguage.values) {
+      testWidgets(
+          '$platform ${lang.name} login setting reads, enables and disables at 800x600',
+          (tester) async {
+        tester.view.devicePixelRatio = 1;
+        tester.view.physicalSize = const Size(800, 600);
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+        final proxy = _Proxy();
+        Future<void> open() async {
+          await tester.pumpWidget(_app(
+              DesktopProxyScope(
+                  transport: proxy, child: const AppSettingsSheet()),
+              platform,
+              language: lang));
+          await tester.pumpAndSettle();
+        }
+
+        await open();
+        final label = lang == AppLanguage.zh ? '开机自启' : 'Launch at login';
+        final toggle = find.widgetWithText(SwitchListTile, label);
+        bool selected() => tester.widget<SwitchListTile>(toggle).value;
+        expect(selected(), false);
+        await tester.tap(toggle);
+        await tester.pumpAndSettle();
+        expect(proxy.launchAtLogin, true);
+        expect(selected(), true);
+        await tester.pumpWidget(const SizedBox.shrink());
+        await open();
+        expect(selected(), true);
+        expect(proxy.loginReads, 2);
+        await tester.tap(toggle);
+        await tester.pumpAndSettle();
+        expect(proxy.launchAtLogin, false);
+        expect(selected(), false);
+        expect(tester.takeException(), isNull);
+      });
+    }
+  }
+
+  testWidgets('failed login change offers OS readback before another toggle',
+      (tester) async {
+    final proxy = _Proxy()..rejectLoginChange = true;
+    await tester.pumpWidget(_app(
+        DesktopProxyScope(transport: proxy, child: const AppSettingsSheet()),
+        TargetPlatform.linux));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Launch at login'));
+    await tester.pumpAndSettle();
+    expect(find.text('Could not read or change this setting'), findsOneWidget);
+    proxy.launchAtLogin = true;
+    await tester.tap(find.text('Retry'));
+    await tester.pumpAndSettle();
+    expect(
+        tester
+            .widget<SwitchListTile>(
+                find.widgetWithText(SwitchListTile, 'Launch at login'))
+            .value,
+        true);
+  });
+
+  testWidgets('mode and TUN readiness reflect separate daemon observations',
+      (tester) async {
+    for (final (proxy, label) in [
+      (
+        _Proxy(tunAvailable: true, tunReason: 'ready'),
+        'Mode: Local proxy · TUN ready'
+      ),
+      (
+        _Proxy(tunReason: 'device_unavailable'),
+        'Mode: Local proxy · TUN device unavailable'
+      ),
+      (
+        _Proxy(tunReason: 'driver_unavailable'),
+        'Mode: Local proxy · Wintun driver unavailable'
+      ),
+      (
+        _Proxy(tunAvailable: null, tunReason: null),
+        'Mode: Local proxy · TUN readiness unknown'
+      ),
+      (
+        _Proxy(tunAvailable: true, tunReason: 'device_unavailable'),
+        'Mode: Local proxy · TUN readiness unknown'
+      ),
+      (_Proxy(restorePending: true), 'TUN requires elevation'),
+      (
+        _Proxy(tunActive: true, tunAvailable: true, tunReason: 'ready'),
+        'Mode: TUN'
+      ),
+    ]) {
+      await tester.pumpWidget(_app(
+          DesktopProxyScope(
+              transport: proxy, child: DesktopProxyTile(key: ObjectKey(proxy))),
+          TargetPlatform.linux));
+      expect(find.text(label), findsOneWidget);
+    }
+  });
+
   testWidgets('pending system proxy restore can retry after Stop',
       (tester) async {
     final proxy = _Proxy(restorePending: true);
@@ -346,6 +478,7 @@ void main() {
         TargetPlatform.linux));
     expect(find.text('127.0.0.1:4781'), findsNothing);
     expect(find.text('Copy proxy command'), findsNothing);
+    expect(find.textContaining('TUN'), findsNothing);
     await tester.tap(find.text('Retry service'));
     expect(proxy.interruption, isNull);
   });

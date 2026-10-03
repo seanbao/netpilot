@@ -19,6 +19,7 @@ import (
 // Options are process configuration. An empty mixed port requests an ephemeral port.
 type Options struct {
 	DataDir, RuntimeDir, Socket, Listen, TokenFile string
+	GUIExecutable                                  string
 	MixedPort                                      int
 	AdoptRoutingPolicy                             bool
 	SystemProxy, TUN                               bool

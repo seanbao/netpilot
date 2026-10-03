@@ -10,11 +10,13 @@
 #endif
 
 #include "flutter/generated_plugin_registrant.h"
+#include "status_notifier_item.h"
 
 struct _MyApplication {
   GtkApplication parent_instance;
   GtkWindow* window;
   FlEngine* engine;
+  StatusNotifierItem tray;
   char** dart_entrypoint_arguments;
   int normal_width;
   int normal_height;
@@ -200,14 +202,21 @@ static gboolean my_application_local_command_line(GApplication* application,
 // Implements GObject::dispose.
 static void my_application_dispose(GObject* object) {
   MyApplication* self = MY_APPLICATION(object);
+  status_notifier_item_stop(&self->tray);
   g_clear_weak_pointer(&self->window);
   g_clear_weak_pointer(&self->engine);
   g_clear_pointer(&self->dart_entrypoint_arguments, g_strfreev);
   G_OBJECT_CLASS(my_application_parent_class)->dispose(object);
 }
 
+static void my_application_startup(GApplication* application) {
+  G_APPLICATION_CLASS(my_application_parent_class)->startup(application);
+  status_notifier_item_start(&MY_APPLICATION(application)->tray, application);
+}
+
 static void my_application_shutdown(GApplication* application) {
   MyApplication* self = MY_APPLICATION(application);
+  status_notifier_item_stop(&self->tray);
   if (self->normal_width > 0 && self->normal_height > 0) save_size(self);
   // Flutter detaches the window on quit. Its implicit view lives with the
   // engine. Stop rasterization before the GL driver runs its finalizers.
@@ -216,6 +225,7 @@ static void my_application_shutdown(GApplication* application) {
 }
 
 static void my_application_class_init(MyApplicationClass* klass) {
+  G_APPLICATION_CLASS(klass)->startup = my_application_startup;
   G_APPLICATION_CLASS(klass)->activate = my_application_activate;
   G_APPLICATION_CLASS(klass)->shutdown = my_application_shutdown;
   G_APPLICATION_CLASS(klass)->local_command_line =

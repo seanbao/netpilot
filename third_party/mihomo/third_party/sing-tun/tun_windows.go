@@ -26,6 +26,10 @@ import (
 
 var TunnelType = "sing-tun"
 
+// ProbeWintun checks the bundled DLL without installing a driver or opening
+// an adapter. Adapter creation still reports any runtime driver policy errors.
+func ProbeWintun() error { return wintun.Probe() }
+
 type NativeTun struct {
 	adapter     *wintun.Adapter
 	options     Options

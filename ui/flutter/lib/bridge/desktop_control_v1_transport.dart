@@ -46,14 +46,23 @@ Stream<Uint8List> desktopIpcFrames(Stream<Uint8List> chunks) async* {
 
 /// Session-wide counters and proxy endpoint from the same daemon event.
 final class DesktopProxySnapshot {
-  DesktopProxySnapshot._(this.mixedProxy, this.systemProxyActive,
-      this.systemProxyAvailable, this.restorePending, this.owner, this.traffic);
+  DesktopProxySnapshot._(
+      this.mixedProxy,
+      this.systemProxyActive,
+      this.systemProxyAvailable,
+      this.restorePending,
+      this.owner,
+      this.traffic,
+      this.tunReadiness,
+      this.tunActive);
   final String? mixedProxy;
   final bool systemProxyActive;
   final bool systemProxyAvailable;
   final bool restorePending;
   final String? owner;
   final RuntimeNodeTrafficView? traffic;
+  final DesktopTunReadiness tunReadiness;
+  final bool tunActive;
 
   static DesktopProxySnapshot decode(Uint8List bytes) {
     final event = jsonDecode(utf8.decode(bytes));
@@ -82,7 +91,9 @@ final class DesktopProxySnapshot {
         event['owner_epoch'] as String?,
         upload is int && download is int
             ? (upload: upload, download: download)
-            : null);
+            : null,
+        DesktopTunReadiness.fromRecord(event),
+        event['tun_active'] == true);
   }
 }
 
@@ -92,6 +103,8 @@ abstract interface class DesktopProxyController {
   DesktopDaemonInterruption? get interruption;
   Future<void> retryService();
   Future<void> setSystemProxy(DesktopProxySnapshot source, bool enabled);
+  Future<bool> readLaunchAtLogin();
+  Future<bool> setLaunchAtLogin(bool enabled);
 }
 
 final class DesktopControlV1Transport implements DesktopProxyController {
@@ -155,7 +168,11 @@ final class DesktopControlV1Transport implements DesktopProxyController {
         ],
       );
 
-  Future<Uint8List> exchange(Uint8List request, Duration timeout) {
+  Future<Uint8List> exchange(Uint8List request, Duration timeout) =>
+      _exchange('C', request, timeout);
+
+  Future<Uint8List> _exchange(
+      String channel, Uint8List request, Duration timeout) {
     if (_closed) return Future.error(StateError('Desktop transport is closed'));
     if (request.isEmpty || request.length > _requestLimit) {
       return Future.error(
@@ -167,7 +184,7 @@ final class DesktopControlV1Transport implements DesktopProxyController {
     Socket? active;
     var expired = false;
     Future<Uint8List> send() async {
-      final socket = await supervisor.connect('C');
+      final socket = await supervisor.connect(channel);
       try {
         if (expired || _closed || generation != _controlGeneration) {
           throw StateError('Desktop exchange ended before connection');
@@ -195,23 +212,25 @@ final class DesktopControlV1Transport implements DesktopProxyController {
 
   @override
   Future<void> setSystemProxy(DesktopProxySnapshot source, bool enabled) async {
-    final socket = await supervisor.connect('P');
-    try {
-      final request = utf8.encode(
-          jsonEncode({'owner_epoch': source.owner, 'enabled': enabled}));
-      socket.add(
-          (ByteData(4)..setUint32(0, request.length)).buffer.asUint8List());
-      socket.add(request);
-      await socket.flush();
-      final reply = await desktopIpcFrames(socket)
-          .first
-          .timeout(const Duration(seconds: 12));
-      if (jsonDecode(utf8.decode(reply)) != true) {
-        throw StateError('System proxy change failed');
-      }
-    } finally {
-      socket.destroy();
+    if (!await _setting(
+        'P', {'owner_epoch': source.owner, 'enabled': enabled})) {
+      throw StateError('System proxy change failed');
     }
+  }
+
+  @override
+  Future<bool> readLaunchAtLogin() => _setting('A', {});
+
+  @override
+  Future<bool> setLaunchAtLogin(bool enabled) =>
+      _setting('A', {'enabled': enabled});
+
+  Future<bool> _setting(String channel, Map<String, Object?> request) async {
+    final bytes = await _exchange(
+        channel, utf8.encode(jsonEncode(request)), const Duration(seconds: 12));
+    final result = jsonDecode(utf8.decode(bytes));
+    if (result is bool) return result;
+    throw StateError('Desktop setting unavailable');
   }
 
   void _dropControls() {

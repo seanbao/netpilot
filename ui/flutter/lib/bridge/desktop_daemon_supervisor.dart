@@ -10,14 +10,34 @@ int? desktopLoopbackPort(String address) {
   return port >= 1 && port <= 65535 ? port : null;
 }
 
+enum DesktopTunReadiness {
+  ready,
+  requiresElevation,
+  deviceUnavailable,
+  driverUnavailable,
+  unsupportedPlatform,
+  unknown;
+
+  static DesktopTunReadiness fromRecord(Map<Object?, Object?> record) =>
+      switch ((record['tun_available'], record['tun_reason'])) {
+        (true, 'ready') => ready,
+        (false, 'requires_elevation') => requiresElevation,
+        (false, 'device_unavailable') => deviceUnavailable,
+        (false, 'driver_unavailable') => driverUnavailable,
+        (false, 'unsupported_platform') => unsupportedPlatform,
+        _ => unknown,
+      };
+}
+
 /// The single version-one record printed by our child, before any IPC.
 final class DesktopDaemonReady {
   DesktopDaemonReady._(this.transport, this.address, this.dataDirectory,
-      this.tokenFile, this._host, this._port, this._proof);
+      this.tunReadiness, this.tokenFile, this._host, this._port, this._proof);
 
   final String transport;
   final String address;
   final String dataDirectory;
+  final DesktopTunReadiness tunReadiness;
   final String? tokenFile;
   final InternetAddress _host;
   final int _port;
@@ -33,6 +53,7 @@ final class DesktopDaemonReady {
     }
     final address = json['address'] as String;
     final data = json['data_dir'] as String;
+    final tun = DesktopTunReadiness.fromRecord(json);
     if (!Directory(data).isAbsolute) {
       throw const FormatException(
           'Expected an absolute desktop data directory');
@@ -41,7 +62,7 @@ final class DesktopDaemonReady {
         Platform.isLinux &&
         address.startsWith('/') &&
         json['token_file'] == null) {
-      return DesktopDaemonReady._('unix', address, data, null,
+      return DesktopDaemonReady._('unix', address, data, tun, null,
           InternetAddress(address, type: InternetAddressType.unix), 0, null);
     }
     final port = desktopLoopbackPort(address);
@@ -65,7 +86,7 @@ final class DesktopDaemonReady {
               .hasMatch(ascii.decode(proof.sublist(0, 64)))) {
         throw const FormatException('Invalid desktop session token');
       }
-      return DesktopDaemonReady._('tcp', address, data, path,
+      return DesktopDaemonReady._('tcp', address, data, tun, path,
           InternetAddress.loopbackIPv4, port, proof);
     } finally {
       await token.close();
@@ -207,6 +228,8 @@ final class DesktopDaemonSupervisor {
             '--print-ready-json',
             '--exit-on-stdin-close',
             '--adopt-routing-policy',
+            '--gui-executable',
+            Platform.resolvedExecutable,
             if (dataDirectory != null) ...['--data-dir', dataDirectory!],
             if (runtimeDirectory != null) ...[
               '--runtime-dir',
@@ -278,7 +301,7 @@ final class DesktopDaemonSupervisor {
   }
 
   Future<Socket> connect(String channel) async {
-    if (channel != 'C' && channel != 'E' && channel != 'P') {
+    if (channel != 'C' && channel != 'E' && channel != 'P' && channel != 'A') {
       throw ArgumentError.value(channel);
     }
     final endpoint = await ready;

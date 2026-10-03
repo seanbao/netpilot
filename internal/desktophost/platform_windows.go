@@ -15,6 +15,7 @@ import (
 	"strings"
 	"unsafe"
 
+	tun "github.com/metacubex/sing-tun"
 	"golang.org/x/sys/windows"
 	"golang.org/x/sys/windows/registry"
 )
@@ -262,10 +263,17 @@ func unixListener(string) (net.Listener, error) {
 }
 func sameUser(net.Conn) bool { return false }
 
-// The vendored sing-tun embeds the architecture-matched Wintun DLL. Starting
-// the actual adapter is the final driver/access check.
-func tunAvailable() bool {
-	return windows.RtlGetVersion().MajorVersion >= 10 && windows.GetCurrentProcessToken().IsElevated()
+func (nativeTun) Readiness() tunCapability {
+	if windows.RtlGetVersion().MajorVersion < 10 {
+		return tunCapability{TUNReason: "unsupported_platform"}
+	}
+	if !windows.GetCurrentProcessToken().IsElevated() {
+		return tunCapability{TUNReason: "requires_elevation"}
+	}
+	if err := tun.ProbeWintun(); err != nil {
+		return tunCapability{TUNReason: "driver_unavailable"}
+	}
+	return tunCapability{TUNAvailable: true, TUNReason: "ready"}
 }
 
 const internetSettings = `Software\Microsoft\Windows\CurrentVersion\Internet Settings`

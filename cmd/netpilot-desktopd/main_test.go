@@ -30,6 +30,14 @@ func TestReadyRecordAndShutdown(t *testing.T) {
 	if err := json.Unmarshal(out.Bytes(), &ready); err != nil || bytes.Count(out.Bytes(), []byte("\n")) != 1 || ready.Transport != "tcp" || ready.TokenFile == "" {
 		t.Fatalf("invalid ready record: %q %v", out.String(), err)
 	}
+	var capability struct {
+		Available *bool  `json:"tun_available"`
+		Reason    string `json:"tun_reason"`
+	}
+	if err := json.Unmarshal(out.Bytes(), &capability); err != nil || capability.Available == nil ||
+		capability.Reason == "" || *capability.Available != (capability.Reason == "ready") {
+		t.Fatalf("missing or inconsistent ready capability: %s", out.Bytes())
+	}
 	if _, err := os.Stat(ready.TokenFile); !errors.Is(err, os.ErrNotExist) {
 		t.Fatal("token survives shutdown")
 	}

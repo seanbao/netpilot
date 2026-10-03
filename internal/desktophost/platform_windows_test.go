@@ -9,7 +9,50 @@ import (
 	"unsafe"
 
 	"golang.org/x/sys/windows"
+	"golang.org/x/sys/windows/registry"
 )
+
+func TestWindowsLoginRunValue(t *testing.T) {
+	// Exercise the real registry without touching the user's startup list.
+	subkey := `Software\NetPilotTest-` + randomHex(10)
+	t.Cleanup(func() { registry.DeleteKey(registry.CURRENT_USER, subkey) })
+	exe := `C:\Program Files\NetPilot 应用\netpilot.exe`
+	on, off := true, false
+	check := func(value *bool, want bool) {
+		t.Helper()
+		if got, err := windowsLaunchAtLogin(subkey, exe, value); err != nil || got != want {
+			t.Fatalf("Run value = %v, %v; want %v", got, err, want)
+		}
+	}
+	check(nil, false)
+	check(&off, false)
+	check(&on, true)
+	key, err := registry.OpenKey(registry.CURRENT_USER, subkey, registry.QUERY_VALUE|registry.SET_VALUE)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer key.Close()
+	cmd, kind, err := key.GetStringValue("NetPilot")
+	if err != nil || kind != registry.SZ || cmd != `"`+exe+`"` {
+		t.Fatal("incorrect Run command", cmd, err)
+	}
+	args, err := windows.DecomposeCommandLine(cmd)
+	if err != nil || len(args) != 1 || args[0] != exe {
+		t.Fatal("Run command does not round trip", args, err)
+	}
+	check(nil, true)
+	if err := key.SetStringValue("Other", "untouched"); err != nil {
+		t.Fatal(err)
+	}
+	check(&off, false)
+	check(nil, false)
+	if _, _, err := key.GetStringValue("NetPilot"); err != registry.ErrNotExist {
+		t.Fatal("disabled value still exists", err)
+	}
+	if other, _, err := key.GetStringValue("Other"); err != nil || other != "untouched" {
+		t.Fatal("unrelated startup entry changed", err)
+	}
+}
 
 // NTFS confidentiality depends on the DACL, independently of Go's ModePerm.
 func TestWindowsTokenACL(t *testing.T) {

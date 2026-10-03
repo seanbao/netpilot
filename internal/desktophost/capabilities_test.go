@@ -24,10 +24,28 @@ import (
 
 type unavailableTun struct{ t *testing.T }
 
-func (unavailableTun) Available() bool { return false }
+func (unavailableTun) Readiness() tunCapability {
+	return tunCapability{TUNReason: "requires_elevation"}
+}
 func (u unavailableTun) Open(LC.Tun) (io.Closer, error) {
 	u.t.Fatal("attempted to open a privileged adapter despite missing capabilities")
 	return nil, nil
+}
+
+func TestDesktopTUNStatusUsesAdapterProbe(t *testing.T) {
+	s := startTest(t, isolated(t))
+	events := connect(t, s.Ready(), 'E')
+	first := nextEvent(t, events, false)
+	if first.tunCapability != (nativeTun{}).Readiness() || first.tunCapability != s.Ready().tunCapability || first.TUN {
+		t.Fatalf("unexpected idle TUN status: %+v", first)
+	}
+	s.host.mu.Lock()
+	s.host.engine.tunAdapter = unavailableTun{t}
+	s.host.mu.Unlock()
+	changed, _ := s.host.event()
+	if changed.TUNAvailable || changed.TUNReason != "requires_elevation" || changed.TUN {
+		t.Fatalf("snapshot did not use the current adapter: %+v", changed)
+	}
 }
 
 func TestTUNAndAdoptedPolicyAdmission(t *testing.T) {
@@ -36,7 +54,7 @@ func TestTUNAndAdoptedPolicyAdmission(t *testing.T) {
 	id := saveProfile(t, c)
 	s.host.mu.Lock()
 	s.host.engine.options.TUN = true
-	if s.host.engine.tunAdapter.Available() {
+	if s.host.engine.tunAdapter.Readiness().TUNAvailable {
 		s.host.engine.tunAdapter = unavailableTun{t}
 	}
 	s.host.mu.Unlock()

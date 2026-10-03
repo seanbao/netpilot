@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import '../../bridge/control_v1_transport.dart' show writePlatformClipboardText;
 
@@ -5,6 +7,7 @@ import '../../app/netpilot_theme.dart';
 import '../../app_strings.dart';
 import '../../design/experience_components.dart';
 import '../../bridge/desktop_control_v1_transport.dart';
+import '../../bridge/desktop_daemon_supervisor.dart' show DesktopTunReadiness;
 import '../../bridge/models/tunnel_models.dart' show RuntimeNodeTrafficView;
 
 class DesktopProxyScope extends InheritedWidget {
@@ -55,6 +58,100 @@ class DesktopProxyTile extends StatefulWidget {
 
   @override
   State<DesktopProxyTile> createState() => _DesktopProxyTileState();
+}
+
+class DesktopLaunchAtLoginTile extends StatefulWidget {
+  const DesktopLaunchAtLoginTile({super.key});
+
+  @override
+  State<DesktopLaunchAtLoginTile> createState() =>
+      _DesktopLaunchAtLoginTileState();
+}
+
+class _DesktopLaunchAtLoginTileState extends State<DesktopLaunchAtLoginTile> {
+  DesktopProxyController? _host;
+  bool? _enabled;
+  bool _pending = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final host = context
+        .dependOnInheritedWidgetOfExactType<DesktopProxyScope>()
+        ?.transport;
+    if (_host != host) {
+      _host = host;
+      _enabled = null;
+      _pending = host != null;
+      if (host != null) unawaited(_readback(host));
+    }
+  }
+
+  Future<void> _readback(DesktopProxyController host, [bool? desired]) async {
+    bool? observed;
+    try {
+      observed = desired == null
+          ? await host.readLaunchAtLogin()
+          : await host.setLaunchAtLogin(desired);
+    } catch (_) {
+      // An unknown OS value offers a fresh read before another toggle.
+    }
+    if (!mounted || host != _host) return;
+    setState(() {
+      _enabled = observed;
+      _pending = false;
+    });
+  }
+
+  void _request(DesktopProxyController host, [bool? desired]) {
+    setState(() => _pending = true);
+    unawaited(_readback(host, desired));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final zh = context.t.isZh;
+    final title = Text(zh ? '开机自启' : 'Launch at login');
+    final host = _host;
+    if (host != null && !_pending && _enabled == null) {
+      return ListTile(
+        title: title,
+        subtitle:
+            Text(zh ? '无法读取或更改自启设置' : 'Could not read or change this setting'),
+        trailing: TextButton(
+          onPressed: () => _request(host),
+          child: Text(zh ? '重试' : 'Retry'),
+        ),
+      );
+    }
+    return SwitchListTile(
+      dense: true,
+      title: title,
+      secondary: const ExperienceIconTile(Icons.power_settings_new, size: 32),
+      value: _enabled ?? false,
+      onChanged: host == null || _pending
+          ? null
+          : (enabled) => _request(host, enabled),
+    );
+  }
+}
+
+String _tunStatus(DesktopProxySnapshot event, bool zh) {
+  if (event.tunActive) return zh ? '当前模式：TUN' : 'Mode: TUN';
+  final readiness = switch (event.tunReadiness) {
+    DesktopTunReadiness.ready => zh ? 'TUN 就绪' : 'TUN ready',
+    DesktopTunReadiness.requiresElevation =>
+      zh ? 'TUN 需管理员权限' : 'TUN requires elevation',
+    DesktopTunReadiness.deviceUnavailable =>
+      zh ? 'TUN 设备不可用' : 'TUN device unavailable',
+    DesktopTunReadiness.driverUnavailable =>
+      zh ? 'Wintun 驱动不可用' : 'Wintun driver unavailable',
+    DesktopTunReadiness.unsupportedPlatform =>
+      zh ? '系统不支持 TUN' : 'TUN unsupported on this OS',
+    DesktopTunReadiness.unknown => zh ? 'TUN 状态未知' : 'TUN readiness unknown',
+  };
+  if (event.mixedProxy == null) return readiness;
+  return zh ? '当前模式：本地代理 · $readiness' : 'Mode: Local proxy · $readiness';
 }
 
 class _DesktopProxyTileState extends State<DesktopProxyTile> {
@@ -121,6 +218,8 @@ class _DesktopProxyTileState extends State<DesktopProxyTile> {
                 SelectableText(address,
                     style: styles.bodySmall
                         ?.copyWith(color: colors.onSurfaceVariant)),
+              if (event != null && issue == null && !state.hasError)
+                Text(_tunStatus(event, zh), style: styles.bodySmall),
             ],
           )),
         ]);

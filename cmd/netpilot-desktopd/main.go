@@ -25,6 +25,7 @@ func run(ctx context.Context, args []string, stdout io.Writer) error {
 	flags.StringVar(&o.Socket, "socket", "", "Unix socket path in runtime directory")
 	flags.StringVar(&o.Listen, "listen", "", "authenticated 127.0.0.1:port IPC address")
 	flags.StringVar(&o.TokenFile, "token-file", "", "session token path in runtime directory")
+	flags.StringVar(&o.GUIExecutable, "gui-executable", "", "desktop application to launch at login (defaults to the bundled GUI)")
 	flags.IntVar(&o.MixedPort, "mixed-port", 0, "loopback HTTP/SOCKS5 port (0 selects a free port)")
 	flags.BoolVar(&o.SystemProxy, "system-proxy", false, "apply the user system proxy while running")
 	flags.BoolVar(&o.TUN, "tun", false, "also require the privileged OS TUN adapter")

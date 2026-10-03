@@ -23,6 +23,7 @@ import (
 )
 
 type Ready struct {
+	tunCapability
 	Version   int    `json:"version"`
 	Transport string `json:"transport"`
 	Address   string `json:"address"`
@@ -55,7 +56,7 @@ func Start(opts Options) (*Server, error) {
 		return nil, err
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	s := &Server{host: h, ctx: ctx, cancel: cancel, clients: make(map[net.Conn]struct{}), ready: Ready{Version: 1, DataDir: o.DataDir}}
+	s := &Server{host: h, ctx: ctx, cancel: cancel, clients: make(map[net.Conn]struct{}), ready: Ready{Version: 1, DataDir: o.DataDir, tunCapability: h.engine.tunAdapter.Readiness()}}
 	if o.Listen != "" {
 		ap, parseErr := netip.ParseAddrPort(o.Listen)
 		if parseErr != nil || ap.Addr() != netip.MustParseAddr("127.0.0.1") {
@@ -199,6 +200,24 @@ func (s *Server) serve(c net.Conn) {
 		s.cancel()
 	case 'E':
 		s.events(c)
+	case 'A':
+		// An empty object reads the OS entry. A boolean requests a change
+		// and returns its readback. A null reply means the operation failed.
+		c.SetDeadline(time.Now().Add(10 * time.Second))
+		data, err := readFrame(c, 512)
+		if err != nil {
+			return
+		}
+		var q *struct {
+			Enabled *bool `json:"enabled"`
+		}
+		reply := []byte("null")
+		if json.Unmarshal(data, &q) == nil && q != nil {
+			if active, err := s.host.launchAtLogin(q.Enabled); err == nil {
+				reply, _ = json.Marshal(active)
+			}
+		}
+		_ = writeFrame(c, reply)
 	case 'P':
 		// Desktop-only settings share the same peer authentication as Control-V1.
 		c.SetDeadline(time.Now().Add(10 * time.Second))
@@ -256,6 +275,7 @@ type connectionSample struct {
 	Download int64  `json:"download_bytes"`
 }
 type desktopEvent struct {
+	tunCapability
 	Type            string             `json:"type"`
 	Status          json.RawMessage    `json:"status"`
 	Mixed           string             `json:"mixed_proxy,omitempty"`
@@ -273,7 +293,7 @@ type desktopEvent struct {
 func (h *Coordinator) event() (desktopEvent, <-chan struct{}) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	event := desktopEvent{Type: "snapshot", ProxyAvailable: h.canProxy, RestorePending: h.engine.proxy.restorePending, Connections: []connectionSample{}}
+	event := desktopEvent{Type: "snapshot", tunCapability: h.engine.tunAdapter.Readiness(), ProxyAvailable: h.canProxy, RestorePending: h.engine.proxy.restorePending, Connections: []connectionSample{}}
 	event.Status, _ = (protojson.MarshalOptions{UseProtoNames: true}).Marshal(h.status())
 	if e := &h.engine; e.in != nil {
 		event.Mixed = e.in.listener.Address()

@@ -100,9 +100,14 @@ class AppSettingsSheet extends StatelessWidget {
                               child: _LanguageSettingsTile()),
                           ExperienceSection(
                             child: Column(children: [
-                              if (t.isDesktop)
-                                const DesktopProxyTile()
-                              else
+                              if (t.desktopPlatform == TargetPlatform.linux ||
+                                  t.desktopPlatform ==
+                                      TargetPlatform.windows) ...[
+                                const DesktopProxyTile(),
+                                const Divider(
+                                    height: 1, indent: 16, endIndent: 16),
+                                const DesktopLaunchAtLoginTile(),
+                              ] else
                                 Semantics(
                                   identifier:
                                       appSettingsQuickSettingsSemanticsIdentifier,
