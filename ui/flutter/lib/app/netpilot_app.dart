@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 
 import '../app_strings.dart';
+import '../bridge/android_launch_handoff.dart';
 import '../bridge/netpilot_bridge.dart';
 import '../design/foldable_workspace.dart';
 import '../home/fold_connection_overview.dart';
@@ -30,6 +31,7 @@ class NetPilotApp extends StatefulWidget {
     this.enableUiHeartbeat = false,
     this.navigatorKey,
     this.desktopPlatform,
+    this.androidLaunchHandoffs,
   });
 
   final NetPilotBridge bridge;
@@ -37,6 +39,7 @@ class NetPilotApp extends StatefulWidget {
   final TargetPlatform? desktopPlatform;
   final bool enableDevelopmentSampleProfile;
   final bool enableUiHeartbeat;
+  final Stream<AndroidLaunchHandoff>? androidLaunchHandoffs;
 
   @override
   State<NetPilotApp> createState() => _NetPilotAppState();
@@ -103,6 +106,7 @@ class _NetPilotAppState extends State<NetPilotApp> {
             ),
             home: HomeScreen.withController(
               controller: _home,
+              androidLaunchHandoffs: widget.androidLaunchHandoffs,
               enableDevelopmentSampleProfile:
                   widget.enableDevelopmentSampleProfile,
             ),

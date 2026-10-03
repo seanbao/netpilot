@@ -122,6 +122,78 @@ class HomePagePresenter {
         onOpenDiagnostics: () => openDetailDiagnostics(context),
       );
 
+  void openProfileMaintenance(
+    BuildContext context, {
+    ProfileCreationSource? creationSource,
+    ProfileSubscriptionCheckSettingsView? subscriptionUpdate,
+    ({String url, String? name})? initialSubscription,
+  }) {
+    final client = controller.dailyUseClient;
+    final latest = controller.state;
+    final prefilled = initialSubscription != null;
+    if (client == null ||
+        latest.profileEditor.hasUnsavedChanges ||
+        (!prefilled && (latest.operation.busy || latest.tunnelMutationBlocked))) {
+      return;
+    }
+    if (subscriptionUpdate != null &&
+        subscriptionUpdate.profileId != latest.workspace.profile?.id) {
+      return;
+    }
+    if (!prefilled && creationSource != null && !controller.canChangeProfiles) {
+      return;
+    }
+    bool canChangeProfiles() =>
+        controller.canChangeProfiles &&
+        (!prefilled ||
+            (!controller.state.operation.busy &&
+                !controller.state.profileEditor.hasUnsavedChanges));
+
+    Navigator.of(context).push<void>(MaterialPageRoute(
+      builder: (_) => ListenableBuilder(
+        listenable: controller,
+        builder: (_, __) => ProfileLifecyclePage(
+          client: client,
+          androidConnectionOwnerRulesAvailable:
+              controller.androidConnectionOwnerRulesAvailable,
+          creationSource: creationSource,
+          initialSubscription: initialSubscription,
+          reviewSubscriptionUpdate: subscriptionUpdate,
+          canChangeProfiles: canChangeProfiles,
+          authority: controller.presentationChanges,
+          connectionControlsBuilder: (context,
+              {required localOperationInProgress, required compact}) {
+            if (creationSource != null && canChangeProfiles()) {
+              return const SizedBox.shrink();
+            }
+            return HomeConnectionControls(
+                controller: controller,
+                localOperationInProgress: localOperationInProgress,
+                compact: compact);
+          },
+          profile: controller.state.workspace.profile,
+          pickFile: controller.pickProfileBackupFile,
+          releaseContent: controller.releaseProfileBackupContent,
+          exportBackup: controller.exportProfileBackup,
+          onSaved: controller.synchronizeProfileMaintenanceCommit,
+          onConnectProfile: (created) async {
+            final selected = controller.state.profile;
+            if (!context.mounted ||
+                selected?.id != created.id ||
+                selected?.contentSha256 != created.contentSha256) {
+              return;
+            }
+            controller.showHome();
+            await controller.startTunnel(
+              tabIndexAfterStart: HomeRoute.home.index,
+              confirmRecovery: dialogs.confirmTunnelRecovery,
+            );
+          },
+        ),
+      ),
+    ));
+  }
+
   // A secondary page opened from a sheet or a target lives above that caller.
   // The main destinations continue to use the controller's route history.
   void openDetailDiagnostics(BuildContext context) {
@@ -562,61 +634,10 @@ class HomePagePresenter {
     void openMaintenance({
       ProfileCreationSource? creationSource,
       ProfileSubscriptionCheckSettingsView? subscriptionUpdate,
-    }) {
-      final latest = controller.state;
-      if (controller.dailyUseClient == null ||
-          latest.operation.busy ||
-          latest.tunnelMutationBlocked ||
-          latest.profileEditor.hasUnsavedChanges) {
-        return;
-      }
-      if (subscriptionUpdate != null &&
-          subscriptionUpdate.profileId != latest.workspace.profile?.id) {
-        return;
-      }
-      if (creationSource != null && !controller.canChangeProfiles) {
-        return;
-      }
-      Navigator.of(context).push<void>(MaterialPageRoute(
-        builder: (_) => ListenableBuilder(
-          listenable: controller,
-          builder: (_, __) => ProfileLifecyclePage(
-            client: controller.dailyUseClient!,
-            androidConnectionOwnerRulesAvailable:
-                controller.androidConnectionOwnerRulesAvailable,
+    }) =>
+        openProfileMaintenance(context,
             creationSource: creationSource,
-            reviewSubscriptionUpdate: subscriptionUpdate,
-            canChangeProfiles: () => controller.canChangeProfiles,
-            authority: controller.presentationChanges,
-            connectionControlsBuilder: (context,
-                {required localOperationInProgress, required compact}) {
-              if (creationSource != null && controller.canChangeProfiles) {
-                return const SizedBox.shrink();
-              }
-              return HomeConnectionControls(
-                  controller: controller,
-                  localOperationInProgress: localOperationInProgress,
-                  compact: compact);
-            },
-            profile: controller.state.workspace.profile,
-            pickFile: controller.pickProfileBackupFile,
-            releaseContent: controller.releaseProfileBackupContent,
-            exportBackup: controller.exportProfileBackup,
-            onSaved: controller.synchronizeProfileMaintenanceCommit,
-            onConnectProfile: (created) async {
-              final selected = controller.state.profile;
-              if (!context.mounted ||
-                  selected?.id != created.id ||
-                  selected?.contentSha256 != created.contentSha256) {
-                return;
-              }
-              controller.showHome();
-              await startTunnel(HomeRoute.home);
-            },
-          ),
-        ),
-      ));
-    }
+            subscriptionUpdate: subscriptionUpdate);
 
     final canUseProfileSources = controller.dailyUseClient != null;
     void importSubscription() =>

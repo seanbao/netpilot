@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="utf-8"?>
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="profiles"
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_profiles"
+        android:shortcutShortLabel="@string/shortcut_profiles">
+        <intent
+            android:action="app.netpilot.android.shortcut.PROFILES"
+            android:targetPackage="app.netpilot.android"
+            android:targetClass="app.netpilot.android.AndroidShortcutActivity" />
+    </shortcut>
+    <shortcut
+        android:shortcutId="activity"
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_activity"
+        android:shortcutShortLabel="@string/shortcut_activity">
+        <intent
+            android:action="app.netpilot.android.shortcut.ACTIVITY"
+            android:targetPackage="app.netpilot.android"
+            android:targetClass="app.netpilot.android.AndroidShortcutActivity" />
+    </shortcut>
+    <shortcut
+        android:shortcutId="access"
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_access"
+        android:shortcutShortLabel="@string/shortcut_access">
+        <intent
+            android:action="app.netpilot.android.shortcut.ACCESS"
+            android:targetPackage="app.netpilot.android"
+            android:targetClass="app.netpilot.android.AndroidShortcutActivity" />
+    </shortcut>
+</shortcuts>

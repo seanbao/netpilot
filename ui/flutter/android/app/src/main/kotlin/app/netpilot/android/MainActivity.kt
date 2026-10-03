@@ -11,11 +11,17 @@ import java.util.concurrent.TimeUnit
 
 class MainActivity : FlutterActivity() {
     private val composition by lazy { AndroidMainActivityComposition.create(this) }
+    private val launchHandoffs = AndroidLaunchHandoffChannel()
     private val firstFlutterUi = CountDownLatch(1)
     private var vpnPermissionGeneration: Long? = null
     private var activityRequestLifecycle: AndroidActivityRequestLifecycleAdapter? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        val launchIntent = intent?.takeIf(launchHandoffs::handles)
+        if (launchIntent != null) {
+            // Only the handoff parser sees incoming configuration data.
+            setIntent(Intent(this, MainActivity::class.java))
+        }
         // Only an in-memory generation exists before the framework callback chain. A restored
         // result can be buffered during super.onCreate, but process/Store bootstrap cannot begin
         // until frameworkCreated is called after super returns.
@@ -34,7 +40,14 @@ class MainActivity : FlutterActivity() {
             activityRequestLifecycle = AndroidNetpilotActivityRequestProcessRuntime.attachActivity(this)
             super.onCreate(savedInstanceState)
             composition.vpnPermissionLifecycle.frameworkCreated(generation)
+            if (
+                launchIntent != null && savedInstanceState == null &&
+                launchIntent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY == 0
+            ) {
+                launchHandoffs.receive(launchIntent, contentResolver)
+            }
         } catch (failure: Throwable) {
+            launchHandoffs.close()
             activityRequestLifecycle?.detach()
             activityRequestLifecycle = null
             composition.vpnPermissionLifecycle.destroyed(generation)
@@ -42,6 +55,12 @@ class MainActivity : FlutterActivity() {
             composition.abortCreate()
             throw failure
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        val isHandoff = launchHandoffs.handles(intent)
+        super.onNewIntent(if (isHandoff) Intent(this, MainActivity::class.java) else intent)
+        if (isHandoff) launchHandoffs.receive(intent, contentResolver)
     }
 
     override fun onResume() {
@@ -70,6 +89,7 @@ class MainActivity : FlutterActivity() {
         composition.configureControlV1(
             flutterEngine.dartExecutor.binaryMessenger,
         )
+        launchHandoffs.register(flutterEngine.dartExecutor.binaryMessenger)
     }
 
     override fun onFlutterUiDisplayed() {
@@ -82,6 +102,7 @@ class MainActivity : FlutterActivity() {
         firstFlutterUi.await(timeoutMs, TimeUnit.MILLISECONDS)
 
     override fun onDestroy() {
+        launchHandoffs.close()
         composition.beginDestroy()
         activityRequestLifecycle?.detach()
         activityRequestLifecycle = null

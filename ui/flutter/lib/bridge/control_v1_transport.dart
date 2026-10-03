@@ -2,10 +2,16 @@ import 'dart:async';
 
 import 'package:flutter/services.dart';
 
+import 'android_launch_handoff.dart';
+
 /// Platform clipboard access shares the bridge boundary. Call only after an
 /// explicit copy action; this never reads or changes Core configuration.
 Future<void> writePlatformClipboardText(String text) =>
     Clipboard.setData(ClipboardData(text: text));
+
+/// Call only while presenting an import form the user opened.
+Future<String?> readPlatformClipboardText() async =>
+    (await Clipboard.getData(Clipboard.kTextPlain))?.text;
 
 enum PlatformHapticEffect {
   selectionClick,
@@ -35,6 +41,13 @@ String? desktopControlKey(KeyEvent event) {
 const netPilotControlV1Channel = 'netpilot/control.v1';
 const netPilotTunnelAuthorityEventsChannel =
     'netpilot/tunnel-authority-events.v1';
+
+Stream<AndroidLaunchHandoff> androidLaunchHandoffs() =>
+    const EventChannel('netpilot/android-launch-handoffs.v1')
+        .receiveBroadcastStream()
+        .map(AndroidLaunchHandoff.decode)
+        .where((event) => event != null)
+        .cast<AndroidLaunchHandoff>();
 
 typedef NetPilotControlV1Exchange = Future<Uint8List> Function(
   Uint8List request,

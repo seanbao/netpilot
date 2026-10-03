@@ -295,6 +295,7 @@ class ProfileImportActionCoordinator {
 
   Future<void> pickFile({
     required int tabIndexAfterImport,
+    ProfileFilePicker? loadFile,
     required ProfileImportActionStarter startAction,
     required ProfileImportActionSettler settleAction,
     required ProfileImportActiveChecker isActive,
@@ -309,6 +310,7 @@ class ProfileImportActionCoordinator {
         settleAction: settleAction,
         action: () => _pickFileOnce(
           tabIndexAfterImport: tabIndexAfterImport,
+          loadFile: loadFile,
           isActive: isActive,
           confirmPreview: confirmPreview,
           saveProfileContent: saveProfileContent,
@@ -333,6 +335,7 @@ class ProfileImportActionCoordinator {
 
   Future<void> _pickFileOnce({
     required int tabIndexAfterImport,
+    required ProfileFilePicker? loadFile,
     required ProfileImportActiveChecker isActive,
     required ProfileImportPreviewConfirmer confirmPreview,
     required ProfileImportContentSaver saveProfileContent,
@@ -343,6 +346,7 @@ class ProfileImportActionCoordinator {
       () async {
         draft = await _profileImport.pickFileDraft(
           nextTabIndex: tabIndexAfterImport,
+          loadFile: loadFile,
         );
       },
       busyPhase: profileFilePickerBusyPhase,

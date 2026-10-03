@@ -7,12 +7,15 @@ import 'package:crypto/crypto.dart';
 import '../app_strings.dart';
 import '../app/netpilot_theme.dart';
 import '../design/experience_components.dart';
+import '../design/netpilot_haptics.dart';
 import '../design/technical_details.dart';
 import '../diagnostics/value_formatters.dart' show formatUnixTimestampMinute;
 import '../design/connection_controls.dart';
 import '../bridge/control_v1_errors.dart';
+import '../bridge/control_v1_transport.dart' show readPlatformClipboardText;
 import '../bridge/daily_use_models.dart';
 import '../bridge/models.dart';
+import '../bridge/subscription_url_prefill.dart';
 import '../bridge/gen/netpilot/v1/common.pb.dart' as common;
 import '../config/config_widgets.dart' show ProfileImportAssessmentCard;
 import 'profile_import_presentation.dart';
@@ -72,12 +75,14 @@ class ProfileLifecyclePage extends StatefulWidget {
       this.initialSection,
       this.reviewSubscriptionUpdate,
       this.creationSource,
+      this.initialSubscription,
       this.onConnectProfile,
       this.canChangeProfiles,
       this.authority,
       this.androidConnectionOwnerRulesAvailable = false,
       this.connectionControlsBuilder});
   final ProfileCreationSource? creationSource;
+  final ({String url, String? name})? initialSubscription;
   final ProfileMaintenanceSection? initialSection;
   final ProfileSubscriptionCheckSettingsView? reviewSubscriptionUpdate;
   final ConnectionControlsBuilder? connectionControlsBuilder;
@@ -121,8 +126,10 @@ class _ProfileLifecyclePageState extends State<ProfileLifecyclePage>
     bool trustedLanHttps
   })? _pendingSubscription;
   NetPilotMutationHandle? _pendingHandle;
-  final _importName = TextEditingController();
-  final _importUrl = TextEditingController();
+  final _importName = _SubscriptionImportController();
+  final _importUrl = _SubscriptionImportController();
+  bool _importUrlWasEdited = false;
+  ({String url, String host})? _clipboardSubscription;
   bool _importTrustedLanHttps = false;
   String? _createdProfileName;
   String? _createdProfileId;
@@ -153,12 +160,55 @@ class _ProfileLifecyclePageState extends State<ProfileLifecyclePage>
     _sourceName = widget.profile?.sourceName;
     if (widget.profile == null) _section = ProfileMaintenanceSection.backups;
     _section = widget.initialSection ?? _section;
+    final initialSubscription = widget.initialSubscription;
+    if (initialSubscription != null) {
+      _importUrl.text = initialSubscription.url;
+      _importName.text = initialSubscription.name ?? '';
+    }
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted && widget.creationSource == null) {
+      if (!mounted) return;
+      if (widget.creationSource == null) {
         unawaited(_loadInitial());
+      } else if (widget.creationSource == ProfileCreationSource.subscription &&
+          _importUrl.text.isEmpty) {
+        unawaited(_suggestClipboardSubscription());
       }
     });
   }
+
+  Future<void> _suggestClipboardSubscription() async {
+    if (_importUrlWasEdited || _importUrl.text.isNotEmpty) return;
+    final String? copied;
+    try {
+      copied = (await readPlatformClipboardText())?.trim();
+    } catch (_) {
+      return; // Clipboard access is optional.
+    }
+    if (!mounted || _importUrlWasEdited || _importUrl.text.isNotEmpty) {
+      return;
+    }
+    final url = copied ?? '';
+    final uri = subscriptionPrefillUri(url);
+    if (uri != null) {
+      setState(() => _clipboardSubscription = (url: url, host: uri.host));
+    }
+  }
+
+  void _pasteClipboardSubscription(String url) {
+    if (_importUrl.text.isNotEmpty || _profileMutationBlocked) return;
+    _importUrl.value = TextEditingValue(
+      text: url,
+      selection: TextSelection.collapsed(offset: url.length),
+    );
+    _subscriptionUrlEdited();
+    unawaited(const NetPilotHaptics().selectionClick());
+  }
+
+  void _subscriptionUrlEdited() => setState(() {
+        _importUrlWasEdited = true;
+        _clipboardSubscription = null;
+        _importTrustedLanHttps = false;
+      });
 
   Future<void> _loadInitial() async {
     final epoch = _ownerEpoch;
@@ -1382,12 +1432,13 @@ class _ProfileLifecyclePageState extends State<ProfileLifecyclePage>
         TextField(
           key: const Key('subscription-import-url'),
           controller: _importUrl,
-          onChanged: (_) => setState(() => _importTrustedLanHttps = false),
+          onChanged: (_) => _subscriptionUrlEdited(),
           enabled: !blocked,
           keyboardType: TextInputType.url,
           textInputAction: TextInputAction.next,
           autocorrect: false,
           enableSuggestions: false,
+          enableIMEPersonalizedLearning: false,
           minLines: 1,
           maxLines: 4,
           maxLength: 4096,
@@ -1395,6 +1446,33 @@ class _ProfileLifecyclePageState extends State<ProfileLifecyclePage>
               counterText: '',
               labelText: _t('HTTPS 订阅地址', 'HTTPS subscription URL')),
         ),
+        if (_clipboardSubscription case final suggestion? when !blocked) ...[
+          const SizedBox(height: 6),
+          Align(
+            alignment: AlignmentDirectional.centerStart,
+            child: ActionChip(
+              key: const Key('subscription-import-clipboard'),
+              visualDensity: VisualDensity.standard,
+              materialTapTargetSize: MaterialTapTargetSize.padded,
+              labelPadding: const EdgeInsets.symmetric(vertical: 4),
+              avatar: const Icon(Icons.content_paste_rounded, size: 16),
+              label: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(_t('粘贴剪贴板订阅链接', 'Paste copied subscription link')),
+                  Text(
+                    suggestion.host,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: Theme.of(context).textTheme.bodySmall,
+                  ),
+                ],
+              ),
+              onPressed: () => _pasteClipboardSubscription(suggestion.url),
+            ),
+          ),
+        ],
         const SizedBox(height: 12),
         TextField(
           key: const Key('subscription-import-name'),
@@ -1727,8 +1805,12 @@ class _ProfileLifecyclePageState extends State<ProfileLifecyclePage>
       ];
 }
 
-/// The input owns its controller until the route actually unmounts, including
-/// the exit transition while a pending-save or tunnel status update rebuilds.
+/// Import inputs are displayed in the form and omitted from widget diagnostics.
+class _SubscriptionImportController extends TextEditingController {
+  @override
+  String toString() => 'Subscription import field';
+}
+
 Uri? _subscriptionUri(String url) {
   if (!url.startsWith('https://') ||
       utf8.encode(url).length > 4096 ||
@@ -1746,6 +1828,8 @@ Uri? _subscriptionUri(String url) {
   return uri;
 }
 
+/// The input owns its controller until the route actually unmounts, including
+/// the exit transition while a pending-save or tunnel status update rebuilds.
 class _SubscriptionUrlDialog extends StatefulWidget {
   const _SubscriptionUrlDialog(
       {required this.initialUrl, required this.initialTrustedLanHttps});

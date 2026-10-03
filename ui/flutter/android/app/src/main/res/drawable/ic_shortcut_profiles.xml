@@ -1,0 +1,11 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <path
+        android:pathData="M5,7H9 M13,7H19 M5,12H13 M17,12H19 M5,17H7 M11,17H19 M9,5V9 M15,10V14 M9,15V19"
+        android:strokeColor="@color/netpilot_brand_deep"
+        android:strokeWidth="2"
+        android:strokeLineCap="round" />
+</vector>

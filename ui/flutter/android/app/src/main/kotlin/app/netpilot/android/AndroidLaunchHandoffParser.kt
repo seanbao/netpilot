@@ -1,0 +1,178 @@
+package app.netpilot.android
+
+import java.io.ByteArrayOutputStream
+import java.io.InputStream
+import java.net.URI
+import java.net.URISyntaxException
+import java.net.URLDecoder
+import java.nio.ByteBuffer
+import java.nio.charset.CharacterCodingException
+import java.util.Locale
+
+/** Presentation inputs only. Sensitive payloads deliberately have no generated toString. */
+internal sealed interface AndroidLaunchHandoff {
+    enum class Shortcut(val action: String, private val destination: String) : AndroidLaunchHandoff {
+        PROFILES("app.netpilot.android.shortcut.PROFILES", "profiles"),
+        ACTIVITY("app.netpilot.android.shortcut.ACTIVITY", "activity"),
+        ACCESS("app.netpilot.android.shortcut.ACCESS", "access"),
+        ;
+
+        fun event() = mapOf("kind" to "shortcut", "destination" to destination)
+
+        companion object {
+            fun fromAction(action: String?): Shortcut? = entries.firstOrNull { it.action == action }
+        }
+    }
+
+    class Subscription(val url: String, val name: String?) : AndroidLaunchHandoff
+
+    class YamlFile(val name: String, val content: String) : AndroidLaunchHandoff
+
+    enum class Error(val code: String) : AndroidLaunchHandoff {
+        INVALID_SUBSCRIPTION("invalidSubscription"),
+        INVALID_FILE("invalidFile"),
+        FILE_TOO_LARGE("fileTooLarge"),
+        FILE_UNREADABLE("fileUnreadable"),
+    }
+
+    fun eventPayload(): Map<String, String?> = when (this) {
+        is Shortcut -> event()
+        is Subscription -> mapOf("kind" to "subscription", "url" to url, "name" to name)
+        is YamlFile -> mapOf("kind" to "yaml", "name" to name, "content" to content)
+        is Error -> mapOf("kind" to "error", "code" to code)
+    }
+}
+
+internal object AndroidLaunchHandoffParser {
+    const val MAX_CONTENT_URI_LENGTH = 4096
+    // The system picker also supports larger backups; these handoffs are YAML only.
+    const val MAX_YAML_BYTES = 1024 * 1024
+    private const val MAX_INSTALL_LINK_LENGTH = 16 * 1024
+    private const val MAX_SUGGESTED_NAME_BYTES = 256
+    private val yamlMimeTypes = setOf(
+        "application/x-yaml",
+        "text/yaml",
+        "text/x-yaml",
+        "application/yaml",
+        "text/plain",
+    )
+
+    fun isInstallScheme(scheme: String?): Boolean = scheme == "clash" || scheme == "netpilot"
+
+    fun isYamlMimeType(mimeType: String): Boolean = mimeType in yamlMimeTypes
+
+    fun subscription(rawLink: String): AndroidLaunchHandoff {
+        val invalid = AndroidLaunchHandoff.Error.INVALID_SUBSCRIPTION
+        if (rawLink.length > MAX_INSTALL_LINK_LENGTH) return invalid
+        val link = parseUri(rawLink) ?: return invalid
+        if (
+            !isInstallScheme(link.scheme) || link.rawAuthority != "install-config" ||
+            (link.rawPath != "" && link.rawPath != "/") || link.rawFragment != null
+        ) return invalid
+
+        val parameters = link.rawQuery.orEmpty().split('&')
+        val url = queryValue(parameters, "url") ?: return invalid
+        if (!isSubscriptionPrefillUrl(url)) return invalid
+        val name = queryValue(parameters, "name")?.trim()?.takeIf {
+            it.isNotEmpty() && it.toByteArray(Charsets.UTF_8).size <= MAX_SUGGESTED_NAME_BYTES &&
+                it.none { ch -> ch.isISOControl() || ch == '\u2028' || ch == '\u2029' }
+        }
+        return AndroidLaunchHandoff.Subscription(url, name)
+    }
+
+    private fun queryValue(parameters: List<String>, key: String): String? {
+        val prefix = "$key="
+        val value = parameters.singleOrNull { it.startsWith(prefix) } ?: return null
+        return URLDecoder.decode(value.removePrefix(prefix), Charsets.UTF_8.name())
+            .takeUnless { '\uFFFD' in it }
+    }
+
+    private fun isSubscriptionPrefillUrl(url: String): Boolean {
+        if (
+            url.toByteArray(Charsets.UTF_8).size > AndroidProfileSubscriptionFetcher.MAX_URL_BYTES ||
+            url.any { it.isWhitespace() || it.isISOControl() }
+        ) return false
+        val uri = parseUri(url) ?: return false
+        return when (uri.scheme?.lowercase(Locale.ROOT)) {
+            "http", "https" -> !uri.host.isNullOrEmpty() && uri.rawUserInfo == null &&
+                uri.rawFragment == null && !uri.rawAuthority.endsWith(':') &&
+                (uri.port == -1 || uri.port in 1..65535)
+            else -> false
+        }
+    }
+
+    private fun parseUri(raw: String): URI? = try {
+        URI(raw)
+    } catch (_: URISyntaxException) {
+        null
+    }
+
+    fun yamlName(displayName: String?): String? {
+        val name = displayName?.trim() ?: return null
+        if (name.length > AndroidStagedProfileFileActivityResult.MAX_SOURCE_NAME_BYTES) return null
+        val extension = name.substringAfterLast('.', "").lowercase(Locale.ROOT)
+        if (extension != "yaml" && extension != "yml") return null
+        if (name.substringBeforeLast('.').isBlank()) return null
+        return name.takeIf { AndroidProfileFileSourceMetadataPolicy.safeDisplayName(it) == it }
+    }
+
+    fun readYaml(input: InputStream): String {
+        val limit = MAX_YAML_BYTES
+        val buffer = ByteArray(16 * 1024)
+        val output = ByteArrayOutputStream()
+        while (true) {
+            val read = input.read(buffer, 0, minOf(buffer.size, limit - output.size() + 1))
+            if (read < 0) break
+            if (read == 0) {
+                val byte = input.read()
+                if (byte < 0) break
+                output.write(byte)
+            } else {
+                output.write(buffer, 0, read)
+            }
+            if (output.size() > limit) throw AndroidLaunchYamlTooLargeException()
+        }
+        val text = try {
+            Charsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(output.toByteArray())).toString()
+        } catch (_: CharacterCodingException) {
+            throw AndroidProfileFileSourceInvalidException("profile file must be UTF-8 text")
+        }
+        if (text.removePrefix("\uFEFF").isBlank() || text.any(::isInvalidYamlCharacter)) {
+            throw AndroidProfileFileSourceInvalidException("profile file must contain YAML text")
+        }
+        return text
+    }
+
+    private fun isInvalidYamlCharacter(character: Char): Boolean =
+        (character.isISOControl() && character !in "\t\n\r\u0085") ||
+            character == '\uFFFE' || character == '\uFFFF'
+}
+
+internal class AndroidLaunchYamlTooLargeException :
+    IllegalArgumentException("YAML profile exceeds the 1 MiB limit")
+
+/** One pending presentation, drained exactly once. A newer OS action supersedes a pending read. */
+internal class AndroidLaunchHandoffInbox {
+    private var generation = 0L
+    private var awaiting = false
+    private var pending: AndroidLaunchHandoff? = null
+
+    fun begin(): Long {
+        pending = null
+        awaiting = true
+        return ++generation
+    }
+
+    fun complete(request: Long, handoff: AndroidLaunchHandoff) {
+        if (request != generation || !awaiting) return
+        awaiting = false
+        pending = handoff
+    }
+
+    fun take(): AndroidLaunchHandoff? = pending.also { pending = null }
+
+    fun clear() {
+        awaiting = false
+        pending = null
+    }
+}

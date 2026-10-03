@@ -1,6 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">NetPilot</string>
+    <string name="shortcut_profiles">配置</string>
+    <string name="shortcut_activity">活动</string>
+    <string name="shortcut_access">快速授权</string>
     <string name="quick_settings_tile_label">NetPilot</string>
     <string name="quick_settings_tile_state_off">已断开</string>
     <string name="quick_settings_tile_state_on">已连接</string>

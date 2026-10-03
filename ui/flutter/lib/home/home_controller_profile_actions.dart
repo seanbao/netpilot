@@ -289,6 +289,7 @@ extension HomeProfileActions on HomeController {
   Future<void> pickProfileFile({
     required HomeProfilePreviewConfirmation confirmPreview,
     int tabIndexAfterImport = 0,
+    ({String name, String content})? openedFile,
   }) {
     if (!_guardProfileMutation()) {
       return Future<void>.value();
@@ -296,6 +297,12 @@ extension HomeProfileActions on HomeController {
     late ProfileImportEditorOwner importEditorOwner;
     return _profileImportAction.pickFile(
       tabIndexAfterImport: tabIndexAfterImport,
+      loadFile: openedFile == null
+          ? null
+          : () async => PickedProfileView(
+                sourceName: openedFile.name,
+                contentLease: await _bridge.putProfileContent(openedFile.content),
+              ),
       startAction: () {
         _beginProfileAction();
         importEditorOwner = ProfileImportEditorOwner.picked(

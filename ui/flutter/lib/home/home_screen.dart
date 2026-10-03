@@ -3,11 +3,15 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../app_route.dart';
+import '../app_strings.dart';
+import '../bridge/android_launch_handoff.dart';
 import '../bridge/netpilot_bridge.dart';
 import '../bridge/target_evidence_models.dart';
 import '../activity/target_operation_pending_card.dart';
 import '../design/connection_controls.dart';
+import '../design/experience_strings.dart';
 import '../diagnostics/connection_readiness.dart';
+import '../profile/profile_lifecycle_page.dart';
 import 'home_controller.dart';
 import 'home_dialogs.dart';
 import 'home_connection_controls.dart';
@@ -22,13 +26,15 @@ class HomeScreen extends StatefulWidget {
     this.bridge,
     this.controllerFactory,
     this.enableDevelopmentSampleProfile = false,
+    this.androidLaunchHandoffs,
   })  : controller = null,
         assert((bridge == null) != (controllerFactory == null));
 
   const HomeScreen.withController(
       {super.key,
       required HomeController this.controller,
-      this.enableDevelopmentSampleProfile = false})
+      this.enableDevelopmentSampleProfile = false,
+      this.androidLaunchHandoffs})
       : bridge = null,
         controllerFactory = null;
 
@@ -36,6 +42,7 @@ class HomeScreen extends StatefulWidget {
   final HomeControllerFactory? controllerFactory;
   final HomeController? controller;
   final bool enableDevelopmentSampleProfile;
+  final Stream<AndroidLaunchHandoff>? androidLaunchHandoffs;
 
   @override
   State<HomeScreen> createState() => _HomeScreenState();
@@ -43,6 +50,9 @@ class HomeScreen extends StatefulWidget {
 
 class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   late final HomeController _controller;
+  late final Future<void> _startup;
+  StreamSubscription<AndroidLaunchHandoff>? _androidLaunchSubscription;
+  int _androidLaunchGeneration = 0;
   final _activityBrowseStorage = PageStorageBucket();
   PageStorageBucket? _recentProblemsBrowseStorage;
   bool _spatialAccess = false;
@@ -54,6 +64,116 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       _recentProblemsBrowseStorage = PageStorageBucket();
     });
     _controller.selectRoute(HomeRoute.activity);
+  }
+
+  void _clearActivitySelection() {
+    if (_recentProblemsBrowseStorage != null || _focusedTarget != null) {
+      setState(() {
+        _recentProblemsBrowseStorage = null;
+        _focusedTarget = null;
+      });
+    }
+  }
+
+  HomeDialogs _dialogs(BuildContext context) => HomeDialogs(
+        context,
+        androidConnectionOwnerRulesAvailable: () =>
+            _controller.androidConnectionOwnerRulesAvailable,
+        connectionControlsBuilder: (context,
+                {required localOperationInProgress, required compact}) =>
+            HomeConnectionControls(
+                controller: _controller,
+                localOperationInProgress: localOperationInProgress,
+                compact: compact),
+      );
+
+  void _showLaunchMessage(String message) {
+    ScaffoldMessenger.of(context)
+        .showSnackBar(SnackBar(content: Text(message)));
+  }
+
+  void _returnToWorkspace() => Navigator.of(context).popUntil(
+        (route) =>
+            route.isFirst ||
+            route.popDisposition == RoutePopDisposition.doNotPop,
+      );
+
+  Future<void> _presentAndroidLaunch(AndroidLaunchHandoff handoff) async {
+    if (!mounted) return;
+    final generation = ++_androidLaunchGeneration;
+    if (handoff case AndroidShortcutHandoff(:final destination)) {
+      final route = switch (destination) {
+        AndroidShortcutDestination.profiles => HomeRoute.advancedProfiles,
+        AndroidShortcutDestination.activity => HomeRoute.activity,
+        AndroidShortcutDestination.access => HomeRoute.advancedPolicy,
+      };
+      _returnToWorkspace();
+      _clearActivitySelection();
+      _controller.selectDestination(route.primaryDestination);
+      if (route.isSecondary) _controller.selectRoute(route);
+      return;
+    }
+
+    if (handoff case AndroidLaunchFailure(:final error)) {
+      final t = context.t;
+      _showLaunchMessage(switch (error) {
+        AndroidLaunchError.invalidSubscription => t.isZh
+            ? '未找到有效的订阅地址。请打开 HTTP 或 HTTPS 订阅链接。'
+            : 'Open a subscription link with a valid HTTP or HTTPS URL.',
+        AndroidLaunchError.invalidFile => t.profileFileSourceInvalid,
+        AndroidLaunchError.fileTooLarge => t.isZh
+            ? 'YAML 配置超过 1 MiB。请选择更小的文件。'
+            : 'YAML profiles are limited to 1 MiB. Choose a smaller file.',
+        AndroidLaunchError.fileUnreadable => t.profileFileReadFailed,
+      });
+      return;
+    }
+
+    if (handoff is AndroidYamlHandoff) {
+      await _startup;
+      if (!mounted || generation != _androidLaunchGeneration) return;
+    }
+    final t = context.t;
+    final state = _controller.state;
+    if (state.profileEditor.hasUnsavedChanges) {
+      _showLaunchMessage(t.profileDraftBlocksSavedProfileActions);
+      return;
+    }
+    if (handoff is AndroidYamlHandoff && state.operation.busy) {
+      _showLaunchMessage(t.operationInProgress);
+      return;
+    }
+    _returnToWorkspace();
+    if (ModalRoute.of(context)?.isCurrent == false) {
+      _showLaunchMessage(t.operationInProgress);
+      return;
+    }
+    _clearActivitySelection();
+    _controller.selectDestination(HomeRoute.advancedProfiles);
+    final dialogs = _dialogs(context);
+    if (handoff case AndroidSubscriptionHandoff(:final url, :final name)) {
+      if (_controller.dailyUseClient == null) {
+        _showLaunchMessage(t.profileCatalogFailed);
+        return;
+      }
+      HomePagePresenter(controller: _controller, dialogs: dialogs)
+          .openProfileMaintenance(context,
+              creationSource: ProfileCreationSource.subscription,
+              initialSubscription: (url: url, name: name));
+    } else if (handoff case AndroidYamlHandoff(:final name, :final content)) {
+      if (!_controller.canChangeProfiles) {
+        _showLaunchMessage(t.profileSaveRuntimeBlocked);
+        return;
+      }
+      await _controller.pickProfileFile(
+        openedFile: (name: name, content: content),
+        tabIndexAfterImport: HomeRoute.advancedProfiles.index,
+        confirmPreview: (preview) async =>
+            mounted && generation == _androidLaunchGeneration
+                ? dialogs.confirmProfileImport(preview)
+                : null,
+      );
+    }
   }
 
   @override
@@ -69,13 +189,17 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     }
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) {
-        unawaited(_controller.start());
+        _startup = _controller.start();
+        _androidLaunchSubscription =
+            widget.androidLaunchHandoffs?.listen(_presentAndroidLaunch);
+        unawaited(_startup);
       }
     });
   }
 
   @override
   void dispose() {
+    unawaited(_androidLaunchSubscription?.cancel());
     WidgetsBinding.instance.removeObserver(this);
     if (widget.controller == null) _controller.dispose();
     super.dispose();
@@ -118,16 +242,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               });
               _controller.selectDestination(HomeRoute.activity);
             },
-            dialogs: HomeDialogs(context,
-                androidConnectionOwnerRulesAvailable: () =>
-                    _controller.androidConnectionOwnerRulesAvailable,
-                connectionControlsBuilder: (context,
-                        {required localOperationInProgress,
-                        required compact}) =>
-                    HomeConnectionControls(
-                        controller: _controller,
-                        localOperationInProgress: localOperationInProgress,
-                        compact: compact)),
+            dialogs: _dialogs(context),
             enableDevelopmentSampleProfile:
                 widget.enableDevelopmentSampleProfile,
           );
@@ -195,13 +310,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                     _controller.refreshRuntimeData(force: true, full: true));
               },
               onRouteSelected: (route) {
-                if (_recentProblemsBrowseStorage != null ||
-                    _focusedTarget != null) {
-                  setState(() {
-                    _recentProblemsBrowseStorage = null;
-                    _focusedTarget = null;
-                  });
-                }
+                _clearActivitySelection();
                 _controller.selectDestination(route);
               },
               onOpenSettings: () => presenter.openSettings(context),

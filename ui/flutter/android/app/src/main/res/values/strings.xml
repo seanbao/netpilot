@@ -1,6 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">NetPilot</string>
+    <string name="shortcut_profiles">Profiles</string>
+    <string name="shortcut_activity">Activity</string>
+    <string name="shortcut_access">Access</string>
     <string name="quick_settings_tile_label">NetPilot</string>
     <string name="quick_settings_tile_state_off">Disconnected</string>
     <string name="quick_settings_tile_state_on">Connected</string>

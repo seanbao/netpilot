@@ -76,8 +76,9 @@ class ProfileImportCoordinator {
 
   Future<ProfileImportDraft?> pickFileDraft({
     required int nextTabIndex,
+    ProfileFilePicker? loadFile,
   }) async {
-    final picked = await _pickProfileFile();
+    final picked = await (loadFile ?? _pickProfileFile)();
     if (picked == null) {
       return null;
     }

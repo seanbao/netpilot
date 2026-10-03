@@ -7,10 +7,14 @@ import 'dart:ui' as ui;
 import 'package:fixnum/fixnum.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
+import 'package:flutter/services.dart'
+    show MethodChannel, PlatformException, StandardMethodCodec, SystemChannels;
 import 'package:flutter_test/flutter_test.dart';
+import 'package:netpilot/app/netpilot_app.dart';
 import 'package:netpilot/app/netpilot_theme.dart';
 import 'package:netpilot/app_strings.dart';
 import 'package:netpilot/bridge/control_v1_errors.dart';
+import 'package:netpilot/bridge/control_v1_transport.dart' show androidLaunchHandoffs;
 import 'package:netpilot/bridge/daily_use_models.dart';
 import 'package:netpilot/bridge/gen/netpilot/v1/common.pb.dart' as common;
 import 'package:netpilot/bridge/models.dart';
@@ -21,6 +25,7 @@ import 'package:netpilot/bridge/mock_bridge.dart';
 import 'package:netpilot/home/home_controller.dart';
 import 'package:netpilot/home/home_page_presenter.dart';
 import 'package:netpilot/home/home_dialogs.dart';
+import 'package:netpilot/home/home_shell.dart';
 import 'package:netpilot/app_route.dart';
 import 'package:netpilot/app_scope/app_vpn_scope_page.dart';
 import 'package:netpilot/bridge/mock_control_v1_client.dart';
@@ -33,6 +38,207 @@ import 'support/product_test_fonts.dart';
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   setUpAll(loadProductTestFonts);
+
+  for (final language in AppLanguage.values) {
+    for (final scale in [1.2, 1.3]) {
+      testWidgets('clipboard suggestion stays private and tappable at $scale $language',
+          (tester) async {
+        tester.view.devicePixelRatio = 1;
+        tester.view.physicalSize = const Size(320, 640);
+        addTearDown(tester.view.resetDevicePixelRatio);
+        addTearDown(tester.view.resetPhysicalSize);
+        const copied = 'https://example.com/private-feed?token=private-token';
+        _mockClipboard(() async => {'text': copied});
+        final h = _Harness(language: language);
+        await h.mount(tester,
+            creationSource: ProfileCreationSource.subscription, scale: scale);
+
+        final chip = find.byKey(const Key('subscription-import-clipboard'));
+        final url = find.byKey(const Key('subscription-import-url'));
+        expect(tester.widget<TextField>(url).controller!.text, isEmpty);
+        expect(find.descendant(of: chip, matching: find.text('example.com')),
+            findsOneWidget);
+        expect(
+            find.descendant(
+                of: chip,
+                matching: find.text(language == AppLanguage.zh
+                    ? '粘贴剪贴板订阅链接'
+                    : 'Paste copied subscription link')),
+            findsOneWidget);
+        expect(find.textContaining('private-token'), findsNothing);
+        expect(find.textContaining('private-feed'), findsNothing);
+        expect(tester.getSize(chip).height, greaterThanOrEqualTo(48));
+        expect(tester.takeException(), isNull);
+
+        await tester.tap(chip);
+        await _frame(tester);
+        expect(tester.widget<TextField>(url).controller!.text, copied);
+        expect(chip, findsNothing);
+        expect(h.client.downloads, isEmpty);
+        expect(h.client.applies, isEmpty);
+        expect(tester.takeException(), isNull);
+      });
+    }
+  }
+
+  for (final (label, copied) in [
+    ('plain text', 'a note from the clipboard'),
+    ('a file URL', 'file:///saved.yaml'),
+    ('multiple URLs', 'https://one.example\nhttps://two.example'),
+  ]) {
+    testWidgets('import ignores $label on the clipboard',
+        (tester) async {
+      _mockClipboard(() async => {'text': copied});
+      final h = _Harness();
+      await h.mount(tester, creationSource: ProfileCreationSource.subscription);
+      expect(find.byKey(const Key('subscription-import-clipboard')), findsNothing);
+      expect(h.client.downloads, isEmpty);
+    });
+  }
+
+  testWidgets('clipboard denial leaves manual subscription entry available',
+      (tester) async {
+    _mockClipboard(() async => throw PlatformException(code: 'denied'));
+    final h = _Harness();
+    await h.mount(tester, creationSource: ProfileCreationSource.subscription);
+    expect(find.byKey(const Key('subscription-import-clipboard')), findsNothing);
+    expect(find.byKey(const Key('subscription-import-url')), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('late clipboard reply is ignored after the field was edited',
+      (tester) async {
+    final reply = Completer<Object?>();
+    _mockClipboard(() => reply.future);
+    final h = _Harness();
+    await h.mount(tester, creationSource: ProfileCreationSource.subscription);
+    final field = find.byKey(const Key('subscription-import-url'));
+    await tester.enterText(field, 'https://typed.example');
+    await tester.enterText(field, '');
+    reply.complete({'text': 'https://copied.example'});
+    await _frame(tester);
+    expect(find.byKey(const Key('subscription-import-clipboard')), findsNothing);
+    expect(tester.widget<TextField>(field).controller!.text, isEmpty);
+    expect(h.client.downloads, isEmpty);
+  });
+
+  testWidgets('Android shortcuts select the existing cold and warm routes',
+      (tester) async {
+    MockBridge.reset();
+    final send = _mockAndroidLaunches(
+        cold: {'kind': 'shortcut', 'destination': 'profiles'});
+    await tester.pumpWidget(NetPilotApp(
+        bridge: testNetPilotBridge(),
+        androidLaunchHandoffs: androidLaunchHandoffs()));
+    await _frame(tester);
+    HomeRoute route() => tester.widget<HomeShell>(find.byType(HomeShell)).route;
+
+    expect(route(), HomeRoute.advancedProfiles);
+    await send({'kind': 'shortcut', 'destination': 'activity'});
+    await _frame(tester);
+    expect(route(), HomeRoute.activity);
+    await send({'kind': 'shortcut', 'destination': 'access'});
+    await _frame(tester);
+    expect(route(), HomeRoute.advancedPolicy);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('Android subscription opens a prefilled review without a fetch',
+      (tester) async {
+    MockBridge.reset();
+    final client = _Client();
+    final bridge = testNetPilotBridge(controlV1Client: _MaintenanceHost(client));
+    const link = 'https://example.com/sub?token=fixture-token';
+    final send = _mockAndroidLaunches(
+        cold: {'kind': 'subscription', 'url': link, 'name': 'Travel'});
+    var clipboardReads = 0;
+    _mockClipboard(() async {
+      clipboardReads++;
+      return {'text': 'https://different.example'};
+    });
+    await tester.pumpWidget(NetPilotApp(
+        bridge: bridge, androidLaunchHandoffs: androidLaunchHandoffs()));
+    await _frame(tester);
+
+    final url = find.byKey(const Key('subscription-import-url'));
+    final name = find.byKey(const Key('subscription-import-name'));
+    expect(tester.widget<TextField>(url).controller!.text, link);
+    expect(tester.widget<TextField>(name).controller!.text, 'Travel');
+    expect(clipboardReads, 0);
+    expect(client.downloads, isEmpty);
+    expect(client.applies, isEmpty);
+    expect((await bridge.listProfiles()).profiles, isEmpty);
+
+    await send({'kind': 'shortcut', 'destination': 'activity'});
+    await tester.pumpAndSettle();
+    expect(url, findsNothing);
+    expect(tester.widget<HomeShell>(find.byType(HomeShell)).route,
+        HomeRoute.activity);
+    expect(client.downloads, isEmpty);
+  });
+
+  testWidgets('shared Android YAML stays unsaved until the existing confirmation',
+      (tester) async {
+    MockBridge.reset();
+    final bridge = testNetPilotBridge();
+    final send = _mockAndroidLaunches();
+    await tester.pumpWidget(NetPilotApp(
+        bridge: bridge, androidLaunchHandoffs: androidLaunchHandoffs()));
+    await _frame(tester);
+    const event = {'kind': 'yaml', 'name': 'shared.yml', 'content': sampleConfig};
+    final preview = find.byType(ImportProfilePreviewDialog);
+    await send(event);
+    await tester.pumpAndSettle();
+    expect(tester.widget<ImportProfilePreviewDialog>(preview).profile.sourceName,
+        'shared.yml');
+    expect((await bridge.listProfiles()).profiles, isEmpty);
+    await tester.tap(find.bySemanticsIdentifier(
+        importProfilePreviewCancelSemanticsIdentifier));
+    await tester.pumpAndSettle();
+    expect(preview, findsNothing);
+    expect((await bridge.listProfiles()).profiles, isEmpty);
+
+    await send(event);
+    await tester.pumpAndSettle();
+    expect(preview, findsOneWidget);
+    final confirm = find.bySemanticsIdentifier(
+        importProfilePreviewConfirmSemanticsIdentifier);
+    await tester.ensureVisible(confirm);
+    await tester.tap(confirm);
+    await tester.pumpAndSettle();
+    final catalog = await bridge.listProfiles();
+    expect(catalog.profiles, hasLength(1));
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('Android subscription prefill respects the running VPN guard',
+      (tester) async {
+    MockBridge.reset();
+    final client = _Client();
+    final bridge = testNetPilotBridge(controlV1Client: _MaintenanceHost(client));
+    final saved = await bridge.saveProfile(sampleConfig, sourceName: 'active.yaml');
+    MockBridge.startTunnelSnapshot(saved.profileId);
+    _mockAndroidLaunches(cold: {
+      'kind': 'subscription',
+      'url': 'https://example.com/feed',
+      'name': null,
+    });
+    await tester.pumpWidget(NetPilotApp(
+        bridge: bridge, androidLaunchHandoffs: androidLaunchHandoffs()));
+    await _frame(tester);
+
+    final url = tester.widget<TextField>(
+        find.byKey(const Key('subscription-import-url')));
+    final download = tester.widget<FilledButton>(
+        find.byKey(const Key('subscription-import-download')));
+    expect(url.controller!.text, 'https://example.com/feed');
+    expect(url.enabled, isFalse);
+    expect(download.onPressed, isNull);
+    expect(find.text('VPN 断开后可修改配置。'), findsOneWidget);
+    expect(client.downloads, isEmpty);
+    expect((await bridge.listProfiles()).profiles.single.id, saved.profileId);
+  });
+
   for (final language in AppLanguage.values) {
     testWidgets(
         'first use reaches subscription import and returns with the saved profile $language',
@@ -2117,6 +2323,32 @@ void main() {
     expect(client.reads, 3);
     expect(client.applies, isEmpty);
   });
+}
+
+void _mockClipboard(Future<Object?> Function() read) {
+  final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+  messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+    return call.method == 'Clipboard.getData' ? await read() : null;
+  });
+  addTearDown(
+      () => messenger.setMockMethodCallHandler(SystemChannels.platform, null));
+}
+
+Future<void> Function(Map<String, Object?>) _mockAndroidLaunches({
+  Map<String, Object?>? cold,
+}) {
+  const channelName = 'netpilot/android-launch-handoffs.v1';
+  const channel = MethodChannel(channelName);
+  final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+  Future<void> send(Map<String, Object?> event) =>
+      messenger.handlePlatformMessage(
+          channelName, const StandardMethodCodec().encodeSuccessEnvelope(event), null);
+  messenger.setMockMethodCallHandler(channel, (call) async {
+    if (call.method == 'listen' && cold != null) await send(cold);
+    return null;
+  });
+  addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+  return send;
 }
 
 class _Harness {

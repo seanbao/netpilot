@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import 'app/netpilot_app.dart';
+import 'bridge/control_v1_transport.dart' show androidLaunchHandoffs;
 import 'bridge/factory.dart';
 import 'platform/desktop/desktop_app.dart';
 import 'platform/android/android_control_v1_host_binding.dart';
@@ -21,6 +22,7 @@ void main([List<String> args = const []]) {
     NetPilotApp(
       bridge: createNetPilotBridge(hostBinding: hostBinding),
       enableUiHeartbeat: kDebugMode && args.contains('netpilot-ui-heartbeat'),
+      androidLaunchHandoffs: Platform.isAndroid ? androidLaunchHandoffs() : null,
     ),
   );
 }
