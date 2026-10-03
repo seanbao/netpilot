@@ -41,8 +41,9 @@ type proxyBackend interface {
 type proxyChange struct{ Before, Applied proxyValue }
 
 type systemProxy struct {
-	backend proxyBackend
-	journal string
+	backend        proxyBackend
+	journal        string
+	restorePending bool
 }
 
 // The OS proxy belongs to the login account, even when two daemons use
@@ -124,7 +125,7 @@ func (p systemProxy) enable(ctx context.Context, address *net.TCPAddr) error {
 		return err
 	}
 	for _, change := range changes {
-		if err := p.backend.write(ctx, change.Applied); err != nil {
+		if err := p.writeVerified(ctx, change.Applied); err != nil {
 			return errors.Join(err, p.restore())
 		}
 	}
@@ -132,6 +133,17 @@ func (p systemProxy) enable(ctx context.Context, address *net.TCPAddr) error {
 		return errors.Join(err, p.restore())
 	}
 	return nil
+}
+
+func (p systemProxy) writeVerified(ctx context.Context, value proxyValue) error {
+	if err := p.backend.write(ctx, value); err != nil {
+		return err
+	}
+	actual, err := p.backend.read(ctx, value.Key)
+	if err == nil && actual != value {
+		return errors.New("system proxy setting did not match the requested value")
+	}
+	return err
 }
 
 func (p systemProxy) restore() error {
@@ -194,7 +206,7 @@ func (p systemProxy) restoreChanges(changes []proxyChange) error {
 			return err
 		}
 		if current == item.Applied && current != item.Before {
-			if err := p.backend.write(ctx, item.Before); err != nil {
+			if err := p.writeVerified(ctx, item.Before); err != nil {
 				return err
 			}
 		}
@@ -202,10 +214,17 @@ func (p systemProxy) restoreChanges(changes []proxyChange) error {
 	if err := p.backend.notify(); err != nil {
 		return err
 	}
-	if err := os.Remove(p.journal); err != nil {
-		return err
+	return removePrivateRecord(p.journal)
+}
+
+func (h *Coordinator) releaseProxyLock() error {
+	if h.proxyLock == nil {
+		return nil
 	}
-	return syncDirectory(filepath.Dir(p.journal))
+	err := h.proxyLock.Close()
+	h.proxyLock = nil
+	h.engine.proxy.journal = ""
+	return err
 }
 
 // Apply a user toggle only to the same native session shown in the tile.
@@ -214,13 +233,16 @@ func (h *Coordinator) setSystemProxy(ctx context.Context, owner string, enabled 
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	e := &h.engine
-	if h.closed || !h.canProxy || e.in == nil || e.epoch != owner {
+	if h.closed || !h.canProxy || e.epoch != owner || (e.in == nil && (enabled || !e.proxy.restorePending)) {
 		return conflict("system proxy session unavailable")
 	}
-	if enabled == e.options.SystemProxy {
+	if enabled == e.options.SystemProxy && !e.proxy.restorePending {
 		return nil
 	}
 	if enabled {
+		if e.proxy.restorePending {
+			return conflict("restore the previous system proxy settings first")
+		}
 		addr, err := net.ResolveTCPAddr("tcp4", e.in.listener.Address())
 		if err != nil {
 			return err
@@ -233,22 +255,27 @@ func (h *Coordinator) setSystemProxy(ctx context.Context, owner string, enabled 
 			}
 		}
 		if err := e.proxy.enable(ctx, addr); err != nil {
-			if claimed && errors.Is(err, errProxyJournalTooLarge) {
-				h.proxyLock.Close()
-				h.proxyLock = nil
-				e.proxy.journal = ""
+			// A journal survives a partial apply or an uncertain rollback.
+			// An absent journal means no mutation or a completed restoration.
+			_, statErr := os.Lstat(e.proxy.journal)
+			e.proxy.restorePending = !errors.Is(statErr, os.ErrNotExist)
+			if e.proxy.restorePending {
+				h.signal()
+			} else if claimed {
+				return errors.Join(err, h.releaseProxyLock())
 			}
 			return err
 		}
 	} else {
 		if err := e.proxy.restore(); err != nil {
+			e.proxy.restorePending = true
+			h.signal()
 			return err
 		}
-		if h.proxyLock != nil {
-			h.proxyLock.Close()
-			h.proxyLock = nil
-			e.proxy.journal = ""
-		}
+		e.proxy.restorePending = false
+		e.options.SystemProxy = false
+		h.signal()
+		return h.releaseProxyLock()
 	}
 	e.options.SystemProxy = enabled
 	h.signal()

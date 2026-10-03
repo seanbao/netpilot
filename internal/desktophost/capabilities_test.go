@@ -12,6 +12,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
 	"time"
 
@@ -155,8 +156,73 @@ func TestDesktopContentAndPermissionReceipts(t *testing.T) {
 		return new(net.Dialer).DialContext(ctx, network, origin.Listener.Addr().String())
 	}
 	sub.ExpectedUrlSha256 = digest([]byte(url))
-	fetched, err := fetchSubscription(t.Context(), sub, &http.Client{Transport: transport})
-	if err != nil || fetched.GetLease().GetDescriptor_().GetContentSha256() != digest(content) || fetched.SourceUrlSha256 != sub.ExpectedUrlSha256 {
-		t.Fatalf("subscription staging: %v, %v", fetched, err)
+	s.host.mu.Lock()
+	s.host.subscriptionClient = func(bool) *http.Client { return &http.Client{Transport: transport} }
+	s.host.mu.Unlock()
+	fetched := result(t, c, request(t, 224, sub)).GetFetchProfileSubscription()
+	if fetched.GetLease().GetDescriptor_().GetContentSha256() != digest(content) || fetched.SourceUrlSha256 != sub.ExpectedUrlSha256 {
+		t.Fatalf("subscription staging: %v", fetched)
+	}
+}
+
+func TestSlowSubscriptionAllowsEventsAndStop(t *testing.T) {
+	for _, replaceCore := range []bool{false, true} {
+		t.Run(fmt.Sprintf("replace-core-%t", replaceCore), func(t *testing.T) {
+			s := startTest(t, isolated(t))
+			c := connect(t, s.Ready(), 'C')
+			started := startProfile(t, c, saveProfile(t, c))
+			events := connect(t, s.Ready(), 'E')
+			nextEvent(t, events, true)
+
+			reading, release := make(chan struct{}), make(chan struct{})
+			origin := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				fmt.Fprint(w, "rules:")
+				w.(http.Flusher).Flush()
+				close(reading)
+				select {
+				case <-release:
+					fmt.Fprint(w, " [MATCH,DIRECT]")
+				case <-r.Context().Done():
+				}
+			}))
+			defer origin.Close()
+			finish := sync.OnceFunc(func() { close(release) })
+			defer finish()
+			tr := origin.Client().Transport.(*http.Transport).Clone()
+			tr.DialContext = func(ctx context.Context, network, _ string) (net.Conn, error) {
+				return new(net.Dialer).DialContext(ctx, network, origin.Listener.Addr().String())
+			}
+			s.host.mu.Lock()
+			s.host.subscriptionClient = func(bool) *http.Client { return &http.Client{Transport: tr} }
+			s.host.mu.Unlock()
+			const url = "https://example.com/profile.yaml"
+			q := request(t, 224, &pb.FetchProfileSubscriptionRequest{Url: url, ExpectedUrlSha256: digest([]byte(url))})
+			conn := connect(t, s.Ready(), 'C')
+			replies := make(chan *pb.ResponseEnvelope, 1)
+			go func() { reply, _ := framedExchange(conn, q); replies <- reply }()
+			select {
+			case <-reading:
+			case <-time.After(3 * time.Second):
+				t.Fatal("download did not enter body read")
+			}
+			nextEvent(t, events, true) // an independent heartbeat during the blocked read
+			stop := request(t, 213, &pb.StopTunnelRequest{Reason: pb.TunnelStopReason_TUNNEL_STOP_REASON_USER,
+				ExpectedTunnel: started.Lifecycle.Session.GetSession(), ExpectedHostStateVersion: started.Lifecycle.HostStateVersion})
+			stop.DeadlineUnixMs = proto.Int64(time.Now().Add(3 * time.Second).UnixMilli())
+			result(t, c, stop)
+			nextEvent(t, events, false)
+			if replaceCore {
+				result(t, c, request(t, 100, &pb.InitializeCoreRequest{DataDir: s.Ready().DataDir}))
+			}
+			finish()
+			reply := <-replies
+			if replaceCore {
+				if reply.GetError().GetCode() != pb.ErrorCode_ERROR_CODE_UNAVAILABLE {
+					t.Fatalf("download staged into a replacement service: %v", reply)
+				}
+			} else if reply.GetExecute().GetFetchProfileSubscription().GetLease() == nil {
+				t.Fatalf("stop invalidated the unchanged Core: %v", reply)
+			}
+		})
 	}
 }

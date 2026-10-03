@@ -3,6 +3,7 @@
 package desktophost
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -16,7 +17,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/seanbao/netpilot/internal/appservice"
 	pb "github.com/seanbao/netpilot/internal/contract/gen/netpilot/v1"
+	"golang.org/x/net/proxy"
 	"google.golang.org/protobuf/proto"
 )
 
@@ -262,8 +265,8 @@ rules:
 }
 
 func TestDesktopSystemProxyToggle(t *testing.T) {
-	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
-	t.Setenv("APPDATA", t.TempDir())
+	t.Setenv("XDG_CONFIG_HOME", privateTestDir(t))
+	t.Setenv("LOCALAPPDATA", privateTestDir(t))
 	s := startTest(t, isolated(t))
 	c := connect(t, s.Ready(), 'C')
 	id := saveProfile(t, c)
@@ -296,5 +299,108 @@ func TestDesktopSystemProxyToggle(t *testing.T) {
 	defer s.host.mu.Unlock()
 	if fake.values["server"].Value != "original" {
 		t.Fatal("lost original system proxy")
+	}
+}
+
+func TestStopDrainsLiveConnectionIntoRetiringCoreHistory(t *testing.T) {
+	for _, restart := range []bool{false, true} {
+		t.Run(fmt.Sprintf("restart-with-unacknowledged-reports-%t", restart), func(t *testing.T) {
+			opts := isolated(t)
+			s := startTest(t, opts)
+			c := connect(t, s.Ready(), 'C')
+			id := saveProfile(t, c)
+			session := startProfile(t, c, id)
+			addr := nextEvent(t, connect(t, s.Ready(), 'E'), true).Mixed
+			origin, err := net.Listen("tcp4", "127.0.0.1:0")
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer origin.Close()
+			go func() {
+				if conn, err := origin.Accept(); err == nil {
+					defer conn.Close()
+					io.Copy(conn, conn)
+				}
+			}()
+			dialer, err := proxy.SOCKS5("tcp", addr, nil, proxy.Direct)
+			if err != nil {
+				t.Fatal(err)
+			}
+			stream, err := dialer.Dial("tcp", origin.Addr().String())
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer stream.Close()
+			stream.SetDeadline(time.Now().Add(5 * time.Second))
+			msg := []byte("keep this connection open until Stop")
+			if _, err := stream.Write(msg); err != nil {
+				t.Fatal(err)
+			}
+			b := make([]byte, len(msg))
+			if _, err := io.ReadFull(stream, b); err != nil || !bytes.Equal(b, msg) {
+				t.Fatal("echo", err)
+			}
+
+			owner := &pb.RuntimeEvidenceOwner{ProfileId: id, TunnelSession: session.Lifecycle.Session.GetSession(),
+				TunnelArtifact: session.Lifecycle.ArtifactApply.AppliedArtifact}
+			var live connectionSample
+			awaitDesktop(t, func() bool {
+				event, _ := s.host.event()
+				for _, row := range event.Connections {
+					if row.Upload >= int64(len(msg)) && row.Download >= int64(len(msg)) {
+						live = row
+						return true
+					}
+				}
+				return false
+			})
+			var first *pb.ReportRuntimeObservationsRequest
+			if restart {
+				// Lose Core before either the active sample or the close can be acknowledged.
+				h := s.host
+				h.mu.Lock()
+				err := appservice.DefaultService().Close()
+				if err == nil {
+					h.engine.monitor.cursor = ""
+					h.reportConnections(t.Context())
+					if len(h.connectionReports) != 0 {
+						first = proto.CloneOf(h.connectionReports[0].request)
+					}
+				}
+				h.mu.Unlock()
+				if err != nil || first == nil {
+					t.Fatal("missing unacknowledged active batch", err)
+				}
+			}
+			stopProfile(t, c, session)
+			if restart {
+				h := s.host
+				h.mu.Lock()
+				retained := len(h.connectionReports) >= 2 && h.connectionReports[0].stored &&
+					proto.Equal(h.connectionReports[0].request, first) &&
+					h.connectionReports[len(h.connectionReports)-1].stored
+				h.mu.Unlock()
+				if !retained {
+					t.Fatal("retirement changed an uncertain batch or discarded the terminal delta")
+				}
+				if err := s.Close(); err != nil {
+					t.Fatal(err)
+				}
+				s = startTest(t, opts)
+				c = connect(t, s.Ready(), 'C')
+			}
+			awaitDesktop(t, func() bool {
+				q := request(t, 127, &pb.ListRuntimeObservationsRequest{Page: &pb.ListRuntimeObservationsRequest_Start{
+					Start: &pb.ListRuntimeObservationsStart{Owner: owner, PageSize: 32}}})
+				for _, row := range result(t, c, q).GetListRuntimeObservations().Observations {
+					if row.Id == live.ID && row.State == "closed" && row.ClosedUnixSeconds >= row.CreatedUnixSeconds &&
+						row.ClosedUnixSeconds != 0 && row.UploadBytes == live.Upload && row.DownloadBytes == live.Download &&
+						proto.Equal(row.Provenance.TunnelSession, owner.TunnelSession) {
+						return true
+					}
+				}
+				return false
+			})
+		})
 	}
 }

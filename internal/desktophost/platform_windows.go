@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/netip"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -17,6 +18,43 @@ import (
 	"golang.org/x/sys/windows"
 	"golang.org/x/sys/windows/registry"
 )
+
+func platformDefaultRoutes(links map[int]bool) ([]defaultRoute, error) {
+	var table *windows.MibIpForwardTable2
+	if err := windows.GetIpForwardTable2(windows.AF_UNSPEC, &table); err != nil {
+		return nil, err
+	}
+	defer windows.FreeMibTable(unsafe.Pointer(table))
+	return windowsDefaultRoutes(table.Rows(), links, windows.GetIpInterfaceEntry)
+}
+
+func windowsDefaultRoutes(rows []windows.MibIpForwardRow2, links map[int]bool, getInterface func(*windows.MibIpInterfaceRow) error) ([]defaultRoute, error) {
+	var routes []defaultRoute
+	for _, row := range rows {
+		if row.DestinationPrefix.PrefixLength != 0 || row.Loopback != 0 || row.ValidLifetime == 0 || !links[int(row.InterfaceIndex)] {
+			continue
+		}
+		var gateway netip.Addr
+		switch row.NextHop.Family {
+		case windows.AF_INET:
+			gateway = netip.AddrFrom4((*windows.RawSockaddrInet4)(unsafe.Pointer(&row.NextHop)).Addr)
+		case windows.AF_INET6:
+			gateway = netip.AddrFrom16((*windows.RawSockaddrInet6)(unsafe.Pointer(&row.NextHop)).Addr)
+		default:
+			continue
+		}
+		iface := windows.MibIpInterfaceRow{Family: row.NextHop.Family, InterfaceLuid: row.InterfaceLuid}
+		if err := getInterface(&iface); err != nil {
+			return nil, err
+		}
+		if iface.Connected != 0 && iface.DisableDefaultRoutes == 0 {
+			routes = append(routes, defaultRoute{int(row.InterfaceIndex), gateway, uint64(row.Metric) + uint64(iface.Metric)})
+		}
+	}
+	return routes, nil
+}
+
+func platformDNSFacts(servers []string) ([]string, error) { return servers, nil }
 
 func defaultDataDir() (string, error) {
 	base := os.Getenv("LOCALAPPDATA")
@@ -47,12 +85,30 @@ func privateSecurity(inherit bool) (*windows.SID, *windows.SECURITY_DESCRIPTOR, 
 	desc, err := windows.SecurityDescriptorFromString("O:" + sid.String() + "D:P(A;" + flags + ";FA;;;" + sid.String() + ")")
 	return sid, desc, err
 }
-func privateTemp(dir string) (*os.File, error) {
+
+type privateDir struct{ path string }
+
+func openPrivateDir(path string, create bool) (*privateDir, error) {
+	if create {
+		if err := privateDirectory(path); err != nil {
+			return nil, err
+		}
+	}
+	return &privateDir{path}, nil
+}
+func (d *privateDir) entries() ([]os.DirEntry, error) { return os.ReadDir(d.path) }
+func (d *privateDir) Close() error                    { return nil }
+func (d *privateDir) remove(name string) error        { return os.Remove(filepath.Join(d.path, name)) }
+func (d *privateDir) lstat(name string) (os.FileInfo, error) {
+	return os.Lstat(filepath.Join(d.path, name))
+}
+
+func (d *privateDir) temp() (*os.File, error) {
 	_, desc, err := privateSecurity(false)
 	if err != nil {
 		return nil, err
 	}
-	path := filepath.Join(dir, ".pending-"+randomHex(16))
+	path := filepath.Join(d.path, ".pending-"+randomHex(16))
 	name, err := windows.UTF16PtrFromString(path)
 	if err != nil {
 		return nil, err
@@ -138,7 +194,8 @@ func checkPrivateACL(actual *windows.SECURITY_DESCRIPTOR, sid *windows.SID, dire
 	return nil
 }
 
-func openPrivateFile(path string, createLock bool) (*os.File, error) {
+func (dir *privateDir) openPrivate(base string, createLock bool) (*os.File, error) {
+	path := filepath.Join(dir.path, base)
 	sid, desc, err := privateSecurity(false)
 	if err != nil {
 		return nil, err
@@ -180,13 +237,13 @@ func openPrivateFile(path string, createLock bool) (*os.File, error) {
 	}
 	return os.NewFile(uintptr(h), path), nil
 }
-func syncDirectory(string) error { return nil }
-func replaceFile(from, to string) error {
-	src, err := windows.UTF16PtrFromString(from)
+func (d *privateDir) sync() error { return nil }
+func (d *privateDir) replace(from, to string) error {
+	src, err := windows.UTF16PtrFromString(filepath.Join(d.path, from))
 	if err != nil {
 		return err
 	}
-	dst, err := windows.UTF16PtrFromString(to)
+	dst, err := windows.UTF16PtrFromString(filepath.Join(d.path, to))
 	if err != nil {
 		return err
 	}

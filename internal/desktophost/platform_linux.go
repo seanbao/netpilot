@@ -6,20 +6,21 @@ import (
 	"context"
 	"errors"
 	"net"
+	"net/netip"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
 	"time"
 
+	"github.com/sagernet/netlink"
 	"golang.org/x/sys/unix"
 )
 
-func privateTemp(dir string) (*os.File, error) { return os.CreateTemp(dir, ".pending-*") }
-func replaceFile(from, to string) error        { return os.Rename(from, to) }
-func platformFeatures() []string               { return nil }
+func platformFeatures() []string { return nil }
 func platformVersion() string {
 	var name unix.Utsname
 	if unix.Uname(&name) != nil {
@@ -27,6 +28,112 @@ func platformVersion() string {
 	}
 	return "Linux " + unix.ByteSliceToString(name.Release[:])
 }
+func platformDefaultRoutes(links map[int]bool) ([]defaultRoute, error) {
+	table, err := netlink.RouteListFiltered(unix.AF_UNSPEC, &netlink.Route{Type: unix.RTN_UNICAST}, netlink.RT_FILTER_TYPE)
+	if err != nil {
+		return nil, err
+	}
+	return linuxDefaultRoutes(table, links), nil
+}
+
+func linuxDefaultRoutes(table []netlink.Route, links map[int]bool) []defaultRoute {
+	var routes []defaultRoute
+	for _, r := range table {
+		if r.Flags&(unix.RTNH_F_DEAD|unix.RTNH_F_LINKDOWN) != 0 {
+			continue
+		}
+		if r.Dst != nil {
+			if bits, _ := r.Dst.Mask.Size(); bits != 0 {
+				continue
+			}
+		}
+		add := func(link int, gw net.IP) {
+			if !links[link] {
+				return
+			}
+			gateway, ok := netip.AddrFromSlice(gw)
+			if !ok { // An on-link default has no gateway attribute.
+				gateway = netip.IPv4Unspecified()
+				if r.Family == unix.AF_INET6 {
+					gateway = netip.IPv6Unspecified()
+				}
+			}
+			routes = append(routes, defaultRoute{link, gateway.Unmap(), uint64(r.Priority)})
+		}
+		if len(r.MultiPath) == 0 {
+			add(r.LinkIndex, r.Gw)
+		}
+		for _, hop := range r.MultiPath {
+			if hop.Flags&(unix.RTNH_F_DEAD|unix.RTNH_F_LINKDOWN) == 0 {
+				add(hop.LinkIndex, hop.Gw)
+			}
+		}
+	}
+	return routes
+}
+
+func platformDNSFacts(servers []string) ([]string, error) {
+	if !slices.Contains(servers, "127.0.0.53") && !slices.Contains(servers, "127.0.0.54") {
+		return servers, nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 400*time.Millisecond)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "/usr/bin/resolvectl", "--no-pager", "dns")
+	cmd.Env = append(os.Environ(), "LC_ALL=C", "SYSTEMD_COLORS=0")
+	var perLink []byte
+	if pipe, err := cmd.StdoutPipe(); err == nil {
+		if err = cmd.Start(); err == nil {
+			data, readErr := readLimited(pipe, 64<<10)
+			pipe.Close()
+			if err = cmd.Wait(); err == nil && readErr == nil {
+				perLink = data
+			}
+		}
+	}
+	return resolvedDNSFacts(servers, string(perLink), "/run/systemd/resolve/resolv.conf")
+}
+
+func resolvedDNSFacts(stub []string, perLink, fallback string) ([]string, error) {
+	var links []string
+	for _, line := range strings.Split(perLink, "\n") {
+		label, values, found := strings.Cut(line, ":")
+		if values = strings.Join(strings.Fields(values), " "); found && values != "" &&
+			(label == "Global" || strings.HasPrefix(label, "Link ")) {
+			links = append(links, label+": "+values)
+		}
+	}
+	if len(links) != 0 {
+		slices.Sort(links)
+		return append(slices.Clone(stub), links...), nil
+	}
+	f, err := os.OpenFile(fallback, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK, 0)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	info, err := f.Stat()
+	if err != nil || !info.Mode().IsRegular() {
+		return nil, errors.New("invalid systemd-resolved upstream file")
+	}
+	data, err := readLimited(f, 64<<10)
+	if err != nil {
+		return nil, err
+	}
+	var upstream []string
+	for _, line := range strings.Split(string(data), "\n") {
+		fields := strings.Fields(line)
+		if len(fields) >= 2 && fields[0] == "nameserver" {
+			if ip, err := netip.ParseAddr(fields[1]); err == nil && !slices.Contains(stub, ip.String()) {
+				upstream = append(upstream, ip.String())
+			}
+		}
+	}
+	if len(upstream) == 0 {
+		return nil, errors.New("no observed systemd-resolved upstream DNS")
+	}
+	return append(slices.Clone(stub), upstream...), nil
+}
+
 func defaultDataDir() (string, error) {
 	if d := os.Getenv("XDG_DATA_HOME"); filepath.IsAbs(d) {
 		return filepath.Join(d, "netpilot"), nil
@@ -41,48 +148,105 @@ func defaultRuntimeDir(data string) string {
 	return filepath.Join(data, "run")
 }
 func defaultEndpoint(o *Options) { o.Socket = filepath.Join(o.RuntimeDir, "control.sock") }
+
+type privateDir struct{ *os.File }
+
+func (d *privateDir) entries() ([]os.DirEntry, error) { return d.ReadDir(-1) }
+
 func privateDirectory(path string) error {
-	// Walk from the root without following links, including existing parents.
+	dir, err := openPrivateDir(path, true)
+	if err != nil {
+		return err
+	}
+	return dir.Close()
+}
+
+func openPrivateDir(path string, create bool) (*privateDir, error) {
 	path, err := filepath.Abs(path)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	const flags = unix.O_PATH | unix.O_DIRECTORY | unix.O_NOFOLLOW | unix.O_CLOEXEC
-	fd, err := unix.Open("/", flags, 0)
+	const flags = unix.O_DIRECTORY | unix.O_NOFOLLOW | unix.O_CLOEXEC
+	fd, err := unix.Open("/", flags|unix.O_PATH, 0)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	defer func() { unix.Close(fd) }()
-	for _, name := range strings.FieldsFunc(path, func(r rune) bool { return r == '/' }) {
-		next, err := unix.Openat(fd, name, flags, 0)
-		if errors.Is(err, unix.ENOENT) {
+	defer func() {
+		if fd >= 0 {
+			unix.Close(fd)
+		}
+	}()
+	uid := uint32(os.Geteuid())
+	parts := strings.FieldsFunc(path, func(r rune) bool { return r == '/' })
+	var st unix.Stat_t
+	for i, name := range parts {
+		if err := unix.Fstat(fd, &st); err != nil {
+			return nil, err
+		}
+		// A directory owner can change its mode. Sticky shared parents (e.g.
+		// /tmp) protect only entries owned by a trusted user. The next fstat
+		// checks that owner on the opened child, including the private leaf.
+		if (st.Uid != 0 && st.Uid != uid) || (st.Mode&0022 != 0 && st.Mode&unix.S_ISVTX == 0) {
+			return nil, errors.New("desktop directory has a replaceable ancestor: " + path)
+		}
+		openFlags := flags | unix.O_PATH
+		if i == len(parts)-1 {
+			openFlags = flags | unix.O_RDONLY // also used for fsync after publication
+		}
+		next, err := unix.Openat(fd, name, openFlags, 0)
+		if create && errors.Is(err, unix.ENOENT) {
 			if err = unix.Mkdirat(fd, name, 0700); err != nil && !errors.Is(err, unix.EEXIST) {
-				return err
+				return nil, err
 			}
-			next, err = unix.Openat(fd, name, flags, 0)
+			next, err = unix.Openat(fd, name, openFlags, 0)
 		}
 		if err != nil {
-			return err
+			return nil, err
 		}
 		unix.Close(fd)
 		fd = next
 	}
-	var st unix.Stat_t
 	if err := unix.Fstat(fd, &st); err != nil {
-		return err
+		return nil, err
 	}
-	if st.Mode&07777 != 0700 || st.Uid != uint32(os.Geteuid()) {
-		return errors.New("directory must be owned by the current user with mode 0700")
+	if st.Mode&07777 != 0700 || st.Uid != uid {
+		return nil, errors.New("directory must be owned by the current user with mode 0700")
 	}
-	return nil
+	dir := &privateDir{os.NewFile(uintptr(fd), path)}
+	fd = -1
+	return dir, nil
 }
 
-func openPrivateFile(path string, createLock bool) (*os.File, error) {
-	flags := os.O_RDONLY
-	if createLock {
-		flags = os.O_RDWR | os.O_CREATE
+func (d *privateDir) open(name string, flags int) (*os.File, error) {
+	fd, err := unix.Openat(int(d.Fd()), name, flags|unix.O_CLOEXEC|unix.O_NOFOLLOW, 0600)
+	if err != nil {
+		return nil, err
 	}
-	f, err := os.OpenFile(path, flags|unix.O_NOFOLLOW|unix.O_NONBLOCK, 0600)
+	return os.NewFile(uintptr(fd), filepath.Join(d.Name(), name)), nil
+}
+func (d *privateDir) temp() (*os.File, error) {
+	return d.open(".pending-"+randomHex(16), unix.O_RDWR|unix.O_CREAT|unix.O_EXCL)
+}
+func (d *privateDir) replace(from, to string) error {
+	return unix.Renameat(int(d.Fd()), from, int(d.Fd()), to)
+}
+func (d *privateDir) remove(name string) error { return unix.Unlinkat(int(d.Fd()), name, 0) }
+func (d *privateDir) sync() error              { return d.Sync() }
+func (d *privateDir) lstat(name string) (os.FileInfo, error) {
+	f, err := d.open(name, unix.O_PATH)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	return f.Stat()
+}
+
+func (dir *privateDir) openPrivate(name string, createLock bool) (*os.File, error) {
+	flags := unix.O_RDONLY
+	if createLock {
+		flags = unix.O_RDWR | unix.O_CREAT
+	}
+	f, err := dir.open(name, flags|unix.O_NONBLOCK)
 	if err != nil {
 		return nil, err
 	}
@@ -97,14 +261,6 @@ func openPrivateFile(path string, createLock bool) (*os.File, error) {
 	}
 	return f, nil
 }
-func syncDirectory(path string) error {
-	f, err := os.Open(path)
-	if err != nil {
-		return err
-	}
-	defer f.Close()
-	return f.Sync()
-}
 func lockFile(f *os.File) error { return unix.Flock(int(f.Fd()), unix.LOCK_EX|unix.LOCK_NB) }
 func lockBusy(err error) bool   { return errors.Is(err, unix.EWOULDBLOCK) }
 func systemProxyDir() (string, error) {
@@ -115,19 +271,40 @@ func systemProxyDir() (string, error) {
 type ownedUnixListener struct {
 	*net.UnixListener
 	file os.FileInfo
+	dir  *privateDir
+	addr *net.UnixAddr
 }
 
+func (l *ownedUnixListener) Addr() net.Addr { return l.addr }
+
 func (l *ownedUnixListener) Close() error {
-	return errors.Join(l.UnixListener.Close(), removeSameFile(l.Addr().String(), l.file))
+	return errors.Join(l.UnixListener.Close(), l.dir.removeSame(filepath.Base(l.addr.Name), l.file), l.dir.Close())
 }
 
 func unixListener(path string) (net.Listener, error) {
-	st, err := os.Lstat(path)
+	if len(path) >= len(unix.RawSockaddrUnix{}.Path) {
+		return nil, errors.New("desktop socket path exceeds the Unix address limit")
+	}
+	dir, err := openPrivateDir(filepath.Dir(path), false)
+	if err != nil {
+		return nil, err
+	}
+	keep := false
+	defer func() {
+		if !keep {
+			dir.Close()
+		}
+	}()
+	name := filepath.Base(path)
+	// Linux has no bindat. Bind and inspect the socket through the pinned
+	// directory, while advertising its ordinary pathname to other processes.
+	bindPath := filepath.Join("/proc/self/fd", strconv.FormatUint(uint64(dir.Fd()), 10), name)
+	st, err := dir.lstat(name)
 	if err == nil {
 		if st.Mode()&os.ModeSocket == 0 || st.Sys().(*syscall.Stat_t).Uid != uint32(os.Geteuid()) {
 			return nil, errors.New("existing IPC path is not an owned socket")
 		}
-		peer, dialErr := net.DialTimeout("unix", path, 300*time.Millisecond)
+		peer, dialErr := net.DialTimeout("unix", bindPath, 300*time.Millisecond)
 		if dialErr == nil {
 			peer.Close()
 			return nil, errors.New("Unix socket already has a listener")
@@ -135,32 +312,32 @@ func unixListener(path string) (net.Listener, error) {
 		if !errors.Is(dialErr, unix.ECONNREFUSED) {
 			return nil, dialErr
 		}
-		if err = removeSameFile(path, st); err != nil {
+		if err = dir.removeSame(name, st); err != nil {
 			return nil, err
 		}
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return nil, err
 	}
-	l, err := net.ListenUnix("unix", &net.UnixAddr{Name: path, Net: "unix"})
+	l, err := net.ListenUnix("unix", &net.UnixAddr{Name: bindPath, Net: "unix"})
 	if err != nil {
 		return nil, err
 	}
 	l.SetUnlinkOnClose(false)
 	// Pin the socket inode before changing its mode. O_PATH works on sockets.
-	fd, err := unix.Open(path, unix.O_PATH|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+	f, err := dir.open(name, unix.O_PATH)
 	if err != nil {
 		l.Close()
 		return nil, err
 	}
-	f := os.NewFile(uintptr(fd), path)
 	defer f.Close()
 	st, err = f.Stat()
 	if err != nil || st.Mode()&os.ModeSocket == 0 {
 		l.Close()
 		return nil, errors.New("could not identify bound Unix socket")
 	}
-	owned := &ownedUnixListener{l, st}
-	if err := os.Chmod("/proc/self/fd/"+strconv.Itoa(fd), 0600); err != nil {
+	owned := &ownedUnixListener{l, st, dir, &net.UnixAddr{Name: path, Net: "unix"}}
+	keep = true
+	if err := os.Chmod("/proc/self/fd/"+strconv.FormatUint(uint64(f.Fd()), 10), 0600); err != nil {
 		owned.Close()
 		return nil, err
 	}
@@ -199,7 +376,13 @@ type nativeProxy struct{}
 func proxyAvailable() bool {
 	_, err := exec.LookPath("gsettings")
 	desktop := strings.ToLower(os.Getenv("XDG_CURRENT_DESKTOP") + ":" + os.Getenv("DESKTOP_SESSION"))
-	return err == nil && (strings.Contains(desktop, "gnome") || strings.Contains(desktop, "ubuntu")) && os.Getenv("DBUS_SESSION_BUS_ADDRESS") != ""
+	if err != nil || !(strings.Contains(desktop, "gnome") || strings.Contains(desktop, "ubuntu")) || os.Getenv("DBUS_SESSION_BUS_ADDRESS") == "" {
+		return false
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	_, err = (nativeProxy{}).read(ctx, "org.gnome.system.proxy mode")
+	return err == nil
 }
 func (nativeProxy) settings(a *net.TCPAddr) []proxyValue {
 	settings := []proxyValue{}
@@ -214,19 +397,24 @@ func (nativeProxy) read(ctx context.Context, key string) (proxyValue, error) {
 	if !ok {
 		return proxyValue{}, errors.New("invalid GNOME proxy setting")
 	}
-	b, err := exec.CommandContext(ctx, "gsettings", "get", s, k).Output()
-	return proxyValue{Key: key, Value: strings.TrimSpace(string(b)), Present: true}, err
+	// The CLI's "get" merges the schema, administrator and user layers.
+	// Ask GIO for the user layer of the same backend used by gsettings.
+	const readUser = `from gi.repository import Gio
+import sys
+value = Gio.Settings.new(sys.argv[1]).get_user_value(sys.argv[2])
+if value is not None:
+    print(value.print_(True))`
+	b, err := exec.CommandContext(ctx, "/usr/bin/python3", "-I", "-c", readUser, s, k).Output()
+	value := strings.TrimSpace(string(b))
+	return proxyValue{Key: key, Value: value, Present: value != ""}, err
 }
 func (nativeProxy) write(ctx context.Context, v proxyValue) error {
 	s, k, _ := strings.Cut(v.Key, " ")
-	if err := exec.CommandContext(ctx, "gsettings", "set", s, k, v.Value).Run(); err != nil {
-		return err
+	args := []string{"reset", s, k}
+	if v.Present {
+		args = []string{"set", s, k, v.Value}
 	}
-	actual, err := (nativeProxy{}).read(ctx, v.Key)
-	if err == nil && actual != v {
-		return errors.New("GNOME did not apply the proxy setting")
-	}
-	return err
+	return exec.CommandContext(ctx, "gsettings", args...).Run()
 }
 func (nativeProxy) notify() error { return nil }
 

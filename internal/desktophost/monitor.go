@@ -5,6 +5,12 @@ package desktophost
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -18,8 +24,6 @@ type desktopMonitor struct {
 	cursor  string
 	nodes   map[string]*pb.RuntimeNodeTraffic
 	status  pb.RuntimeMonitorStatus
-	pending []*pb.RuntimeObservation
-	batchID string
 	started time.Time
 }
 
@@ -75,66 +79,167 @@ func connectionObservation(profile string, event statistic.ConnectionMonitorEven
 	return r
 }
 
-// Advance the native delta cursor only with its detached rows in custody.
-// An uncertain Core write retries the same batch before fetching another delta.
+// Reports retain their original batch boundaries and owner across Stop, retry
+// and restart. Only reports still awaiting a receipt at retirement need disk.
+type connectionReport struct {
+	request  *pb.ReportRuntimeObservationsRequest
+	sequence uint64
+	stored   bool
+}
+
+func (h *Coordinator) reportDir() string {
+	return filepath.Join(h.engine.options.DataDir, "desktop-connection-reports")
+}
+func (h *Coordinator) reportPath(sequence uint64) string {
+	return filepath.Join(h.reportDir(), fmt.Sprintf("%020d.pb", sequence))
+}
+
+func (h *Coordinator) loadConnectionReports() error {
+	dir, err := openPrivateDir(h.reportDir(), false)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	defer dir.Close()
+	entries, err := dir.entries()
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	slices.SortFunc(entries, func(a, b os.DirEntry) int { return strings.Compare(a.Name(), b.Name()) })
+	for _, entry := range entries {
+		if filepath.Ext(entry.Name()) != ".pb" {
+			continue // An interrupted private write can leave a staging file.
+		}
+		seq, err := strconv.ParseUint(strings.TrimSuffix(entry.Name(), ".pb"), 10, 64)
+		if err != nil || seq <= h.lastReportSequence || entry.Name() != filepath.Base(h.reportPath(seq)) {
+			return errors.New("invalid desktop connection report sequence")
+		}
+		f, err := dir.openPrivate(entry.Name(), false)
+		if err != nil {
+			return err
+		}
+		data, err := readLimited(f, maxRequest)
+		f.Close()
+		if err != nil {
+			return err
+		}
+		q := new(pb.ReportRuntimeObservationsRequest)
+		if err := proto.Unmarshal(data, q); err != nil || q.Provenance == nil || q.EvidenceBatchId == "" || len(q.Observations) == 0 {
+			return errors.New("invalid pending desktop connection report")
+		}
+		h.connectionReports = append(h.connectionReports, connectionReport{q, seq, true})
+		h.lastReportSequence = seq
+	}
+	return nil
+}
+
+func (h *Coordinator) preserveConnectionReports() error {
+	first := slices.IndexFunc(h.connectionReports, func(r connectionReport) bool { return !r.stored })
+	if first < 0 {
+		return nil
+	}
+	dir, err := openPrivateDir(h.reportDir(), true)
+	if err != nil {
+		return err
+	}
+	defer dir.Close()
+	if err := syncDirectory(h.engine.options.DataDir); err != nil {
+		return err
+	}
+	for i := first; i < len(h.connectionReports); i++ {
+		report := &h.connectionReports[i]
+		data, err := proto.Marshal(report.request)
+		if err != nil {
+			return err
+		}
+		if _, err := dir.publish(filepath.Base(h.reportPath(report.sequence)), data); err != nil {
+			return err
+		}
+		report.stored = true
+	}
+	return nil
+}
+
 func (h *Coordinator) reportConnections(ctx context.Context) {
+	if len(h.connectionReports) == 0 {
+		h.captureConnections()
+	}
+	h.flushConnectionReports(ctx)
+}
+
+func (h *Coordinator) captureConnections() {
 	e := &h.engine
 	m := &e.monitor
-	if len(m.pending) == 0 {
-		delta := statistic.DefaultManager.SnapshotConnectionMonitor(m.cursor)
-		if delta == nil {
-			return
-		}
-		m.cursor = delta.Cursor
-		if delta.NodeTraffic != nil {
-			m.nodes = make(map[string]*pb.RuntimeNodeTraffic, len(*delta.NodeTraffic))
-			for name, bytes := range *delta.NodeTraffic {
-				m.nodes[name] = &pb.RuntimeNodeTraffic{UploadBytes: uint64(bytes.Upload), DownloadBytes: uint64(bytes.Download)}
-			}
-		}
-		for _, event := range delta.Connections {
-			if event.Metadata != nil && !event.Start.Before(m.started) {
-				m.pending = append(m.pending, connectionObservation(e.profile, event))
-			}
-		}
-		m.status.EventCount += uint64(len(m.pending))
+	delta := statistic.DefaultManager.SnapshotConnectionMonitor(m.cursor)
+	if delta == nil {
+		return
 	}
-	for len(m.pending) > 0 {
-		if m.batchID == "" {
-			m.batchID = randomHex(16)
+	m.cursor = delta.Cursor
+	if delta.NodeTraffic != nil {
+		m.nodes = make(map[string]*pb.RuntimeNodeTraffic, len(*delta.NodeTraffic))
+		for name, bytes := range *delta.NodeTraffic {
+			m.nodes[name] = &pb.RuntimeNodeTraffic{UploadBytes: uint64(bytes.Upload), DownloadBytes: uint64(bytes.Download)}
 		}
-		n := min(len(m.pending), 32)
-		q := &pb.ReportRuntimeObservationsRequest{ProfileId: e.profile, EvidenceBatchId: m.batchID, Observations: m.pending[:n],
+	}
+	var rows []*pb.RuntimeObservation
+	for _, event := range delta.Connections {
+		if event.Metadata != nil && !event.Start.Before(m.started) {
+			rows = append(rows, connectionObservation(e.profile, event))
+		}
+	}
+	m.status.EventCount += uint64(len(rows))
+	for len(rows) > 0 {
+		n := min(len(rows), 32)
+		q := &pb.ReportRuntimeObservationsRequest{ProfileId: e.profile, EvidenceBatchId: randomHex(16), Observations: rows[:n],
 			Provenance: h.monitorProvenance(), ReceiptOnly: proto.Bool(true)}
-		// Names and chains come from the imported profile. Size batches by wire
-		// bytes as well as count to respect Core's per-envelope bound.
 		for n > 1 && proto.Size(q) > maxRequest-512 {
 			n /= 2
-			q.Observations = m.pending[:n]
+			q.Observations = rows[:n]
 		}
+		h.lastReportSequence++
+		h.connectionReports = append(h.connectionReports, connectionReport{q, h.lastReportSequence, false})
+		rows = rows[n:]
+	}
+}
+
+func (h *Coordinator) flushConnectionReports(ctx context.Context) {
+	m := &h.engine.monitor
+	for len(h.connectionReports) > 0 {
+		report := h.connectionReports[0]
+		q := report.request
 		reply := callCore(ctx, &pb.ExecuteRequest{Operation: &pb.ExecuteRequest_ReportRuntimeObservations{ReportRuntimeObservations: q}})
-		receipt := reply.GetExecute().GetReportRuntimeObservations()
-		if receipt.GetReceipt() == nil {
+		r := reply.GetExecute().GetReportRuntimeObservations()
+		if r.GetReceipt().GetCommittedStateVersion() == nil || r.GetEvidenceBatchId() != q.EvidenceBatchId || !proto.Equal(r.Provenance, q.Provenance) {
 			m.status.ReportFailures++
 			m.status.LastError = "connection_observation_report_failed"
 			return
 		}
+		if report.stored {
+			if err := removePrivateRecord(h.reportPath(report.sequence)); err != nil {
+				m.status.LastError = "connection_receipt_cleanup_failed"
+				return
+			}
+		}
 		m.status.ObservationReports++
-		m.status.ObservationsReported += uint64(receipt.AcceptedCount)
-		m.pending = m.pending[n:]
-		m.batchID = ""
+		m.status.ObservationsReported += uint64(r.AcceptedCount)
+		h.connectionReports[0] = connectionReport{}
+		h.connectionReports = h.connectionReports[1:]
 	}
-	m.pending = nil
+	h.connectionReports = nil
 }
 
-func (e *engine) monitorStatus() *pb.RuntimeMonitorStatus {
+func (h *Coordinator) monitorStatus() *pb.RuntimeMonitorStatus {
+	e := &h.engine
 	status := proto.CloneOf(&e.monitor.status)
 	status.ConnectionState = pb.RuntimeMonitorConnectionState_RUNTIME_MONITOR_CONNECTION_STATE_CONNECTED
 	status.RouteAuthoritySource = &pb.RouteAuthoritySource{OwnerEpoch: e.epoch, ProfileId: e.profile, ArtifactSha256: "sha256:" + e.applied.ConfigSha256}
 	status.SessionNodeTraffic = &pb.RuntimeSessionNodeTraffic{Nodes: e.monitor.nodes}
-	if len(e.monitor.pending) != 0 {
-		status.PendingEventBatches = 1
-	}
+	status.PendingEventBatches = uint64(len(h.connectionReports))
 	if data, err := native.ScopedEnhancementExecutionStatusJSON(); err == nil {
 		var scoped pb.ScopedEnhancementExecutionStatus
 		if json.Unmarshal([]byte(data), &scoped) == nil {

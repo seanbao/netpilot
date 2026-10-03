@@ -100,12 +100,21 @@ func atomicPrivateWrite(path string, data []byte) error {
 }
 
 func publishPrivateFile(path string, data []byte) (os.FileInfo, error) {
-	dir := filepath.Dir(path)
-	f, err := privateTemp(dir)
+	dir, err := openPrivateDir(filepath.Dir(path), false)
 	if err != nil {
 		return nil, err
 	}
-	defer os.Remove(f.Name())
+	defer dir.Close()
+	return dir.publish(filepath.Base(path), data)
+}
+
+func (dir *privateDir) publish(name string, data []byte) (os.FileInfo, error) {
+	f, err := dir.temp()
+	if err != nil {
+		return nil, err
+	}
+	tmp := filepath.Base(f.Name())
+	defer dir.remove(tmp)
 	_, err = f.Write(data)
 	if err == nil {
 		err = f.Sync()
@@ -115,10 +124,31 @@ func publishPrivateFile(path string, data []byte) (os.FileInfo, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err = replaceFile(f.Name(), path); err != nil {
+	if err = dir.replace(tmp, name); err != nil {
 		return nil, err
 	}
-	return info, syncDirectory(dir)
+	return info, dir.sync()
+}
+
+func syncDirectory(path string) error {
+	dir, err := openPrivateDir(path, false)
+	if err != nil {
+		return err
+	}
+	defer dir.Close()
+	return dir.sync()
+}
+
+func removePrivateRecord(path string) error {
+	dir, err := openPrivateDir(filepath.Dir(path), false)
+	if err != nil {
+		return err
+	}
+	defer dir.Close()
+	if err := dir.remove(filepath.Base(path)); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	return dir.sync()
 }
 
 func lockDirectory(dir string) (*os.File, error) {
@@ -133,13 +163,26 @@ func lockDirectory(dir string) (*os.File, error) {
 	return f, nil
 }
 
+func openPrivateFile(path string, createLock bool) (*os.File, error) {
+	dir, err := openPrivateDir(filepath.Dir(path), false)
+	if err != nil {
+		return nil, err
+	}
+	defer dir.Close()
+	return dir.openPrivate(filepath.Base(path), createLock)
+}
+
 func readPrivateFile(path string, limit int64) ([]byte, error) {
 	f, err := openPrivateFile(path, false)
 	if err != nil {
 		return nil, err
 	}
 	defer f.Close()
-	data, err := io.ReadAll(io.LimitReader(f, limit+1))
+	return readLimited(f, limit)
+}
+
+func readLimited(r io.Reader, limit int64) ([]byte, error) {
+	data, err := io.ReadAll(io.LimitReader(r, limit+1))
 	if int64(len(data)) > limit {
 		return nil, errors.New("desktop file exceeds its size limit")
 	}
@@ -149,7 +192,16 @@ func readPrivateFile(path string, limit int64) ([]byte, error) {
 // Drop only the directory entry this session identified, while its runtime
 // directory lock is still held. A replacement belongs to a different owner.
 func removeSameFile(path string, owned os.FileInfo) error {
-	current, err := os.Lstat(path)
+	dir, err := openPrivateDir(filepath.Dir(path), false)
+	if err != nil {
+		return err
+	}
+	defer dir.Close()
+	return dir.removeSame(filepath.Base(path), owned)
+}
+
+func (dir *privateDir) removeSame(name string, owned os.FileInfo) error {
+	current, err := dir.lstat(name)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil
 	}
@@ -159,5 +211,5 @@ func removeSameFile(path string, owned os.FileInfo) error {
 	if !os.SameFile(owned, current) {
 		return errors.New("desktop IPC file was replaced")
 	}
-	return os.Remove(path)
+	return dir.remove(name)
 }

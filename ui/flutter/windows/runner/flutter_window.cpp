@@ -7,7 +7,9 @@
 FlutterWindow::FlutterWindow(const flutter::DartProject& project)
     : project_(project) {}
 
-FlutterWindow::~FlutterWindow() {}
+FlutterWindow::~FlutterWindow() {
+  Destroy();  // Dispatch WM_DESTROY while the Flutter controller is still alive.
+}
 
 bool FlutterWindow::OnCreate() {
   if (!Win32Window::OnCreate()) {

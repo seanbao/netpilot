@@ -27,6 +27,15 @@ rules:
   - MATCH,Choice
 ''';
 
+Future<Directory> _daemonTestDirectory(String prefix) async {
+  if (!Platform.isLinux) return Directory.systemTemp.createTemp(prefix);
+  // The daemon rejects group-writable ancestors even under a permissive umask.
+  final result = await Process.run(
+      'mktemp', ['-d', '--', '${Directory.systemTemp.path}/${prefix}XXXXXXXX']);
+  if (result.exitCode != 0) throw StateError(result.stderr.toString());
+  return Directory(result.stdout.toString().trimRight());
+}
+
 void main() {
   test('frames survive fragmented headers, bodies and coalesced frames',
       () async {
@@ -89,7 +98,7 @@ void main() {
 
     test('closing the GUI during restart backoff leaves the daemon stopped',
         () async {
-      final dir = await Directory.systemTemp.createTemp('np6d-close-');
+      final dir = await _daemonTestDirectory('np6d-close-');
       final supervisor = DesktopDaemonSupervisor(
           executable: daemon,
           dataDirectory: '${dir.path}/data',
@@ -118,7 +127,7 @@ void main() {
     test(
         'daemon crash reconnects control and events twice, then waits for a user retry',
         () async {
-      final dir = await Directory.systemTemp.createTemp('np6d-');
+      final dir = await _daemonTestDirectory('np6d-');
       final supervisor = DesktopDaemonSupervisor(
           executable: daemon,
           useTcp: true,
@@ -197,7 +206,7 @@ void main() {
       test(
           'real desktop bridge over ${tcp ? 'authenticated TCP' : 'Unix'} imports, switches, stops and quits',
           () async {
-        final dir = await Directory.systemTemp.createTemp('np6b-');
+        final dir = await _daemonTestDirectory('np6b-');
         final supervisor = DesktopDaemonSupervisor(
           executable: daemon,
           dataDirectory: '${dir.path}/data',

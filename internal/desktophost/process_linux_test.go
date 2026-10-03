@@ -10,11 +10,15 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"github.com/sagernet/netlink"
+	"golang.org/x/sys/unix"
 	"net"
 	"net/http/httptest"
+	"net/netip"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
@@ -60,7 +64,7 @@ func TestUnixPeerAndMode(t *testing.T) {
 }
 
 func TestPrivateIPCPaths(t *testing.T) {
-	dir := t.TempDir()
+	dir := privateTestDir(t)
 	link := filepath.Join(dir, "link")
 	if err := os.Symlink(dir, link); err != nil {
 		t.Fatal(err)
@@ -97,7 +101,7 @@ func TestPrivateIPCPaths(t *testing.T) {
 }
 
 func TestUnixSocketOwnershipAndCleanup(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "control.sock")
+	path := filepath.Join(privateTestDir(t), "control.sock")
 	old, err := net.ListenUnix("unix", &net.UnixAddr{Name: path, Net: "unix"})
 	if err != nil {
 		t.Fatal(err)
@@ -216,6 +220,10 @@ func TestDaemonSignalAndCrashRecovery(t *testing.T) {
 	}
 	restored := func() {
 		t.Helper()
+		inherited, err := (nativeProxy{}).read(t.Context(), schema+".https host")
+		if err != nil || inherited.Present {
+			t.Fatalf("inherited HTTPS host became a user override: %+v, %v", inherited, err)
+		}
 		if mode := setting("get", schema, "mode"); mode != "'auto'" || setting("get", schema+".http", "host") != "'original.invalid'" || setting("get", schema+".http", "port") != "4128" {
 			t.Fatalf("did not restore GNOME settings, mode %s", mode)
 		}
@@ -277,5 +285,133 @@ func TestDaemonSignalAndCrashRecovery(t *testing.T) {
 	waitSignal(recover, syscall.SIGTERM)
 	if _, err := os.Stat(r.Address); !errors.Is(err, os.ErrNotExist) {
 		t.Fatal(fmt.Errorf("SIGTERM retained Unix socket: %w", err))
+	}
+}
+
+func TestPrivateDirectoryAncestorsAndPinnedPublication(t *testing.T) {
+	base := privateTestDir(t)
+	parent := filepath.Join(base, "shared")
+	child := filepath.Join(parent, "private")
+	if err := privateDirectory(child); err != nil {
+		t.Fatal(err)
+	}
+	for _, mode := range []os.FileMode{0777, 0770} {
+		if err := os.Chmod(parent, mode); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := lockDirectory(child); err == nil {
+			t.Fatal("lock admitted a replaceable ancestor")
+		}
+		if err := atomicPrivateWrite(filepath.Join(child, "state"), []byte("test")); err == nil {
+			t.Fatal("publication admitted a replaceable ancestor")
+		}
+	}
+	if err := os.Chmod(parent, os.ModeSticky|0777); err != nil {
+		t.Fatal(err)
+	}
+	dir, err := openPrivateDir(child, false)
+	if err != nil {
+		t.Fatal("trusted sticky parent rejected", err)
+	}
+	defer dir.Close()
+	moved := child + "-original"
+	if err := os.Rename(child, moved); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(child, 0700); err != nil {
+		t.Fatal(err)
+	}
+	info, err := dir.publish("state", []byte("original"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(child, "state")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("publication followed the replacement parent", err)
+	}
+	if err := os.WriteFile(filepath.Join(child, "state"), []byte("replacement"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := dir.removeSame("state", info); err != nil {
+		t.Fatal(err)
+	}
+	if data, err := os.ReadFile(filepath.Join(child, "state")); err != nil || string(data) != "replacement" {
+		t.Fatal("cleanup followed the replacement parent", err)
+	}
+}
+
+func TestLinuxDefaultRoutesAndResolvedUpstreams(t *testing.T) {
+	_, prefix, _ := net.ParseCIDR("192.0.2.0/24")
+	table := []netlink.Route{
+		{Family: unix.AF_INET, LinkIndex: 2, Gw: net.ParseIP("192.0.2.1"), Priority: 10},
+		{Family: unix.AF_INET, LinkIndex: 2, Dst: prefix},
+		{Family: unix.AF_INET6, MultiPath: []*netlink.NexthopInfo{{LinkIndex: 3, Gw: net.ParseIP("fe80::1")}, {LinkIndex: 4, Flags: unix.RTNH_F_DEAD}}},
+		{Family: unix.AF_INET6, LinkIndex: 4},
+		{Family: unix.AF_INET, LinkIndex: 99},
+	}
+	routes := linuxDefaultRoutes(table, map[int]bool{2: true, 3: true, 4: true})
+	want := []defaultRoute{{2, netip.MustParseAddr("192.0.2.1"), 10}, {3, netip.MustParseAddr("fe80::1"), 0}, {4, netip.IPv6Unspecified(), 0}}
+	if !slices.Equal(routes, want) {
+		t.Fatalf("wrong default next hops: %v", routes)
+	}
+	stub := []string{"127.0.0.53"}
+	fallback := filepath.Join(t.TempDir(), "resolv.conf")
+	sig := func(links string) string {
+		t.Helper()
+		servers, err := resolvedDNSFacts(stub, links, fallback)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return networkSignature(nil, routes, servers)
+	}
+	const initial = "Global:\nLink 2 (eth0): 192.0.2.53\nLink 3 (wifi): 2001:db8::53\n"
+	if sig(initial) == sig(strings.Replace(initial, "192.0.2.53", "192.0.2.54", 1)) ||
+		sig(initial) == sig(strings.Replace(initial, "Link 2", "Link 4", 1)) {
+		t.Fatal("stub masked upstream or link change")
+	}
+	if _, err := resolvedDNSFacts(stub, "", fallback); err == nil {
+		t.Fatal("asserted a DNS identity with no observable upstream")
+	}
+	write := func(content string) {
+		t.Helper()
+		if err := os.WriteFile(fallback, []byte(content), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("nameserver 192.0.2.53\n")
+	old := sig("")
+	write("# DHCP update\nnameserver 2001:db8::53\n")
+	if sig("") == old {
+		t.Fatal("fallback missed upstream change")
+	}
+}
+
+func TestGNOMEProxyRestoresUserValuePresence(t *testing.T) {
+	dir := privateTestDir(t)
+	t.Setenv("XDG_CONFIG_HOME", dir)
+	t.Setenv("GSETTINGS_BACKEND", "keyfile")
+	backend := nativeProxy{}
+	p := systemProxy{backend: backend, journal: filepath.Join(dir, "system-proxy.json")}
+	// A user may explicitly pin the schema default. It must remain explicit,
+	// whereas an initially inherited mode must follow future admin defaults.
+	const mode = "org.gnome.system.proxy mode"
+	pinned := proxyValue{Key: "org.gnome.system.proxy.http host", Value: "''", Present: true}
+	ctx := t.Context()
+	if err := p.writeVerified(ctx, pinned); err != nil {
+		t.Fatal(err)
+	}
+	if v, err := backend.read(ctx, mode); err != nil || v.Present {
+		t.Fatal(v, err)
+	}
+	if err := p.enable(ctx, &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 7890}); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.restore(); err != nil {
+		t.Fatal(err)
+	}
+	if v, err := backend.read(ctx, mode); err != nil || v.Present {
+		t.Fatal("mode became a user override", v, err)
+	}
+	if v, err := backend.read(ctx, pinned.Key); err != nil || v != pinned {
+		t.Fatal("lost explicitly pinned default", v, err)
 	}
 }

@@ -67,6 +67,19 @@ class _DesktopProxyTileState extends State<DesktopProxyTile> {
       ..showSnackBar(SnackBar(content: Text(text)));
   }
 
+  Future<void> _setProxy(DesktopProxyController transport,
+      DesktopProxySnapshot event, bool enabled) async {
+    final zh = context.t.isZh;
+    setState(() => _changing = true);
+    try {
+      await transport.setSystemProxy(event, enabled);
+    } catch (_) {
+      _feedback(zh ? '系统代理设置失败' : 'Could not update system proxy');
+    } finally {
+      if (mounted) setState(() => _changing = false);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final t = context.t;
@@ -124,6 +137,15 @@ class _DesktopProxyTileState extends State<DesktopProxyTile> {
                       zh ? '桌面服务启动失败' : 'Could not start desktop service');
                 }
               });
+        } else if (event != null &&
+            event.restorePending &&
+            issue == null &&
+            !state.hasError) {
+          actions = TextButton.icon(
+              icon: const Icon(Icons.restore),
+              label: Text(zh ? '重试恢复系统代理' : 'Retry system proxy restore'),
+              onPressed:
+                  _changing ? null : () => _setProxy(transport!, event, false));
         } else if (address != null && event != null) {
           actions = Wrap(
             crossAxisAlignment: WrapCrossAlignment.center,
@@ -144,20 +166,7 @@ class _DesktopProxyTileState extends State<DesktopProxyTile> {
                     value: event.systemProxyActive,
                     onChanged: !event.systemProxyAvailable || _changing
                         ? null
-                        : (value) async {
-                            setState(() => _changing = true);
-                            try {
-                              await transport!.setSystemProxy(event, value);
-                            } catch (_) {
-                              _feedback(zh
-                                  ? '系统代理设置失败'
-                                  : 'Could not update system proxy');
-                            } finally {
-                              if (mounted) {
-                                setState(() => _changing = false);
-                              }
-                            }
-                          }),
+                        : (value) => _setProxy(transport!, event, value)),
               ])),
               TextButton.icon(
                   icon: const Icon(Icons.copy, size: 18),

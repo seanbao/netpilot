@@ -100,7 +100,8 @@ func parseDesktopConfig(yaml string) (*config.Config, error) {
 	return config.ParseRawConfig(raw)
 }
 
-func (e *engine) load(ctx context.Context, id string, smart *bool, policy string, epoch string) (err error) {
+func (h *Coordinator) load(ctx context.Context, id string, smart *bool, policy string, epoch string) (err error) {
+	e := &h.engine
 	list, err := appservice.DefaultService().ListProfiles(ctx)
 	if err != nil {
 		return err
@@ -154,7 +155,7 @@ func (e *engine) load(ctx context.Context, id string, smart *bool, policy string
 	published := false
 	defer func() {
 		if err != nil && (!reloading || published) {
-			err = errors.Join(err, e.stop())
+			err = errors.Join(err, h.stop(ctx))
 		}
 	}()
 	if err = native.ApplyDesktopConfig(cfg); err != nil {
@@ -225,15 +226,26 @@ func (e *engine) load(ctx context.Context, id string, smart *bool, policy string
 	return nil
 }
 
-func (e *engine) stop() error {
+func (h *Coordinator) stop(ctx context.Context) error {
+	err := h.retireSession(ctx)
+	e := &h.engine
+	proxyErr := e.proxy.restore()
+	e.proxy.restorePending = proxyErr != nil
+	if proxyErr == nil && !e.options.SystemProxy {
+		proxyErr = h.releaseProxyLock()
+	}
+	return errors.Join(err, proxyErr)
+}
+
+func (h *Coordinator) retireSession(ctx context.Context) error {
+	e := &h.engine
 	if e.probeCancel != nil {
 		e.probeCancel()
 	}
-	proxyErr := e.proxy.restore()
 	if e.in == nil && !e.loaded {
-		return proxyErr
+		h.flushConnectionReports(ctx)
+		return h.preserveConnectionReports()
 	}
-	native.RetireDesktopIngress()
 	var cleanup error
 	if e.in != nil {
 		cleanup = e.in.Close()
@@ -245,6 +257,15 @@ func (e *engine) stop() error {
 	}
 	tunnel.CloseRouteScopedUDPAssociations()
 	statistic.DefaultManager.Range(func(t statistic.Tracker) bool { _ = t.Close(); return true })
+	// Trackers have now published their terminal counters. Capture even when an
+	// earlier batch is still awaiting its receipt, before retiring its owner.
+	if e.applied != nil && h.state.Cursor != nil {
+		h.captureConnections()
+		h.flushConnectionReports(ctx)
+		h.reportNativeObservations(ctx)
+	}
+	cleanup = errors.Join(cleanup, h.preserveConnectionReports())
+	native.RetireDesktopIngress()
 	if e.loaded {
 		cfg, err := config.Parse(nil)
 		if err == nil {
@@ -259,7 +280,7 @@ func (e *engine) stop() error {
 	e.applied = nil
 	e.epoch, e.profile = "", ""
 	e.network = networkObservation{}
-	return errors.Join(proxyErr, cleanup)
+	return cleanup
 }
 
 func (e *engine) readSelectors(q *pb.ReadLiveSelectorGroupsRequest) (*pb.ReadLiveSelectorGroupsResponse, error) {

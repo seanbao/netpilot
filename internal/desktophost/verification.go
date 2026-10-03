@@ -33,17 +33,45 @@ type networkObservation struct {
 	observationBound bool
 }
 
+type defaultRoute struct {
+	link    int
+	gateway netip.Addr
+	metric  uint64
+}
+
+// Keep all equal-cost next hops in each family. A backup taking precedence
+// changes the identity even if the local addresses and DNS stay the same.
+func networkSignature(addresses []string, routes []defaultRoute, servers []string) string {
+	best := map[bool]uint64{}
+	for _, route := range routes {
+		v4 := route.gateway.Is4()
+		if metric, found := best[v4]; !found || route.metric < metric {
+			best[v4] = route.metric
+		}
+	}
+	facts := slices.Clone(addresses)
+	for _, route := range routes {
+		if route.metric == best[route.gateway.Is4()] {
+			facts = append(facts, fmt.Sprintf("default %d %s", route.link, route.gateway))
+		}
+	}
+	slices.Sort(facts)
+	return digest([]byte(strings.Join(facts, "\n") + "\ndns\n" + strings.Join(servers, "\n")))
+}
+
 func observeNetwork() (string, bool, bool, error) {
 	interfaces, err := net.Interfaces()
 	if err != nil {
 		return "", false, false, err
 	}
 	var facts []string
+	links := make(map[int]bool)
 	var v4, v6 bool
 	for _, i := range interfaces {
 		if i.Flags&net.FlagUp == 0 || i.Flags&net.FlagLoopback != 0 || i.Name == "NetPilot" {
 			continue
 		}
+		links[i.Index] = true
 		addresses, err := i.Addrs()
 		if err != nil {
 			return "", false, false, err
@@ -62,15 +90,24 @@ func observeNetwork() (string, bool, bool, error) {
 	if err != nil || len(servers) == 0 || (!v4 && !v6) {
 		return "", false, false, errors.New("no observed desktop underlay")
 	}
-	slices.Sort(facts)
-	facts = append(facts, servers...)
-	return digest([]byte(strings.Join(facts, "\n"))), v4, v6, nil
+	routes, err := platformDefaultRoutes(links)
+	if err != nil {
+		return "", false, false, err
+	}
+	servers, err = platformDNSFacts(servers)
+	if err != nil {
+		return "", false, false, err
+	}
+	return networkSignature(facts, routes, servers), v4, v6, nil
 }
 
 // Changes to the observed underlay revoke outstanding native work. The v1
 // field android_network_generation carries this desktop observation counter.
 func (e *engine) syncNetwork() error {
-	sig, v4, v6, err := observeNetwork()
+	return e.syncObservedNetwork(observeNetwork())
+}
+
+func (e *engine) syncObservedNetwork(sig string, v4, v6 bool, err error) error {
 	n := &e.network
 	if sig != n.signature || err != nil {
 		_ = native.ClearDNSCaptureContext(e.epoch)
@@ -137,8 +174,7 @@ func (n *networkObservation) context() model.RuntimeNetworkContextObservation {
 		Transport: "other", IPv4Available: n.v4, IPv6Available: n.v6}
 }
 
-func (h *Coordinator) collectRuntime(ctx context.Context) {
-	h.reportConnections(ctx)
+func (h *Coordinator) reportNativeObservations(ctx context.Context) {
 	e := &h.engine
 	source := e.network.source
 	if source == nil {

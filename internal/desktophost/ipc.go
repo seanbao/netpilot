@@ -14,6 +14,7 @@ import (
 	"net"
 	"net/netip"
 	"os"
+	"path/filepath"
 	"sync"
 	"time"
 
@@ -91,11 +92,15 @@ func Start(opts Options) (*Server, error) {
 	return s, nil
 }
 func writeToken(path, token string) (os.FileInfo, error) {
-	if st, err := os.Lstat(path); err == nil {
-		if !st.Mode().IsRegular() || st.Size() != 65 {
-			return nil, errors.New("unexpected file at token path")
-		}
-		old, err := readPrivateFile(path, 65)
+	dir, err := openPrivateDir(filepath.Dir(path), false)
+	if err != nil {
+		return nil, err
+	}
+	defer dir.Close()
+	name := filepath.Base(path)
+	if f, err := dir.openPrivate(name, false); err == nil {
+		old, err := readLimited(f, 65)
+		f.Close()
 		if err != nil || len(old) != 65 || old[64] != '\n' {
 			return nil, errors.New("invalid stale token file")
 		}
@@ -107,7 +112,7 @@ func writeToken(path, token string) (os.FileInfo, error) {
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return nil, err
 	}
-	return publishPrivateFile(path, []byte(token+"\n"))
+	return dir.publish(name, []byte(token+"\n"))
 }
 func (s *Server) Ready() Ready          { return s.ready }
 func (s *Server) Done() <-chan struct{} { return s.ctx.Done() }
@@ -165,7 +170,10 @@ func (s *Server) monitor() {
 			h.mu.Lock()
 			if h.engine.in != nil {
 				h.engine.refreshPlan(s.ctx)
-				h.collectRuntime(s.ctx)
+				h.reportConnections(s.ctx)
+				h.reportNativeObservations(s.ctx)
+			} else {
+				h.flushConnectionReports(s.ctx)
 			}
 			h.mu.Unlock()
 		}
@@ -255,6 +263,7 @@ type desktopEvent struct {
 	ProxyAvailable  bool               `json:"system_proxy_available"`
 	Owner           string             `json:"owner_epoch,omitempty"`
 	SystemProxy     bool               `json:"system_proxy_active"`
+	RestorePending  bool               `json:"system_proxy_restore_pending,omitempty"`
 	Upload          int64              `json:"upload_bytes"`
 	Download        int64              `json:"download_bytes"`
 	Connections     []connectionSample `json:"connections"`
@@ -264,7 +273,7 @@ type desktopEvent struct {
 func (h *Coordinator) event() (desktopEvent, <-chan struct{}) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	event := desktopEvent{Type: "snapshot", ProxyAvailable: h.canProxy, Connections: []connectionSample{}}
+	event := desktopEvent{Type: "snapshot", ProxyAvailable: h.canProxy, RestorePending: h.engine.proxy.restorePending, Connections: []connectionSample{}}
 	event.Status, _ = (protojson.MarshalOptions{UseProtoNames: true}).Marshal(h.status())
 	if e := &h.engine; e.in != nil {
 		event.Mixed = e.in.listener.Address()

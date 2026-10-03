@@ -235,6 +235,18 @@ LRESULT CALLBACK Win32Window::WndProc(HWND const window,
     EnableFullDpiSupportIfAvailable(window);
     that->window_handle_ = window;
   } else if (Win32Window* that = GetThisFromHandle(window)) {
+    // Complete the native lifetime even if a Flutter plugin handles messages.
+    if (message == WM_DESTROY) {
+      that->child_content_ = nullptr;
+      that->OnDestroy();
+      if (that->quit_on_close_) PostQuitMessage(0);
+      return 0;
+    }
+    if (message == WM_NCDESTROY) {
+      SetWindowLongPtr(window, GWLP_USERDATA, 0);
+      that->window_handle_ = nullptr;
+      return DefWindowProc(window, message, wparam, lparam);
+    }
     return that->MessageHandler(window, message, wparam, lparam);
   }
 
@@ -282,14 +294,6 @@ Win32Window::MessageHandler(HWND hwnd,
           WindowExtent(600, 600, area.bottom - area.top, dpi)};
       return 0;
     }
-    case WM_DESTROY:
-      window_handle_ = nullptr;
-      Destroy();
-      if (quit_on_close_) {
-        PostQuitMessage(0);
-      }
-      return 0;
-
     case WM_DPICHANGED: {
       auto newRectSize = reinterpret_cast<RECT*>(lparam);
       LONG newWidth = newRectSize->right - newRectSize->left;
@@ -329,15 +333,12 @@ Win32Window::MessageHandler(HWND hwnd,
       return 0;
   }
 
-  return DefWindowProc(window_handle_, message, wparam, lparam);
+  return DefWindowProc(hwnd, message, wparam, lparam);
 }
 
 void Win32Window::Destroy() {
-  OnDestroy();
-
   if (window_handle_) {
     DestroyWindow(window_handle_);
-    window_handle_ = nullptr;
   }
   if (g_active_window_count == 0) {
     WindowClassRegistrar::GetInstance()->UnregisterWindowClass();

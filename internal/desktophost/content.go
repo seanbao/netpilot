@@ -110,12 +110,36 @@ func fetchClient(lan bool) *http.Client {
 		return err
 	}}
 }
-func fetchSubscription(ctx context.Context, q *pb.FetchProfileSubscriptionRequest, client *http.Client) (*pb.FetchProfileSubscriptionResponse, error) {
+
+// Called with the lifecycle lock. Only the Core staging transaction needs it.
+func (h *Coordinator) fetchSubscription(ctx context.Context, q *pb.FetchProfileSubscriptionRequest) (*pb.FetchProfileSubscriptionResponse, error) {
 	src, err := appservice.DesktopSubscriptionSource(q.Url, q.TrustedLanHttps)
 	if err != nil || src.URLSHA256 != q.ExpectedUrlSha256 {
 		return nil, invalid("invalid subscription source or fingerprint")
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, q.Url, nil)
+	service := appservice.DefaultService()
+	client := h.subscriptionClient(q.TrustedLanHttps)
+	h.mu.Unlock()
+	data, err := downloadSubscription(ctx, client, q.Url)
+	h.mu.Lock()
+	if deadline, ok := ctx.Deadline(); ctx.Err() != nil || (ok && !time.Now().Before(deadline)) {
+		return nil, failure(pb.ErrorCode_ERROR_CODE_DEADLINE_EXCEEDED, "subscription deadline elapsed")
+	}
+	if h.closed || service != appservice.DefaultService() {
+		return nil, unavailable("desktop Core changed during subscription download")
+	}
+	if err != nil {
+		return nil, err
+	}
+	lease, err := stage(ctx, service, data)
+	if err != nil {
+		return nil, err
+	}
+	return &pb.FetchProfileSubscriptionResponse{Lease: lease, SourceUrlSha256: src.URLSHA256}, nil
+}
+
+func downloadSubscription(ctx context.Context, client *http.Client, url string) ([]byte, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
 		return nil, invalid("invalid subscription URL")
 	}
@@ -132,11 +156,7 @@ func fetchSubscription(ctx context.Context, q *pb.FetchProfileSubscriptionReques
 	if err != nil {
 		return nil, invalid("subscription exceeds content budget or is empty")
 	}
-	l, err := stage(ctx, appservice.DefaultService(), data)
-	if err != nil {
-		return nil, err
-	}
-	return &pb.FetchProfileSubscriptionResponse{Lease: l, SourceUrlSha256: src.URLSHA256}, nil
+	return data, nil
 }
 func permission() *pb.NotificationPermissionStatusResponse {
 	return &pb.NotificationPermissionStatusResponse{Required: proto.Bool(false), Requested: proto.Bool(false), Granted: proto.Bool(false), PermanentlyDenied: proto.Bool(false)}

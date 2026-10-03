@@ -5,6 +5,8 @@ package desktophost
 import (
 	"context"
 	"net"
+	"net/netip"
+	"slices"
 	"testing"
 	"time"
 
@@ -75,5 +77,68 @@ func verifyQUIC(t *testing.T, c net.Conn, id string, port uint32, success bool) 
 	}
 	if success && (row.GetNegotiatedAlpn() != "h3" || row.CertificateSha256 == "" || row.ReadBytes == 0 || row.WrittenBytes == 0) {
 		t.Fatalf("incomplete QUIC evidence: %v", row)
+	}
+}
+
+func TestDefaultRouteChangesVerificationIdentity(t *testing.T) {
+	addresses := []string{"4/ethernet/192.0.2.10/24", "7/wifi/2001:db8::10/64"}
+	servers := []string{"127.0.0.53", "Link 4: 192.0.2.53"}
+	routes := []defaultRoute{
+		{4, netip.MustParseAddr("192.0.2.1"), 10},
+		{7, netip.MustParseAddr("192.0.2.2"), 20},
+		{7, netip.MustParseAddr("fe80::1"), 5},
+	}
+	initial := networkSignature(addresses, routes, servers)
+	for _, change := range []func([]defaultRoute){
+		func(r []defaultRoute) { r[0].gateway = netip.MustParseAddr("192.0.2.3") },
+		func(r []defaultRoute) { r[2].gateway = netip.MustParseAddr("fe80::2") },
+		func(r []defaultRoute) { r[2].link = 4 },
+		func(r []defaultRoute) { r[1].metric = 9 },
+		func(r []defaultRoute) { r[1].metric = 10 },
+	} {
+		r := slices.Clone(routes)
+		change(r)
+		if networkSignature(addresses, r, servers) == initial {
+			t.Fatal("effective default route change kept the old identity", r)
+		}
+	}
+	slices.Reverse(routes)
+	if networkSignature(addresses, routes, servers) != initial {
+		t.Fatal("table enumeration order changed identity")
+	}
+}
+
+func TestGatewayAndUpstreamRevokeVerificationEpochs(t *testing.T) {
+	s := startTest(t, isolated(t))
+	c := connect(t, s.Ready(), 'C')
+	startProfile(t, c, saveProfile(t, c))
+	s.host.mu.Lock()
+	defer s.host.mu.Unlock()
+	e := &s.host.engine
+	routes := []defaultRoute{{2, netip.MustParseAddr("192.0.2.1"), 1}}
+	dns := []string{"127.0.0.53", "Link 2 (eth0): 192.0.2.53"}
+	observe := func() *pb.RuntimeNetworkContextSnapshot {
+		t.Helper()
+		if err := e.syncObservedNetwork(networkSignature(nil, routes, dns), true, false, nil); err != nil {
+			t.Fatal(err)
+		}
+		return e.network.wireContext()
+	}
+	old := observe()
+	e.network.verification = &pb.RuntimeTargetVerificationContext{ProfileId: e.profile}
+	routes[0].gateway = netip.MustParseAddr("192.0.2.2")
+	gateway := observe()
+	if gateway.RouteEpoch <= old.RouteEpoch || e.network.verification != nil {
+		t.Fatal("stale gateway verification")
+	}
+	e.network.verification = &pb.RuntimeTargetVerificationContext{ProfileId: e.profile}
+	dns[1] = "Link 2 (eth0): 192.0.2.54"
+	upstream := observe()
+	if upstream.DnsEpoch <= gateway.DnsEpoch || e.network.verification != nil ||
+		e.network.source.GetDnsEpoch() != upstream.DnsEpoch {
+		t.Fatal("stale upstream DNS capture")
+	}
+	if next := observe(); !proto.Equal(next, upstream) {
+		t.Fatal("stable observation changed epochs")
 	}
 }

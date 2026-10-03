@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"net/http"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -74,22 +75,25 @@ func buildVersion() string {
 }
 
 type Coordinator struct {
-	mu        sync.Mutex
-	requestMu sync.Mutex
-	pending   map[string]bool
-	completed []string
-	workers   sync.WaitGroup
-	engine    engine
-	state     hostState
-	statePath string
-	locks     []*os.File
-	proxyLock *os.File
-	canProxy  bool
-	activity  map[string]*activityRecord
-	pick      func(context.Context) (string, error)
-	picker    bool
-	changed   chan struct{}
-	closed    bool
+	mu                 sync.Mutex
+	requestMu          sync.Mutex
+	pending            map[string]bool
+	completed          []string
+	workers            sync.WaitGroup
+	connectionReports  []connectionReport
+	lastReportSequence uint64
+	engine             engine
+	state              hostState
+	statePath          string
+	locks              []*os.File
+	proxyLock          *os.File
+	canProxy           bool
+	activity           map[string]*activityRecord
+	pick               func(context.Context) (string, error)
+	subscriptionClient func(bool) *http.Client
+	picker             bool
+	changed            chan struct{}
+	closed             bool
 }
 
 func openCoordinator(o Options) (*Coordinator, error) {
@@ -97,7 +101,7 @@ func openCoordinator(o Options) (*Coordinator, error) {
 		return nil, errors.New("Mihomo already belongs to a desktop coordinator")
 	}
 	h := &Coordinator{changed: make(chan struct{}), activity: make(map[string]*activityRecord), pending: make(map[string]bool),
-		canProxy: proxyAvailable(), picker: pickerAvailable(), pick: pickFile, statePath: filepath.Join(o.DataDir, "desktop-host.json")}
+		canProxy: proxyAvailable(), picker: pickerAvailable(), pick: pickFile, subscriptionClient: fetchClient, statePath: filepath.Join(o.DataDir, "desktop-host.json")}
 	h.engine = engine{options: o, tunAdapter: nativeTun{}, proxy: systemProxy{backend: nativeProxy{}}}
 	success := false
 	defer func() {
@@ -126,6 +130,9 @@ func openCoordinator(o Options) (*Coordinator, error) {
 		return nil, err
 	}
 	if err := h.openState(); err != nil {
+		return nil, err
+	}
+	if err := h.loadConnectionReports(); err != nil {
 		return nil, err
 	}
 	if err := appservice.ReplaceDefaultStore(o.DataDir); err != nil {
@@ -165,7 +172,9 @@ func (h *Coordinator) Close() error {
 	h.mu.Unlock()
 	h.workers.Wait()
 	defer h.releaseLocks()
-	return errors.Join(h.engine.stop(), appservice.DefaultService().Close())
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return errors.Join(h.stop(context.Background()), appservice.DefaultService().Close())
 }
 func (h *Coordinator) signal() { close(h.changed); h.changed = make(chan struct{}) }
 
@@ -352,7 +361,7 @@ func (h *Coordinator) negotiate(q *pb.NegotiateRequest) (*pb.NegotiateResponse, 
 		}
 		slices.Sort(ops)
 	}
-	features := []string{"binary_exchange", "structured_errors", "typed_platform_reads", "desktop.mixed", "desktop.events", "desktop.traffic"}
+	features := []string{"binary_exchange", "structured_errors", "typed_platform_reads", "reserved_host_control_v1", "desktop.mixed", "desktop.events", "desktop.traffic"}
 	features = append(features, platformFeatures()...)
 	if h.engine.tunAdapter.Available() {
 		features = append(features, "desktop.tun.available")
@@ -552,7 +561,7 @@ func (h *Coordinator) executeHost(ctx context.Context, r *pb.RequestEnvelope, op
 		}}
 	case 224:
 		q := e.GetFetchProfileSubscription()
-		sub, err := fetchSubscription(ctx, q, fetchClient(q.TrustedLanHttps))
+		sub, err := h.fetchSubscription(ctx, q)
 		if err != nil {
 			return nil, err
 		}

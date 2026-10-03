@@ -35,6 +35,51 @@ esac
 """
 
 
+def require_versioned_dependencies(depends: str) -> None:
+    for package in (r"libc6", r"libgtk-3-0(?:t64)?"):
+        if not re.search(rf"(?:^|, ){package} \(>= [^()\s]+\)(?:,|$)", depends):
+            raise ValueError(f"Missing versioned {package} in Depends: {depends}")
+
+
+def launcher_filename(runner: Path) -> str:
+    cmake = (FLUTTER / "linux/CMakeLists.txt").read_text()
+    match = re.search(r'^set\(APPLICATION_ID "([\w]+(?:\.[\w]+)+)"\)$', cmake, re.M)
+    if not match:
+        raise ValueError("Missing Linux APPLICATION_ID")
+    app_id = match[1]
+    if app_id.encode() + b"\0" not in runner.read_bytes():
+        raise ValueError(f"GTK runner does not contain its application ID {app_id}")
+    return f"{app_id}.desktop"
+
+
+def binary_dependencies(work: Path, root: Path) -> str:
+    bundle = root / "opt/netpilot"
+    # dpkg-shlibdeps uses the source control file and the staging directory
+    # to distinguish our own libraries from dependencies provided by Ubuntu.
+    (work / "debian/control").write_text(
+        "Source: netpilot\nSection: net\nPriority: optional\nMaintainer: NetPilot contributors\n\n"
+        "Package: netpilot\nArchitecture: amd64\nDescription: NetPilot desktop proxy\n"
+    )
+    binaries = [bundle / "netpilot", bundle / "netpilot-desktopd"]
+    for library in sorted((bundle / "lib").rglob("*")):
+        if library.is_file():
+            with library.open("rb") as f:
+                if f.read(4) == b"\x7fELF":
+                    binaries.append(library)
+    scan = subprocess.run(
+        ["dpkg-shlibdeps", "-O", f"-l{bundle / 'lib'}", f"-S{root}", "-xnetpilot",
+         *(binary.relative_to(work) for binary in binaries)],
+        cwd=work, env={**os.environ, "LC_ALL": "C"}, text=True, capture_output=True,
+    )
+    if scan.returncode or "cannot find library" in scan.stderr:
+        raise RuntimeError(f"dpkg-shlibdeps could not resolve the desktop bundle:\n{scan.stderr}")
+    depends = next((line.removeprefix("shlibs:Depends=") for line in scan.stdout.splitlines()
+                    if line.startswith("shlibs:Depends=")), "")
+    require_versioned_dependencies(depends)
+    # libepoxy loads the GL implementation at runtime.
+    return depends if re.search(r"(?:^|, )libgl1(?: |,|$)", depends) else f"{depends}, libgl1"
+
+
 def main() -> None:
     version = re.search(r"^version: (\S+)$", (FLUTTER / "pubspec.yaml").read_text(), re.M)[1]
     subprocess.run(["dpkg", "--validate-version", version], check=True)
@@ -47,12 +92,13 @@ def main() -> None:
             raise ValueError(f"Expected an x86-64 ELF in {name}")
     OUTPUT.mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="desktop-deb-", dir=OUTPUT) as temp:
-        root = Path(temp) / "package"
+        work = Path(temp)
+        root = work / "debian/netpilot"
         shutil.copytree(bundle, root / "opt/netpilot", symlinks=True)
         binaries = root / "usr/bin"
         binaries.mkdir(parents=True)
         (binaries / "netpilot").symlink_to("/opt/netpilot/netpilot")
-        desktop = root / "usr/share/applications/netpilot.desktop"
+        desktop = root / "usr/share/applications" / launcher_filename(bundle / "netpilot")
         desktop.parent.mkdir(parents=True)
         desktop.write_text(LAUNCHER)
         icon = root / "usr/share/icons/hicolor/192x192/apps/netpilot.png"
@@ -60,11 +106,12 @@ def main() -> None:
         shutil.copyfile(bundle / "data/netpilot.png", icon)
         control = root / "DEBIAN/control"
         control.parent.mkdir()
+        depends = binary_dependencies(work, root)
         control.write_text(
             f"Package: netpilot\nVersion: {version}\nArchitecture: amd64\n"
             "Section: net\nPriority: optional\nMaintainer: NetPilot contributors\n"
-            "Depends: libgtk-3-0, libstdc++6, libc6, libgl1\n"
-            "Recommends: zenity | kdialog\n"
+            f"Depends: {depends}\n"
+            "Recommends: zenity | kdialog, python3-gi\n"
             "Description: NetPilot desktop proxy and routing diagnostics\n"
         )
         for hook in ("postinst", "postrm"):
@@ -80,6 +127,10 @@ def main() -> None:
         package = Path(temp) / f"netpilot_{version}_amd64.deb"
         subprocess.run(["dpkg-deb", "--root-owner-group", "-Zxz", "-z3", "--build", root, package], check=True)
         subprocess.run(["dpkg-deb", "--info", package], check=True)
+        installed_depends = subprocess.check_output(["dpkg-deb", "-f", package, "Depends"], text=True).strip()
+        require_versioned_dependencies(installed_depends)
+        if installed_depends != depends:
+            raise ValueError("Published Depends differ from the scanned bundle")
         listing = subprocess.check_output(["dpkg-deb", "--contents", package], text=True)
         for line in listing.splitlines():
             mode, owner, _, _, _, path = line.split(maxsplit=5)

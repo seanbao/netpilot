@@ -43,18 +43,21 @@ class _HostWithDailyUse extends MockNetPilotControlV1Client {
 }
 
 class _Proxy implements DesktopProxyController {
+  _Proxy({bool restorePending = false})
+      : latestSnapshot = DesktopProxySnapshot.decode(
+            Uint8List.fromList(utf8.encode(jsonEncode({
+          'type': 'snapshot',
+          'status': {},
+          if (!restorePending) 'mixed_proxy': '127.0.0.1:4781',
+          'system_proxy_restore_pending': restorePending,
+          'system_proxy_active': false,
+          'system_proxy_available': true,
+          'owner_epoch': 'session',
+          'upload_bytes': 107,
+          'download_bytes': 15500,
+        }))));
   @override
-  final latestSnapshot =
-      DesktopProxySnapshot.decode(Uint8List.fromList(utf8.encode(jsonEncode({
-    'type': 'snapshot',
-    'status': {},
-    'mixed_proxy': '127.0.0.1:4781',
-    'system_proxy_active': false,
-    'system_proxy_available': true,
-    'owner_epoch': 'session',
-    'upload_bytes': 107,
-    'download_bytes': 15500,
-  }))));
+  final DesktopProxySnapshot latestSnapshot;
   @override
   Stream<DesktopProxySnapshot> get events => const Stream.empty();
   bool? enabled;
@@ -320,6 +323,18 @@ void main() {
       await tester.pumpWidget(const SizedBox.shrink());
     });
   }
+
+  testWidgets('pending system proxy restore can retry after Stop',
+      (tester) async {
+    final proxy = _Proxy(restorePending: true);
+    await tester.pumpWidget(_app(
+        DesktopProxyScope(transport: proxy, child: const DesktopProxyTile()),
+        TargetPlatform.linux));
+    expect(find.byType(Switch), findsNothing);
+    await tester.tap(find.text('Retry system proxy restore'));
+    await tester.pumpAndSettle();
+    expect(proxy.enabled, isFalse);
+  });
 
   testWidgets(
       'a stopped desktop service offers a retry and clears the obsolete endpoint',

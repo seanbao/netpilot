@@ -133,7 +133,7 @@ func (h *Coordinator) status() *pb.TunnelStatusResponse {
 		l.ArtifactApply = &pb.TunnelArtifactApplySnapshot{State: pb.TunnelArtifactApplyState_TUNNEL_ARTIFACT_APPLY_STATE_APPLIED, AppliedArtifact: e.applied, DesiredArtifact: e.applied, TargetCoreStateVersion: e.applied.SourceStateVersion, AppliedCoreStateVersion: e.applied.SourceStateVersion, RecoveryRequired: proto.Bool(false)}
 		rt.ActiveSinceUnixMs = proto.Int64(e.started.UnixMilli())
 		rt.ActiveElapsedMs = proto.Uint64(uint64(time.Since(e.started).Milliseconds()))
-		rt.Monitor = e.monitorStatus()
+		rt.Monitor = h.monitorStatus()
 	}
 	return &pb.TunnelStatusResponse{Lifecycle: l, Runtime: rt}
 }
@@ -226,16 +226,13 @@ func (h *Coordinator) command(ctx context.Context, r *pb.RequestEnvelope, op pb.
 		if smart == nil {
 			smart = h.state.Prefs.SmartRouting
 		}
-		err = h.engine.load(ctx, q.ProfileId, smart, q.ExpectedRoutingPolicySha256, fmt.Sprintf("rm1:%s:%d", randomHex(16), gen))
+		err = h.load(ctx, q.ProfileId, smart, q.ExpectedRoutingPolicySha256, fmt.Sprintf("rm1:%s:%d", randomHex(16), gen))
 		if err == nil {
 			h.advanceCursor()
 			c.TunnelSession = h.state.Cursor
 		}
 	case 213:
-		if h.engine.in != nil {
-			h.collectRuntime(ctx)
-		}
-		err = h.engine.stop()
+		err = h.stop(ctx)
 	case 204:
 		q := e.GetUpdateUiPreferences()
 		h.state.Prefs.LanguageTag = q.GetLanguageTag()
@@ -246,7 +243,7 @@ func (h *Coordinator) command(ctx context.Context, r *pb.RequestEnvelope, op pb.
 	case 205:
 		q := e.GetApplyTunnelPreferences()
 		if h.engine.in != nil {
-			err = h.engine.load(ctx, h.engine.profile, q.SmartRouting, "", fmt.Sprintf("rm1:%s:%d", randomHex(16), h.state.Cursor.Ref.Generation))
+			err = h.load(ctx, h.engine.profile, q.SmartRouting, "", fmt.Sprintf("rm1:%s:%d", randomHex(16), h.state.Cursor.Ref.Generation))
 			if err == nil {
 				h.state.Cursor = proto.CloneOf(h.state.Cursor)
 				h.state.Cursor.Revision++
@@ -288,7 +285,7 @@ func (h *Coordinator) command(ctx context.Context, r *pb.RequestEnvelope, op pb.
 
 func (h *Coordinator) saveSettlement(c *pb.HostCommandReceipt) error {
 	if err := h.save(); err != nil {
-		_ = h.engine.stop()
+		_ = h.stop(context.Background())
 		if h.state.SessionActive {
 			h.advanceCursor()
 			h.state.SessionActive = false

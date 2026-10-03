@@ -47,10 +47,11 @@ Stream<Uint8List> desktopIpcFrames(Stream<Uint8List> chunks) async* {
 /// Session-wide counters and proxy endpoint from the same daemon event.
 final class DesktopProxySnapshot {
   DesktopProxySnapshot._(this.mixedProxy, this.systemProxyActive,
-      this.systemProxyAvailable, this.owner, this.traffic);
+      this.systemProxyAvailable, this.restorePending, this.owner, this.traffic);
   final String? mixedProxy;
   final bool systemProxyActive;
   final bool systemProxyAvailable;
+  final bool restorePending;
   final String? owner;
   final RuntimeNodeTrafficView? traffic;
 
@@ -77,6 +78,7 @@ final class DesktopProxySnapshot {
         mixed as String?,
         event['system_proxy_active'] as bool,
         event['system_proxy_available'] == true,
+        event['system_proxy_restore_pending'] == true,
         event['owner_epoch'] as String?,
         upload is int && download is int
             ? (upload: upload, download: download)
@@ -97,7 +99,7 @@ final class DesktopControlV1Transport implements DesktopProxyController {
     _interruptions = supervisor.interruptions.listen((issue) {
       if (_closed) return;
       latestSnapshot = null;
-      _dropControl();
+      _dropControls();
       _eventSocket?.destroy();
       _events.addError(issue);
     });
@@ -107,9 +109,8 @@ final class DesktopControlV1Transport implements DesktopProxyController {
   late final StreamSubscription<DesktopDaemonInterruption> _interruptions;
   @override
   DesktopDaemonInterruption? get interruption => supervisor.interruption;
-  Future<void> _queue = Future.value();
-  Socket? _control;
-  StreamIterator<Uint8List>? _replies;
+  final _controls = <Socket>{};
+  int _controlGeneration = 0;
   Socket? _eventSocket;
   int _listenerGeneration = 0;
   bool _closed = false;
@@ -160,50 +161,36 @@ final class DesktopControlV1Transport implements DesktopProxyController {
       return Future.error(
           FormatException('Invalid desktop request size: ${request.length}'));
     }
-    final result = Completer<Uint8List>();
-    var active = false;
-    final timer = Timer(timeout, () {
-      if (result.isCompleted) return;
-      result.completeError(
-          TimeoutException('Desktop control exchange timed out', timeout));
-      // Closing the iterator can synchronously wake the pending exchange.
-      if (active) _dropControl();
-    });
-    _queue = _queue.then((_) async {
-      if (result.isCompleted) {
-        return; // An expired queued mutation must never be sent.
-      }
-      active = true;
+    // Each negotiated permit owns a socket so a slow subscription cannot
+    // occupy the reserved Stop or authority-read channel.
+    final generation = _controlGeneration;
+    Socket? active;
+    var expired = false;
+    Future<Uint8List> send() async {
+      final socket = await supervisor.connect('C');
       try {
-        if (_closed) throw StateError('Desktop transport is closed');
-        if (_control == null) {
-          final socket = await supervisor.connect('C');
-          if (result.isCompleted || _closed) {
-            socket.destroy();
-            throw StateError('Desktop exchange ended before connection');
-          }
-          _control = socket;
-          _replies = StreamIterator(desktopIpcFrames(socket));
+        if (expired || _closed || generation != _controlGeneration) {
+          throw StateError('Desktop exchange ended before connection');
         }
-        final replies = _replies!;
+        active = socket;
+        _controls.add(socket);
         final header = ByteData(4)..setUint32(0, request.length);
-        _control!
+        socket
           ..add(header.buffer.asUint8List())
           ..add(request);
-        await _control!.flush();
-        if (!await replies.moveNext()) {
-          throw const SocketException('Desktop control stream closed');
-        }
-        if (!result.isCompleted) result.complete(replies.current);
-      } catch (error, stack) {
-        // Never replay a mutation or let a late reply satisfy the next request.
-        _dropControl();
-        if (!result.isCompleted) result.completeError(error, stack);
+        await socket.flush();
+        return await desktopIpcFrames(socket).first;
       } finally {
-        timer.cancel();
+        _controls.remove(socket);
+        socket.destroy();
       }
+    }
+
+    return send().timeout(timeout, onTimeout: () {
+      expired = true;
+      active?.destroy();
+      throw TimeoutException('Desktop control exchange timed out', timeout);
     });
-    return result.future;
   }
 
   @override
@@ -227,12 +214,11 @@ final class DesktopControlV1Transport implements DesktopProxyController {
     }
   }
 
-  void _dropControl() {
-    _control?.destroy();
-    _control = null;
-    final replies = _replies;
-    _replies = null;
-    if (replies != null) unawaited(replies.cancel());
+  void _dropControls() {
+    _controlGeneration++;
+    for (final socket in _controls) {
+      socket.destroy();
+    }
   }
 
   Future<void> _readEvents(int generation) async {
@@ -273,7 +259,7 @@ final class DesktopControlV1Transport implements DesktopProxyController {
     _closed = true;
     await _interruptions.cancel();
     _eventSocket?.destroy();
-    _dropControl();
+    _dropControls();
     // A paused subscriber must not delay daemon/OS cleanup.
     unawaited(_events.close());
     await supervisor.dispose();

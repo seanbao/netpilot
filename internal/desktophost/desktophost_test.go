@@ -38,6 +38,14 @@ func isolated(t *testing.T) Options {
 	t.Cleanup(func() { os.RemoveAll(base) })
 	return Options{DataDir: filepath.Join(base, "data"), RuntimeDir: filepath.Join(base, "run")}
 }
+func privateTestDir(t *testing.T) string {
+	t.Helper()
+	dir := isolated(t).DataDir
+	if err := privateDirectory(dir); err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
 func startTest(t *testing.T, o Options) *Server {
 	t.Helper()
 	s, err := Start(o)
