@@ -3,6 +3,8 @@ package app.netpilot.android
 import java.net.URL
 import java.util.UUID
 
+internal const val DEFAULT_PATH_PROBE_URL = "https://cp.cloudflare.com/generate_204"
+
 /** Typed OP202 request. Candidate paths always come from the authoritative runtime plan. */
 internal data class PathProbeRequest(
     val profileID: String = "",
@@ -181,7 +183,7 @@ internal class NetpilotPathDiagnosticsRunner(
 ) {
     fun probePaths(request: PathProbeRequest): PathProbeResponse {
         validateBudget(request.maxPaths)
-        val target = parseProbeTargetURL(request.url.ifBlank { DEFAULT_TEST_URL })
+        val target = parseProbeTargetURL(request.url.ifBlank { DEFAULT_PATH_PROBE_URL })
             ?: throw PathProbeValidationError(
                 field = "url",
                 description = "must be http or https and include a host",
@@ -401,7 +403,6 @@ internal class NetpilotPathDiagnosticsRunner(
     }
 
     private companion object {
-        const val DEFAULT_TEST_URL = "https://cp.cloudflare.com/generate_204"
         const val MIN_TIMEOUT_MS = 1_000
         const val MAX_TIMEOUT_MS = 30_000
     }

@@ -773,6 +773,90 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('Home and Nodes probe the same live selector with keyboard room',
+      (tester) async {
+    final owner = trafficOwner('8');
+    final runtime = trafficSnapshot(owner, const []);
+    final authority = ValueNotifier(true);
+    addTearDown(authority.dispose);
+    final group = ProxyGroupView(
+      name: 'Gateway',
+      type: 'select',
+      proxies: [...selectorFixtureGroup.proxies, 'Edge Dallas', 'Edge Atlanta'],
+      defaultSelected: 'Edge West',
+    );
+    final profile = ProfileView(
+      id: owner.profileId,
+      sourceName: 'Daily.yaml',
+      configHash: 'profile',
+      engine: 'mihomo',
+      nodes: const [],
+      proxyGroups: [group],
+      rules: const [],
+      warnings: const [],
+    );
+    final groups = <String>[];
+    await _showSelectorWorkspace(
+      tester,
+      size: const Size(360, 640),
+      scale: 1.3,
+      profile: profile,
+      child: ValueListenableBuilder(
+        valueListenable: authority,
+        builder: (context, confirmed, _) => HomeTrafficOverview(
+          owner: owner,
+          profile: profile,
+          minimumStateVersion: runtime.stateVersion,
+          liveWorkspace: true,
+          runtimeConfig: runtime,
+          snapshotAuthorityConfirmed: confirmed,
+          read: (_) async => runtime,
+          onSelectGroupMember: (_, {required closeExistingConnections}) async =>
+              HomeSelectorSelectionResult.confirmed(runtime),
+          onProbeGroup: (groupName) async {
+            groups.add(groupName);
+            return _probe(owner, [('node', 'Edge Japan', 16, '')]);
+          },
+        ),
+      ),
+    );
+    Future<void> tap(Finder target) async {
+      await tester.ensureVisible(target);
+      await tester.tap(target);
+      await tester.pumpAndSettle();
+    }
+
+    final switcher = find.byKey(const Key('home-selector-switch:Gateway'));
+    final probe = find.byKey(const Key('home-selector-probe'));
+    final close = find
+        .bySemanticsIdentifier(homeNetworkInspectionCloseSemanticsIdentifier);
+    await tap(switcher);
+    await tap(probe);
+    expect(find.text('16 ms'), findsOneWidget);
+    await tap(close.hitTestable());
+
+    await tap(find.byTooltip('全部节点'));
+    await tap(
+        find.descendant(of: find.byType(BottomSheet), matching: switcher));
+    final search = find.byKey(const Key('home-selector-search'));
+    await tester.enterText(search, 'Japan');
+    tester.view.viewInsets = const FakeViewPadding(bottom: 245);
+    await tester.pumpAndSettle();
+    expect(search.hitTestable(), findsOneWidget);
+    expect(tester.takeException(), isNull);
+    tester.view.resetViewInsets();
+    FocusManager.instance.primaryFocus?.unfocus();
+    await tester.pumpAndSettle();
+    await tap(probe);
+    expect(find.text('16 ms'), findsOneWidget);
+    expect(groups, ['Gateway', 'Gateway']);
+
+    authority.value = false;
+    await tester.pumpAndSettle();
+    expect(probe, findsNothing);
+    expect(find.text('16 ms'), findsNothing);
+  });
+
   for (final size in const [
     Size(360, 640),
     Size(393, 873),

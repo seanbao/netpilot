@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import '../activity/target_evidence_presentation.dart';
 import '../app/netpilot_theme.dart';
 import '../bridge/models.dart';
+import '../design/connection_controls.dart';
 import '../design/experience_components.dart';
 import '../design/netpilot_haptics.dart';
 import 'home_network_inspector.dart';
@@ -17,6 +18,8 @@ typedef HomeSelectorSnapshot = ({
   LiveSelectorGroupView? liveGroup,
   SelectorGroupOverridesView overrides,
 });
+
+typedef HomeSelectorGroupProbe = Future<PathProbeResultView?> Function();
 
 ({String? member, String label}) _memberSelection(BuildContext context,
     ProxyGroupView group, String? saved, LiveSelectorGroupView? live,
@@ -179,6 +182,9 @@ Future<void> showSelectorGroupSheet(
   Listenable? selectionChanges,
   HomeSelectorSnapshot Function()? currentSelection,
   PathProbeResultView? probeSession,
+  HomeSelectorGroupProbe? onProbeGroup,
+  Map<String, String> memberTypes = const {},
+  NetPilotHaptics haptics = const NetPilotHaptics(),
   Future<bool>? savedGrant,
 }) {
   return HomeSelectorMemberPicker(
@@ -190,6 +196,9 @@ Future<void> showSelectorGroupSheet(
     selectionChanges: selectionChanges,
     currentSelection: currentSelection,
     probeSession: probeSession,
+    onProbeGroup: onProbeGroup,
+    memberTypes: memberTypes,
+    haptics: haptics,
     savedGrant: savedGrant,
   ).show(context);
 }
@@ -205,6 +214,9 @@ class HomeSelectorMemberPicker extends StatefulWidget {
     this.selectionChanges,
     this.currentSelection,
     this.probeSession,
+    this.onProbeGroup,
+    this.memberTypes = const {},
+    this.haptics = const NetPilotHaptics(),
     this.savedGrant,
     this.onBack,
   });
@@ -225,6 +237,9 @@ class HomeSelectorMemberPicker extends StatefulWidget {
   final Listenable? selectionChanges;
   final HomeSelectorSnapshot Function()? currentSelection;
   final PathProbeResultView? probeSession;
+  final HomeSelectorGroupProbe? onProbeGroup;
+  final Map<String, String> memberTypes;
+  final NetPilotHaptics haptics;
   final Future<bool>? savedGrant;
 
   @override
@@ -232,6 +247,7 @@ class HomeSelectorMemberPicker extends StatefulWidget {
 }
 
 class _SelectorGroupSheetState extends State<HomeSelectorMemberPicker> {
+  final _search = TextEditingController();
   late SelectorGroupOverridesView _overrides = widget.overrides;
   late LiveSelectorGroupView? _liveGroup = widget.liveGroup;
   bool _reading = false;
@@ -240,6 +256,12 @@ class _SelectorGroupSheetState extends State<HomeSelectorMemberPicker> {
   bool _busy = false;
   bool _groupProbeInvalidated = false;
   bool _liveUnconfirmed = false;
+  bool _probing = false;
+  bool _probeFailed = false;
+  bool _fastestFirst = false;
+  bool _reachableOnly = false;
+  PathProbeResultView? _recentProbe;
+  BigInt? _probeControlRevision;
 
   HomeSelectorSelectionStatus? _outcome;
   SelectorGroupSelectionAction? _confirmed;
@@ -248,6 +270,47 @@ class _SelectorGroupSheetState extends State<HomeSelectorMemberPicker> {
   void initState() {
     super.initState();
     _refresh();
+  }
+
+  @override
+  void dispose() {
+    _search.dispose();
+    super.dispose();
+  }
+
+  void _clearSearch() => setState(_search.clear);
+
+  Future<void> _probeGroup() async {
+    final probe = widget.onProbeGroup;
+    final selection = widget.currentSelection?.call();
+    if (_probing || _busy || probe == null || selection?.canSwitch == false) {
+      return;
+    }
+    final revision = (selection?.overrides ?? _overrides).controlRevision;
+    setState(() {
+      _probing = true;
+      _probeFailed = false;
+    });
+    PathProbeResultView? result;
+    try {
+      result = await probe();
+    } catch (_) {
+      // Keep the last readings available when the batch cannot be run.
+    }
+    if (!mounted) return;
+    final current = widget.currentSelection?.call();
+    setState(() {
+      _probing = false;
+      if (current?.canSwitch == false ||
+          (current?.overrides ?? _overrides).controlRevision != revision) {
+        return;
+      }
+      _probeFailed = result == null || result.results.isEmpty;
+      if (!_probeFailed) {
+        _recentProbe = result;
+        _probeControlRevision = revision;
+      }
+    });
   }
 
   Future<LiveSelectorGroupsView?> _read({required bool force}) async {
@@ -277,7 +340,7 @@ class _SelectorGroupSheetState extends State<HomeSelectorMemberPicker> {
   Future<void> _apply(SelectorGroupSelectionAction action) async {
     final apply = widget.onSelectGroupMember;
     final selection = widget.currentSelection?.call();
-    if (_busy || apply == null || selection?.canSwitch == false) {
+    if (_busy || _probing || apply == null || selection?.canSwitch == false) {
       return;
     }
     setState(() {
@@ -321,7 +384,7 @@ class _SelectorGroupSheetState extends State<HomeSelectorMemberPicker> {
       }
     });
     if (confirmed && action is SelectGroupMemberAction && !_liveUnconfirmed) {
-      unawaited(const NetPilotHaptics().selectionClick());
+      unawaited(widget.haptics.selectionClick());
     }
   }
 
@@ -353,6 +416,11 @@ class _SelectorGroupSheetState extends State<HomeSelectorMemberPicker> {
     final canChange = scopeAvailable &&
         widget.onSelectGroupMember != null &&
         members.isNotEmpty;
+    final busy = _busy || _probing;
+    final canProbe = scopeAvailable && widget.onProbeGroup != null;
+    final showSearch = members.length >= 6 || _search.text.isNotEmpty;
+    // A compact read-only picker stays useful to callers with just a few rows.
+    final showTools = showSearch || widget.onProbeGroup != null;
     String text(String zh, String en) => targetText(context, zh, en);
     final style = Theme.of(context).textTheme;
     final inlineReset =
@@ -362,7 +430,7 @@ class _SelectorGroupSheetState extends State<HomeSelectorMemberPicker> {
         ? null
         : TextButton(
             key: const Key('home-selector-reset'),
-            onPressed: _busy
+            onPressed: busy
                 ? null
                 : () => _apply(
                       SelectorGroupSelectionAction.resetGroup(
@@ -370,10 +438,15 @@ class _SelectorGroupSheetState extends State<HomeSelectorMemberPicker> {
                     ),
             child: Text(text('恢复默认', 'Reset default')),
           );
+    final memberNames = members.toSet();
+    String pathName(PathProbeItemView item) =>
+        item.path.type == 'direct' ? 'DIRECT' : item.path.name;
+    bool validReading(PathProbeItemView item) => !item.ok || item.delayMs >= 0;
     final measurements = <String, PathProbeItemView>{
       for (final item
           in widget.probeSession?.results ?? const <PathProbeItemView>[])
-        if ((!item.ok || item.delayMs >= 0) &&
+        if (validReading(item) &&
+            memberNames.contains(pathName(item)) &&
             (item.path.type != 'proxy_group' ||
                 !_groupProbeInvalidated &&
                     selection?.groupProbeCurrent != false &&
@@ -382,9 +455,68 @@ class _SelectorGroupSheetState extends State<HomeSelectorMemberPicker> {
             (!dynamic ||
                 item.path.type == 'direct' ||
                 group.proxies.contains(item.path.name)))
-          (item.path.type == 'direct' ? 'DIRECT' : item.path.name): item,
+          pathName(item): item,
     };
+    final recent = <String, PathProbeItemView>{
+      if (scopeAvailable)
+        for (final item in _recentProbe?.results ?? const <PathProbeItemView>[])
+          if (validReading(item) &&
+              memberNames.contains(pathName(item)) &&
+              (item.path.type != 'proxy_group' ||
+                  _probeControlRevision == overrides.controlRevision))
+            pathName(item): item,
+    };
+    final native = liveStale && showTools ? null : live?.memberLatencyMs;
+    int? reachableDelay(String member) {
+      if (recent[member] case final item?) return item.ok ? item.delayMs : null;
+      if (native?[member] case final delay?) return delay;
+      final item = measurements[member];
+      return item?.ok == true ? item!.delayMs : null;
+    }
+
+    final hasReadings = showTools &&
+        (measurements.isNotEmpty ||
+            recent.isNotEmpty ||
+            (native?.keys.any(memberNames.contains) ?? false));
+    String? fastest;
+    int? fastestDelay;
+    if (hasReadings) {
+      for (final member in members) {
+        final delay = reachableDelay(member);
+        if (delay != null &&
+            (fastestDelay == null ||
+                delay < fastestDelay ||
+                delay == fastestDelay && member == source.member)) {
+          fastest = member;
+          fastestDelay = delay;
+        }
+      }
+    }
+    final query = _search.text.trim().toLowerCase();
+    final visibleMembers = [
+      for (final (index, member) in members.indexed)
+        if ((query.isEmpty ||
+                member.toLowerCase().contains(query) ||
+                (widget.memberTypes[member]?.toLowerCase().contains(query) ??
+                    false)) &&
+            (!hasReadings || !_reachableOnly || reachableDelay(member) != null))
+          (index: index, name: member),
+    ];
+    if (hasReadings && _fastestFirst) {
+      visibleMembers.sort((a, b) {
+        final aDelay = reachableDelay(a.name);
+        final bDelay = reachableDelay(b.name);
+        if (aDelay == null && bDelay != null) return 1;
+        if (aDelay != null && bDelay == null) return -1;
+        final byDelay = (aDelay ?? 0).compareTo(bDelay ?? 0);
+        return byDelay != 0 ? byDelay : a.index.compareTo(b.index);
+      });
+    }
     final liveUnconfirmed = _confirmed != null && liveStale;
+    // The connection-aware sheet already reserves the keyboard inset.
+    final keyboardInset = ConnectionControlsScope.maybeOf(context) == null
+        ? MediaQuery.viewInsetsOf(context).bottom
+        : 0.0;
     final status = !scopeAvailable
         ? null
         : _busy
@@ -411,7 +543,7 @@ class _SelectorGroupSheetState extends State<HomeSelectorMemberPicker> {
     return SafeArea(
       top: false,
       child: Padding(
-        padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
+        padding: EdgeInsets.fromLTRB(16, 4, 16, 12 + keyboardInset),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -559,20 +691,157 @@ class _SelectorGroupSheetState extends State<HomeSelectorMemberPicker> {
                                   )
                                 : const SizedBox.shrink(),
                           ),
+                        if (showSearch)
+                          Padding(
+                            padding: const EdgeInsets.only(bottom: 8),
+                            child: TextField(
+                              key: const Key('home-selector-search'),
+                              controller: _search,
+                              onChanged: (_) => setState(() {}),
+                              textInputAction: TextInputAction.search,
+                              decoration: InputDecoration(
+                                labelText: text('搜索成员', 'Search members'),
+                                prefixIcon: const Icon(Icons.search),
+                                suffixIcon: _search.text.isEmpty
+                                    ? null
+                                    : IconButton(
+                                        tooltip: text('清空搜索', 'Clear search'),
+                                        onPressed: _clearSearch,
+                                        icon: const Icon(Icons.close),
+                                      ),
+                              ),
+                            ),
+                          ),
+                        if (canProbe || hasReadings)
+                          Padding(
+                            padding: const EdgeInsets.only(bottom: 8),
+                            child: Wrap(
+                              spacing: 6,
+                              crossAxisAlignment: WrapCrossAlignment.center,
+                              children: [
+                                if (canProbe)
+                                  OutlinedButton.icon(
+                                    key: const Key('home-selector-probe'),
+                                    onPressed: busy || members.isEmpty
+                                        ? null
+                                        : _probeGroup,
+                                    icon: const Icon(Icons.speed, size: 18),
+                                    label: Text(_probing
+                                        ? text('测速中…', 'Testing…')
+                                        : text('测速', 'Test speed')),
+                                  ),
+                                if (hasReadings)
+                                  FilledButton.tonal(
+                                    key:
+                                        const Key('home-selector-pick-fastest'),
+                                    onPressed: busy ||
+                                            !canChange ||
+                                            fastest == null ||
+                                            fastest == source.member
+                                        ? null
+                                        : () => _apply(
+                                              SelectorGroupSelectionAction
+                                                  .select(
+                                                groupName: group.name,
+                                                memberName: fastest!,
+                                              ),
+                                            ),
+                                    child: Text(text('选最快', 'Pick fastest')),
+                                  ),
+                              ],
+                            ),
+                          ),
+                        if (_probing)
+                          Padding(
+                            padding: const EdgeInsets.only(bottom: 8),
+                            child: LinearProgressIndicator(
+                              minHeight: 2,
+                              value: ExperienceMotion.inspection(context) ==
+                                      Duration.zero
+                                  ? .35
+                                  : null,
+                              semanticsLabel: text('正在测速', 'Testing speed'),
+                            ),
+                          ),
+                        if (canProbe && _probeFailed)
+                          Semantics(
+                            liveRegion: true,
+                            child: Text(text('测速未完成，请重试。',
+                                'Speed test could not finish. Try again.')),
+                          ),
+                        if (hasReadings)
+                          Wrap(
+                            spacing: 6,
+                            children: [
+                              ChoiceChip(
+                                label: Text(text('默认顺序', 'Default')),
+                                selected: !_fastestFirst,
+                                onSelected: (_) =>
+                                    setState(() => _fastestFirst = false),
+                                materialTapTargetSize:
+                                    MaterialTapTargetSize.padded,
+                              ),
+                              ChoiceChip(
+                                label: Text(text('延迟最快', 'Fastest first')),
+                                selected: _fastestFirst,
+                                onSelected: (_) =>
+                                    setState(() => _fastestFirst = true),
+                                materialTapTargetSize:
+                                    MaterialTapTargetSize.padded,
+                              ),
+                              FilterChip(
+                                label: Text(text('仅看可用', 'Reachable only')),
+                                selected: _reachableOnly,
+                                onSelected: (value) =>
+                                    setState(() => _reachableOnly = value),
+                                materialTapTargetSize:
+                                    MaterialTapTargetSize.padded,
+                              ),
+                            ],
+                          ),
+                        if (visibleMembers.isEmpty && members.isNotEmpty)
+                          ExperienceMessage(
+                            icon: Icons.search_off,
+                            title: query.isNotEmpty
+                                ? text('没有匹配的成员。', 'No matching members.')
+                                : text('没有测得可用成员。', 'No reachable members.'),
+                            action: query.isEmpty
+                                ? null
+                                : TextButton(
+                                    key:
+                                        const Key('home-selector-clear-search'),
+                                    onPressed: _clearSearch,
+                                    child: Text(text('清空搜索', 'Clear search')),
+                                  ),
+                          ),
                       ],
                     ),
                   ),
                   SliverList.builder(
-                    itemCount: members.length,
+                    itemCount: visibleMembers.length,
                     itemBuilder: (context, index) {
-                      final member = members[index];
+                      final member = visibleMembers[index].name;
                       final active = member == source.member;
-                      final nativeDelay = live?.memberLatencyMs[member];
+                      final latest = recent[member];
+                      final nativeDelay = native?[member];
+                      final measurement = measurements[member];
+                      final latency = latest != null
+                          ? HomeProbeLatencyPill(
+                              measurement: latest, selectorColors: showTools)
+                          : nativeDelay != null
+                              ? HomeProbeLatencyPill.native(
+                                  delayMs: nativeDelay,
+                                  selectorColors: showTools)
+                              : measurement != null
+                                  ? HomeProbeLatencyPill(
+                                      measurement: measurement,
+                                      selectorColors: showTools)
+                                  : null;
                       return Padding(
                         padding: const EdgeInsets.only(bottom: 6),
                         child: Semantics(
                           button: true,
-                          enabled: !_busy && canChange,
+                          enabled: !busy && canChange,
                           selected: active,
                           child: ExperienceTactile(
                             child: Material(
@@ -590,7 +859,7 @@ class _SelectorGroupSheetState extends State<HomeSelectorMemberPicker> {
                               clipBehavior: Clip.antiAlias,
                               child: InkWell(
                                 key: ValueKey('home-selector-member:$member'),
-                                onTap: _busy || !canChange
+                                onTap: busy || !canChange
                                     ? null
                                     : () => _apply(
                                         SelectorGroupSelectionAction.select(
@@ -611,9 +880,7 @@ class _SelectorGroupSheetState extends State<HomeSelectorMemberPicker> {
                                       runSpacing: 5,
                                       children: [
                                         Text(member, style: style.titleSmall),
-                                        if (active ||
-                                            nativeDelay != null ||
-                                            measurements.containsKey(member))
+                                        if (active || latency != null)
                                           Wrap(
                                             crossAxisAlignment:
                                                 WrapCrossAlignment.center,
@@ -626,13 +893,7 @@ class _SelectorGroupSheetState extends State<HomeSelectorMemberPicker> {
                                                   icon: Icons.check_rounded,
                                                   tone: ExperienceTone.action,
                                                 ),
-                                              if (nativeDelay != null)
-                                                HomeProbeLatencyPill.native(
-                                                    delayMs: nativeDelay)
-                                              else if (measurements[member]
-                                                  case final measurement?)
-                                                HomeProbeLatencyPill(
-                                                    measurement: measurement),
+                                              if (latency != null) latency,
                                             ],
                                           ),
                                       ],
@@ -659,7 +920,7 @@ class _SelectorGroupSheetState extends State<HomeSelectorMemberPicker> {
                           'Close existing connections in this group'),
                       style: style.titleSmall),
                   value: _closeExisting,
-                  onChanged: _busy
+                  onChanged: busy
                       ? null
                       : (value) => setState(() => _closeExisting = value),
                   contentPadding:

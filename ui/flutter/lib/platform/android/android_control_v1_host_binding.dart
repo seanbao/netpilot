@@ -102,6 +102,7 @@ abstract final class AndroidControlV1HostBinding {
     return ControlV1HostBinding(
       platform: common.Platform.PLATFORM_ANDROID,
       exchange: transport.exchange,
+      androidInspections: const NetPilotAndroidInspections(),
       inlineProfileSourceName: 'android-inline',
       // The first Android negotiation also performs bounded process-authority
       // bootstrap. Keep that cold-readiness budget separate from the deadline

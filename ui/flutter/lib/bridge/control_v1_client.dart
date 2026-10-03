@@ -872,8 +872,11 @@ class NetPilotControlV1Client
   @override
   late final DailyUseClientPort? dailyUse = ControlV1DailyUseClient(_execute,
       nowMs: _nowMs,
+      readInstalledAppKinds: androidInspections?.installedAppKinds,
       supportsOperation: (operation) async =>
           (await _ensureNegotiated()).capabilities[operation]?.enabled == true);
+
+  final NetPilotAndroidInspections? androidInspections;
   NetPilotControlV1Client({
     required ControlV1HostBinding hostBinding,
     String clientName = 'netpilot-flutter',
@@ -889,6 +892,7 @@ class NetPilotControlV1Client
         controlV1DiagnosticsExportDefaultMaxQueries,
     int profileCatalogPageSize = ProfileCatalogLoader.defaultPageSize,
   })  : _exchange = hostBinding.exchange,
+        androidInspections = hostBinding.androidInspections,
         _platform = hostBinding.platform,
         _clientName = clientName,
         _clientVersion = clientVersion,

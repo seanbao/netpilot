@@ -170,15 +170,21 @@ class AppVpnScopeView {
       required Iterable<String> packages,
       this.configurationRevision = ''})
       : packages = List.unmodifiable(packages);
+  static const maxPackages = 512;
   final String mode;
   final List<String> packages;
   final String configurationRevision;
 }
 
 class InstalledAppView {
-  const InstalledAppView({required this.packageName, required this.label});
+  const InstalledAppView({
+    required this.packageName,
+    required this.label,
+    this.isSystem,
+  });
   final String packageName;
   final String label;
+  final bool? isSystem;
 }
 
 class RuleDraftDocumentView {

@@ -700,6 +700,12 @@ class HomePagePresenter {
                         : (groupName) => controller.hasSavedSelectorGroupGrant(
                             profile.id, groupName),
                 probeInProgress: probeInProgress,
+                onProbeGroup:
+                    !controller.supportsSelectorGroupProbes || liveOwner == null
+                        ? null
+                        : (groupName) async => currentLiveScope()
+                            ? controller.probeSelectorGroup(groupName)
+                            : null,
                 onProbePaths: !controller.supportsPathProbes ||
                         liveOwner == null ||
                         interactionsBlocked && !probeInProgress

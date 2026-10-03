@@ -2,6 +2,7 @@ package app.netpilot.android
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.ByteArrayInputStream
@@ -64,6 +65,31 @@ class MihomoDelayProbeClientTest {
         assertTrue(capturedURL.contains("expected=200-599"))
         assertEquals("Bearer ${"a".repeat(64)}", connection?.getRequestProperty("Authorization"))
         assertFalse(request().toString().contains("a".repeat(64)))
+    }
+
+    @Test
+    fun groupDelayUsesTheAuthenticatedSelectorEndpointAndReadsAllMembers() {
+        lateinit var connection: FakeHttpURLConnection
+        val client = MihomoDelayProbeClient(openConnection = { url ->
+            FakeHttpURLConnection(url, 200, """{"Tokyo":46,"US":312,"Unreachable":0}""")
+                .also { connection = it }
+        })
+
+        assertEquals(mapOf("Tokyo" to 46, "US" to 312), client.probeGroup(request(tag = "Edge / 主")))
+        assertTrue(connection.url.toString().startsWith(
+            "http://127.0.0.1:39100/group/Edge%20%2F%20%E4%B8%BB/delay?",
+        ))
+        assertEquals("Bearer ${"a".repeat(64)}", connection.getRequestProperty("Authorization"))
+        assertFalse(connection.instanceFollowRedirects)
+    }
+
+    @Test
+    fun groupDelayDistinguishesFailedMembersFromAnUnavailableBatch() {
+        val timeout = MihomoDelayProbeClient(openConnection = { FakeHttpURLConnection(it, 504) })
+        val unavailable = MihomoDelayProbeClient(openConnection = { FakeHttpURLConnection(it, 503) })
+
+        assertEquals(emptyMap<String, Int>(), timeout.probeGroup(request()))
+        assertNull(unavailable.probeGroup(request()))
     }
 
     @Test

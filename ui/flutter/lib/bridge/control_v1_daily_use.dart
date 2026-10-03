@@ -24,17 +24,20 @@ typedef DailyUseExecute = Future<control.ExecuteResponse> Function(
 });
 
 /// One operation family uses the existing negotiated, bounded transport and
-/// durable mutation recovery. No second channel or storage authority is added.
+/// durable mutation recovery.
 class ControlV1DailyUseClient
     implements DailyUseClientPort, ProfileSubscriptionCheckClientPort {
   ControlV1DailyUseClient(this._execute,
       {int Function()? nowMs,
+      Future<Map<String, bool>> Function()? readInstalledAppKinds,
       Future<bool> Function(common.Operation)? supportsOperation})
       : _supportsOperation = supportsOperation,
+        _readInstalledAppKinds = readInstalledAppKinds,
         _nowMs = nowMs ?? (() => DateTime.now().millisecondsSinceEpoch);
   final DailyUseExecute _execute;
   final int Function() _nowMs;
   final Future<bool> Function(common.Operation)? _supportsOperation;
+  final Future<Map<String, bool>> Function()? _readInstalledAppKinds;
   static const maxBackupBytes = 4 * 1024 * 1024;
   static final _package =
       RegExp(r'^[A-Za-z][A-Za-z0-9_]*(\.[A-Za-z][A-Za-z0-9_]*)+$');
@@ -431,7 +434,7 @@ class ControlV1DailyUseClient
     if (response.profileId != profileId ||
         !_revision.hasMatch(response.configurationRevision) ||
         !response.hasScope() ||
-        response.scope.packageNames.length > 512 ||
+        response.scope.packageNames.length > AppVpnScopeView.maxPackages ||
         response.scope.packageNames.toSet().length !=
             response.scope.packageNames.length ||
         response.scope.packageNames
@@ -499,10 +502,21 @@ class ControlV1DailyUseClient
       throw const FormatException(
           'installed applications exceed the supported bounds');
     }
-    return response.apps
-        .map((app) =>
-            InstalledAppView(packageName: app.packageName, label: app.label))
-        .toList(growable: false);
+    var kinds = const <String, bool>{};
+    try {
+      kinds = await _readInstalledAppKinds?.call() ?? kinds;
+    } catch (_) {
+      // Classifications are best effort. The validated app inventory is enough
+      // to edit the scope if Android cannot supply its flags.
+    }
+    return [
+      for (final app in response.apps)
+        InstalledAppView(
+          packageName: app.packageName,
+          label: app.label,
+          isSystem: kinds[app.packageName],
+        ),
+    ];
   }
 
   static bool _draftIdentity(String value, {bool allowEmpty = false}) =>

@@ -126,6 +126,98 @@ extension HomeRuntimeActions on HomeController {
         : null;
   }
 
+  bool get supportsSelectorGroupProbes =>
+      supportsPathProbes && _bridge.androidInspections != null;
+
+  Future<PathProbeResultView?> probeSelectorGroup(String groupName) async {
+    final inspections = _bridge.androidInspections;
+    final profile = _workspace.profile;
+    final config = _workspace.runtimeConfig;
+    if (inspections == null ||
+        !supportsPathProbes ||
+        profile == null ||
+        config == null ||
+        _operation.busy ||
+        _selectorGroupSelectionInProgress ||
+        state.tunnelMutationBlocked ||
+        state.tunnelStatusUnconfirmed ||
+        _tunnelStopInProgress) {
+      return null;
+    }
+    RuntimeEvidenceOwner? owner() => currentRuntimeEvidenceOwner(
+        profileId: profile.id, tunnelStatus: _tunnelStatus);
+    final expectedOwner = owner();
+    if (expectedOwner == null) return null;
+    bool stillCurrent() =>
+        isActive &&
+        !state.tunnelStatusUnconfirmed &&
+        !_tunnelStopInProgress &&
+        owner() == expectedOwner &&
+        _workspace.profile?.contentSha256 == profile.contentSha256 &&
+        _workspace.runtimeConfig?.configurationRevision ==
+            config.configurationRevision &&
+        _workspace.runtimeConfig?.selectorOverrides.controlRevision ==
+            config.selectorOverrides.controlRevision;
+
+    PathProbeResultView? result;
+    await runOperation(() async {
+      final live = await readLiveSelectorGroups();
+      final group = live?.groups[groupName];
+      if (live == null || group == null || !stillCurrent()) return;
+      final policy = config.runtimePolicy;
+      final url = probeUrlController.text.trim();
+      final expected = policy.probeExpected;
+      final delays = await inspections.probeSelectorGroup(
+        profileId: profile.id,
+        groupName: groupName,
+        ownerEpoch: live.ownerEpoch,
+        url: url,
+        timeoutMs: policy.probeTimeoutMs.clamp(1000, 30000),
+        expected: expected,
+      );
+      if (delays == null || !stillCurrent()) return;
+      final groups = {for (final group in profile.proxyGroups) group.name};
+      final items = [
+        for (final member in group.effectiveMembers)
+          if (delays.containsKey(member))
+            PathProbeItemView(
+              path: PathRefView(
+                type: member == 'DIRECT'
+                    ? 'direct'
+                    : groups.contains(member)
+                        ? 'proxy_group'
+                        : 'node',
+                name: member == 'DIRECT' ? '' : member,
+              ),
+              tag: member,
+              ok: delays[member] != null,
+              delayMs: delays[member] ?? -1,
+              statusCode: 0,
+              expected: expected,
+              error: delays[member] == null ? 'probe failed' : '',
+            ),
+      ];
+      // These readings belong to this picker. They are not routing samples.
+      result = PathProbeResultView(
+        profileId: profile.id,
+        url: url,
+        expected: expected,
+        pathSource: 'request',
+        recordSamples: false,
+        samplesRecorded: false,
+        sampleCount: 0,
+        sampleError: '',
+        cacheUpdated: false,
+        reloadRequested: false,
+        pathCountTotal: group.effectiveMembers.length,
+        maxPaths: group.effectiveMembers.length,
+        pathsTruncated: items.length < group.effectiveMembers.length,
+        results: items,
+      );
+    }, shouldReportError: () => false);
+    return stillCurrent() ? result : null;
+  }
+
   Future<HomeSelectorSelectionResult> setSelectorGroupSelection(
     SelectorGroupSelectionAction action, {
     bool closeExistingConnections = false,

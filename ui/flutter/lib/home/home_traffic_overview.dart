@@ -59,6 +59,7 @@ class HomeTrafficOverview extends StatefulWidget {
       this.pathProbeResult,
       this.probeInProgress = false,
       this.onProbePaths,
+      this.onProbeGroup,
       this.onConfigureAdaptiveRouting,
       this.onOpen,
       this.onOpenWorkspaceTarget,
@@ -85,6 +86,7 @@ class HomeTrafficOverview extends StatefulWidget {
   final PathProbeResultView? pathProbeResult;
   final bool probeInProgress;
   final VoidCallback? onProbePaths;
+  final Future<PathProbeResultView?> Function(String groupName)? onProbeGroup;
   final VoidCallback? onConfigureAdaptiveRouting;
   final ValueChanged<TargetIdentityView>? onOpen;
   final ValueChanged<TargetIdentityView>? onOpenWorkspaceTarget;
@@ -692,6 +694,22 @@ class _HomeTrafficOverviewState extends State<HomeTrafficOverview>
                 return _readLiveSelectors(force: force);
               },
         probeSession: currentProbe(),
+        onProbeGroup: widget.onProbeGroup == null
+            ? null
+            : () {
+                if (!canSwitchSelector() || widget.probeInProgress) {
+                  return Future.value();
+                }
+                return widget.onProbeGroup?.call(group.name) ?? Future.value();
+              },
+        memberTypes: {
+          for (final node in widget.profile?.nodes ?? const <NodeView>[])
+            node.displayName: node.type,
+          for (final group
+              in widget.profile?.proxyGroups ?? const <ProxyGroupView>[])
+            group.name: group.type,
+          'DIRECT': 'direct',
+        },
         savedGrant: savedGrant,
         onSelectGroupMember: (action,
             {required closeExistingConnections}) async {

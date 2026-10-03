@@ -193,6 +193,193 @@ void main() {
     expect(client.calls, isEmpty);
   });
 
+  testWidgets('selected first brings saved apps to the top of a lazy list',
+      (tester) async {
+    final client = _Client()
+      ..scope = AppVpnScopeView(mode: 'include', packages: const ['org.app199'])
+      ..apps = [
+        for (var i = 0; i < 200; i++)
+          InstalledAppView(packageName: 'org.app$i', label: 'App $i'),
+      ];
+    await tester.pumpWidget(_app(client));
+    await tester.pumpAndSettle();
+    final order = find.byKey(const Key('app-scope-selected-first'));
+    final first = find.byKey(const Key('app-scope-org.app0'));
+    final selected = find.byKey(const Key('app-scope-org.app199'));
+    await _reveal(tester, order);
+    expect(first, findsOneWidget);
+    expect(selected, findsNothing);
+
+    await tester.tap(order);
+    await tester.pumpAndSettle();
+    expect(
+        tester.getTopLeft(selected).dy, lessThan(tester.getTopLeft(first).dy));
+    expect(tester.widget<CheckboxListTile>(selected).value, isTrue);
+    expect(find.byType(CheckboxListTile).evaluate().length, lessThan(40));
+
+    await tester.tap(order);
+    await tester.pumpAndSettle();
+    expect(selected, findsNothing);
+    expect(client.calls, isEmpty);
+  });
+
+  testWidgets('app kind and case-insensitive search compose and clear in place',
+      (tester) async {
+    final client = _Client()..apps = _classifiedApps;
+    await tester.pumpWidget(_app(client));
+    await tester.pumpAndSettle();
+    final search = find.byKey(const Key('app-scope-search'));
+    await _reveal(tester, find.text('System apps'));
+    await tester.tap(find.text('System apps'));
+    await tester.pumpAndSettle();
+    expect(find.text('Work Settings'), findsOneWidget);
+    expect(find.text('Work Browser'), findsNothing);
+    expect(find.text('1 selected / 4 apps'), findsOneWidget);
+
+    await _reveal(tester, search);
+    await tester.enterText(search, ' BROW ');
+    await tester.pumpAndSettle();
+    expect(find.text('No matching applications.'), findsOneWidget);
+    await _reveal(tester, find.text('User apps'));
+    await tester.tap(find.text('User apps'));
+    await tester.pumpAndSettle();
+    expect(find.text('Work Browser'), findsOneWidget);
+    expect(find.text('Personal Mail'), findsNothing);
+
+    await tester.enterText(search, ' ORG.WORK.SYS ');
+    await tester.pumpAndSettle();
+    expect(find.text('No matching applications.'), findsOneWidget);
+    await tester.tap(find.text('All apps'));
+    await tester.pumpAndSettle();
+    expect(find.text('Work Settings'), findsOneWidget);
+    expect(find.text('org.work.sys'), findsOneWidget);
+    await tester.tap(find.byKey(const Key('app-scope-clear-search')));
+    await tester.pumpAndSettle();
+    expect(tester.widget<TextField>(search).controller!.text, isEmpty);
+    await _reveal(tester, find.byKey(const Key('app-scope-org.personal.mail')));
+    expect(find.text('Personal Mail'), findsOneWidget);
+    expect(client.calls, isEmpty);
+  });
+
+  for (final mode in ['include', 'exclude']) {
+    testWidgets('$mode bulk actions edit only the draft and its matches',
+        (tester) async {
+      final client = _Client()
+        ..scope =
+            AppVpnScopeView(mode: mode, packages: const ['org.missing.app'])
+        ..apps = _classifiedApps;
+      final bulk = find.byKey(const Key('app-scope-select-matching'));
+      final clear = find.byKey(const Key('app-scope-clear-selected'));
+      final search = find.byKey(const Key('app-scope-search'));
+      await tester.pumpWidget(_app(client));
+      await tester.pumpAndSettle();
+      await _reveal(tester, search);
+      expect(bulk, findsNothing);
+      await tester.enterText(search, 'work');
+      await tester.pumpAndSettle();
+      await _reveal(tester, find.text('User apps'));
+      await tester.tap(find.text('User apps'));
+      await tester.pumpAndSettle();
+      await _reveal(tester, bulk);
+      await tester.tap(bulk);
+      await tester.pumpAndSettle();
+      final browser = find.byKey(const Key('app-scope-org.work.browser'));
+      expect(tester.widget<CheckboxListTile>(browser).value, isTrue);
+      expect(find.text('2 selected / 4 apps'), findsOneWidget);
+      expect(bulk, findsNothing);
+
+      await _reveal(tester, clear);
+      await tester.tap(clear);
+      await tester.pumpAndSettle();
+      expect(find.text('0 selected / 3 apps'), findsOneWidget);
+      expect(tester.widget<CheckboxListTile>(browser).value, isFalse);
+      expect(clear, findsNothing);
+      final save =
+          tester.widget<FilledButton>(find.byKey(const Key('app-scope-save')));
+      expect(save.onPressed, mode == 'include' ? isNull : isNotNull);
+      expect(client.calls, isEmpty);
+    });
+  }
+
+  testWidgets('select matching rejects the full batch above the package cap',
+      (tester) async {
+    final client = _Client()
+      ..scope = AppVpnScopeView(mode: 'include', packages: [
+        'org.work.browser',
+        for (var i = 0; i < 510; i++) 'org.saved.app$i',
+      ])
+      ..apps = [
+        ..._classifiedApps,
+        const InstalledAppView(
+            packageName: 'org.work.chat', label: 'Work Chat'),
+      ];
+    await tester.pumpWidget(_app(client));
+    await tester.pumpAndSettle();
+    final search = find.byKey(const Key('app-scope-search'));
+    final bulk = find.byKey(const Key('app-scope-select-matching'));
+    final settings = find.byKey(const Key('app-scope-org.work.sys'));
+    await _reveal(tester, search);
+    await tester.enterText(search, 'work');
+    await tester.pumpAndSettle();
+    await _reveal(tester, bulk);
+    expect(tester.widget<TextButton>(bulk).onPressed, isNull);
+    expect(find.text('You can select up to 512 apps. Narrow your search.'),
+        findsOneWidget);
+    expect(find.text('511 selected / 514 apps'), findsOneWidget);
+    expect(tester.widget<CheckboxListTile>(settings).value, isFalse);
+
+    await _reveal(tester, search);
+    await tester.enterText(search, 'chat');
+    await tester.pumpAndSettle();
+    await _reveal(tester, bulk);
+    expect(tester.widget<TextButton>(bulk).onPressed, isNotNull);
+    await tester.tap(bulk);
+    await tester.pumpAndSettle();
+    expect(find.text('512 selected / 514 apps'), findsOneWidget);
+    await _reveal(tester, search);
+    await tester.enterText(search, 'settings');
+    await tester.pumpAndSettle();
+    expect(tester.widget<CheckboxListTile>(settings).onChanged, isNull);
+    expect(client.calls, isEmpty);
+  });
+
+  for (final size in [const Size(360, 640), const Size(760, 900)]) {
+    for (final language in AppLanguage.values) {
+      for (final scale in [1.0, 1.2, 1.3]) {
+        testWidgets('app list tools fit $size at $scale in ${language.name}',
+            (tester) async {
+          tester.view.devicePixelRatio = 1;
+          tester.view.physicalSize = size;
+          addTearDown(tester.view.reset);
+          final client = _Client()..apps = _classifiedApps;
+          await tester
+              .pumpWidget(_app(client, language: language, scale: scale));
+          await tester.pumpAndSettle();
+          final search = find.byKey(const Key('app-scope-search'));
+          await _reveal(tester, search);
+          await tester.enterText(search, 'work');
+          await tester.pumpAndSettle();
+          final controls = [
+            find.byKey(const Key('app-scope-clear-search')),
+            find.text(language == AppLanguage.zh ? '系统应用' : 'System apps'),
+            find.byKey(const Key('app-scope-selected-first')),
+            find.byKey(const Key('app-scope-clear-selected')),
+            find.byKey(const Key('app-scope-select-matching')),
+            find.byKey(const Key('app-scope-org.work.browser')),
+          ];
+          for (final control in controls) {
+            await _reveal(tester, control);
+            expect(control.hitTestable(), findsOneWidget);
+          }
+          for (final control in [controls.first, ...controls.skip(2)]) {
+            expect(tester.getSize(control).height, greaterThanOrEqualTo(48));
+          }
+          expect(tester.takeException(), isNull);
+        });
+      }
+    }
+  }
+
   testWidgets('saved scope with failed refresh never offers another save',
       (tester) async {
     final client = _Client()..failUpdate = false;
@@ -698,6 +885,17 @@ void main() {
     });
   }
 }
+
+const _classifiedApps = [
+  InstalledAppView(
+      packageName: 'org.work.browser', label: 'Work Browser', isSystem: false),
+  InstalledAppView(
+      packageName: 'org.work.sys', label: 'Work Settings', isSystem: true),
+  InstalledAppView(
+      packageName: 'org.personal.mail',
+      label: 'Personal Mail',
+      isSystem: false),
+];
 
 final _handle = NetPilotMutationHandle(common.MutationRef(
   logicalId: 'm1:1000:2000:11111111111111111111111111111111',

@@ -232,13 +232,18 @@ internal class AndroidMainActivityComposition private constructor(
                 closeVpnPermissionLifecycle = vpnPermissionLifecycle::close,
                 registerControlV1 = { messenger: BinaryMessenger ->
                     val authorityEvents = AndroidTunnelAuthorityEventRegistrar.register(messenger)
+                    var inspections: AutoCloseable? = null
                     try {
+                        inspections = AndroidInspections.register(messenger, applicationContext)
                         val controlV1 = deferredControlV1ProductionBindings.register(messenger)
                         AndroidCompositeFlutterChannelRegistration(
                             authorityEvents,
+                            inspections,
                             controlV1,
                         )
                     } catch (failure: Throwable) {
+                        runCatching { inspections?.close() }
+                            .onFailure(failure::addSuppressed)
                         runCatching { authorityEvents.close() }
                             .onFailure(failure::addSuppressed)
                         throw failure

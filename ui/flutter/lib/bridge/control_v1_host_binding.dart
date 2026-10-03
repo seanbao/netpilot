@@ -22,6 +22,7 @@ final class ControlV1HostBinding {
     required this.negotiationTimeout,
     required Iterable<common.Operation> requiredOperations,
     required Iterable<common.Operation> optionalOperations,
+    this.androidInspections,
   })  : inlineProfileSourceName = inlineProfileSourceName.trim(),
         requiredOperations = List<common.Operation>.unmodifiable(
           requiredOperations,
@@ -77,6 +78,7 @@ final class ControlV1HostBinding {
 
   final common.Platform platform;
   final NetPilotControlV1Exchange exchange;
+  final NetPilotAndroidInspections? androidInspections;
   final String inlineProfileSourceName;
   final Duration negotiationTimeout;
   final List<common.Operation> requiredOperations;

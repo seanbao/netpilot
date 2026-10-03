@@ -77,6 +77,55 @@ class NetPilotControlV1BinaryTransport {
   }
 }
 
+/// Android-only presentation data that the Control-V1 read models do not
+/// carry. A missing value leaves the standard Control-V1 surfaces available.
+class NetPilotAndroidInspections {
+  const NetPilotAndroidInspections({
+    BasicMessageChannel<Object?> channel = const BasicMessageChannel<Object?>(
+      'netpilot/android-inspections',
+      StandardMessageCodec(),
+    ),
+  }) : _channel = channel;
+
+  final BasicMessageChannel<Object?> _channel;
+
+  Future<Map<String, bool>> installedAppKinds() async {
+    try {
+      final response = await _channel.send(const ['installedAppKinds']).timeout(
+          const Duration(seconds: 3));
+      if (response is Map && response.length <= 512) {
+        return Map<String, bool>.from(response);
+      }
+    } on TimeoutException {
+      // Installation kinds are optional for the application scope editor.
+    }
+    return const {};
+  }
+
+  Future<Map<String, int?>?> probeSelectorGroup({
+    required String profileId,
+    required String groupName,
+    required String ownerEpoch,
+    required String url,
+    required int timeoutMs,
+    required String expected,
+  }) async {
+    final response = await _channel.send([
+      'probeSelectorGroup',
+      profileId,
+      groupName,
+      ownerEpoch,
+      url,
+      timeoutMs,
+      expected,
+    ]).timeout(Duration(milliseconds: timeoutMs + 5000));
+    if (response is! Map || response.isEmpty || response.length > 512) {
+      return null;
+    }
+    return Map<String, int?>.from(response);
+  }
+}
+
 /// Presentation-only invalidation hints emitted after Android publishes a new
 /// durable Host authority. Each hint triggers a fresh typed status read; event
 /// payloads never become a second tunnel-state authority in Flutter.

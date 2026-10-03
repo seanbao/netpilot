@@ -25,4 +25,20 @@ class AndroidInstalledAppsProviderTest {
         }
         assertThrows(IllegalStateException::class.java) { provider.listInstalledApps() }
     }
+
+    @Test fun appKindsUseTheSameFilteredInventoryAsTheScopeEditor() {
+        val provider = AndroidInstalledAppsProvider("app.netpilot.android") { listOf(
+            AndroidInstalledApp("app.netpilot.android", "NetPilot"),
+            AndroidInstalledApp("org.work.browser", "Browser"),
+            AndroidInstalledApp("com.android.settings", "Settings", isSystem = true),
+            AndroidInstalledApp("com.android.settings", "Second activity", isSystem = true),
+            AndroidInstalledApp("bad package", "Invalid", isSystem = true),
+        ) }
+        assertEquals(
+            mapOf("org.work.browser" to false, "com.android.settings" to true),
+            provider.installedAppKinds(),
+        )
+        assertEquals(provider.listInstalledApps().appsList.map { it.packageName }.toSet(),
+            provider.installedAppKinds().keys)
+    }
 }

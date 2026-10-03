@@ -98,8 +98,35 @@ internal class MihomoDelayProbeClient(
         }
     }
 
-    fun delayEndpoint(request: MihomoDelayProbeRequest): String {
-        return "http://127.0.0.1:${request.clashPort}/proxies/${urlEncode(request.tag.trim())}/delay" +
+    /** Uses the same authenticated delay controller for all members of a live selector. */
+    fun probeGroup(request: MihomoDelayProbeRequest): Map<String, Int>? {
+        if (!CONTROLLER_SECRET_PATTERN.matches(request.controllerSecret)) return null
+        val connection = openConnection(URL(delayEndpoint(request, "group")))
+        return try {
+            connection.connectTimeout = 2000
+            connection.readTimeout = request.timeoutMS + 1500
+            connection.instanceFollowRedirects = false
+            connection.requestMethod = "GET"
+            connection.setRequestProperty("Authorization", "Bearer ${request.controllerSecret}")
+            when (connection.responseCode) {
+                HttpURLConnection.HTTP_OK -> {
+                    val body = connection.inputStream.bufferedReader().use { JSONObject(it.readText()) }
+                    body.keys().asSequence().associateWith { key ->
+                        body.getInt(key).also { require(it in 0..65535) }
+                    }.filterValues { it > 0 }
+                }
+                HttpURLConnection.HTTP_GATEWAY_TIMEOUT -> emptyMap()
+                else -> null
+            }
+        } finally {
+            connection.disconnect()
+        }
+    }
+
+    fun delayEndpoint(request: MihomoDelayProbeRequest): String = delayEndpoint(request, "proxies")
+
+    private fun delayEndpoint(request: MihomoDelayProbeRequest, collection: String): String {
+        return "http://127.0.0.1:${request.clashPort}/$collection/${urlEncode(request.tag.trim())}/delay" +
             "?url=${urlEncode(request.targetURL)}" +
             "&timeout=${request.timeoutMS}" +
             "&expected=${urlEncode(request.expected)}"

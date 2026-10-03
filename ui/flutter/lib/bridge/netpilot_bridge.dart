@@ -11,6 +11,7 @@ import 'package:netpilot/bridge/gen/netpilot/v1/common.pb.dart' as common;
 import 'control_v1_client.dart';
 import 'control_v1_mutation_recovery.dart';
 import 'control_v1_path_probe_adapter.dart';
+import 'control_v1_transport.dart';
 import 'host_control_coordinator.dart';
 import 'models.dart';
 import 'daily_use_models.dart';
@@ -163,6 +164,11 @@ class NetPilotBridge {
     final client = _controlV1Client;
     return client is! NetPilotControlV1Client ||
         client.requestsOperation(common.Operation.OPERATION_PROBE_PATHS);
+  }
+
+  NetPilotAndroidInspections? get androidInspections {
+    final client = _controlV1Client;
+    return client is NetPilotControlV1Client ? client.androidInspections : null;
   }
 
   bool get androidConnectionOwnerRulesAvailable {

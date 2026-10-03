@@ -761,16 +761,22 @@ class HomeNetworkInspectionCloseButton extends StatelessWidget {
 }
 
 class HomeProbeLatencyPill extends StatelessWidget {
-  const HomeProbeLatencyPill(
-      {super.key, required PathProbeItemView measurement})
-      : _measurement = measurement,
+  const HomeProbeLatencyPill({
+    super.key,
+    required PathProbeItemView measurement,
+    this.selectorColors = false,
+  })  : _measurement = measurement,
         _nativeDelay = null;
-  const HomeProbeLatencyPill.native({super.key, required int delayMs})
-      : _measurement = null,
+  const HomeProbeLatencyPill.native({
+    super.key,
+    required int delayMs,
+    this.selectorColors = false,
+  })  : _measurement = null,
         _nativeDelay = delayMs;
 
   final PathProbeItemView? _measurement;
   final int? _nativeDelay;
+  final bool selectorColors;
 
   @override
   Widget build(BuildContext context) {
@@ -779,35 +785,34 @@ class HomeProbeLatencyPill extends StatelessWidget {
     final timeout = error.contains('timeout') ||
         error.contains('timed out') ||
         error.contains('deadline exceeded');
-    final (label, surface, ink, border) = _measurement?.ok == false
-        ? (
-            timeout
-                ? targetText(context, '超时', 'Timeout')
-                : targetText(context, '失败', 'Failed'),
-            NetPilotTheme.problemSurface,
-            NetPilotTheme.problem,
-            NetPilotTheme.problemBorder,
-          )
-        : delay < 100
-            ? (
-                '$delay ms',
-                NetPilotTheme.healthySurface,
-                NetPilotTheme.healthy,
-                NetPilotTheme.healthyBorder
-              )
-            : delay < 220
-                ? (
-                    '$delay ms',
-                    NetPilotTheme.graphBlue,
-                    NetPilotTheme.brand,
-                    const Color(0xffbfdbfe)
-                  )
-                : (
-                    '$delay ms',
-                    NetPilotTheme.cautionSurface,
-                    NetPilotTheme.caution,
-                    NetPilotTheme.cautionBorder
-                  );
+    final failed = _measurement?.ok == false;
+    final label = failed
+        ? timeout
+            ? targetText(context, '超时', 'Timeout')
+            : targetText(context, '失败', 'Failed')
+        : '$delay ms';
+    final (surface, ink, border) = switch (delay) {
+      _ when failed || selectorColors && delay >= 300 => (
+          NetPilotTheme.problemSurface,
+          NetPilotTheme.problem,
+          NetPilotTheme.problemBorder,
+        ),
+      _ when delay < (selectorColors ? 120 : 100) => (
+          NetPilotTheme.healthySurface,
+          NetPilotTheme.healthy,
+          NetPilotTheme.healthyBorder,
+        ),
+      < 220 when !selectorColors => (
+          NetPilotTheme.graphBlue,
+          NetPilotTheme.brand,
+          const Color(0xffbfdbfe),
+        ),
+      _ => (
+          NetPilotTheme.cautionSurface,
+          NetPilotTheme.caution,
+          NetPilotTheme.cautionBorder,
+        ),
+    };
     return DecoratedBox(
       decoration: BoxDecoration(
         color: surface,

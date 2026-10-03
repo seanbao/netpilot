@@ -30,10 +30,14 @@ class AppVpnScopePage extends StatefulWidget {
 class _AppVpnScopePageState extends State<AppVpnScopePage> {
   final _scrollController = ScrollController();
   AppVpnScopeView? _baseline;
-  List<InstalledAppView> _apps = const [];
+  List<({InstalledAppView app, String label, String package})> _apps = const [];
+  Set<String> _installedPackages = const {};
+  Map<String, int> _labelCounts = const {};
   final Set<String> _selected = {};
   String _mode = 'all';
   final _search = TextEditingController();
+  bool _selectedFirst = false;
+  bool? _systemApps;
   bool _loading = true;
   bool _saving = false;
   bool _failed = false;
@@ -92,9 +96,26 @@ class _AppVpnScopePageState extends State<AppVpnScopePage> {
       ]);
       if (!mounted || generation != _readGeneration) return;
       final scope = results[0] as AppVpnScopeView;
+      final apps = results[1] as List<InstalledAppView>;
+      final labelCounts = <String, int>{};
+      final indexed = [
+        for (final app in apps)
+          (
+            app: app,
+            label: app.label.trim().toLowerCase(),
+            package: app.packageName.toLowerCase(),
+          ),
+      ];
+      for (final entry in indexed) {
+        labelCounts.update(entry.label, (count) => count + 1,
+            ifAbsent: () => 1);
+      }
       setState(() {
         _baseline = scope;
-        _apps = results[1] as List<InstalledAppView>;
+        _apps = indexed;
+        _installedPackages = {for (final app in apps) app.packageName};
+        _labelCounts = labelCounts;
+        if (!apps.any((app) => app.isSystem != null)) _systemApps = null;
         _mode = scope.mode;
         _selected
           ..clear()
@@ -266,26 +287,71 @@ class _AppVpnScopePageState extends State<AppVpnScopePage> {
     if (mounted) await _load();
   }
 
+  void _setAppSelected(String package, bool selected) {
+    if (_editingBlocked ||
+        selected && _selected.length >= AppVpnScopeView.maxPackages) {
+      return;
+    }
+    setState(() {
+      if (selected) {
+        _selected.add(package);
+      } else {
+        _selected.remove(package);
+      }
+      _saved = false;
+    });
+  }
+
+  void _selectMatching(Set<String> packages) {
+    if (_editingBlocked ||
+        _selected.union(packages).length > AppVpnScopeView.maxPackages) {
+      return;
+    }
+    setState(() {
+      _selected.addAll(packages);
+      _saved = false;
+    });
+  }
+
   @override
   Widget build(BuildContext context) {
-    final byPackage = {for (final app in _apps) app.packageName: app};
     final query = _search.text.trim().toLowerCase();
-    final apps = [
-      ..._apps,
-      for (final name in _selected)
-        if (!byPackage.containsKey(name))
-          InstalledAppView(packageName: name, label: ''),
-    ];
-    final labelCounts = <String, int>{};
-    for (final app in _apps) {
-      labelCounts.update(app.label.trim().toLowerCase(), (count) => count + 1,
-          ifAbsent: () => 1);
+    final hasAppKinds = _apps.any((entry) => entry.app.isSystem != null);
+    final missing =
+        _selected.where((name) => !_installedPackages.contains(name));
+    final matching = <InstalledAppView>[];
+    var eligible = 0;
+    for (final entry in _apps) {
+      if (_systemApps != null && entry.app.isSystem != _systemApps) continue;
+      eligible++;
+      if (entry.label.contains(query) || entry.package.contains(query)) {
+        matching.add(entry.app);
+      }
     }
-    final visible = apps
-        .where((app) =>
-            app.label.toLowerCase().contains(query) ||
-            app.packageName.toLowerCase().contains(query))
-        .toList();
+    if (_systemApps == null) {
+      for (final name in missing) {
+        eligible++;
+        if (name.toLowerCase().contains(query)) {
+          matching.add(InstalledAppView(packageName: name, label: ''));
+        }
+      }
+    }
+    bool isSelected(InstalledAppView app) =>
+        _selected.contains(app.packageName);
+    final visible = _selectedFirst
+        ? [
+            for (final app in matching)
+              if (isSelected(app)) app,
+            for (final app in matching)
+              if (!isSelected(app)) app,
+          ]
+        : matching;
+    final packagesToAdd = <String>{
+      if (query.isNotEmpty && matching.length < eligible)
+        for (final app in matching)
+          if (!isSelected(app)) app.packageName,
+    };
+    final atLimit = _selected.length >= AppVpnScopeView.maxPackages;
     final pending = _pendingSave;
     final settledSaved = _saved && !_failed && !_saving;
     final settledErrorAtAction = _failed &&
@@ -380,58 +446,13 @@ class _AppVpnScopePageState extends State<AppVpnScopePage> {
                                             if (_mode != 'all') ...[
                                               ExperienceSectionHeading(
                                                   text('应用名单', 'Applications')),
-                                              ExperienceSection(
-                                                padding:
-                                                    const EdgeInsets.all(12),
-                                                child: Column(
-                                                  crossAxisAlignment:
-                                                      CrossAxisAlignment
-                                                          .stretch,
-                                                  children: [
-                                                    TextField(
-                                                      key: const Key(
-                                                          'app-scope-search'),
-                                                      controller: _search,
-                                                      enabled: !_editingBlocked,
-                                                      decoration: InputDecoration(
-                                                          filled: true,
-                                                          labelText: text(
-                                                              '搜索应用或包名',
-                                                              'Search apps or packages'),
-                                                          prefixIcon:
-                                                              const Icon(Icons
-                                                                  .search)),
-                                                      onChanged: (_) =>
-                                                          setState(() {}),
-                                                    ),
-                                                    const SizedBox(height: 12),
-                                                    Text(text(
-                                                        '已选 ${_selected.length} 个。仍保留当前列表里不可见的已选应用。',
-                                                        '${_selected.length} selected. Saved apps outside this list are kept.')),
-                                                    if (_mode == 'include' &&
-                                                        _selected.isEmpty)
-                                                      Padding(
-                                                          padding:
-                                                              const EdgeInsets
-                                                                  .only(top: 8),
-                                                          child: Text(
-                                                              text('至少选择一个应用。',
-                                                                  'Select at least one application.'),
-                                                              style: TextStyle(
-                                                                  color: Theme.of(
-                                                                          context)
-                                                                      .colorScheme
-                                                                      .error))),
-                                                    const SizedBox(height: 12),
-                                                    if (visible.isEmpty)
-                                                      ExperienceMessage(
-                                                          icon:
-                                                              Icons.search_off,
-                                                          title: text(
-                                                              '没有匹配的应用。',
-                                                              'No matching applications.')),
-                                                  ],
-                                                ),
+                                              _appListControls(
+                                                context,
+                                                hasAppKinds: hasAppKinds,
+                                                total: _apps.length +
+                                                    missing.length,
+                                                visible: visible.length,
+                                                packagesToAdd: packagesToAdd,
                                               ),
                                             ],
                                           ],
@@ -447,7 +468,7 @@ class _AppVpnScopePageState extends State<AppVpnScopePage> {
                                             final label = app.label.trim();
                                             final package = app.packageName;
                                             final showPackage = label.isEmpty ||
-                                                (labelCounts[label
+                                                (_labelCounts[label
                                                             .toLowerCase()] ??
                                                         0) >
                                                     1 ||
@@ -459,6 +480,8 @@ class _AppVpnScopePageState extends State<AppVpnScopePage> {
                                               key: ValueKey(
                                                   'app-scope-${app.packageName}'),
                                               dense: true,
+                                              visualDensity:
+                                                  VisualDensity.standard,
                                               controlAffinity:
                                                   ListTileControlAffinity
                                                       .leading,
@@ -466,8 +489,8 @@ class _AppVpnScopePageState extends State<AppVpnScopePage> {
                                                   _selected.contains(package),
                                               title: Text(label.isNotEmpty
                                                   ? label
-                                                  : !byPackage
-                                                          .containsKey(package)
+                                                  : !_installedPackages
+                                                          .contains(package)
                                                       ? text('未在当前应用列表中找到',
                                                           'Not found in the current app list')
                                                       : text('应用名称未知',
@@ -478,18 +501,12 @@ class _AppVpnScopePageState extends State<AppVpnScopePage> {
                                                           fontFamily:
                                                               'monospace'))
                                                   : null,
-                                              onChanged: _editingBlocked
+                                              onChanged: _editingBlocked ||
+                                                      (atLimit &&
+                                                          !isSelected(app))
                                                   ? null
-                                                  : (value) => setState(() {
-                                                        if (value == true) {
-                                                          _selected
-                                                              .add(package);
-                                                        } else {
-                                                          _selected
-                                                              .remove(package);
-                                                        }
-                                                        _saved = false;
-                                                      }),
+                                                  : (value) => _setAppSelected(
+                                                      package, value == true),
                                             );
                                           },
                                         ),
@@ -563,6 +580,130 @@ class _AppVpnScopePageState extends State<AppVpnScopePage> {
                               ]),
                   ),
                 ))),
+      ),
+    );
+  }
+
+  Widget _appListControls(
+    BuildContext context, {
+    required bool hasAppKinds,
+    required int total,
+    required int visible,
+    required Set<String> packagesToAdd,
+  }) {
+    final selected = _selected.length;
+    const limit = AppVpnScopeView.maxPackages;
+    final exceedsLimit = selected + packagesToAdd.length > limit;
+    final theme = Theme.of(context);
+    return ExperienceSection(
+      padding: const EdgeInsets.all(12),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          TextField(
+            key: const Key('app-scope-search'),
+            controller: _search,
+            enabled: !_editingBlocked,
+            textInputAction: TextInputAction.search,
+            decoration: InputDecoration(
+              filled: true,
+              labelText: text('搜索应用或包名', 'Search app or package'),
+              prefixIcon: const Icon(Icons.search),
+              suffixIcon: _search.text.isEmpty
+                  ? null
+                  : IconButton(
+                      key: const Key('app-scope-clear-search'),
+                      tooltip: text('清空搜索', 'Clear search'),
+                      onPressed: _editingBlocked
+                          ? null
+                          : () => setState(_search.clear),
+                      icon: const Icon(Icons.close),
+                    ),
+            ),
+            onChanged: (_) => setState(() {}),
+          ),
+          const SizedBox(height: 8),
+          Semantics(
+            liveRegion: true,
+            child: Text(
+              text('已选 $selected / 共 $total',
+                  '$selected selected / $total apps'),
+              style: theme.textTheme.bodyMedium,
+            ),
+          ),
+          if (visible != total)
+            Text(text('显示 $visible 个应用', '$visible apps shown'),
+                style: theme.textTheme.bodySmall),
+          if (hasAppKinds)
+            Wrap(
+              spacing: 6,
+              children: [
+                for (final (kind, label) in [
+                  (null, text('全部', 'All apps')),
+                  (false, text('用户应用', 'User apps')),
+                  (true, text('系统应用', 'System apps')),
+                ])
+                  ChoiceChip(
+                    label: Text(label),
+                    selected: _systemApps == kind,
+                    onSelected: _editingBlocked
+                        ? null
+                        : (_) => setState(() => _systemApps = kind),
+                    materialTapTargetSize: MaterialTapTargetSize.padded,
+                  ),
+              ],
+            ),
+          Wrap(
+            spacing: 6,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              FilterChip(
+                key: const Key('app-scope-selected-first'),
+                label: Text(text('已选置顶', 'Selected first')),
+                selected: _selectedFirst,
+                onSelected: _editingBlocked
+                    ? null
+                    : (value) => setState(() => _selectedFirst = value),
+                materialTapTargetSize: MaterialTapTargetSize.padded,
+              ),
+              if (selected > 0)
+                TextButton(
+                  key: const Key('app-scope-clear-selected'),
+                  onPressed: _editingBlocked
+                      ? null
+                      : () => setState(() {
+                            _selected.clear();
+                            _saved = false;
+                          }),
+                  child: Text(text('清空已选', 'Clear selected')),
+                ),
+              if (packagesToAdd.isNotEmpty)
+                TextButton(
+                  key: const Key('app-scope-select-matching'),
+                  onPressed: _editingBlocked || exceedsLimit
+                      ? null
+                      : () => _selectMatching(packagesToAdd),
+                  child: Text(text('全选当前筛选', 'Select matching')),
+                ),
+            ],
+          ),
+          if (exceedsLimit || selected >= limit)
+            Text(
+              exceedsLimit
+                  ? text('最多选择 $limit 个应用，请缩小搜索范围。',
+                      'You can select up to $limit apps. Narrow your search.')
+                  : text('已达到 $limit 个应用的上限。', '$limit app limit reached.'),
+              style: theme.textTheme.bodySmall,
+            ),
+          if (_mode == 'include' && selected == 0)
+            Text(text('至少选择一个应用。', 'Select at least one application.'),
+                style: TextStyle(color: theme.colorScheme.error)),
+          if (visible == 0)
+            ExperienceMessage(
+              icon: Icons.search_off,
+              title: text('没有匹配的应用。', 'No matching applications.'),
+            ),
+        ],
       ),
     );
   }
