@@ -18,6 +18,9 @@ func TestReadyRecordAndShutdown(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 	dir := t.TempDir()
+	if err := os.Chmod(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
 	var out bytes.Buffer
 	err := run(ctx, []string{"--data-dir", filepath.Join(dir, "data"), "--runtime-dir", filepath.Join(dir, "run"), "--listen", "127.0.0.1:0", "--print-ready-json"}, &out)
 	if err != nil {
