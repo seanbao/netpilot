@@ -1,5 +1,6 @@
 package app.netpilot.android
 
+import android.os.SystemClock
 import app.netpilot.contract.v1.MetricSample
 import app.netpilot.contract.v1.FlowAttemptSource
 import app.netpilot.contract.v1.ErrorCode
@@ -7,6 +8,8 @@ import app.netpilot.contract.v1.ErrorOrigin
 import app.netpilot.contract.v1.ReadLiveSelectorGroupsResponse
 import app.netpilot.contract.v1.RuntimeObservation
 import app.netpilot.contract.v1.SetSelectorGroupSelectionRequest
+import io.nekohasekai.mihomo.Mihomo
+import org.json.JSONObject
 import java.net.URL
 import java.util.UUID
 import java.util.concurrent.CountDownLatch
@@ -864,6 +867,27 @@ internal class RuntimeConnectionMonitor(
 
     override fun writeSessionNodeTraffic(traffic: Map<String, AndroidNodeTraffic>?) {
         if (active && traffic != null) sessionNodeTraffic.set(traffic)
+    }
+
+    override fun readLiveConnectionTelemetry(): AndroidLiveConnectionTelemetry? {
+        if (!active) return null
+        val traffic = JSONObject(Mihomo.trafficJSON())
+        val snapshots = synchronized(connectionSnapshotLock) {
+            unsettledConnectionSnapshots.values.toList()
+        }
+        val owners = snapshots.mapNotNull { snapshot ->
+            val owner = snapshot.appOwner ?: return@mapNotNull null
+            if (snapshot.closed) return@mapNotNull null
+            RuntimeConnectionEventMapper.observationID(profileID, snapshot) to owner
+        }.toMap()
+        return AndroidLiveConnectionTelemetry(
+            producerEpoch = "$connectionProducerID:1",
+            capturedMs = SystemClock.elapsedRealtime(),
+            upload = traffic.getLong("upload"),
+            download = traffic.getLong("download"),
+            hasTraffic = traffic.getLong("uploadTotal") > 0 || traffic.getLong("downloadTotal") > 0,
+            owners = owners,
+        ).takeIf { active }
     }
 
     private fun enqueueConnectionSnapshots(snapshots: List<RuntimeConnectionSnapshot>) {

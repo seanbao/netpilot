@@ -1,9 +1,13 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../activity/access_path_map.dart';
 import '../activity/target_evidence_presentation.dart';
 import '../activity/target_recent_result.dart';
 import '../app/netpilot_theme.dart';
+import '../bridge/control_v1_transport.dart' show writePlatformClipboardText;
+import '../bridge/live_connection_telemetry.dart';
 import '../bridge/models/diagnostic_models.dart';
 import '../bridge/models/runtime_models.dart';
 import '../bridge/models/tunnel_models.dart';
@@ -11,6 +15,7 @@ import '../bridge/target_evidence_models.dart';
 import '../bridge/target_verification_models.dart';
 import '../design/connection_controls.dart';
 import '../design/experience_components.dart';
+import '../design/netpilot_haptics.dart';
 import '../diagnostics/value_formatters.dart';
 import 'home_network_scene.dart';
 
@@ -22,8 +27,6 @@ typedef HomeNodeInspection = ({
 
 const homeNetworkInspectionCloseSemanticsIdentifier =
     'netpilot.home.network_inspection.close';
-
-enum _LineAction { record, check, adjustRouting, restoreRouting }
 
 String homeNetworkPath(BuildContext context, HomeNetworkConnection line) =>
     _routePath(context,
@@ -498,101 +501,217 @@ Future<void> showHomeLineDetails(
   ValueChanged<TargetIdentityView>? onCheck,
   ValueChanged<TargetIdentityView>? onAdjustRouting,
   ValueChanged<HomeNetworkConnection>? onRestoreRouting,
-}) async {
-  final canCheck = canVerifyObservedTarget(line.target) && onCheck != null;
-  final rerouted = line.observation.routeSource == RuntimeRouteSource.netpilot;
-  final canRestore = rerouted &&
-      onRestoreRouting != null &&
-      line.observation.routeDecision?.grantSha256.isNotEmpty == true;
-  final observedRule = line.observation.rule.trim();
-  final action = await showHomeNetworkInspectionSheet<_LineAction>(
-    context,
-    builder: (context) => SafeArea(
-      top: false,
-      child: ListView(
-        padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
-        shrinkWrap: true,
-        children: [
-          HomeNetworkInspectionHeader(
-            icon: Icons.timeline_rounded,
-            title: targetText(context, '线路详情', 'Connection details'),
-            closeLabel:
-                targetText(context, '关闭线路详情', 'Close connection details'),
-            subtitle: targetEndpoint(line.target),
-            monospaceSubtitle: true,
+  AndroidConnectionOwnerView? appOwner,
+  ValueChanged<String>? onManageAppScope,
+}) =>
+    showHomeNetworkInspectionSheet<void>(
+      context,
+      builder: (context) => SafeArea(
+        top: false,
+        child: SizedBox(
+          height: MediaQuery.sizeOf(context).height * .72,
+          child: HomeLineDetails(
+            line: line,
+            appOwner: appOwner,
+            onManageAppScope: onManageAppScope,
+            onOpen: onOpen,
+            onCheck: onCheck,
+            onAdjustRouting: onAdjustRouting,
+            onRestoreRouting: onRestoreRouting,
           ),
-          const SizedBox(height: 12),
-          _LineRouteCard(line: line, rerouted: rerouted, rule: observedRule),
-          const SizedBox(height: 16),
-          _TrafficReadings(line: line),
-          const SizedBox(height: 10),
-          Text(
-            targetText(context, '这条线路没有延迟测量记录',
-                'No connection delay measurements for this line'),
-            style: Theme.of(context).textTheme.bodySmall,
-          ),
-          if (canCheck ||
-              canRestore ||
-              onOpen != null ||
-              onAdjustRouting != null) ...[
-            const SizedBox(height: 14),
-            Wrap(
-              spacing: 10,
-              runSpacing: 6,
-              children: [
-                if (canCheck)
-                  FilledButton.icon(
-                    key: const Key('network-line-check'),
-                    onPressed: () => Navigator.pop(context, _LineAction.check),
-                    icon: const Icon(Icons.fact_check_outlined),
-                    label: Text(targetText(
-                        context, '按当前规则检查', 'Check under current rules')),
-                  ),
-                if (canRestore)
-                  OutlinedButton.icon(
-                    key: const Key('network-line-restore-routing'),
-                    onPressed: () =>
-                        Navigator.pop(context, _LineAction.restoreRouting),
-                    icon: const Icon(Icons.undo_rounded),
-                    label: Text(targetText(context, '撤销这条换线授权',
-                        'Revoke this rerouting permission')),
-                  ),
-                if (onAdjustRouting != null)
-                  OutlinedButton.icon(
-                    key: const Key('network-line-adjust-routing'),
-                    onPressed: () =>
-                        Navigator.pop(context, _LineAction.adjustRouting),
-                    icon: const Icon(Icons.alt_route_rounded),
-                    label: Text(
-                        targetText(context, '调整目标选路', 'Adjust target routing')),
-                  ),
-                if (onOpen != null)
-                  TextButton.icon(
-                    key: const Key('network-line-target'),
-                    onPressed: () => Navigator.pop(context, _LineAction.record),
-                    icon: const Icon(Icons.arrow_forward_rounded),
-                    label: Text(
-                        targetText(context, '查看选路记录', 'View routing records')),
-                  ),
-              ],
-            ),
-          ],
-        ],
+        ),
       ),
-    ),
-  );
-  if (!context.mounted) return;
-  switch (action) {
-    case _LineAction.check:
-      onCheck?.call(line.target);
-    case _LineAction.record:
-      onOpen?.call(line.target);
-    case _LineAction.adjustRouting:
-      onAdjustRouting?.call(line.target);
-    case _LineAction.restoreRouting:
-      onRestoreRouting?.call(line);
-    case null:
-      break;
+    );
+
+class HomeConnectionOwnerBadge extends StatelessWidget {
+  const HomeConnectionOwnerBadge({super.key, required this.owner});
+
+  final AndroidConnectionOwnerView owner;
+
+  @override
+  Widget build(BuildContext context) {
+    final name = owner.label ?? owner.packageName ?? 'UID ${owner.uid}';
+    final package = owner.packageName;
+    return Tooltip(
+      message:
+          package == null || owner.label == null ? name : '$name · $package',
+      child: ExperienceStatusPill(
+        label: name,
+        icon: Icons.apps_rounded,
+        monospace: owner.label == null,
+      ),
+    );
+  }
+}
+
+class HomeLineDetails extends StatelessWidget {
+  const HomeLineDetails(
+      {super.key,
+      required this.line,
+      this.inPane = false,
+      this.appOwner,
+      this.onManageAppScope,
+      this.onOpen,
+      this.onCheck,
+      this.onAdjustRouting,
+      this.onRestoreRouting,
+      this.haptics = const NetPilotHaptics()});
+
+  final HomeNetworkConnection line;
+  final bool inPane;
+  final AndroidConnectionOwnerView? appOwner;
+  final ValueChanged<String>? onManageAppScope;
+  final ValueChanged<TargetIdentityView>? onOpen, onCheck, onAdjustRouting;
+  final ValueChanged<HomeNetworkConnection>? onRestoreRouting;
+  final NetPilotHaptics haptics;
+
+  Future<void> _copy(BuildContext context, String endpoint) async {
+    unawaited(haptics.selection());
+    var copied = false;
+    try {
+      await writePlatformClipboardText(endpoint);
+      copied = true;
+    } catch (_) {
+      // Some platforms restrict clipboard access when the app loses focus.
+    }
+    if (!context.mounted) return;
+    final message = copied
+        ? targetText(context, '已复制目标', 'Destination copied')
+        : targetText(context, '未能复制目标', 'Could not copy destination');
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(message)));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final target = line.target;
+    final endpoint = targetEndpoint(target);
+    final owner = appOwner;
+    final package = owner?.packageName;
+    final rerouted =
+        line.observation.routeSource == RuntimeRouteSource.netpilot;
+    final canRestore = rerouted &&
+        onRestoreRouting != null &&
+        line.observation.routeDecision?.grantSha256.isNotEmpty == true;
+    String text(String zh, String en) => targetText(context, zh, en);
+    void open(VoidCallback action) {
+      Navigator.of(context).pop();
+      action();
+    }
+
+    final style = OutlinedButton.styleFrom(
+        minimumSize: const Size(48, 48), visualDensity: VisualDensity.standard);
+    return ScaffoldMessenger(
+      child: Scaffold(
+        backgroundColor: Colors.transparent,
+        resizeToAvoidBottomInset: false,
+        body: Builder(
+            builder: (context) => ListView(
+                  key: ValueKey(('network-line-details', line.id)),
+                  primary: false,
+                  padding: EdgeInsets.fromLTRB(
+                      inPane ? 8 : 20, 0, inPane ? 4 : 20, 20),
+                  children: [
+                    HomeNetworkInspectionHeader(
+                      icon: Icons.timeline_rounded,
+                      title: text('线路详情', 'Connection details'),
+                      closeLabel: inPane
+                          ? null
+                          : text('关闭线路详情', 'Close connection details'),
+                      subtitle: endpoint,
+                      monospaceSubtitle: true,
+                    ),
+                    if (owner != null)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 8),
+                        child: Wrap(
+                          spacing: 8,
+                          runSpacing: 4,
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          children: [
+                            HomeConnectionOwnerBadge(owner: owner),
+                            if (owner.label != null && package != null)
+                              Text(package,
+                                  style:
+                                      Theme.of(context).textTheme.labelSmall),
+                          ],
+                        ),
+                      ),
+                    const SizedBox(height: 8),
+                    Wrap(spacing: 8, runSpacing: 4, children: [
+                      if (package != null && onManageAppScope != null)
+                        OutlinedButton.icon(
+                          key: const Key('network-line-app-scope'),
+                          onPressed: () =>
+                              open(() => onManageAppScope!(package)),
+                          style: style,
+                          icon: const Icon(Icons.apps_outlined),
+                          label: Text(text('管理此应用分流', 'Manage app VPN scope')),
+                        ),
+                      if (onAdjustRouting != null)
+                        OutlinedButton.icon(
+                          key: const Key('network-line-adjust-routing'),
+                          onPressed: () => open(() => onAdjustRouting!(target)),
+                          style: style,
+                          icon: const Icon(Icons.alt_route_rounded),
+                          label:
+                              Text(text('为此目标设置路线', 'Route this destination')),
+                        ),
+                      OutlinedButton.icon(
+                        key: const Key('network-line-copy'),
+                        onPressed: () => _copy(context, endpoint),
+                        style: style,
+                        icon: const Icon(Icons.copy_rounded),
+                        label: Text(text('复制目标', 'Copy destination')),
+                      ),
+                      if (onCheck != null && canVerifyObservedTarget(target))
+                        FilledButton.icon(
+                          key: const Key('network-line-check'),
+                          onPressed: () => open(() => onCheck!(target)),
+                          style: FilledButton.styleFrom(
+                              minimumSize: const Size(48, 48),
+                              visualDensity: VisualDensity.standard),
+                          icon: const Icon(Icons.fact_check_outlined),
+                          label: Text(
+                              text('按当前规则检查', 'Check under current rules')),
+                        ),
+                      if (canRestore)
+                        OutlinedButton.icon(
+                          key: const Key('network-line-restore-routing'),
+                          onPressed: () => open(() => onRestoreRouting!(line)),
+                          style: style,
+                          icon: const Icon(Icons.undo_rounded),
+                          label: Text(text(
+                              '撤销这条换线授权', 'Revoke this rerouting permission')),
+                        ),
+                      if (onOpen != null)
+                        TextButton.icon(
+                          key: const Key('network-line-target'),
+                          onPressed: () => open(() => onOpen!(target)),
+                          style: TextButton.styleFrom(
+                              minimumSize: const Size(48, 48),
+                              visualDensity: VisualDensity.standard),
+                          icon: const Icon(Icons.arrow_forward_rounded),
+                          label: Text(text('查看选路记录', 'View routing records')),
+                        ),
+                    ]),
+                    const SizedBox(height: 12),
+                    _LineRouteCard(
+                        line: line,
+                        rerouted: rerouted,
+                        rule: line.observation.rule.trim()),
+                    const SizedBox(height: 16),
+                    _TrafficReadings(line: line),
+                    const SizedBox(height: 10),
+                    Text(
+                        text('这条线路没有延迟测量记录',
+                            'No connection delay measurements for this line'),
+                        style: Theme.of(context).textTheme.bodySmall),
+                  ],
+                )),
+      ),
+    );
   }
 }
 
@@ -684,7 +803,7 @@ class HomeNetworkInspectionHeader extends StatelessWidget {
 
   final IconData icon;
   final String title;
-  final String closeLabel;
+  final String? closeLabel;
   final String? subtitle;
   final bool monospaceSubtitle;
   final int? titleMaxLines;
@@ -725,8 +844,9 @@ class HomeNetworkInspectionHeader extends StatelessWidget {
       ),
       const SizedBox(width: NetPilotSpacing.xxs),
       if (trailingAction != null) trailingAction!,
-      HomeNetworkInspectionCloseButton(
-          label: closeLabel, identifier: closeIdentifier),
+      if (closeLabel case final label?)
+        HomeNetworkInspectionCloseButton(
+            label: label, identifier: closeIdentifier),
     ]);
   }
 }

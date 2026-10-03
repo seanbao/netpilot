@@ -1,0 +1,447 @@
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:netpilot/app/netpilot_theme.dart';
+import 'package:netpilot/app_scope/app_vpn_scope_page.dart';
+import 'package:netpilot/app_strings.dart';
+import 'package:netpilot/bridge/daily_use_models.dart';
+import 'package:netpilot/bridge/live_connection_telemetry.dart';
+import 'package:netpilot/bridge/models.dart';
+import 'package:netpilot/bridge/target_evidence_models.dart';
+import 'package:netpilot/design/netpilot_haptics.dart';
+import 'package:netpilot/home/fastest_route_insights_card.dart';
+import 'package:netpilot/home/home_live_connections.dart';
+import 'package:netpilot/home/home_network_inspector.dart';
+import 'package:netpilot/home/home_network_scene.dart';
+import 'package:netpilot/home/home_traffic_overview.dart';
+import 'package:netpilot/home/throughput_sparkline.dart';
+
+import 'home_traffic_overview_test.dart'
+    show trafficOwner, trafficSnapshot, disableMotion;
+import 'support/product_test_fonts.dart';
+import 'support/target_evidence_fixtures.dart';
+
+const _browser =
+    (uid: 10423, packageName: 'org.browser.app', label: 'Research Browser');
+const _video = (uid: 10424, packageName: 'org.video.app', label: 'Video App');
+final _producer = 'rm1:${'d' * 32}:1';
+
+RuntimeConfigView _snapshot(RuntimeEvidenceOwner owner,
+        {bool learned = false}) =>
+    trafficSnapshot(owner, const [
+      (
+        host: 'download.example',
+        exit: 'Edge West',
+        sent: 93490,
+        received: 14580332,
+        concern: false,
+        probe: false
+      ),
+      (
+        host: 'stream.example',
+        exit: 'DIRECT',
+        sent: 42428,
+        received: 6581722,
+        concern: false,
+        probe: false
+      ),
+    ], observedNodes: const {
+      'Edge West'
+    }, rerouted: {
+      if (learned)
+        'download.example': const RuntimeRouteDecisionView(
+          originalAdapter: 'DIRECT',
+          originalLeaf: 'DIRECT',
+          reason: RuntimeRouteChangeReason.transferComparison,
+          grantSha256: '',
+        ),
+    });
+
+class _DailyUse extends Fake implements DailyUseClientPort {
+  _DailyUse(this.mode);
+  final String mode;
+
+  @override
+  Future<AppVpnScopeView> appVpnScope(String profileId) async =>
+      AppVpnScopeView(
+          mode: mode, packages: const [], configurationRevision: 'revision-a');
+
+  @override
+  Future<List<InstalledAppView>> installedApps() async => const [
+        InstalledAppView(
+            packageName: 'org.browser.app', label: 'Research Browser'),
+        InstalledAppView(
+            packageName: 'org.browser.app.beta', label: 'Browser Beta'),
+        InstalledAppView(packageName: 'org.video.app', label: 'Video App'),
+      ];
+}
+
+Widget _panel(AppLanguage language, double scale, Widget home) =>
+    AppStringsScope(
+      language: language,
+      onLanguageChanged: (_) {},
+      child: MaterialApp(
+        theme: NetPilotTheme.data(),
+        builder: (context, child) => MediaQuery(
+          data: MediaQuery.of(context)
+              .copyWith(textScaler: TextScaler.linear(scale)),
+          child: child!,
+        ),
+        home: home,
+      ),
+    );
+
+Finder _row(String endpoint) => find.descendant(
+      of: find.descendant(
+          of: find.byType(HomeLiveConnections),
+          matching: find.byWidgetPredicate(
+            (widget) => widget is InkWell && widget.key is ValueKey<String>,
+          )),
+      matching: find.text(endpoint),
+    );
+
+const _detailKey = Key('live-connection-master-detail');
+const _routeKey = Key('network-line-adjust-routing');
+const _manageKey = Key('network-line-app-scope');
+const _copyKey = Key('network-line-copy');
+final _sheet = find.byType(BottomSheet);
+
+void main() {
+  setUpAll(loadProductTestFonts);
+
+  test('Android payload accepts bounded owner data and real rates', () {
+    final id = 'connection-${'a' * 64}';
+    final payload = {
+      'producerEpoch': _producer,
+      'capturedMs': 123,
+      'hasTraffic': true,
+      'upload': 10,
+      'download': 20,
+      'owners': {
+        id: [10423, 'org.browser.app', 'Research Browser'],
+        'old': [10424, 'org.old.app', 'Old App'],
+        'connection-${'b' * 64}': [10425, '/bin/not-a-package', 'Untrusted'],
+      },
+    };
+    final telemetry = AndroidLiveConnectionTelemetry.decode(payload)!;
+    expect(telemetry.owners[id], _browser);
+    expect(telemetry.owners.containsKey('old'), isFalse);
+    expect(telemetry.owners['connection-${'b' * 64}'],
+        (uid: 10425, packageName: null, label: null));
+    expect(telemetry.throughput, (upBytesPerSec: 10, downBytesPerSec: 20));
+    expect(AndroidLiveConnectionTelemetry.decode({...payload, 'upload': -1}),
+        isNull);
+    expect(
+        AndroidLiveConnectionTelemetry.decode({...payload, 'hasTraffic': false})
+            ?.throughput,
+        isNull);
+  });
+
+  for (final language in AppLanguage.values) {
+    for (final size in const [
+      Size(360, 640),
+      Size(760, 900),
+      Size(1070, 900)
+    ]) {
+      for (final scale in [1.0, 1.2, 1.3]) {
+        testWidgets(
+            '${language.name} ${size.width.toInt()}×${size.height.toInt()} at $scale inspects and routes the selected connection',
+            (tester) async {
+          tester.view.devicePixelRatio = 1;
+          tester.view.physicalSize = size;
+          addTearDown(tester.view.reset);
+          disableMotion(tester);
+          final owner = trafficOwner('7');
+          final snapshot = _snapshot(owner);
+          final routed = <TargetIdentityView>[];
+          final wide = size.width >= 760;
+          final zh = language == AppLanguage.zh;
+          await tester.pumpWidget(_panel(
+              language,
+              scale,
+              Scaffold(
+                  body: ListView(
+                padding: const EdgeInsets.all(10),
+                children: [
+                  HomeTrafficOverview(
+                    owner: owner,
+                    minimumStateVersion: targetFixtureVersion,
+                    liveWorkspace: true,
+                    read: (_) async => snapshot,
+                    readLiveConnectionTelemetry: (_) async =>
+                        AndroidLiveConnectionTelemetry(
+                      producerEpoch: _producer,
+                      capturedMs: 1,
+                      owners: const {
+                        'activity-0': _browser,
+                        'activity-1': _video
+                      },
+                    ),
+                    onAdjustRouting: routed.add,
+                  )
+                ],
+              ))));
+          await tester.pumpAndSettle();
+          expect(find.byType(HomeConnectionOwnerBadge), findsNWidgets(2));
+          final first = _row('download.example:443');
+          await tester.ensureVisible(first);
+          await tester.pumpAndSettle();
+          expect(
+              tester
+                  .getSize(find
+                      .ancestor(of: first, matching: find.byType(InkWell))
+                      .first)
+                  .height,
+              greaterThanOrEqualTo(48));
+          await tester.tap(first);
+          await tester.pumpAndSettle();
+          final details = find.byType(HomeLineDetails);
+          expect(_sheet, findsOneWidget);
+          expect(details, findsOneWidget);
+          expect(tester.widget<HomeLineDetails>(details).line.target.value,
+              'download.example');
+          expect(find.byKey(_manageKey), findsNothing);
+          final inspector = find.byKey(_detailKey);
+          if (wide) {
+            expect(inspector, findsOneWidget);
+            final next = find.descendant(
+                of: inspector, matching: find.text('stream.example:443'));
+            expect(next, findsOneWidget);
+            expect(tester.getRect(next).right,
+                lessThan(tester.getRect(details).left));
+            await tester.tap(next);
+            await tester.pumpAndSettle();
+            expect(_sheet, findsOneWidget);
+            expect(inspector, findsOneWidget);
+            expect(tester.widget<HomeLineDetails>(details).line.target.value,
+                'stream.example');
+          } else {
+            expect(inspector, findsNothing);
+            expect(
+                find.descendant(of: _sheet, matching: find.byType(TextField)),
+                findsNothing);
+          }
+          final route = find.byKey(_routeKey);
+          expect(find.text(zh ? '为此目标设置路线' : 'Route this destination'),
+              findsOneWidget);
+          expect(tester.getSize(route).height, greaterThanOrEqualTo(48));
+          expect(
+              find.bySemanticsIdentifier(
+                  homeNetworkInspectionCloseSemanticsIdentifier),
+              findsOneWidget);
+          await tester.tap(route);
+          await tester.pumpAndSettle();
+          expect(routed.single.value,
+              wide ? 'stream.example' : 'download.example');
+          expect(routed.single.port, 443);
+          expect(_sheet, findsNothing);
+          expect(tester.takeException(), isNull);
+          await tester.pumpWidget(const SizedBox.shrink());
+        });
+      }
+    }
+  }
+
+  for (final (mode, language, size) in [
+    ('all', AppLanguage.en, const Size(360, 640)),
+    ('exclude', AppLanguage.zh, const Size(760, 900)),
+  ]) {
+    testWidgets('owner scope tap opens the exact installed app in $mode mode',
+        (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = size;
+      addTearDown(tester.view.reset);
+      disableMotion(tester);
+      final owner = trafficOwner('7');
+      final snapshot = _snapshot(owner);
+      final client = _DailyUse(mode);
+      await tester.pumpWidget(_panel(
+          language,
+          1.3,
+          Scaffold(
+              body: Builder(
+                  builder: (context) => ListView(
+                        children: [
+                          HomeTrafficOverview(
+                            owner: owner,
+                            minimumStateVersion: targetFixtureVersion,
+                            liveWorkspace: true,
+                            read: (_) async => snapshot,
+                            readLiveConnectionTelemetry: (_) async =>
+                                AndroidLiveConnectionTelemetry(
+                              producerEpoch: _producer,
+                              capturedMs: 1,
+                              owners: const {'activity-0': _browser},
+                            ),
+                            onManageAppScope: (package) => Navigator.of(context)
+                                .push<void>(MaterialPageRoute(
+                                    builder: (_) => AppVpnScopePage(
+                                          client: client,
+                                          profileId: owner.profileId,
+                                          initialSearchQuery: package,
+                                        ))),
+                          )
+                        ],
+                      )))));
+      await tester.pumpAndSettle();
+      final row = _row('download.example:443');
+      await tester.ensureVisible(row);
+      await tester.tap(row);
+      await tester.pumpAndSettle();
+      final manage = find.byKey(_manageKey);
+      expect(
+          find.text(
+              language == AppLanguage.zh ? '管理此应用分流' : 'Manage app VPN scope'),
+          findsOneWidget);
+      expect(tester.getSize(manage).height, greaterThanOrEqualTo(48));
+      expect(find.byKey(_routeKey), findsNothing);
+      await tester.tap(manage);
+      await tester.pumpAndSettle();
+      expect(_sheet, findsNothing);
+      final scope =
+          tester.widget<AppVpnScopePage>(find.byType(AppVpnScopePage));
+      expect(scope.initialSearchQuery, 'org.browser.app');
+      expect(scope.profileId, owner.profileId);
+      expect(
+          tester
+              .widget<TextField>(find.byKey(const Key('app-scope-search')))
+              .controller!
+              .text,
+          'org.browser.app');
+      expect(find.byKey(const Key('app-scope-org.browser.app')).hitTestable(),
+          findsOneWidget);
+      expect(find.byKey(const Key('app-scope-org.browser.app.beta')),
+          findsNothing);
+      expect(
+          tester
+              .widget<FilledButton>(find.byKey(const Key('app-scope-save')))
+              .onPressed,
+          isNull);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+  }
+
+  testWidgets(
+      'copy destination triggers one selection haptic and visible feedback',
+      (tester) async {
+    final owner = trafficOwner('7');
+    final line =
+        HomeNetworkScene.build(owner: owner, snapshot: _snapshot(owner))
+            .connections
+            .first;
+    final calls = <MethodCall>[];
+    final messenger = tester.binding.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+      calls.add(call);
+      return null;
+    });
+    addTearDown(() =>
+        messenger.setMockMethodCallHandler(SystemChannels.platform, null));
+    await tester.pumpWidget(_panel(
+        AppLanguage.en,
+        1.3,
+        Scaffold(
+            body: Builder(
+          builder: (context) => TextButton(
+              onPressed: () => showHomeNetworkInspectionSheet<void>(context,
+                  builder: (context) => SizedBox(
+                      height: 440,
+                      child: HomeLineDetails(
+                          line: line,
+                          haptics: const NetPilotHaptics.forTesting(
+                              isAndroid: true)))),
+              child: const Text('Inspect')),
+        ))));
+    await tester.tap(find.text('Inspect'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(_copyKey));
+    await tester.pumpAndSettle();
+    expect(
+        calls
+            .where((call) => call.method == 'HapticFeedback.vibrate')
+            .single
+            .arguments,
+        'HapticFeedbackType.selectionClick');
+    expect(
+        calls
+            .where((call) => call.method == 'Clipboard.setData')
+            .single
+            .arguments,
+        {'text': 'download.example:443'});
+    expect(find.text('Destination copied').hitTestable(), findsOneWidget);
+    expect(_sheet, findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+      'home samples only fresh foreground telemetry and resets when authority is lost',
+      (tester) async {
+    disableMotion(tester);
+    final owner = trafficOwner('7');
+    final snapshot = _snapshot(owner, learned: true);
+    var reads = 0;
+    String producer = _producer;
+    Future<AndroidLiveConnectionTelemetry> telemetry(
+            RuntimeEvidenceOwner _) async =>
+        AndroidLiveConnectionTelemetry(
+          producerEpoch: producer,
+          capturedMs: ++reads,
+          throughput: (upBytesPerSec: reads, downBytesPerSec: 1000 * reads),
+          owners: const {'activity-0': _browser},
+        );
+    Future<void> show(bool connected) async {
+      await tester.pumpWidget(_panel(
+          AppLanguage.en,
+          1.0,
+          Scaffold(
+              body: ListView(children: [
+            HomeTrafficOverview(
+              owner: owner,
+              minimumStateVersion: targetFixtureVersion,
+              liveWorkspace: true,
+              snapshotAuthorityConfirmed: connected,
+              read: (_) async => snapshot,
+              readLiveConnectionTelemetry: telemetry,
+            ),
+          ]))));
+      await tester.pumpAndSettle();
+    }
+
+    final graph = find.byType(ThroughputSparkline);
+    await show(true);
+    expect(reads, 1);
+    expect(graph, findsNothing);
+    expect(find.byType(FastestRouteInsightsCard), findsOneWidget);
+    expect(find.textContaining('Download measurements favored Edge West'),
+        findsOneWidget);
+    await tester.pump(const Duration(seconds: 8));
+    await tester.pumpAndSettle();
+    expect(tester.widget<ThroughputSparkline>(graph).samples.length, 2);
+    producer = 'rm1:${'c' * 32}:1';
+    await tester.pump(const Duration(seconds: 8));
+    await tester.pumpAndSettle();
+    expect(graph, findsNothing);
+    expect(find.byType(HomeConnectionOwnerBadge), findsNothing);
+    expect(find.byType(FastestRouteInsightsCard), findsNothing);
+    await tester.pump(const Duration(seconds: 8));
+    await tester.pumpAndSettle();
+    expect(tester.widget<ThroughputSparkline>(graph).samples.length, 2);
+    await show(false);
+    final disconnectedReads = reads;
+    await tester.pump(const Duration(seconds: 24));
+    expect(reads, disconnectedReads);
+    expect(graph, findsNothing);
+    await show(true);
+    expect(reads, disconnectedReads + 1);
+    expect(graph, findsNothing);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+    await tester.pump(const Duration(seconds: 24));
+    expect(reads, disconnectedReads + 1);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pumpAndSettle();
+    expect(reads, disconnectedReads + 2);
+    expect(graph, findsNothing);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+}

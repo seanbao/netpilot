@@ -133,7 +133,8 @@ class HomePagePresenter {
     final prefilled = initialSubscription != null;
     if (client == null ||
         latest.profileEditor.hasUnsavedChanges ||
-        (!prefilled && (latest.operation.busy || latest.tunnelMutationBlocked))) {
+        (!prefilled &&
+            (latest.operation.busy || latest.tunnelMutationBlocked))) {
       return;
     }
     if (subscriptionUpdate != null &&
@@ -478,6 +479,31 @@ class HomePagePresenter {
             localOperationInProgress: localOperationInProgress,
             compact: compact);
 
+    void openAppScope({String? initialSearchQuery}) {
+      final client = controller.dailyUseClient;
+      final latest = controller.state;
+      if (!context.mounted ||
+          client == null ||
+          profile == null ||
+          latest.workspace.profile?.id != profile.id ||
+          latest.workspace.profile?.contentSha256 != profile.contentSha256 ||
+          latest.operation.busy ||
+          latest.tunnelMutationBlocked ||
+          latest.profileEditor.hasUnsavedChanges ||
+          (initialSearchQuery != null && !currentLiveScope())) {
+        return;
+      }
+      Navigator.of(context).push<void>(MaterialPageRoute(
+        builder: (_) => AppVpnScopePage(
+          client: client,
+          profileId: profile.id,
+          initialSearchQuery: initialSearchQuery,
+          onSaved: controller.synchronizeProfileMaintenanceCommit,
+          connectionControlsBuilder: targetConnectionControls,
+        ),
+      ));
+    }
+
     final openTarget = targetEvidenceClient == null || liveOwner == null
         ? null
         : (TargetIdentityView target) {
@@ -745,6 +771,15 @@ class HomePagePresenter {
                             showPresetsFirst: true, requireLiveScope: true)
                         : null,
                 read: controller.readHomeTraffic,
+                readLiveConnectionTelemetry:
+                    controller.readLiveConnectionTelemetry,
+                onManageAppScope: !context.t.isDesktop &&
+                        liveOwner != null &&
+                        controller.dailyUseClient != null &&
+                        !interactionsBlocked &&
+                        !state.profileEditor.hasUnsavedChanges
+                    ? (package) => openAppScope(initialSearchQuery: package)
+                    : null,
                 onOpen: openTarget,
                 onOpenWorkspaceTarget: openTarget != null &&
                         onFocusTarget != null &&
@@ -803,6 +838,7 @@ class HomePagePresenter {
                 connected: state.tunnelStatus.lifecycle.state ==
                         TunnelLifecycleStateView.running &&
                     state.tunnelStatus.lifecycle.profileId == profile.id,
+                onInspectTarget: openTarget,
                 onOpen: () => openEnhancementGrants(ordinary: true)),
         profile: profile,
         profiles: workspace.profiles,
@@ -1087,8 +1123,8 @@ class HomePagePresenter {
                           ),
                         ),
                       ),
-                      if (controller.dailyUseClient case final client?
-                          when !context.t.isDesktop) ...[
+                      if (controller.dailyUseClient != null &&
+                          !context.t.isDesktop) ...[
                         const SizedBox(height: 16),
                         Card(
                           margin: EdgeInsets.zero,
@@ -1103,25 +1139,7 @@ class HomePagePresenter {
                             onTap: interactionsBlocked ||
                                     state.profileEditor.hasUnsavedChanges
                                 ? null
-                                : () => Navigator.of(context).push<void>(
-                                      MaterialPageRoute(
-                                        builder: (_) => AppVpnScopePage(
-                                          client: client,
-                                          profileId: profile.id,
-                                          onSaved: controller
-                                              .synchronizeProfileMaintenanceCommit,
-                                          connectionControlsBuilder: (context,
-                                                  {required localOperationInProgress,
-                                                  required compact}) =>
-                                              HomeConnectionControls(
-                                            controller: controller,
-                                            localOperationInProgress:
-                                                localOperationInProgress,
-                                            compact: compact,
-                                          ),
-                                        ),
-                                      ),
-                                    ),
+                                : openAppScope,
                           ),
                         ),
                       ],

@@ -99,7 +99,8 @@ type connectionMonitorRow struct {
 
 type ConnectionMonitorEvent struct {
 	*TrackerInfo
-	State string `json:"state"`
+	State                string `json:"state"`
+	AndroidOwnerVerified bool   `json:"androidOwnerVerified,omitempty"`
 }
 
 type ConnectionMonitorSnapshot struct {
@@ -202,6 +203,10 @@ func (m *Manager) snapshotConnectionMonitor(cursor string, now time.Time) *Conne
 	nodes := m.monitorNodeTraffic(monitor, full)
 	if !full && len(events) == 0 && nodes == nil {
 		return nil
+	}
+	for i := range events {
+		metadata := events[i].Metadata
+		events[i].AndroidOwnerVerified = metadata != nil && metadata.AndroidOwnerVerified
 	}
 	slices.SortFunc(events, func(left, right ConnectionMonitorEvent) int {
 		if left.ClosedAt == nil && right.ClosedAt != nil {

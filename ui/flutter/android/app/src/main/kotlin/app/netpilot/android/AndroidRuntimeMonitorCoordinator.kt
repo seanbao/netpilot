@@ -74,6 +74,7 @@ internal interface AndroidRuntimeMonitorHandle {
     fun applySelectorGroupSelection(command: SetSelectorGroupSelectionRequest): Boolean = false
     fun readLiveSelectorGroups(): ReadLiveSelectorGroupsResponse =
         ReadLiveSelectorGroupsResponse.getDefaultInstance()
+    fun readLiveConnectionTelemetry(): AndroidLiveConnectionTelemetry? = null
     fun statusSnapshot(): AndroidRuntimeMonitorSnapshot? = null
 }
 
@@ -185,6 +186,20 @@ internal class AndroidRuntimeMonitorCoordinator(
         val result = entry.monitor.readLiveSelectorGroups()
         synchronized(stateLock) {
             if (current === entry && !entry.failurePending) result else stopped
+        }
+    }
+
+    fun readLiveConnectionTelemetry(request: AndroidLiveConnectionRequest): AndroidLiveConnectionTelemetry? {
+        val entry = synchronized(stateLock) { current?.takeUnless { it.failurePending } } ?: return null
+        val owner = entry.request.artifactOwner ?: return null
+        val cursor = owner.sessionCursor
+        if (entry.request.profileID != request.profileID || cursor.ref != request.session ||
+            cursor.revision != request.revision || owner.artifact.configSHA256 != request.artifactSHA256 ||
+            !entry.monitor.active
+        ) return null
+        val snapshot = entry.monitor.readLiveConnectionTelemetry()
+        return synchronized(stateLock) {
+            snapshot.takeIf { current === entry && !entry.failurePending }
         }
     }
 

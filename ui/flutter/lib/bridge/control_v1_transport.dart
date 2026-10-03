@@ -3,6 +3,8 @@ import 'dart:async';
 import 'package:flutter/services.dart';
 
 import 'android_launch_handoff.dart';
+import 'live_connection_telemetry.dart';
+import 'models/runtime_models.dart' show RuntimeEvidenceOwner;
 
 /// Platform clipboard access shares the bridge boundary. Call only after an
 /// explicit copy action; this never reads or changes Core configuration.
@@ -113,6 +115,25 @@ class NetPilotAndroidInspections {
       // Installation kinds are optional for the application scope editor.
     }
     return const {};
+  }
+
+  Future<AndroidLiveConnectionTelemetry?> readLiveConnectionTelemetry(
+      RuntimeEvidenceOwner owner) async {
+    try {
+      final response = await _channel.send([
+        'liveConnectionTelemetry',
+        owner.profileId,
+        owner.session.opaqueId,
+        owner.session.generation,
+        owner.session.revision,
+        owner.artifact.configSha256,
+      ]).timeout(const Duration(seconds: 2));
+      return AndroidLiveConnectionTelemetry.decode(response);
+    } on TimeoutException {
+      return null;
+    } on PlatformException {
+      return null;
+    }
   }
 
   Future<Map<String, int?>?> probeSelectorGroup({

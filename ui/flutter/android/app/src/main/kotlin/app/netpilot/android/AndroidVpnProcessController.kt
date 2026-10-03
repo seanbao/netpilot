@@ -149,6 +149,11 @@ internal object AndroidVpnProcessController {
             owner.readLiveSelectorGroupsFromProcess(lease, profileID)
         } ?: ReadLiveSelectorGroupsResponse.getDefaultInstance()
 
+    fun readLiveConnectionTelemetry(request: AndroidLiveConnectionRequest): AndroidLiveConnectionTelemetry? {
+        val (owner, lease) = state.captureActiveOwner { owner, lease -> owner to lease } ?: return null
+        return owner.readLiveConnectionTelemetryFromProcess(lease, request)
+    }
+
     /**
      * One Service-generation-fenced data-plane bundle for OP218.
      *

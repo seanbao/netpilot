@@ -5,14 +5,17 @@ import '../activity/access_path_map.dart';
 import '../activity/target_evidence_presentation.dart';
 import '../app/netpilot_theme.dart';
 import '../app_strings.dart';
+import '../bridge/live_connection_telemetry.dart';
 import '../bridge/models.dart';
 import '../bridge/target_evidence_models.dart';
 import '../design/experience_components.dart';
 import '../diagnostics/value_formatters.dart';
 import '../platform/desktop/desktop_proxy_tile.dart';
+import 'fastest_route_insights_card.dart';
 import 'home_network_inspector.dart';
 import 'home_network_scene.dart';
 import 'home_selector_group_sheet.dart';
+import 'throughput_sparkline.dart';
 
 enum _ConnectionFilter { all, rerouted, attention }
 
@@ -116,6 +119,8 @@ class HomeLiveConnections extends StatefulWidget {
     super.key,
     required this.scene,
     required this.sessionTraffic,
+    this.telemetry,
+    this.throughput = const [],
     this.desktopOwnerEpoch,
     required this.onInspectNode,
     required this.onInspectLine,
@@ -140,6 +145,8 @@ class HomeLiveConnections extends StatefulWidget {
   final HomeNetworkScene scene;
   final String? desktopOwnerEpoch;
   final ValueListenable<Map<String, RuntimeNodeTrafficView>?>? sessionTraffic;
+  final AndroidLiveConnectionTelemetry? telemetry;
+  final List<LiveThroughputSample> throughput;
   final ValueChanged<HomeNetworkNode> onInspectNode;
   final ValueChanged<HomeNetworkConnection> onInspectLine;
   final VoidCallback onBrowseNodes, onBrowseLines, onOpenMap;
@@ -304,6 +311,18 @@ class _HomeLiveConnectionsState extends State<HomeLiveConnections> {
       final distinct = projection.distinct;
       final slim = posture == NetPilotPosture.slab || scaled;
       final current = widget.observationNotice == null;
+      final telemetry = current ? widget.telemetry : null;
+      final learned = telemetry == null
+          ? null
+          : projection.rerouted
+              .where((line) =>
+                  telemetry.matches(line.observation) &&
+                  line.hops.isNotEmpty &&
+                  line.observation.routeDecision?.reason ==
+                      RuntimeRouteChangeReason.transferComparison)
+              .firstOrNull;
+      final learnedRate =
+          learned?.transfer?.averageDownloadBytesPerSecond.round();
       final active = projection.active;
       final reroutedCount = projection.rerouted.length;
       final attentionCount = projection.attention.length;
@@ -733,7 +752,8 @@ class _HomeLiveConnectionsState extends State<HomeLiveConnections> {
               problematic: _attention(line),
               showDetails: wide,
               showProtocol: !scaled,
-              onTap: () => openLine(line),
+              appOwner: widget.telemetry?.ownerFor(line.observation),
+              onTap: () => widget.onInspectLine(line),
             ),
           ],
         ],
@@ -746,6 +766,29 @@ class _HomeLiveConnectionsState extends State<HomeLiveConnections> {
             Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
               if (widget.observationNotice case final notice?)
                 Text(notice, style: theme.textTheme.labelSmall),
+              if (current && widget.throughput.length >= 2)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 6),
+                  child: ThroughputSparkline(samples: widget.throughput),
+                ),
+              if (learned != null)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 6),
+                  child: FastestRouteInsightsCard(observations: [
+                    (
+                      kind: FastestRouteObservationKind.learned,
+                      target: learned.target,
+                      direct: learned.direct,
+                      exit: learned.hops.last,
+                      tlsElapsedUs: null,
+                      backupWon: null,
+                      downloadBytesPerSec:
+                          learnedRate != null && learnedRate > 0
+                              ? learnedRate
+                              : null,
+                    )
+                  ], onInspectTarget: widget.onOpenTarget),
+                ),
               if (!wide) filters,
               AnimatedSwitcher(
                 duration: ExperienceMotion.transition(context),
@@ -1102,6 +1145,7 @@ class _ConnectionRow extends StatelessWidget {
     required this.showDetails,
     required this.showProtocol,
     required this.onTap,
+    this.appOwner,
   });
 
   final Key rowKey;
@@ -1110,6 +1154,7 @@ class _ConnectionRow extends StatelessWidget {
   final Color accent;
   final bool problematic, showDetails, showProtocol;
   final VoidCallback onTap;
+  final AndroidConnectionOwnerView? appOwner;
 
   @override
   Widget build(BuildContext context) {
@@ -1169,6 +1214,11 @@ class _ConnectionRow extends StatelessWidget {
                           fontSize: 12.2,
                           fontWeight: FontWeight.w700,
                           color: NetPilotTheme.ink)),
+                  if (appOwner case final owner?)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 3),
+                      child: HomeConnectionOwnerBadge(owner: owner),
+                    ),
                   if (_rerouted(line) ||
                       sample?.recentDownloadRateDropped == true)
                     Padding(

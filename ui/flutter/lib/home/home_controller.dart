@@ -24,6 +24,7 @@ import '../bridge/target_evidence_models.dart';
 import '../bridge/netpilot_bridge.dart';
 import '../bridge/target_verification_models.dart';
 import '../bridge/runtime_dns_models.dart';
+import '../bridge/live_connection_telemetry.dart';
 import '../bridge/temporary_target_route_models.dart';
 import '../activity/target_operation_coordinator.dart';
 import '../bridge/ui_session_reporter_adapter.dart';
@@ -558,6 +559,10 @@ class HomeController extends ChangeNotifier {
 
   TargetEvidenceClientPort? get targetEvidenceClient =>
       _bridge.targetEvidenceClient;
+  Future<AndroidLiveConnectionTelemetry?> Function(RuntimeEvidenceOwner)?
+      get readLiveConnectionTelemetry =>
+          _bridge.androidInspections?.readLiveConnectionTelemetry;
+
   Future<RuntimeConfigView> readHomeTraffic(String profileId) {
     if (state.workspace.profile?.id == profileId &&
         _tunnelStatus.lifecycle.state == TunnelLifecycleStateView.running) {

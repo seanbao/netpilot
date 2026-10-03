@@ -15,6 +15,8 @@ class NetPilotHaptics {
 
   Future<void> selectionClick() => _play(PlatformHapticEffect.selectionClick);
 
+  Future<void> selection() => selectionClick();
+
   Future<void> lightImpact() => _play(PlatformHapticEffect.lightImpact);
 
   Future<void> mediumImpact() => _play(PlatformHapticEffect.mediumImpact);

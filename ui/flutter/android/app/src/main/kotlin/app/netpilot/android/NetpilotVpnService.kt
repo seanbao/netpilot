@@ -4617,6 +4617,15 @@ class NetpilotVpnService : VpnService() {
         return runtimeMonitorCoordinator.readLiveSelectorGroups(profileID)
     }
 
+    internal fun readLiveConnectionTelemetryFromProcess(
+        expectedLease: AndroidVpnServiceOwnerLease,
+        request: AndroidLiveConnectionRequest,
+    ): AndroidLiveConnectionTelemetry? {
+        if (instanceComposition.snapshot().ownerLease != expectedLease || activeService !== this) return null
+        val snapshot = runtimeMonitorCoordinator.readLiveConnectionTelemetry(request)
+        return snapshot.takeIf { instanceComposition.snapshot().ownerLease == expectedLease && activeService === this }
+    }
+
     /**
      * Captures resources and their exact route while the process owner fence excludes replacement.
      */

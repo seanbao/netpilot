@@ -1275,6 +1275,11 @@ void main() {
       );
       await tester.ensureVisible(rerouted);
       await tester.tap(rerouted);
+      await tester.pumpAndSettle();
+      final records = find.byKey(const Key('network-line-target'));
+      await tester.ensureVisible(records);
+      await tester.tap(records);
+      await tester.pumpAndSettle();
       expect(opened.single.value, 'cdn.example');
       expect(tester.takeException(), isNull);
     });

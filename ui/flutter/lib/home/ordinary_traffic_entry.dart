@@ -6,6 +6,8 @@ import '../bridge/control_v1_enhancement_target_cache.dart';
 import '../bridge/gen/netpilot/v1/control.pb.dart' as pb;
 import '../design/experience_components.dart';
 import '../rules/ordinary_traffic_scope.dart';
+import '../bridge/target_evidence_models.dart';
+import 'fastest_route_insights_card.dart';
 
 /// A comparison predicts a path. Only a later returned connection on the
 /// same permission, owner and candidate can support a statement about use.
@@ -90,6 +92,7 @@ class OrdinaryTrafficEntry extends StatefulWidget {
       this.artifact = '',
       this.network,
       this.paused = false,
+      this.onInspectTarget,
       this.safetyFences = false});
   final EnhancementGrantClientPort client;
   final EnhancementTargetCacheClientPort? cache;
@@ -98,6 +101,7 @@ class OrdinaryTrafficEntry extends StatefulWidget {
   final bool connected, paused;
   final bool safetyFences;
   final Future<void> Function() onOpen;
+  final ValueChanged<TargetIdentityView>? onInspectTarget;
   @override
   State<OrdinaryTrafficEntry> createState() => _OrdinaryTrafficEntryState();
 }
@@ -109,6 +113,7 @@ class _OrdinaryTrafficEntryState extends State<OrdinaryTrafficEntry> {
   Timer? refresh;
   pb.ReadEnhancementGrantsResponse? desired;
   ({String target, String direction, int at, int until})? adoption;
+  List<({FastestRouteObservation observation, int until})> insights = const [];
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
@@ -131,7 +136,8 @@ class _OrdinaryTrafficEntryState extends State<OrdinaryTrafficEntry> {
           old.artifact,
           old.network,
           old.connected,
-          old.paused
+          old.paused,
+          old.onInspectTarget != null,
         ) !=
         (
           widget.client,
@@ -142,7 +148,8 @@ class _OrdinaryTrafficEntryState extends State<OrdinaryTrafficEntry> {
           widget.artifact,
           widget.network,
           widget.connected,
-          widget.paused
+          widget.paused,
+          widget.onInspectTarget != null,
         )) {
       _restart();
     }
@@ -154,6 +161,7 @@ class _OrdinaryTrafficEntryState extends State<OrdinaryTrafficEntry> {
     scopeReadFailed = false;
     desired = null;
     adoption = null;
+    insights = const [];
     refresh?.cancel();
     if (visible) unawaited(_read());
   }
@@ -170,6 +178,7 @@ class _OrdinaryTrafficEntryState extends State<OrdinaryTrafficEntry> {
         setState(() {
           desired = null;
           adoption = null;
+          insights = const [];
           scopeReadFailed = true;
         });
         return;
@@ -179,26 +188,43 @@ class _OrdinaryTrafficEntryState extends State<OrdinaryTrafficEntry> {
         scopeReadFailed = false;
       });
       final cache = widget.cache;
+      final now = DateTime.now().millisecondsSinceEpoch;
+      final readInsights = widget.onInspectTarget != null &&
+          d.slots.any((s) => currentFastestRoutePermission(s, d, now));
       if (widget.connected &&
           !widget.paused &&
           widget.owner.isNotEmpty &&
           cache != null &&
-          d.slots.any((s) => currentOrdinaryPermission(
-              s, d, DateTime.now().millisecondsSinceEpoch))) {
+          (readInsights ||
+              d.slots.any((s) => currentOrdinaryPermission(s, d, now)))) {
         final p = await cache.read(widget.profileId, limit: 16);
         if (!mounted || id != readId) return;
-        setState(() => adoption = latestDailyAdoption(p, d,
-            owner: widget.owner,
-            artifact: widget.artifact,
-            network: widget.network,
-            now: DateTime.now().millisecondsSinceEpoch));
+        final now = DateTime.now().millisecondsSinceEpoch;
+        setState(() {
+          adoption = latestDailyAdoption(p, d,
+              owner: widget.owner,
+              artifact: widget.artifact,
+              network: widget.network,
+              now: now);
+          insights = readInsights
+              ? latestFastestRouteInsights(p, d,
+                  owner: widget.owner,
+                  artifact: widget.artifact,
+                  network: widget.network,
+                  now: now)
+              : const [];
+        });
       } else {
-        adoption = null;
+        setState(() {
+          adoption = null;
+          insights = const [];
+        });
       }
     } catch (_) {
       if (mounted && id == readId) {
         setState(() {
           adoption = null;
+          insights = const [];
           scopeReadFailed = true;
         });
       }
@@ -484,7 +510,7 @@ class _OrdinaryTrafficEntryState extends State<OrdinaryTrafficEntry> {
         : widget.paused
             ? ExperienceTone.neutral
             : ExperienceTone.action;
-    return Semantics(
+    final entry = Semantics(
         identifier: 'netpilot.home.daily_routing',
         container: true,
         child: ListTile(
@@ -503,5 +529,16 @@ class _OrdinaryTrafficEntryState extends State<OrdinaryTrafficEntry> {
             ),
             trailing: const Icon(Icons.chevron_right_rounded, size: 19),
             onTap: widget.onOpen));
+    final now = DateTime.now().millisecondsSinceEpoch;
+    final observations = [
+      for (final insight in insights)
+        if (insight.until > now) insight.observation,
+    ];
+    if (observations.isEmpty) return entry;
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      entry,
+      FastestRouteInsightsCard(
+          observations: observations, onInspectTarget: widget.onInspectTarget),
+    ]);
   }
 }

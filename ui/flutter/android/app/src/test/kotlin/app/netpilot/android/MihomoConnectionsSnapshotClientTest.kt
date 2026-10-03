@@ -130,6 +130,24 @@ class MihomoConnectionsSnapshotClientTest {
     }
 
     @Test
+    fun `only verified TUN owners enter connection presentation`() {
+        val metadata = JSONObject().put("type", "Tun").put("uid", 10423).put("process", "org.browser.app")
+        val row = JSONObject().put("id", "flow-a").put("metadata", metadata)
+        val payload = JSONObject().put("connections", JSONArray().put(row))
+        fun snapshot() = parseMihomoConnections(payload.toString(), 100L).single()
+        assertEquals(null, snapshot().appOwner)
+        row.put("androidOwnerVerified", true)
+        val verified = snapshot()
+        assertEquals(AndroidLiveConnectionOwner(10423, "org.browser.app"), verified.appOwner)
+        assertEquals(RuntimeConnectionEventMapper.observationID("profile-a", verified),
+            RuntimeConnectionEventMapper.lifecycleObservation("profile-a", verified, false, 100L).id)
+        metadata.put("process", "/path/to/executable")
+        assertEquals(AndroidLiveConnectionOwner(10423, null), snapshot().appOwner)
+        metadata.put("type", "Socks5")
+        assertEquals(null, snapshot().appOwner)
+    }
+
+    @Test
     fun `confirmed TCP sniff names the target while native destination and host stay unchanged`() {
         for (destinationIP in listOf("8.8.8.8", "")) {
             val metadata = JSONObject().put("network", "tcp").put("host", "beta.example")

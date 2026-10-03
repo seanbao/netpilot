@@ -32,6 +32,9 @@ func TestAndroidOwnerRulesUseOriginalTupleAndKnownUID(t *testing.T) {
 	if matched, outbound := uid.Match(metadata, helper); !matched || outbound != "app-proxy" || helper.OwnerLookupError() != nil {
 		t.Fatal("UID rule needs the UID even when the package is not unique")
 	}
+	if !metadata.AndroidOwnerVerified {
+		t.Fatal("the exact native lookup did not mark the owner verified")
+	}
 	name, err := common.NewProcess("com.example.app", "app-proxy", C.ProcessName)
 	if err != nil {
 		t.Fatal(err)

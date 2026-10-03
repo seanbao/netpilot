@@ -6,6 +6,24 @@ import io.flutter.plugin.common.BinaryMessenger
 import io.flutter.plugin.common.StandardMessageCodec
 import java.util.concurrent.atomic.AtomicBoolean
 
+internal data class AndroidLiveConnectionRequest(
+    val profileID: String,
+    val session: AndroidTunnelSessionRef,
+    val revision: Long,
+    val artifactSHA256: String,
+)
+
+internal data class AndroidLiveConnectionOwner(val uid: Int, val packageName: String?)
+
+internal data class AndroidLiveConnectionTelemetry(
+    val producerEpoch: String,
+    val capturedMs: Long,
+    val upload: Long,
+    val download: Long,
+    val hasTraffic: Boolean,
+    val owners: Map<String, AndroidLiveConnectionOwner>,
+)
+
 /** On-demand Android presentation reads. Control-V1 remains the authority for scope and selection. */
 internal object AndroidInspections {
     private const val CHANNEL = "netpilot/android-inspections"
@@ -21,12 +39,47 @@ internal object AndroidInspections {
                 when (request.firstOrNull()) {
                     "installedAppKinds" -> if (request.size == 1) apps.installedAppKinds() else null
                     "probeSelectorGroup" -> probeSelectorGroup(request)
+                    "liveConnectionTelemetry" -> liveConnectionTelemetry(context, request)
                     else -> null
                 }
             }.getOrNull()
             reply.reply(result)
         }
         return AutoCloseable { channel.setMessageHandler(null) }
+    }
+
+    private fun liveConnectionTelemetry(context: Context, request: List<*>): Map<String, Any>? {
+        if (request.size != 6) return null
+        val profile = request[1] as? String ?: return null
+        val session = request[2] as? String ?: return null
+        val generation = (request[3] as? Number)?.toLong() ?: return null
+        val revision = (request[4] as? Number)?.toLong() ?: return null
+        val artifact = request[5] as? String ?: return null
+        val snapshot = AndroidVpnProcessController.readLiveConnectionTelemetry(
+            AndroidLiveConnectionRequest(profile, AndroidTunnelSessionRef(session, generation), revision, artifact),
+        ) ?: return null
+        val manager = context.packageManager
+        val labels = mutableMapOf<AndroidLiveConnectionOwner, String>()
+        val owners = snapshot.owners.mapValues { (_, owner) ->
+            val name = owner.packageName.orEmpty()
+            val label = labels.getOrPut(owner) {
+                if (name.isEmpty()) "" else runCatching {
+                    @Suppress("DEPRECATION")
+                    val app = manager.getApplicationInfo(name, 0)
+                    if (app.uid != owner.uid) "" else manager.getApplicationLabel(app).toString()
+                        .filterNot(Char::isISOControl).trim().take(AndroidInstalledAppsProvider.MAX_LABEL)
+                }.getOrDefault("")
+            }
+            listOf(owner.uid, name, label)
+        }
+        return mapOf(
+            "producerEpoch" to snapshot.producerEpoch,
+            "capturedMs" to snapshot.capturedMs,
+            "hasTraffic" to snapshot.hasTraffic,
+            "upload" to snapshot.upload,
+            "download" to snapshot.download,
+            "owners" to owners,
+        )
     }
 
     private fun probeSelectorGroup(request: List<*>): Map<String, Int?>? {

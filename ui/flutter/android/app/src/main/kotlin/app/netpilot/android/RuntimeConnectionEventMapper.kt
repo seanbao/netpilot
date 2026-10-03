@@ -50,6 +50,7 @@ internal data class RuntimeConnectionSnapshot(
     val routeOriginalLeaf: String = "",
     val routeChangeReason: String = "",
     val routeGrantSHA256: String = "",
+    val appOwner: AndroidLiveConnectionOwner? = null,
 )
 
 internal data class RuntimeMetricSampleMapping(
@@ -61,6 +62,9 @@ internal fun runtimeRoutePlanSecondaryTag(routePlan: RuntimeRoutePlanEvidence): 
     routePlan.secondary?.let(::runtimePathTag)
 
 internal object RuntimeConnectionEventMapper {
+    fun observationID(profileID: String, snapshot: RuntimeConnectionSnapshot): String =
+        stableEvidenceID("connection", profileID, snapshot.id, snapshot.createdAt.toString())
+
     fun isSuspect(snapshot: RuntimeConnectionSnapshot): Boolean =
         snapshot.closed &&
             snapshot.host.isNotBlank() &&
@@ -92,12 +96,6 @@ internal object RuntimeConnectionEventMapper {
         nowMs: Long,
     ): RuntimeObservation {
         val observedAt = nowMs.coerceAtLeast(1L) / 1_000L
-        val id = stableEvidenceID(
-            "connection",
-            profileID,
-            snapshot.id,
-            snapshot.createdAt.toString(),
-        )
         val routeSource = when (snapshot.routeSource) {
             "yaml" -> RuntimeRouteSource.RUNTIME_ROUTE_SOURCE_YAML
             "netpilot" -> RuntimeRouteSource.RUNTIME_ROUTE_SOURCE_NETPILOT
@@ -105,7 +103,7 @@ internal object RuntimeConnectionEventMapper {
         }
         return RuntimeObservation.newBuilder()
             .setProfileId(profileID)
-            .setId(id)
+            .setId(observationID(profileID, snapshot))
             .setState(snapshot.state)
             .setNetwork(snapshot.network.lowercase())
             .setHost(snapshot.host)

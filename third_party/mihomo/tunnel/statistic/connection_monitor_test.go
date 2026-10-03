@@ -24,6 +24,33 @@ func monitorTestTracker(m *Manager, start time.Time, metadata *C.Metadata) *tcpT
 	return tracker
 }
 
+func TestConnectionMonitorProjectsVerifiedAndroidOwner(t *testing.T) {
+	m := testManager()
+	verified := &C.Metadata{Type: C.TUN, Uid: 12345, Process: "com.example.browser", AndroidOwnerVerified: true}
+	unverified := &C.Metadata{Type: C.TUN, Uid: 12345, Process: "com.example.browser"}
+	now := time.Now()
+	first := monitorTestTracker(m, now, verified)
+	monitorTestTracker(m, now, unverified)
+	data, err := json.Marshal(m.SnapshotConnectionMonitor(""))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var decoded struct {
+		Connections []struct {
+			ID       string `json:"id"`
+			Verified bool   `json:"androidOwnerVerified"`
+		} `json:"connections"`
+	}
+	if err := json.Unmarshal(data, &decoded); err != nil || len(decoded.Connections) != 2 {
+		t.Fatalf("invalid monitor projection: %v %s", err, data)
+	}
+	for _, row := range decoded.Connections {
+		if row.Verified != (row.ID == first.ID()) {
+			t.Fatalf("incorrect owner verification for %s", row.ID)
+		}
+	}
+}
+
 func TestIdleConnectionMonitorWakesForChangesWithoutConsumingDeltas(t *testing.T) {
 	m := testManager()
 	w := m.NewConnectionMonitorWaiter()

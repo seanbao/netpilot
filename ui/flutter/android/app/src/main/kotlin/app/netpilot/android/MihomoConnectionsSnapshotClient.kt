@@ -263,6 +263,12 @@ private fun parseMihomoConnections(
             val closed = closedAtText.isNotEmpty()
             val transfer = parseRuntimeTransferWindows(value, closed)
             val attempt = parseRuntimeRouteAttemptBinding(metadata)
+            val uid = metadata.optInt("uid", -1)
+            val appOwner = if (value.optBoolean("androidOwnerVerified") && metadata.optString("type") == "Tun" && uid > 0) {
+                val packageName = (metadata.opt("process") as? String)
+                    ?.takeIf { it.length <= 255 && androidPackageName.matches(it) }
+                AndroidLiveConnectionOwner(uid, packageName)
+            } else null
             add(
                 RuntimeConnectionSnapshot(
                     id = id,
@@ -306,6 +312,7 @@ private fun parseMihomoConnections(
                     routeOriginalLeaf = metadata.optString("routeMatchedAdapter").trim(),
                     routeChangeReason = metadata.optString("routeChangeReason"),
                     routeGrantSHA256 = metadata.optString("routeGrantSha256"),
+                    appOwner = appOwner,
                     network = metadata.optString("network").trim().lowercase(),
                     transferWindows = transfer.windows,
                     transferWindowIssue = transfer.issueCode,
@@ -322,6 +329,7 @@ private fun parseMihomoConnections(
 }
 
 private val TRANSFER_TRIAL_IDENTITY_PATTERN = Regex("sha256:[0-9a-f]{64}")
+private val androidPackageName = Regex("[A-Za-z][A-Za-z0-9_]*(\\.[A-Za-z][A-Za-z0-9_]*)+")
 
 private fun JSONArray?.toStringList(): List<String> {
     if (this == null) return emptyList()

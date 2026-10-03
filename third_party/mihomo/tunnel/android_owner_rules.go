@@ -59,6 +59,7 @@ func installAndroidOwnerRuleHelpers(ctx context.Context, metadata *C.Metadata, l
 			uid, pkg = lookup(ctx, network, source, target)
 		}
 		metadata.Uid, metadata.Process, metadata.ProcessPath = uid, pkg, ""
+		metadata.AndroidOwnerVerified = uid != 0
 	}
 	helper.FindUID = func() {
 		resolve()
