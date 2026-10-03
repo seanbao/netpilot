@@ -211,6 +211,32 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('a warm YAML handoff replaces a cold import still being staged',
+      (tester) async {
+    MockBridge.reset();
+    final host = _DelayedHandoffHost();
+    final bridge = testNetPilotBridge(controlV1Client: host);
+    const cold = {'kind': 'yaml', 'name': 'cold.yml', 'content': sampleConfig};
+    final send = _mockAndroidLaunches(cold: cold);
+    await tester.pumpWidget(NetPilotApp(
+        bridge: bridge, androidLaunchHandoffs: androidLaunchHandoffs()));
+    await _frame(tester);
+    expect(host.stageCalls, 1);
+
+    await send({...cold, 'name': 'warm.yml'});
+    await tester.pump();
+    expect(host.stageCalls, 1);
+    host.releaseFirstStage.complete();
+    await tester.pumpAndSettle();
+
+    final preview = find.byType(ImportProfilePreviewDialog);
+    expect(tester.widget<ImportProfilePreviewDialog>(preview).profile.sourceName,
+        'warm.yml');
+    expect(host.stageCalls, 2);
+    expect((await bridge.listProfiles()).profiles, isEmpty);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('Android subscription prefill respects the running VPN guard',
       (tester) async {
     MockBridge.reset();
@@ -2332,6 +2358,19 @@ void _mockClipboard(Future<Object?> Function() read) {
   });
   addTearDown(
       () => messenger.setMockMethodCallHandler(SystemChannels.platform, null));
+}
+
+class _DelayedHandoffHost extends MockNetPilotControlV1Client {
+  _DelayedHandoffHost() : super(hostBinding: testControlV1HostBinding());
+
+  final releaseFirstStage = Completer<void>();
+  int stageCalls = 0;
+
+  @override
+  Future<ProfileContentLeaseView> putProfileContent(String content) async {
+    if (++stageCalls == 1) await releaseFirstStage.future;
+    return super.putProfileContent(content);
+  }
 }
 
 Future<void> Function(Map<String, Object?>) _mockAndroidLaunches({

@@ -972,7 +972,12 @@ internal class AndroidActivityRequestFrameworkLauncher(
             return AndroidActivityRequestLaunchOutcome.Failed(NOT_RESUMED_FAILURE)
         }
         settingsFallbacks(requested).forEach { destination ->
-            if (framework.launchSettings(destination)) {
+            val launched = try {
+                framework.launchSettings(destination)
+            } catch (_: SecurityException) {
+                false
+            }
+            if (launched) {
                 session.markSettingsLaunched()
                 return AndroidActivityRequestLaunchOutcome.SettingsLaunched(destination)
             }

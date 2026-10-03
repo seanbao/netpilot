@@ -184,6 +184,10 @@ class _OrdinaryTrafficEntryState extends State<OrdinaryTrafficEntry> {
         return;
       }
       setState(() {
+        if (desired != d) {
+          adoption = null;
+          insights = const [];
+        }
         desired = d;
         scopeReadFailed = false;
       });

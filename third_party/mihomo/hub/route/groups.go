@@ -2,6 +2,7 @@ package route
 
 import (
 	"context"
+	"errors"
 	"strconv"
 	"time"
 
@@ -15,6 +16,8 @@ import (
 	"github.com/metacubex/chi/render"
 	"github.com/metacubex/http"
 )
+
+const maxSelectorDelayMembers = 512
 
 func groupRouter() http.Handler {
 	r := chi.NewRouter()
@@ -59,12 +62,23 @@ func getGroupDelay(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if selectAble, ok := proxy.Adapter().(outboundgroup.SelectAble); ok && proxy.Type() != C.Selector {
+	query := r.URL.Query()
+	test := group.URLTest
+	if query.Get("selector-only") == "true" {
+		selector, ok := proxy.Adapter().(*outboundgroup.Selector)
+		if !ok {
+			render.Status(r, http.StatusConflict)
+			render.JSON(w, r, newError("selector group is no longer available"))
+			return
+		}
+		test = func(ctx context.Context, url string, expected utils.IntRanges[uint16]) (map[string]uint16, error) {
+			return selector.BoundedURLTest(ctx, url, expected, maxSelectorDelayMembers)
+		}
+	} else if selectAble, ok := proxy.Adapter().(outboundgroup.SelectAble); ok && proxy.Type() != C.Selector {
 		selectAble.ForceSet("")
 		cachefile.Cache().SetSelected(proxy.Name(), "")
 	}
 
-	query := r.URL.Query()
 	url := query.Get("url")
 	timeout, err := strconv.ParseInt(query.Get("timeout"), 10, 32)
 	if err != nil {
@@ -83,7 +97,12 @@ func getGroupDelay(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), time.Millisecond*time.Duration(timeout))
 	defer cancel()
 
-	dm, err := group.URLTest(ctx, url, expectedStatus)
+	dm, err := test(ctx, url, expectedStatus)
+	if errors.Is(err, outboundgroup.ErrSelectorDelayMemberLimit) {
+		render.Status(r, http.StatusRequestEntityTooLarge)
+		render.JSON(w, r, newError(err.Error()))
+		return
+	}
 	if err != nil {
 		render.Status(r, http.StatusGatewayTimeout)
 		render.JSON(w, r, newError(err.Error()))

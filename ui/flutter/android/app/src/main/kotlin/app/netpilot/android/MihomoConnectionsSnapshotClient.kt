@@ -263,8 +263,11 @@ private fun parseMihomoConnections(
             val closed = closedAtText.isNotEmpty()
             val transfer = parseRuntimeTransferWindows(value, closed)
             val attempt = parseRuntimeRouteAttemptBinding(metadata)
-            val uid = metadata.optInt("uid", -1)
-            val appOwner = if (value.optBoolean("androidOwnerVerified") && metadata.optString("type") == "Tun" && uid > 0) {
+            val uid = metadata.opt("uid") as? Int
+            val appOwner = if (
+                value.opt("androidOwnerVerified") == true && metadata.optString("type") == "Tun" &&
+                uid != null && uid > 0
+            ) {
                 val packageName = (metadata.opt("process") as? String)
                     ?.takeIf { it.length <= 255 && androidPackageName.matches(it) }
                 AndroidLiveConnectionOwner(uid, packageName)

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:fixnum/fixnum.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -128,10 +130,11 @@ class _Observations extends Fake implements EnhancementGrantClientPort {
   _Observations({required this.hasObservations});
 
   final bool hasObservations;
+  pb.ReadEnhancementGrantsResponse? desired;
 
   @override
   Future<pb.ReadEnhancementGrantsResponse> read(String profileId) async =>
-      _grants();
+      desired ?? _grants();
 
   EnhancementTargetCachePage recent() {
     final now = DateTime.now().millisecondsSinceEpoch;
@@ -146,13 +149,14 @@ class _Observations extends Fake implements EnhancementGrantClientPort {
 class _Cache extends Fake implements EnhancementTargetCacheClientPort {
   _Cache(this.observations);
   final _Observations observations;
+  Future<EnhancementTargetCachePage>? pending;
 
   @override
   Future<EnhancementTargetCachePage> read(String profileId,
           {TargetIdentityView? target,
           int? limit,
           CoreStateVersionView? minimumStateVersion}) async =>
-      observations.recent();
+      pending ?? Future.value(observations.recent());
 }
 
 void main() {
@@ -191,6 +195,46 @@ void main() {
     expect(kinds(), [FastestRouteObservationKind.tlsHello]);
     grants.slots.single.desiredState = 'revoked';
     expect(kinds(), isEmpty);
+  });
+
+  testWidgets('grant revocation clears insights while the cache read is pending',
+      (tester) async {
+    final grants = _Observations(hasObservations: true);
+    final cache = _Cache(grants);
+    await tester.pumpWidget(AppStringsScope(
+      language: AppLanguage.en,
+      onLanguageChanged: (_) {},
+      child: MaterialApp(home: Scaffold(body: OrdinaryTrafficEntry(
+        client: grants,
+        cache: cache,
+        profileId: _profile,
+        configurationRevision: _revision,
+        connected: true,
+        owner: _owner,
+        artifact: _artifact,
+        network: _network,
+        onInspectTarget: (_) {},
+        onOpen: () async {},
+      ))),
+    ));
+    await tester.pumpAndSettle();
+    final insights = find.byType(FastestRouteInsightsCard);
+    expect(insights, findsOneWidget);
+
+    final desired = _grants();
+    final other = desired.slots.single.deepCopy()..record.identitySha256 = 'other';
+    desired.slots.single.desiredState = 'revoked';
+    desired.slots.add(other);
+    grants.desired = desired;
+    final response = Completer<EnhancementTargetCachePage>();
+    cache.pending = response.future;
+    await tester.pump(const Duration(seconds: 20));
+    await tester.pump();
+    expect(insights, findsNothing);
+    response.complete(grants.recent());
+    await tester.pumpAndSettle();
+    expect(insights, findsNothing);
+    await tester.pumpWidget(const SizedBox.shrink());
   });
 
   for (final language in AppLanguage.values) {

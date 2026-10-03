@@ -143,6 +143,12 @@ class MihomoConnectionsSnapshotClientTest {
             RuntimeConnectionEventMapper.lifecycleObservation("profile-a", verified, false, 100L).id)
         metadata.put("process", "/path/to/executable")
         assertEquals(AndroidLiveConnectionOwner(10423, null), snapshot().appOwner)
+        row.put("androidOwnerVerified", "true")
+        assertEquals(null, snapshot().appOwner)
+        row.put("androidOwnerVerified", true)
+        metadata.put("uid", 4_294_977_719L)
+        assertEquals(null, snapshot().appOwner)
+        metadata.put("uid", 10423)
         metadata.put("type", "Socks5")
         assertEquals(null, snapshot().appOwner)
     }

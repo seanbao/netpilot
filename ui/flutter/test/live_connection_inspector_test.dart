@@ -27,9 +27,9 @@ const _video = (uid: 10424, packageName: 'org.video.app', label: 'Video App');
 final _producer = 'rm1:${'d' * 32}:1';
 
 RuntimeConfigView _snapshot(RuntimeEvidenceOwner owner,
-        {bool learned = false}) =>
-    trafficSnapshot(owner, const [
-      (
+        {bool learned = false, bool includeStream = true}) =>
+    trafficSnapshot(owner, [
+      const (
         host: 'download.example',
         exit: 'Edge West',
         sent: 93490,
@@ -37,14 +37,15 @@ RuntimeConfigView _snapshot(RuntimeEvidenceOwner owner,
         concern: false,
         probe: false
       ),
-      (
-        host: 'stream.example',
-        exit: 'DIRECT',
-        sent: 42428,
-        received: 6581722,
-        concern: false,
-        probe: false
-      ),
+      if (includeStream)
+        const (
+          host: 'stream.example',
+          exit: 'DIRECT',
+          sent: 42428,
+          received: 6581722,
+          concern: false,
+          probe: false
+        ),
     ], observedNodes: const {
       'Edge West'
     }, rerouted: {
@@ -372,6 +373,51 @@ void main() {
     expect(find.text('Destination copied').hitTestable(), findsOneWidget);
     expect(_sheet, findsOneWidget);
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('wide connection inspector clears a removed selection in place',
+      (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(760, 900);
+    addTearDown(tester.view.reset);
+    disableMotion(tester);
+    final owner = trafficOwner('7');
+    var snapshot = _snapshot(owner);
+    await tester.pumpWidget(_panel(
+        AppLanguage.en,
+        1,
+        Scaffold(body: ListView(children: [
+          HomeTrafficOverview(
+            owner: owner,
+            minimumStateVersion: targetFixtureVersion,
+            liveWorkspace: true,
+            read: (_) async => snapshot,
+          ),
+        ]))));
+    await tester.pumpAndSettle();
+    final row = _row('stream.example:443');
+    await tester.ensureVisible(row);
+    await tester.tap(row);
+    await tester.pumpAndSettle();
+
+    final detail = find.byType(HomeLineDetails);
+    String target() => tester.widget<HomeLineDetails>(detail).line.target.value;
+    expect(target(), 'stream.example');
+    snapshot = _snapshot(owner, includeStream: false);
+    await tester.pump(const Duration(seconds: 8));
+    await tester.pumpAndSettle();
+    expect(find.byKey(_detailKey), findsOneWidget);
+    expect(target(), 'download.example');
+    expect(find.descendant(of: _sheet, matching: find.text('stream.example:443')),
+        findsNothing);
+
+    snapshot = trafficSnapshot(owner, const []);
+    await tester.pump(const Duration(seconds: 8));
+    await tester.pumpAndSettle();
+    expect(detail, findsNothing);
+    expect(find.byKey(_detailKey), findsOneWidget);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
   });
 
   testWidgets(

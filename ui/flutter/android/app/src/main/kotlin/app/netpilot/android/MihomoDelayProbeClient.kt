@@ -1,7 +1,11 @@
 package app.netpilot.android
 
+import org.json.JSONException
 import org.json.JSONObject
+import java.io.IOException
+import java.io.InputStream
 import java.net.HttpURLConnection
+import java.net.Proxy
 import java.net.URL
 import java.net.URLEncoder
 import java.nio.charset.StandardCharsets
@@ -15,7 +19,7 @@ internal data class MihomoDelayProbeRequest(
     val controllerSecret: String,
 ) {
     override fun toString(): String =
-        "MihomoDelayProbeRequest(clashPort=$clashPort, tag=$tag, targetURL=$targetURL, " +
+        "MihomoDelayProbeRequest(clashPort=$clashPort, tag=$tag, targetURL=[redacted], " +
             "timeoutMS=$timeoutMS, expected=$expected, controllerSecret=[redacted])"
 }
 
@@ -29,7 +33,7 @@ internal data class MihomoDelayProbeResult(
 
 internal class MihomoDelayProbeClient(
     private val openConnection: (URL) -> HttpURLConnection = { url ->
-        url.openConnection() as HttpURLConnection
+        url.openConnection(Proxy.NO_PROXY) as HttpURLConnection
     },
     private val nowMs: () -> Long = { System.currentTimeMillis() },
 ) {
@@ -50,6 +54,7 @@ internal class MihomoDelayProbeClient(
             connection = openConnection(URL(delayEndpoint(request.copy(tag = tag))))
             connection.connectTimeout = request.timeoutMS
             connection.readTimeout = request.timeoutMS
+            connection.instanceFollowRedirects = false
             connection.requestMethod = "GET"
             connection.setRequestProperty(
                 "Authorization",
@@ -57,9 +62,9 @@ internal class MihomoDelayProbeClient(
             )
             val responseCode = connection.responseCode
             val body = if (responseCode in 200..299) {
-                connection.inputStream.bufferedReader().use { it.readText() }
+                readBody(connection.inputStream, MAX_PATH_RESPONSE_CHARS)
             } else {
-                connection.errorStream?.bufferedReader()?.use { it.readText() }.orEmpty()
+                connection.errorStream?.let { readBody(it, MAX_PATH_RESPONSE_CHARS) }.orEmpty()
             }
             if (responseCode in 200..299) {
                 val delay = parseDelayMS(body)
@@ -101,8 +106,9 @@ internal class MihomoDelayProbeClient(
     /** Uses the same authenticated delay controller for all members of a live selector. */
     fun probeGroup(request: MihomoDelayProbeRequest): Map<String, Int>? {
         if (!CONTROLLER_SECRET_PATTERN.matches(request.controllerSecret)) return null
-        val connection = openConnection(URL(delayEndpoint(request, "group")))
+        var connection: HttpURLConnection? = null
         return try {
+            connection = openConnection(URL(delayEndpoint(request, "group") + "&selector-only=true"))
             connection.connectTimeout = 2000
             connection.readTimeout = request.timeoutMS + 1500
             connection.instanceFollowRedirects = false
@@ -110,23 +116,33 @@ internal class MihomoDelayProbeClient(
             connection.setRequestProperty("Authorization", "Bearer ${request.controllerSecret}")
             when (connection.responseCode) {
                 HttpURLConnection.HTTP_OK -> {
-                    val body = connection.inputStream.bufferedReader().use { JSONObject(it.readText()) }
-                    body.keys().asSequence().associateWith { key ->
-                        body.getInt(key).also { require(it in 0..65535) }
-                    }.filterValues { it > 0 }
+                    val body = JSONObject(readBody(connection.inputStream, MAX_GROUP_RESPONSE_CHARS))
+                    if (body.length() > MAX_GROUP_MEMBERS) return null
+                    buildMap {
+                        for (key in body.keys()) {
+                            val delay = body.opt(key) as? Int ?: return null
+                            if (delay !in 0..65535) return null
+                            if (delay > 0) put(key, delay)
+                        }
+                    }
                 }
                 HttpURLConnection.HTTP_GATEWAY_TIMEOUT -> emptyMap()
                 else -> null
             }
+        } catch (_: IOException) {
+            null
+        } catch (_: JSONException) {
+            null
         } finally {
-            connection.disconnect()
+            connection?.disconnect()
         }
     }
 
-    fun delayEndpoint(request: MihomoDelayProbeRequest): String = delayEndpoint(request, "proxies")
+    fun delayEndpoint(request: MihomoDelayProbeRequest): String =
+        delayEndpoint(request.copy(tag = request.tag.trim()), "proxies")
 
     private fun delayEndpoint(request: MihomoDelayProbeRequest, collection: String): String {
-        return "http://127.0.0.1:${request.clashPort}/$collection/${urlEncode(request.tag.trim())}/delay" +
+        return "http://127.0.0.1:${request.clashPort}/$collection/${urlEncode(request.tag)}/delay" +
             "?url=${urlEncode(request.targetURL)}" +
             "&timeout=${request.timeoutMS}" +
             "&expected=${urlEncode(request.expected)}"
@@ -137,8 +153,23 @@ internal class MihomoDelayProbeClient(
         return delay.takeIf { it >= 0 }
     }
 
+    private fun readBody(input: InputStream, limit: Int): String = input.bufferedReader().use { reader ->
+        val output = StringBuilder()
+        val buffer = CharArray(4096)
+        while (true) {
+            val count = reader.read(buffer, 0, minOf(buffer.size, limit - output.length + 1))
+            if (count < 0) break
+            if (count > limit - output.length) throw IOException("delay response exceeds its size limit")
+            output.append(buffer, 0, count)
+        }
+        output.toString()
+    }
+
     private companion object {
         val CONTROLLER_SECRET_PATTERN = Regex("[0-9a-f]{64}")
+        const val MAX_PATH_RESPONSE_CHARS = 16 * 1024
+        const val MAX_GROUP_RESPONSE_CHARS = 1024 * 1024
+        const val MAX_GROUP_MEMBERS = 512
     }
 }
 

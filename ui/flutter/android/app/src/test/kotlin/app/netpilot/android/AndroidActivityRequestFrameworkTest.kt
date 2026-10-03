@@ -414,6 +414,25 @@ class AndroidActivityRequestFrameworkTest {
     }
 
     @Test
+    fun `permission denied battery settings still falls back to app details`() {
+        val fixture = fixture()
+        val battery = AndroidActivityBrokerSettingsDestination.BatteryOptimization
+        val appDetails = AndroidActivityBrokerSettingsDestination.ApplicationDetails
+        val framework = FakeFrameworkPort().apply {
+            deniedSettings += battery
+            availableSettings += appDetails
+        }
+        fixture.owner.attachActivity(framework).onResume()
+        val pending = accepted(fixture.owner.broker.begin(
+            intent(AndroidActivityRequestPayload.OpenPlatformSettings(battery), index = 1),
+        ))
+
+        assertEquals(listOf(battery, appDetails), framework.settingsLaunches)
+        assertEquals(appDetails, pending.settingsActivity?.launchedDestination)
+        fixture.owner.close()
+    }
+
+    @Test
     fun `unavailable settings records the positive launch fence without claiming a launch`() {
         val fixture = fixture()
         val framework = FakeFrameworkPort()
@@ -2097,6 +2116,7 @@ class AndroidActivityRequestFrameworkTest {
         var permissionRequestFailure: RuntimeException? = null
         val permissionRequestCodes = mutableListOf<Int>()
         val availableSettings = mutableSetOf<AndroidActivityBrokerSettingsDestination>()
+        val deniedSettings = mutableSetOf<AndroidActivityBrokerSettingsDestination>()
         val settingsLaunches = mutableListOf<AndroidActivityBrokerSettingsDestination>()
         var diagnosticsExportAvailable = true
         var diagnosticsExportFailure: RuntimeException? = null
@@ -2117,6 +2137,7 @@ class AndroidActivityRequestFrameworkTest {
 
         override fun launchSettings(destination: AndroidActivityBrokerSettingsDestination): Boolean {
             settingsLaunches += destination
+            if (destination in deniedSettings) throw SecurityException("Settings activity denied")
             return destination in availableSettings
         }
 

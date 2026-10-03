@@ -13,7 +13,7 @@ import io.flutter.plugin.common.EventChannel
 import java.io.InputStream
 import java.util.concurrent.atomic.AtomicReference
 
-/** Engine-scoped, in-memory UI events. Every inbox and EventSink access is on the main looper. */
+/** In-memory UI events. Every inbox and EventSink access is on the main looper. */
 internal class AndroidLaunchHandoffChannel : EventChannel.StreamHandler, AutoCloseable {
     private val handler = Handler(Looper.getMainLooper())
     private val inbox = AndroidLaunchHandoffInbox()
@@ -21,8 +21,7 @@ internal class AndroidLaunchHandoffChannel : EventChannel.StreamHandler, AutoClo
     private var sink: EventChannel.EventSink? = null
 
     fun register(messenger: BinaryMessenger) {
-        channel?.setStreamHandler(null)
-        sink = null
+        detach()
         channel = EventChannel(messenger, "netpilot/android-launch-handoffs.v1").also {
             it.setStreamHandler(this)
         }
@@ -94,6 +93,7 @@ internal class AndroidLaunchHandoffChannel : EventChannel.StreamHandler, AutoClo
                     )?.use { if (it.moveToFirst()) it.getString(0) else null }
                     val sourceName = AndroidLaunchHandoffParser.yamlName(name ?: source.lastPathSegment)
                         ?: throw AndroidProfileFileSourceInvalidException("profile file must have a YAML extension")
+                    cancellation.throwIfCanceled()
                     val descriptor = resolver.openAssetFileDescriptor(source, "r", cancellation)
                         ?: throw AndroidProfileFilePermissionDeniedException()
                     val input = try {
@@ -145,10 +145,14 @@ internal class AndroidLaunchHandoffChannel : EventChannel.StreamHandler, AutoClo
         sink = null
     }
 
-    override fun close() {
+    fun detach() {
         channel?.setStreamHandler(null)
         channel = null
         sink = null
+    }
+
+    override fun close() {
+        detach()
         inbox.clear()
     }
 

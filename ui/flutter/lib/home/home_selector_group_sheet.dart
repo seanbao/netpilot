@@ -15,6 +15,7 @@ typedef HomeSelectorSnapshot = ({
   bool canSwitch,
   bool liveSelectionCurrent,
   bool groupProbeCurrent,
+  (String, BigInt)? liveRevision,
   LiveSelectorGroupView? liveGroup,
   SelectorGroupOverridesView overrides,
 });
@@ -261,7 +262,7 @@ class _SelectorGroupSheetState extends State<HomeSelectorMemberPicker> {
   bool _fastestFirst = false;
   bool _reachableOnly = false;
   PathProbeResultView? _recentProbe;
-  BigInt? _probeControlRevision;
+  (BigInt, (String, BigInt)?)? _probeRevision;
 
   HomeSelectorSelectionStatus? _outcome;
   SelectorGroupSelectionAction? _confirmed;
@@ -286,7 +287,10 @@ class _SelectorGroupSheetState extends State<HomeSelectorMemberPicker> {
     if (_probing || _busy || probe == null || selection?.canSwitch == false) {
       return;
     }
-    final revision = (selection?.overrides ?? _overrides).controlRevision;
+    final revision = (
+      (selection?.overrides ?? _overrides).controlRevision,
+      selection?.liveRevision,
+    );
     setState(() {
       _probing = true;
       _probeFailed = false;
@@ -299,16 +303,19 @@ class _SelectorGroupSheetState extends State<HomeSelectorMemberPicker> {
     }
     if (!mounted) return;
     final current = widget.currentSelection?.call();
+    final currentRevision = (
+      (current?.overrides ?? _overrides).controlRevision,
+      current?.liveRevision,
+    );
     setState(() {
       _probing = false;
-      if (current?.canSwitch == false ||
-          (current?.overrides ?? _overrides).controlRevision != revision) {
+      if (current?.canSwitch == false || currentRevision != revision) {
         return;
       }
       _probeFailed = result == null || result.results.isEmpty;
       if (!_probeFailed) {
         _recentProbe = result;
-        _probeControlRevision = revision;
+        _probeRevision = revision;
       }
     });
   }
@@ -458,12 +465,10 @@ class _SelectorGroupSheetState extends State<HomeSelectorMemberPicker> {
           pathName(item): item,
     };
     final recent = <String, PathProbeItemView>{
-      if (scopeAvailable)
+      if (scopeAvailable &&
+          _probeRevision == (overrides.controlRevision, selection?.liveRevision))
         for (final item in _recentProbe?.results ?? const <PathProbeItemView>[])
-          if (validReading(item) &&
-              memberNames.contains(pathName(item)) &&
-              (item.path.type != 'proxy_group' ||
-                  _probeControlRevision == overrides.controlRevision))
+          if (validReading(item) && memberNames.contains(pathName(item)))
             pathName(item): item,
     };
     final native = liveStale && showTools ? null : live?.memberLatencyMs;

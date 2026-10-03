@@ -56,6 +56,8 @@ Future<void> _show(
   PathProbeResultView? probeSession,
   HomeSelectorGroupProbe? onProbeGroup,
   HomeSelectorSelectionAction? onSelectGroupMember,
+  Listenable? selectionChanges,
+  HomeSelectorSnapshot Function()? currentSelection,
   NetPilotHaptics haptics = const NetPilotHaptics(),
   Size size = const Size(760, 900),
   double scale = 1,
@@ -95,6 +97,8 @@ Future<void> _show(
               probeSession: probeSession,
               onProbeGroup: onProbeGroup,
               onSelectGroupMember: onSelectGroupMember,
+              selectionChanges: selectionChanges,
+              currentSelection: currentSelection,
               haptics: haptics,
             ),
             child: const Text('Open picker'),
@@ -297,6 +301,40 @@ void main() {
     expect(probe, findsNothing);
     expect(calls, 2);
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('provider revision changes discard pending and displayed probes',
+      (tester) async {
+    final revision = ValueNotifier(BigInt.one);
+    addTearDown(revision.dispose);
+    final pending = Completer<PathProbeResultView?>();
+    var calls = 0;
+    await _show(
+      tester,
+      selectionChanges: revision,
+      currentSelection: () => (
+        canSwitch: true,
+        liveSelectionCurrent: true,
+        groupProbeCurrent: true,
+        liveRevision: ('owner', revision.value),
+        liveGroup: null,
+        overrides: SelectorGroupOverridesView.empty,
+      ),
+      onProbeGroup: () async => ++calls == 1 ? pending.future : _session,
+    );
+    final probe = find.byKey(_probeKey);
+    await tester.tap(probe);
+    revision.value += BigInt.one;
+    pending.complete(_session);
+    await tester.pumpAndSettle();
+    expect(find.text('119 ms'), findsNothing);
+
+    await tester.tap(probe);
+    await tester.pumpAndSettle();
+    expect(find.text('119 ms'), findsOneWidget);
+    revision.value += BigInt.one;
+    await tester.pumpAndSettle();
+    expect(find.text('119 ms'), findsNothing);
   });
 
   for (final size in [const Size(360, 640), const Size(760, 900)]) {

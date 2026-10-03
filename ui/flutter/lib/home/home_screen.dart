@@ -53,6 +53,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   late final Future<void> _startup;
   StreamSubscription<AndroidLaunchHandoff>? _androidLaunchSubscription;
   int _androidLaunchGeneration = 0;
+  Future<void>? _androidYamlImport;
   final _activityBrowseStorage = PageStorageBucket();
   PageStorageBucket? _recentProblemsBrowseStorage;
   bool _spatialAccess = false;
@@ -132,6 +133,12 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     if (handoff is AndroidYamlHandoff) {
       await _startup;
       if (!mounted || generation != _androidLaunchGeneration) return;
+      if (_androidYamlImport case final previous?) {
+        // Dismiss an older preview so its import can release the staged file.
+        _returnToWorkspace();
+        await previous;
+        if (!mounted || generation != _androidLaunchGeneration) return;
+      }
     }
     final t = context.t;
     final state = _controller.state;
@@ -165,7 +172,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         _showLaunchMessage(t.profileSaveRuntimeBlocked);
         return;
       }
-      await _controller.pickProfileFile(
+      final importing = _controller.pickProfileFile(
         openedFile: (name: name, content: content),
         tabIndexAfterImport: HomeRoute.advancedProfiles.index,
         confirmPreview: (preview) async =>
@@ -173,6 +180,12 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                 ? dialogs.confirmProfileImport(preview)
                 : null,
       );
+      _androidYamlImport = importing;
+      try {
+        await importing;
+      } finally {
+        if (identical(_androidYamlImport, importing)) _androidYamlImport = null;
+      }
     }
   }
 

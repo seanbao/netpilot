@@ -11,7 +11,9 @@ import java.util.concurrent.TimeUnit
 
 class MainActivity : FlutterActivity() {
     private val composition by lazy { AndroidMainActivityComposition.create(this) }
-    private val launchHandoffs = AndroidLaunchHandoffChannel()
+    private val launchHandoffs by lazy {
+        lastNonConfigurationInstance as? AndroidLaunchHandoffChannel ?: AndroidLaunchHandoffChannel()
+    }
     private val firstFlutterUi = CountDownLatch(1)
     private var vpnPermissionGeneration: Long? = null
     private var activityRequestLifecycle: AndroidActivityRequestLifecycleAdapter? = null
@@ -44,7 +46,7 @@ class MainActivity : FlutterActivity() {
                 launchIntent != null && savedInstanceState == null &&
                 launchIntent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY == 0
             ) {
-                launchHandoffs.receive(launchIntent, contentResolver)
+                launchHandoffs.receive(launchIntent, applicationContext.contentResolver)
             }
         } catch (failure: Throwable) {
             launchHandoffs.close()
@@ -60,7 +62,7 @@ class MainActivity : FlutterActivity() {
     override fun onNewIntent(intent: Intent) {
         val isHandoff = launchHandoffs.handles(intent)
         super.onNewIntent(if (isHandoff) Intent(this, MainActivity::class.java) else intent)
-        if (isHandoff) launchHandoffs.receive(intent, contentResolver)
+        if (isHandoff) launchHandoffs.receive(intent, applicationContext.contentResolver)
     }
 
     override fun onResume() {
@@ -101,8 +103,11 @@ class MainActivity : FlutterActivity() {
     internal fun awaitFirstFlutterUi(timeoutMs: Long): Boolean =
         firstFlutterUi.await(timeoutMs, TimeUnit.MILLISECONDS)
 
+    @Deprecated("Used to retain unconsumed launch handoffs across Activity recreation.")
+    override fun onRetainNonConfigurationInstance(): Any = launchHandoffs
+
     override fun onDestroy() {
-        launchHandoffs.close()
+        if (isChangingConfigurations) launchHandoffs.detach() else launchHandoffs.close()
         composition.beginDestroy()
         activityRequestLifecycle?.detach()
         activityRequestLifecycle = null

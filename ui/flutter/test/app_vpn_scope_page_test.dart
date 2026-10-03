@@ -343,6 +343,24 @@ void main() {
     expect(client.calls, isEmpty);
   });
 
+  testWidgets('bulk selection follows an app-kind filter without search text',
+      (tester) async {
+    final client = _Client()..apps = _classifiedApps;
+    await tester.pumpWidget(_app(client));
+    await tester.pumpAndSettle();
+    final bulk = find.byKey(const Key('app-scope-select-matching'));
+    expect(bulk, findsNothing);
+    await _reveal(tester, find.text('System apps'));
+    await tester.tap(find.text('System apps'));
+    await tester.pumpAndSettle();
+    await _reveal(tester, bulk);
+    await tester.tap(bulk);
+    await tester.pumpAndSettle();
+    expect(find.text('2 selected / 4 apps'), findsOneWidget);
+    expect(bulk, findsNothing);
+    expect(client.calls, isEmpty);
+  });
+
   for (final size in [const Size(360, 640), const Size(760, 900)]) {
     for (final language in AppLanguage.values) {
       for (final scale in [1.0, 1.2, 1.3]) {

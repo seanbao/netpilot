@@ -65,6 +65,7 @@ class MihomoDelayProbeClientTest {
         assertTrue(capturedURL.contains("expected=200-599"))
         assertEquals("Bearer ${"a".repeat(64)}", connection?.getRequestProperty("Authorization"))
         assertFalse(request().toString().contains("a".repeat(64)))
+        assertFalse(request(targetURL = "https://example.com/opaque").toString().contains("opaque"))
     }
 
     @Test
@@ -79,6 +80,7 @@ class MihomoDelayProbeClientTest {
         assertTrue(connection.url.toString().startsWith(
             "http://127.0.0.1:39100/group/Edge%20%2F%20%E4%B8%BB/delay?",
         ))
+        assertTrue(connection.url.query.endsWith("&selector-only=true"))
         assertEquals("Bearer ${"a".repeat(64)}", connection.getRequestProperty("Authorization"))
         assertFalse(connection.instanceFollowRedirects)
     }
@@ -90,6 +92,20 @@ class MihomoDelayProbeClientTest {
 
         assertEquals(emptyMap<String, Int>(), timeout.probeGroup(request()))
         assertNull(unavailable.probeGroup(request()))
+    }
+
+    @Test
+    fun groupDelayRejectsAnOversizedReplyAndDisconnects() {
+        val tooManyMembers = (1..513).joinToString(prefix = "{", postfix = "}") { "\"Member $it\":1" }
+        for (body in listOf(tooManyMembers, " ".repeat(1024 * 1024 + 1))) {
+            var disconnected = false
+            val client = MihomoDelayProbeClient(openConnection = { url ->
+                FakeHttpURLConnection(url, 200, body, onDisconnect = { disconnected = true })
+            })
+
+            assertNull(client.probeGroup(request()))
+            assertTrue(disconnected)
+        }
     }
 
     @Test

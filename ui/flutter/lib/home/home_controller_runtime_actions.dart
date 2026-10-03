@@ -133,6 +133,7 @@ extension HomeRuntimeActions on HomeController {
     final inspections = _bridge.androidInspections;
     final profile = _workspace.profile;
     final config = _workspace.runtimeConfig;
+    final profileEpoch = _profileSwitchEpoch;
     if (inspections == null ||
         !supportsPathProbes ||
         profile == null ||
@@ -153,17 +154,18 @@ extension HomeRuntimeActions on HomeController {
         !state.tunnelStatusUnconfirmed &&
         !_tunnelStopInProgress &&
         owner() == expectedOwner &&
+        _profileSwitchEpoch == profileEpoch &&
+        _workspace.profile?.id == profile.id &&
         _workspace.profile?.contentSha256 == profile.contentSha256 &&
         _workspace.runtimeConfig?.configurationRevision ==
             config.configurationRevision &&
         _workspace.runtimeConfig?.selectorOverrides.controlRevision ==
             config.selectorOverrides.controlRevision;
 
-    PathProbeResultView? result;
-    await runOperation(() async {
+    try {
       final live = await readLiveSelectorGroups();
       final group = live?.groups[groupName];
-      if (live == null || group == null || !stillCurrent()) return;
+      if (live == null || group == null || !stillCurrent()) return null;
       final policy = config.runtimePolicy;
       final url = probeUrlController.text.trim();
       final expected = policy.probeExpected;
@@ -171,11 +173,12 @@ extension HomeRuntimeActions on HomeController {
         profileId: profile.id,
         groupName: groupName,
         ownerEpoch: live.ownerEpoch,
+        proxyRevision: live.proxyRevision,
         url: url,
         timeoutMs: policy.probeTimeoutMs.clamp(1000, 30000),
         expected: expected,
       );
-      if (delays == null || !stillCurrent()) return;
+      if (delays == null || !stillCurrent()) return null;
       final groups = {for (final group in profile.proxyGroups) group.name};
       final items = [
         for (final member in group.effectiveMembers)
@@ -198,7 +201,7 @@ extension HomeRuntimeActions on HomeController {
             ),
       ];
       // These readings belong to this picker. They are not routing samples.
-      result = PathProbeResultView(
+      return PathProbeResultView(
         profileId: profile.id,
         url: url,
         expected: expected,
@@ -214,8 +217,9 @@ extension HomeRuntimeActions on HomeController {
         pathsTruncated: items.length < group.effectiveMembers.length,
         results: items,
       );
-    }, shouldReportError: () => false);
-    return stillCurrent() ? result : null;
+    } catch (_) {
+      return null;
+    }
   }
 
   Future<HomeSelectorSelectionResult> setSelectorGroupSelection(

@@ -196,7 +196,12 @@ class FastestRouteInsightsCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    if (observations.isEmpty) return const SizedBox.shrink();
+    final visible = observations
+        .where((win) =>
+            win.kind != FastestRouteObservationKind.tlsHello ||
+            (win.tlsElapsedUs ?? 0) > 0)
+        .toList(growable: false);
+    if (visible.isEmpty) return const SizedBox.shrink();
     final t = context.t;
     String text(String zh, String en) => t.isZh ? zh : en;
     final theme = Theme.of(context);
@@ -212,7 +217,7 @@ class FastestRouteInsightsCard extends StatelessWidget {
               header: true,
               child: Text(text('极速选路洞察', 'Fastest-route insights'),
                   style: theme.textTheme.titleSmall)),
-          for (final (index, win) in observations.indexed) ...[
+          for (final (index, win) in visible.indexed) ...[
             if (index > 0) const Divider(height: 10),
             Padding(
               padding: const EdgeInsets.only(top: 6),
@@ -255,8 +260,9 @@ class FastestRouteInsightsCard extends StatelessWidget {
       (null, _, true) => text('备用线路', 'The backup route'),
       _ => text('首选线路', 'The primary route'),
     };
-    if (win.kind == FastestRouteObservationKind.tlsHello) {
-      final elapsed = (win.tlsElapsedUs! / 1000).toStringAsFixed(2);
+    final tlsElapsedUs = win.tlsElapsedUs;
+    if (win.kind == FastestRouteObservationKind.tlsHello && tlsElapsedUs != null) {
+      final elapsed = (tlsElapsedUs / 1000).toStringAsFixed(2);
       return text('TLS ClientHello 竞速由 $route 胜出，$elapsed ms 收到 ServerHello。',
           '$route won the TLS ClientHello race. ServerHello arrived in $elapsed ms.');
     }

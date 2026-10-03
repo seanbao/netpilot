@@ -7,6 +7,7 @@ import (
 
 	"github.com/metacubex/mihomo/common/atomic"
 	"github.com/metacubex/mihomo/common/ruleauthority"
+	"github.com/metacubex/mihomo/common/utils"
 	C "github.com/metacubex/mihomo/constant"
 	P "github.com/metacubex/mihomo/constant/provider"
 )
@@ -149,6 +150,26 @@ func (s *Selector) Providers() []P.ProxyProvider {
 
 func (s *Selector) Proxies() []C.Proxy {
 	return s.GetProxies(false)
+}
+
+var ErrSelectorDelayMemberLimit = errors.New("selector delay member limit exceeded")
+
+// Test one captured provider roster so an update cannot expand the batch after admission.
+func (s *Selector) BoundedURLTest(ctx context.Context, url string, expected utils.IntRanges[uint16], limit int) (map[string]uint16, error) {
+	var members []C.Proxy
+	seen := make(map[string]struct{})
+	for _, proxy := range s.Proxies() {
+		name := proxy.Name()
+		if _, exists := seen[name]; exists {
+			continue
+		}
+		if len(members) >= limit {
+			return nil, ErrSelectorDelayMemberLimit
+		}
+		seen[name] = struct{}{}
+		members = append(members, proxy)
+	}
+	return urlTestMembers(ctx, url, expected, members)
 }
 
 func NewSelector(option GroupCommonOption, selectorOption SelectorOption, emptyFallback C.Proxy, providers []P.ProxyProvider) (*Selector, error) {

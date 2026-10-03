@@ -83,13 +83,14 @@ internal object AndroidInspections {
     }
 
     private fun probeSelectorGroup(request: List<*>): Map<String, Int?>? {
-        if (request.size != 7) return null
+        if (request.size != 8) return null
         val profile = request[1] as? String ?: return null
         val groupName = request[2] as? String ?: return null
         val ownerEpoch = request[3] as? String ?: return null
-        val url = request[4] as? String ?: return null
-        val timeout = (request[5] as? Int)?.takeIf { it in 1000..30_000 } ?: return null
-        val expected = request[6] as? String ?: return null
+        val revision = (request[4] as? String)?.toULongOrNull()?.toLong() ?: return null
+        val url = request[5] as? String ?: return null
+        val timeout = (request[6] as? Int)?.takeIf { it in 1000..30_000 } ?: return null
+        val expected = request[7] as? String ?: return null
         if (profile.isBlank() || groupName.isBlank() || ownerEpoch.isBlank()) return null
         val target = parseProbeTargetURL(url.ifBlank { DEFAULT_PATH_PROBE_URL }) ?: return null
         if (!probing.compareAndSet(false, true)) return null
@@ -100,11 +101,13 @@ internal object AndroidInspections {
             val session = access.sessionRef ?: return null
             if (access.vpnStatus != "running" || access.defaultProfileID != profile) return null
             val selectors = AndroidVpnProcessController.readLiveSelectorGroups(profile)
-            if (!selectors.tunnelRunning || selectors.ownerEpoch != ownerEpoch) return null
+            if (!selectors.tunnelRunning || selectors.ownerEpoch != ownerEpoch ||
+                selectors.proxyRevision != revision
+            ) return null
             val group = selectors.groupsList.singleOrNull { it.groupName == groupName } ?: return null
             val members = group.effectiveMembersList
-            // OP167 truncates larger rosters to 512. Keep controller fan-out bounded.
-            if (members.isEmpty() || members.size >= 512) return null
+            // Mihomo bounds its own roster because OP167 can truncate a larger group.
+            if (members.isEmpty()) return null
             val delays = MihomoDelayProbeClient().probeGroup(
                 MihomoDelayProbeRequest(
                     clashPort = access.clashPort,

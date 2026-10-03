@@ -324,10 +324,13 @@ func (gb *GroupBase) filteredRouteMembers(providerCount int, vehicle func(int) P
 }
 
 func (gb *GroupBase) URLTest(ctx context.Context, url string, expectedStatus utils.IntRanges[uint16]) (map[string]uint16, error) {
+	return urlTestMembers(ctx, url, expectedStatus, gb.GetProxies(false))
+}
+
+func urlTestMembers(ctx context.Context, url string, expectedStatus utils.IntRanges[uint16], proxies []C.Proxy) (map[string]uint16, error) {
 	var wg sync.WaitGroup
 	var lock sync.Mutex
 	mp := map[string]uint16{}
-	proxies := gb.GetProxies(false)
 	for _, proxy := range proxies {
 		proxy := proxy
 		wg.Add(1)

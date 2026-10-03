@@ -327,10 +327,8 @@ class _AppVpnScopePageState extends State<AppVpnScopePage> {
     final missing =
         _selected.where((name) => !_installedPackages.contains(name));
     final matching = <InstalledAppView>[];
-    var eligible = 0;
     for (final entry in _apps) {
       if (_systemApps != null && entry.app.isSystem != _systemApps) continue;
-      eligible++;
       if (exactPackage
           ? entry.package == query
           : entry.label.contains(query) || entry.package.contains(query)) {
@@ -339,7 +337,6 @@ class _AppVpnScopePageState extends State<AppVpnScopePage> {
     }
     if (_systemApps == null) {
       for (final name in missing) {
-        eligible++;
         if (exactPackage
             ? name.toLowerCase() == query
             : name.toLowerCase().contains(query)) {
@@ -357,8 +354,9 @@ class _AppVpnScopePageState extends State<AppVpnScopePage> {
               if (!isSelected(app)) app,
           ]
         : matching;
+    final totalApps = _apps.length + missing.length;
     final packagesToAdd = <String>{
-      if (query.isNotEmpty && matching.length < eligible)
+      if (matching.length < totalApps)
         for (final app in matching)
           if (!isSelected(app)) app.packageName,
     };
@@ -463,8 +461,7 @@ class _AppVpnScopePageState extends State<AppVpnScopePage> {
                                             _appListControls(
                                               context,
                                               hasAppKinds: hasAppKinds,
-                                              total:
-                                                  _apps.length + missing.length,
+                                              total: totalApps,
                                               visible: visible.length,
                                               packagesToAdd: packagesToAdd,
                                             ),
