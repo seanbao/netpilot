@@ -32,6 +32,26 @@ class AndroidQrDecoderTest {
     }
 
     @Test
+    fun `M level versions one through six across every mask damage perspective and reflection`() {
+        val capacities = listOf(14, 26, 42, 62, 84, 106)
+        val parity = listOf(10, 16, 26, 18, 24, 16)
+        val blocks = listOf(1, 1, 1, 2, 2, 4)
+        for ((i, capacity) in capacities.withIndex()) for (mask in 0..7) {
+            val version = i + 1
+            val url = "https://a.co/".padEnd(capacity, ('a'.code + mask).toChar())
+            val layout = Layout(0, parity[i], group(blocks[i], (capacity + 2) / blocks[i]), layouts[i].align)
+            val qr = Encoder(version, layout, mask, listOf(Segment(4, url)))
+            for (damaged in listOf(false, true)) {
+                if (damaged) for (index in listOf(0, 17, 34)) qr.flip(qr.dataCells[index])
+                for (tilt in listOf(0.0, 0.08, 0.15)) for (mirror in listOf(false, true)) {
+                    assertExact(url, qr.bitmap(6, topInset = tilt, mirror = mirror),
+                        "version=$version mask=$mask damaged=$damaged tilt=$tilt mirror=$mirror")
+                }
+            }
+        }
+    }
+
+    @Test
     fun `mixed segments with damaged format and symbol blocks are corrected`() {
         val segments = listOf(Segment(2, "HTTPS://EXAMPLE.COM/"), Segment(1, "001234567"), Segment(4, ".yaml"))
         val qr = Encoder(10, layouts[9], mask = 7, segments = segments)
@@ -70,24 +90,36 @@ class AndroidQrDecoderTest {
 
     @Test
     fun `only subscription prefill fields pass Android launch handoff validation`() {
-        val direct = AndroidLaunchHandoffParser.scannedSubscription(SUBSCRIPTION)
-        assertEquals(SUBSCRIPTION, direct?.url)
-        assertNull(direct?.name)
+        fun subscription(text: String) = AndroidLaunchHandoffParser.scannedSubscription(text) as AndroidLaunchHandoff.Subscription
+        val direct = subscription(SUBSCRIPTION)
+        assertEquals(SUBSCRIPTION, direct.url)
+        assertNull(direct.name)
         assertEquals("http://example.com/sub.yaml",
-            AndroidLaunchHandoffParser.scannedSubscription("http://example.com/sub.yaml")?.url)
+            subscription("http://example.com/sub.yaml").url)
         for (scheme in listOf("clash", "netpilot")) {
-            val handoff = AndroidLaunchHandoffParser.scannedSubscription(
+            val handoff = subscription(
                 "$scheme://install-config?url=https%3A%2F%2Fexample.com%2Fsub.yaml&name=Aero%20Grid",
             )
-            assertEquals(SUBSCRIPTION, handoff?.url)
-            assertEquals("Aero Grid", handoff?.name)
+            assertEquals(SUBSCRIPTION, handoff.url)
+            assertEquals("Aero Grid", handoff.name)
         }
         for (text in listOf(
             "file:///sub.yaml", "https://name@example.com/sub.yaml", "https://example.com/sub.yaml#fragment",
             "https://example.com:0/sub.yaml", "https://example.com/sub.yaml\n", "clash://install-config?url=file%3A%2F%2F%2Fabc",
             "netpilot://install-config?url=https://example.com/a&url=https://example.com/b",
             "netpilot://other?url=https://example.com/sub.yaml",
-        )) assertNull(AndroidLaunchHandoffParser.scannedSubscription(text))
+        )) assertEquals(AndroidQrScanResult.Hint.InvalidLink, AndroidLaunchHandoffParser.scannedSubscription(text))
+    }
+
+    @Test
+    fun `plain LAN proxy endpoints get Wi-Fi instructions on either scan path`() {
+        for (url in listOf("http://192.168.1.4:7890", "http://10.1.2.3:1/", "http://172.31.255.254:65535")) {
+            assertEquals(AndroidQrScanResult.Hint.LanProxy, AndroidLaunchHandoffParser.scannedSubscription(url))
+        }
+        for (url in listOf("https://192.168.1.4:7890", "http://192.168.1.4:7890/sub",
+            "http://192.168.1.4:7890/?feed=1", "http://172.32.1.4:7890")) {
+            assertEquals(url, (AndroidLaunchHandoffParser.scannedSubscription(url) as AndroidLaunchHandoff.Subscription).url)
+        }
     }
 
     private fun assertExact(expected: String, bitmap: Raster, label: String) {
@@ -219,7 +251,7 @@ class AndroidQrDecoderTest {
 
         fun bitmap(
             scale: Int, margin: Int = 4, degrees: Double = 0.0, noise: Boolean = false,
-            lighting: Boolean = false, perspective: Double = 0.0,
+            lighting: Boolean = false, perspective: Double = 0.0, topInset: Double = 0.0, mirror: Boolean = false,
         ): Raster {
             val angle = Math.toRadians(degrees)
             val cosine = cos(angle)
@@ -229,11 +261,16 @@ class AndroidQrDecoderTest {
             val bitmap = ByteArray(extent * extent) { index ->
                 val x = (index % extent + 0.5 - extent / 2.0) / scale
                 val y = (index / extent + 0.5 - extent / 2.0) / scale
-                val rx = x * cosine + y * sine
-                val ry = y * cosine - x * sine
-                val depth = 1 - perspective * ry / side
+                val imageX = if (mirror) -x else x
+                val rx = imageX * cosine + y * sine
+                val ry = y * cosine - imageX * sine
+                // Inverse projection of a trapezoid with each upper corner inset by topInset * side.
+                val heightFraction = ry / side + 0.5
+                val widthFraction = 1 - 2 * topInset * (1 - heightFraction)
+                val depth = (1 - perspective * ry / side) * widthFraction
                 val sourceX = floor(rx / depth + side / 2.0).toInt()
-                val sourceY = floor(ry / depth + side / 2.0).toInt()
+                val sourceY = if (topInset == 0.0) floor(ry / depth + side / 2.0).toInt()
+                    else floor(side * heightFraction / widthFraction).toInt()
                 val black = sourceX in 0 until side && sourceY in 0 until side && modules[sourceY][sourceX]
                 val shading = if (lighting) 165 * (index % extent) / extent else 0
                 val base = if (lighting) (if (black) 8 else 88) + shading else if (black) 18 else 235

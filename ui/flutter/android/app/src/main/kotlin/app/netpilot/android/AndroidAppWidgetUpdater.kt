@@ -15,14 +15,18 @@ internal object AndroidAppWidgetUpdater {
     }
     private val updates by lazy { AndroidAppWidgetUpdates() }
 
-    fun request(context: Context): Boolean = runCatching {
-        val manager = AppWidgetManager.getInstance(context) ?: return true
-        val ids = manager.getAppWidgetIds(NetpilotAppWidgetProvider.component(context))
-        if (ids.isEmpty()) return true
-        enqueue(context, manager, ids, force = false)
+    fun request(context: Context, force: Boolean = false, finish: () -> Unit = {}): Boolean = runCatching {
+        val manager = AppWidgetManager.getInstance(context)
+        if (manager == null) {
+            finish()
+        } else {
+            val ids = manager.getAppWidgetIds(NetpilotAppWidgetProvider.component(context))
+            enqueue(context, manager, ids, force, finish)
+        }
         true
     }.getOrElse { failure ->
         logWidgetFailure("find widget instances", failure)
+        finish()
         false
     }
 

@@ -1,8 +1,13 @@
 import '../app_operation_state.dart';
+import '../bridge/control_v1_client.dart'
+    show ControlV1PlatformSettingsDestination;
 
 enum PlatformSettingsAction {
-  appSettings,
-  batteryOptimization,
+  appSettings(ControlV1PlatformSettingsDestination.applicationDetails),
+  batteryOptimization(ControlV1PlatformSettingsDestination.batteryOptimization);
+
+  const PlatformSettingsAction(this.destination);
+  final ControlV1PlatformSettingsDestination destination;
 }
 
 class PlatformSettingsUiUpdate {
@@ -18,10 +23,22 @@ class PlatformSettingsUiUpdate {
 PlatformSettingsUiUpdate platformSettingsOpenedUpdate({
   required UiOperationState current,
   required PlatformSettingsAction action,
+  required ControlV1PlatformSettingsDestination destination,
 }) {
   return PlatformSettingsUiUpdate(
     operation: current.showNotice(
-      UiMessage(_platformSettingsOpenedMessage(action)),
+      UiMessage(switch (destination) {
+        ControlV1PlatformSettingsDestination.batteryOptimization =>
+          UiMessageKind.batterySettingsOpened,
+        ControlV1PlatformSettingsDestination.applicationDetails =>
+          action == PlatformSettingsAction.batteryOptimization
+              ? UiMessageKind.appDetailsBatterySettingsOpened
+              : UiMessageKind.appDetailsSettingsOpened,
+        ControlV1PlatformSettingsDestination.general =>
+          action == PlatformSettingsAction.batteryOptimization
+              ? UiMessageKind.systemBatterySettingsOpened
+              : UiMessageKind.systemSettingsOpened,
+      }),
     ),
     dismissNotice: true,
   );
@@ -34,13 +51,4 @@ PlatformSettingsUiUpdate platformSettingsFailedUpdate({
   return PlatformSettingsUiUpdate(
     operation: current.showBridgeError(error),
   );
-}
-
-UiMessageKind _platformSettingsOpenedMessage(PlatformSettingsAction action) {
-  switch (action) {
-    case PlatformSettingsAction.appSettings:
-      return UiMessageKind.systemSettingsOpened;
-    case PlatformSettingsAction.batteryOptimization:
-      return UiMessageKind.batterySettingsOpened;
-  }
 }

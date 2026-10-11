@@ -14,6 +14,7 @@
     <string name="qr_scan_reading">正在读取二维码图片…</string>
     <string name="qr_scan_image_failed">无法读取这张图片。</string>
     <string name="qr_scan_no_code">未在图片中找到可识别的二维码。</string>
+    <string name="qr_scan_lan_proxy">这是局域网代理地址。请在另一台设备的 Wi-Fi 代理设置中填写。如需导入订阅，请扫描 HTTPS 订阅链接。</string>
     <string name="qr_scan_invalid_link">此二维码不包含有效的订阅链接。</string>
     <string name="quick_settings_tile_label">NetPilot</string>
     <string name="quick_settings_tile_state_off">已断开</string>

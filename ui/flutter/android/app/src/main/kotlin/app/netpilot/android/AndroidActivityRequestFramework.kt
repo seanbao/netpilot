@@ -10,9 +10,11 @@ import java.nio.charset.CharacterCodingException
 import java.nio.charset.CodingErrorAction
 import java.security.MessageDigest
 import java.security.SecureRandom
+import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.ScheduledThreadPoolExecutor
+import java.util.concurrent.Semaphore
 import java.util.concurrent.SynchronousQueue
 import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
@@ -98,6 +100,7 @@ internal fun interface AndroidProfileFileReadExecutor {
     fun execute(
         timeoutMs: Long,
         action: () -> Unit,
+        commitTimeout: () -> Unit,
         onTimeout: () -> Unit,
     ): Boolean
 }
@@ -201,12 +204,12 @@ internal class AndroidProfileFileReadIoCoordinator(
                         releaseReader()
                     }
                 },
-                onTimeout = {
+                commitTimeout = {
                     if (settled.compareAndSet(false, true)) {
-                        releaseReader()
                         broker.failProfileFileRead(claim, READ_TIMEOUT_FAILURE)
                     }
                 },
+                onTimeout = ::releaseReader,
             )
         } catch (_: Throwable) {
             false
@@ -276,6 +279,14 @@ internal class AndroidBoundedProfileFileReadExecutor(
         },
         ThreadPoolExecutor.AbortPolicy(),
     )
+    // Reserve cleanup capacity at admission. Even a provider that wedges both cancel and close
+    // cannot grow a backlog or make a deadline run cleanup on the caller thread.
+    private val slots = Semaphore(maxConcurrentReads)
+    private val cleanup = ThreadPoolExecutor(
+        maxConcurrentReads, maxConcurrentReads, WORKER_KEEP_ALIVE_MS, TimeUnit.MILLISECONDS,
+        ArrayBlockingQueue(maxConcurrentReads),
+        { runnable -> Thread(runnable, "netpilot-profile-file-cleanup").apply { isDaemon = true } },
+    ).apply { allowCoreThreadTimeOut(true) }
     private val deadlines = ScheduledThreadPoolExecutor(1) { runnable ->
         Thread(runnable, "netpilot-profile-file-deadline").apply { isDaemon = true }
     }.apply {
@@ -292,11 +303,13 @@ internal class AndroidBoundedProfileFileReadExecutor(
     override fun execute(
         timeoutMs: Long,
         action: () -> Unit,
+        commitTimeout: () -> Unit,
         onTimeout: () -> Unit,
     ): Boolean {
         require(timeoutMs in 1..AndroidActivityRequestLimits.PROFILE_FILE_TTL_MS) {
             "profile file execution timeout is outside its request lifetime"
         }
+        if (!slots.tryAcquire()) return false
         val finished = AtomicBoolean(false)
         val deadline = AtomicReference<java.util.concurrent.ScheduledFuture<*>?>()
         val future = try {
@@ -306,28 +319,39 @@ internal class AndroidBoundedProfileFileReadExecutor(
                 } finally {
                     if (finished.compareAndSet(false, true)) {
                         deadline.getAndSet(null)?.cancel(false)
+                        slots.release()
                     }
                 }
             }
         } catch (_: RejectedExecutionException) {
+            slots.release()
             return false
         }
-        val scheduled = try {
-            deadlines.schedule(
-                {
-                    if (finished.compareAndSet(false, true)) {
-                        onTimeout()
-                        future.cancel(true)
-                    }
-                },
-                timeoutMs,
-                TimeUnit.MILLISECONDS,
-            )
-        } catch (_: RejectedExecutionException) {
-            if (finished.compareAndSet(false, true)) {
-                onTimeout()
+        fun expire() {
+            if (!finished.compareAndSet(false, true)) return
+            try {
+                // Only publish the local terminal outcome here. Provider calls belong to cleanup.
+                commitTimeout()
+            } finally {
                 future.cancel(true)
+                try {
+                    cleanup.execute {
+                        try {
+                            onTimeout()
+                        } finally {
+                            slots.release()
+                        }
+                    }
+                } catch (_: RejectedExecutionException) {
+                    // The executor was closed. No live executor rejects a reserved cleanup slot.
+                    slots.release()
+                }
             }
+        }
+        val scheduled = try {
+            deadlines.schedule(::expire, timeoutMs, TimeUnit.MILLISECONDS)
+        } catch (_: RejectedExecutionException) {
+            expire()
             return true
         }
         deadline.set(scheduled)
@@ -340,6 +364,7 @@ internal class AndroidBoundedProfileFileReadExecutor(
     override fun close() {
         deadlines.shutdownNow()
         workers.shutdownNow()
+        cleanup.shutdownNow()
     }
 
     private companion object {

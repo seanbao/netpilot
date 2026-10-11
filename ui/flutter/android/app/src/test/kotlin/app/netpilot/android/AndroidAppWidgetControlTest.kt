@@ -51,7 +51,7 @@ class AndroidAppWidgetControlTest {
             assertNull(presentation.toggleKey)
             assertEquals(
                 AndroidQuickSettingsTileToggleResult.NoChange(phase),
-                AndroidAppWidgetControl.click(key(off()), snapshot) { error("transition admitted a tap") },
+                click(key(off()), snapshot) { error("transition admitted a tap") },
             )
         }
     }
@@ -80,7 +80,7 @@ class AndroidAppWidgetControlTest {
         assertSetup(present(recoveredOrRevoked), R.string.widget_hint_open)
         assertEquals(
             AndroidQuickSettingsTileToggleResult.OpenApp(AndroidQuickSettingsTileOpenAppReason.NeedsAttention),
-            AndroidAppWidgetControl.click(key(on()), recoveredOrRevoked) { error("old owner accepted") },
+            click(key(on()), recoveredOrRevoked) { error("old owner accepted") },
         )
         assertSetup(
             present(off(), readiness = AndroidQuickSettingsTileStartReadiness.VpnPermissionRequired),
@@ -113,7 +113,7 @@ class AndroidAppWidgetControlTest {
         })
         assertEquals(
             AndroidQuickSettingsTileToggleResult.Accepted(AndroidQuickSettingsTileDirection.Start, "start"),
-            AndroidAppWidgetControl.click(key(stopped), stopped, start::toggle),
+            click(key(stopped), stopped, start::toggle),
         )
 
         val running = on()
@@ -124,7 +124,7 @@ class AndroidAppWidgetControlTest {
         })
         assertEquals(
             AndroidQuickSettingsTileToggleResult.Accepted(AndroidQuickSettingsTileDirection.Stop, "stop"),
-            AndroidAppWidgetControl.click(key(running), running, stop::toggle),
+            click(key(running), running, stop::toggle),
         )
         assertEquals(listOf(AndroidQuickSettingsTileDirection.Start, AndroidQuickSettingsTileDirection.Stop), actions)
     }
@@ -136,13 +136,13 @@ class AndroidAppWidgetControlTest {
         val noConsent = coordinator(snapshot, readiness = AndroidQuickSettingsTileStartReadiness.VpnPermissionRequired)
         assertEquals(
             AndroidQuickSettingsTileToggleResult.OpenApp(AndroidQuickSettingsTileOpenAppReason.VpnPermissionRequired),
-            AndroidAppWidgetControl.click(key, snapshot, noConsent::toggle),
+            click(key, snapshot, noConsent::toggle),
         )
 
         val noProfile = coordinator(snapshot, start = { AndroidQuickSettingsTileStartResult.NoActiveProfile })
         assertEquals(
             AndroidQuickSettingsTileToggleResult.OpenApp(AndroidQuickSettingsTileOpenAppReason.NoActiveProfile),
-            AndroidAppWidgetControl.click(key, snapshot, noProfile::toggle),
+            click(key, snapshot, noProfile::toggle),
         )
     }
 
@@ -151,7 +151,7 @@ class AndroidAppWidgetControlTest {
         fun checkStale(displayed: AndroidQuickSettingsTileActionSnapshot, current: AndroidQuickSettingsTileActionSnapshot) {
             assertEquals(
                 AndroidQuickSettingsTileToggleResult.NoChange(current.phase),
-                AndroidAppWidgetControl.click(key(displayed), current) { error("stale action accepted") },
+                click(key(displayed), current) { error("stale action accepted") },
             )
         }
         checkStale(off(), on())
@@ -173,7 +173,7 @@ class AndroidAppWidgetControlTest {
         val shared = coordinator(current)
         assertEquals(
             AndroidQuickSettingsTileToggleResult.NoChange(AndroidQuickSettingsTilePhase.Starting),
-            AndroidAppWidgetControl.click(key(displayed), displayed, shared::toggle),
+            click(key(displayed), displayed, shared::toggle),
         )
     }
 
@@ -187,7 +187,7 @@ class AndroidAppWidgetControlTest {
             starts++
             AndroidQuickSettingsTileStartResult.Accepted("start", false)
         })
-        val toggleFromWidget = { AndroidAppWidgetControl.click(key(snapshot), snapshot, shared::toggle) }
+        val toggleFromWidget = { click(key(snapshot), snapshot, shared::toggle) }
         assertTrue(lane.submitToggle(toggleFromWidget) { it.getOrThrow() })
         assertFalse(lane.submitToggle({ shared.toggle(snapshot) }) { error("parallel tile tap completed") })
         assertFalse(lane.submitToggle(toggleFromWidget) { error("repeated widget tap completed") })
@@ -255,6 +255,46 @@ class AndroidAppWidgetControlTest {
         assertEquals("Office 配置.yaml", safeWidgetProfileName("Office 配置.yaml"))
     }
 
+    @Test
+    fun `stale stopped widget refreshes all instances and only the displayed profile may start`() {
+        val stopped = off()
+        val office = profile("Office").toBuilder().setContentSha256("sha256:" + "a".repeat(64)).build()
+        val travel = office.toBuilder().setId("travel").setSourceName("Travel").build()
+        val edited = office.toBuilder().setContentSha256("sha256:" + "b".repeat(64)).build()
+        val displayed = present(stopped, profile = Result.success(office)).toggleKey!!
+        val updates = AndroidAppWidgetUpdates()
+        for (current in listOf(travel, edited)) {
+            val result = AndroidAppWidgetControl.click(displayed, stopped, { current }) { _, _ ->
+                error("stale Start reached admission")
+            }
+            assertEquals(AndroidQuickSettingsTileToggleResult.NoChange(stopped.phase), result)
+            val published = mutableListOf<Int>()
+            var finished = false
+            AndroidAppWidgetControl.finishClick(result, refreshAll = { finish ->
+                updates.refresh(intArrayOf(3, 7), true, { present(stopped, profile = Result.success(current)) }) { id, view ->
+                    assertEquals(current.sourceName, view.profileName)
+                    assertFalse(view.toggleKey == displayed)
+                    published.add(id)
+                }
+                assertFalse(finished)
+                finish()
+            }, openApp = { error("stale tap opened the app") }, finish = { finished = true })
+            assertTrue(finished)
+            assertEquals(listOf(3, 7), published)
+        }
+        val accepted = AndroidQuickSettingsTileToggleResult.Accepted(AndroidQuickSettingsTileDirection.Start, "start")
+        assertEquals(accepted, AndroidAppWidgetControl.click(displayed, stopped, { office }) { _, profile ->
+            assertEquals(office, profile)
+            accepted
+        })
+    }
+
+    private fun click(
+        key: String,
+        snapshot: AndroidQuickSettingsTileActionSnapshot,
+        toggle: (AndroidQuickSettingsTileActionSnapshot) -> AndroidQuickSettingsTileToggleResult,
+    ) = AndroidAppWidgetControl.click(key, snapshot, { profile("Office 配置.yaml") }) { current, _ -> toggle(current) }
+
     private fun assertSetup(presentation: AndroidAppWidgetPresentation, hint: Int) {
         assertEquals(R.string.widget_state_needs_setup, presentation.status)
         assertEquals(AndroidAppWidgetAction.Open, presentation.action)
@@ -274,6 +314,7 @@ class AndroidAppWidgetControlTest {
 
     private fun profile(name: String): ProfileSummary = ProfileSummary.newBuilder()
         .setId("private-profile-id")
+        .setContentSha256("sha256:" + "a".repeat(64))
         .setSourceName(name)
         .setActive(true)
         .build()

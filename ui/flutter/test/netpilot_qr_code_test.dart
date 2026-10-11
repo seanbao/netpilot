@@ -76,6 +76,19 @@ void main() {
     expect(() => NetPilotQrMatrix.encode('a' * 107), throwsArgumentError);
   });
 
+  test('UTF-8 ECI 26 preserves byte counts and capacity at every version', () {
+    const maxBytes = [13, 25, 41, 61, 83, 105];
+    for (final (index, capacity) in maxBytes.indexed) {
+      final text = 'é${'a' * (capacity - 2)}';
+      expect(NetPilotQrMatrix.encode(text).version, index + 1);
+      if (index < 5) {
+        expect(NetPilotQrMatrix.encode('${text}a').version, index + 2);
+      } else {
+        expect(() => NetPilotQrMatrix.encode('${text}a'), throwsArgumentError);
+      }
+    }
+  });
+
   test('all versions agree module-for-module with independent byte-M vectors',
       () {
     final payloads = [
@@ -85,6 +98,9 @@ void main() {
       'a' * 62,
       'a' * 84,
       'a' * 106,
+      'http://a.co/é',
+      'é☕',
+      '你好🌐',
     ];
     final actual = payloads.map((payload) {
       final qr = NetPilotQrMatrix.encode(payload);
@@ -153,4 +169,8 @@ const _referenceMatrices = [
   '3ae69550f96ad682b26a4d0f755e01d545ede4760645454dee5e5b61128b37e8',
   '3374783ed9fae4252ab377c01bbcdf064d56ce2a8be910ae65c35f06a3b6e08c',
   '5f0249cabf320fa17aa518a30958fe6172e2076a824f3592db5b59026aa36278',
+  // libqrencode byte-mode vectors with ECI 26, normalized to the emitted mask.
+  'f11fd626bd3c86ce1a1978e3ef584b938443e73be34022962692cd109af8b70c',
+  '7d57eeb8e09c418a6775cc6bde834ae3d830236de569d9beee76a5ca55e81ce3',
+  '82a56a42b7834fee2cbb5be5a3ef0910aa049b9a68080bb0fce6a0e49beacc50',
 ];

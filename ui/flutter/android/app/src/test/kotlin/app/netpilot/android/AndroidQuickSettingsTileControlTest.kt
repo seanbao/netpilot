@@ -315,6 +315,22 @@ class AndroidQuickSettingsTileControlTest {
     }
 
     @Test
+    fun `widget profile revision must still match when host admission retries`() {
+        val requests = mutableListOf<RequestEnvelope>()
+        val snapshot = offSnapshot(7, cursor(1))
+        var revision = "shown"
+        val starter = startCoordinator(listOf(snapshot), requests) {
+            revision = "edited"
+            throw hostRace()
+        }
+        assertEquals(
+            AndroidQuickSettingsTileStartResult.NotStartable(snapshot.phase),
+            starter.start(checkNotNull(snapshot.startBaseline)) { revision == "shown" },
+        )
+        assertEquals("profile-a", requests.single().execute.startTunnel.profileId)
+    }
+
+    @Test
     fun `durable wake replay keeps the same Start mutation identity`() {
         val requests = mutableListOf<RequestEnvelope>()
         val snapshot = offSnapshot(7, null)

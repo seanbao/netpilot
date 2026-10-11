@@ -394,6 +394,13 @@ class NetPilotBridge {
     );
   }
 
+  Future<ControlV1PlatformSettingsDestination> openPlatformSettings(
+    ControlV1PlatformSettingsDestination destination,
+  ) async {
+    final result = await _controlV1Client.openPlatformSettings(destination);
+    return result.launchedDestination;
+  }
+
   Future<UiPreferencesView> loadUiPreferences() async {
     await recoverHostCommands();
     return _hostControl.loadUiPreferences();

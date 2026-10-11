@@ -2467,6 +2467,13 @@ void main() {
     await bridge.ensureNotificationPermission();
     await bridge.openAppSettings();
     await bridge.openBatteryOptimizationSettings();
+    for (final destination in ControlV1PlatformSettingsDestination.values) {
+      typed.launchedDestination = destination;
+      expect(
+          await bridge.openPlatformSettings(
+              ControlV1PlatformSettingsDestination.batteryOptimization),
+          destination);
+    }
     final exported = await bridge.exportDiagnostics(
       'exact diagnostics bytes',
       fileName: 'netpilot-diagnostics.txt',
@@ -2729,6 +2736,7 @@ HostCommandReceiptView _recoverableHostCommand({
 }
 
 class _RecordingControlV1Client extends NetPilotControlV1ClientPortStub {
+  ControlV1PlatformSettingsDestination? launchedDestination;
   _RecordingControlV1Client({
     this.failReads = false,
     this.recoveryState,
@@ -3379,8 +3387,9 @@ class _RecordingControlV1Client extends NetPilotControlV1ClientPortStub {
     _failIfConfigured();
     return ControlV1PlatformSettingsEvidence(
       requestedDestination: destination,
-      launchedDestination: destination,
-      usedFallback: false,
+      launchedDestination: launchedDestination ?? destination,
+      usedFallback:
+          launchedDestination != null && launchedDestination != destination,
       launchFence: const ControlV1ActivityResumeFenceView(
         activityGeneration: 1,
         resumeSequence: 1,

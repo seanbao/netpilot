@@ -26,7 +26,7 @@ internal class AndroidQrCamera(
     private val view: TextureView,
     private val main: Handler,
     private val decoder: Handler,
-    private val onDecoded: (AndroidLaunchHandoff.Subscription?) -> Unit,
+    private val onDecoded: (AndroidQrScanResult) -> Unit,
     private val onUnavailable: () -> Unit,
 ) : AutoCloseable {
     private var closed = false

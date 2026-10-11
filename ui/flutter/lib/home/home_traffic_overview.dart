@@ -1024,10 +1024,10 @@ class _HomeTrafficOverviewState extends State<HomeTrafficOverview>
           initialSelection: initialLine,
           itemIdentity: (line) => line.id,
           detailPane: live
-              ? (_, line) => HomeLineDetails(
+              ? (_, line, inPane) => HomeLineDetails(
                     key: ValueKey(line.id),
                     line: line,
-                    inPane: true,
+                    inPane: inPane,
                     appOwner: appOwner(line),
                     loadAppIcon: widget.loadAppIcon,
                     onCloseConnection: closeAction(line),
@@ -1054,14 +1054,6 @@ class _HomeTrafficOverviewState extends State<HomeTrafficOverview>
       }
       if (line != null && context.mounted && sameSceneOwner()) {
         await showLine(line);
-      }
-    }
-
-    void inspectLine(HomeNetworkConnection line) {
-      if (MediaQuery.sizeOf(context).width >= 760) {
-        unawaited(browseLines(initialLine: line));
-      } else {
-        unawaited(showLine(line));
       }
     }
 
@@ -1285,7 +1277,7 @@ class _HomeTrafficOverviewState extends State<HomeTrafficOverview>
                   ],
                 ),
           onInspectNode: (node) => unawaited(inspectNode(node)),
-          onInspectLine: inspectLine,
+          onInspectLine: (line) => unawaited(browseLines(initialLine: line)),
           onBrowseNodes: showHomeNodesSheet,
           onBrowseLines: browseLines,
           onOpenTarget: widget.onOpenWorkspaceTarget ?? open,
@@ -1352,7 +1344,7 @@ class _HomeTrafficOverviewState extends State<HomeTrafficOverview>
     Widget? Function(T)? badge,
     T? initialSelection,
     Object Function(T)? itemIdentity,
-    Widget Function(BuildContext, T)? detailPane,
+    Widget Function(BuildContext, T, bool inPane)? detailPane,
     Widget? Function(T, VoidCallback)? supplementary,
     Widget Function(T, VoidCallback)? memberPicker,
     Listenable? changes,
@@ -1515,7 +1507,7 @@ class _HomeNetworkChoices<T> extends StatefulWidget {
   final Widget? Function(T)? badge;
   final T? initialSelection;
   final Object Function(T)? itemIdentity;
-  final Widget Function(BuildContext, T)? detailPane;
+  final Widget Function(BuildContext, T, bool inPane)? detailPane;
   final Widget? Function(T, VoidCallback)? supplementary;
   final Widget Function(T, VoidCallback)? memberPicker;
   final String? unavailable;
@@ -1531,7 +1523,8 @@ class _HomeNetworkChoicesState<T> extends State<_HomeNetworkChoices<T>> {
   final _inventoryFocus = FocusScopeNode();
   FocusNode? _returnFocus;
   Widget? _picker;
-  late Object? _selectedIdentity = switch (widget.initialSelection) {
+  late Object? _selectedIdentity =
+      switch (widget.initialSelection ?? widget.items.firstOrNull) {
     final initial? => _identity(initial),
     null => null,
   };
@@ -1541,8 +1534,20 @@ class _HomeNetworkChoicesState<T> extends State<_HomeNetworkChoices<T>> {
   @override
   void didUpdateWidget(_HomeNetworkChoices<T> oldWidget) {
     super.didUpdateWidget(oldWidget);
+    _clearMissingSelection();
+  }
+
+  bool _matches(T item, String query) =>
+      widget.name(item).toLowerCase().contains(query) ||
+      widget.searchPath(item).toLowerCase().contains(query);
+
+  void _clearMissingSelection() {
+    final query = _search.text.trim().toLowerCase();
     if (_selectedIdentity != null &&
-        !widget.items.any((item) => _identity(item) == _selectedIdentity)) {
+        (widget.unavailable != null ||
+            !widget.items.any((item) =>
+                _identity(item) == _selectedIdentity &&
+                _matches(item, query)))) {
       _selectedIdentity = null;
     }
   }
@@ -1577,24 +1582,35 @@ class _HomeNetworkChoicesState<T> extends State<_HomeNetworkChoices<T>> {
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => LayoutBuilder(builder: _buildSheet);
+
+  Widget _buildSheet(BuildContext context, BoxConstraints constraints) {
     final query = _search.text.trim().toLowerCase();
     final matches = widget.unavailable != null
         ? <T>[]
         : query.isEmpty
             ? widget.items
             : widget.items
-                .where((item) =>
-                    widget.name(item).toLowerCase().contains(query) ||
-                    widget.searchPath(item).toLowerCase().contains(query))
+                .where((item) => _matches(item, query))
                 .toList(growable: false);
     final zh = context.t.isZh;
     final pane = widget.detailPane;
-    final split = pane != null && MediaQuery.sizeOf(context).width >= 760;
+    final split = pane != null && constraints.maxWidth >= 760;
     final selection = matches
-            .where((item) => _identity(item) == _selectedIdentity)
-            .firstOrNull ??
-        matches.firstOrNull;
+        .where((item) => _identity(item) == _selectedIdentity)
+        .firstOrNull;
+    if (!split &&
+        pane != null &&
+        widget.initialSelection != null &&
+        selection != null) {
+      return SafeArea(
+        top: false,
+        child: SizedBox(
+          height: MediaQuery.sizeOf(context).height * .72,
+          child: pane(context, selection, false),
+        ),
+      );
+    }
     void select(T item) {
       FocusScope.of(context).unfocus();
       if (split) {
@@ -1625,9 +1641,9 @@ class _HomeNetworkChoicesState<T> extends State<_HomeNetworkChoices<T>> {
                     onPressed: () => setState(_search.clear),
                   ),
           ),
-          onChanged: (_) => setState(() {}),
+          onChanged: (_) => setState(_clearMissingSelection),
           onSubmitted: (_) {
-            if (matches.length == 1) select(matches.single);
+            if (!split && matches.length == 1) select(matches.single);
           },
         ),
       ),
@@ -1758,8 +1774,11 @@ class _HomeNetworkChoicesState<T> extends State<_HomeNetworkChoices<T>> {
                       Expanded(
                           flex: 6,
                           child: selection == null
-                              ? const SizedBox.shrink()
-                              : pane(context, selection)),
+                              ? Center(
+                                  child: Text(zh
+                                      ? '该连接已结束或不在当前筛选中'
+                                      : 'This connection ended or is outside the current filter'))
+                              : pane(context, selection, true)),
                     ],
                   ),
                 ),

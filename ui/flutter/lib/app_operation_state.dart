@@ -21,6 +21,9 @@ enum UiMessageKind {
   diagnosticsExportCancelled,
   systemSettingsOpened,
   batterySettingsOpened,
+  appDetailsSettingsOpened,
+  appDetailsBatterySettingsOpened,
+  systemBatterySettingsOpened,
   startTimeout,
   startupSettlementTimeout,
   sampleProfileLoaded,
@@ -130,6 +133,12 @@ class UiMessage {
         return t.systemSettingsOpened;
       case UiMessageKind.batterySettingsOpened:
         return t.batterySettingsOpened;
+      case UiMessageKind.appDetailsSettingsOpened:
+        return t.appDetailsSettingsOpened;
+      case UiMessageKind.appDetailsBatterySettingsOpened:
+        return t.appDetailsBatterySettingsOpened;
+      case UiMessageKind.systemBatterySettingsOpened:
+        return t.systemBatterySettingsOpened;
       case UiMessageKind.startTimeout:
         return t.startTimeout;
       case UiMessageKind.startupSettlementTimeout:

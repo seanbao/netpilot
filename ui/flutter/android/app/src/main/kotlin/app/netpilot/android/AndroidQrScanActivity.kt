@@ -35,6 +35,8 @@ import java.io.FileDescriptor
 import java.io.InputStream
 import java.io.RandomAccessFile
 import java.util.Locale
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.math.roundToInt
 
 /** This private screen returns validated import fields to the form that opened it. */
@@ -115,7 +117,7 @@ class AndroidQrScanActivity : Activity(), TextureView.SurfaceTextureListener {
             main, Handler(frameWorker.value.looper),
             onDecoded = { result ->
                 if (!isFinishing && resumed && !picking && imageRead == null) {
-                    if (result == null) setHint(R.string.qr_scan_invalid_link) else finishWith(result)
+                    showScanResult(result)
                 }
             },
             onUnavailable = ::cameraFailed,
@@ -185,6 +187,8 @@ class AndroidQrScanActivity : Activity(), TextureView.SurfaceTextureListener {
 
     private fun readImage(uri: Uri) {
         val read = CancellationSignal()
+        val settled = AtomicBoolean(false)
+        val activeInput = AtomicReference<InputStream?>()
         imageRead = read
         stopCamera()
         pickImage.isEnabled = false
@@ -195,43 +199,53 @@ class AndroidQrScanActivity : Activity(), TextureView.SurfaceTextureListener {
         val started = imageReads.execute(
             timeoutMs = AndroidActivityRequestLimits.PROFILE_FILE_READ_TIMEOUT_MS,
             action = {
-                val (subscription, message) = try {
+                val result = try {
                     val frame = resolver.openAssetFileDescriptor(uri, "r", read)?.use { descriptor ->
-                        descriptor.createInputStream().use { input ->
+                        val input = descriptor.createInputStream()
+                        activeInput.set(input)
+                        try {
+                            read.throwIfCanceled()
                             withQrImageSnapshot(input, cacheDir, read::throwIfCanceled) { snapshot ->
                                 imageLuminance(snapshot.fd, read)
                             }
+                        } finally {
+                            activeInput.getAndSet(null)?.close()
                         }
                     }
                     val decoded = frame?.let { AndroidQrDecoder.decode(it.width, it.height, it.pixels) }
-                    val result = decoded?.let(AndroidLaunchHandoffParser::scannedSubscription)
-                    result to when {
-                        frame == null -> R.string.qr_scan_image_failed
-                        decoded == null -> R.string.qr_scan_no_code
-                        else -> R.string.qr_scan_invalid_link
+                    when {
+                        frame == null -> AndroidQrScanResult.Hint.ImageFailed
+                        decoded == null -> AndroidQrScanResult.Hint.NoCode
+                        else -> AndroidLaunchHandoffParser.scannedSubscription(decoded)
                     }
                 } catch (_: Exception) {
-                    null to R.string.qr_scan_image_failed
+                    AndroidQrScanResult.Hint.ImageFailed
                 }
-                main.post { imageResult(read, subscription, message) }
+                if (settled.compareAndSet(false, true)) main.post { imageResult(read, result) }
+            },
+            commitTimeout = {
+                if (settled.compareAndSet(false, true)) main.post { imageResult(read, AndroidQrScanResult.Hint.ImageFailed) }
             },
             onTimeout = {
-                main.post { imageResult(read, null, R.string.qr_scan_image_failed) }
                 runCatching(read::cancel)
+                runCatching { activeInput.getAndSet(null)?.close() }
             },
         )
-        if (!started) imageResult(read, null, R.string.qr_scan_image_failed)
+        if (!started) imageResult(read, AndroidQrScanResult.Hint.ImageFailed)
     }
 
-    private fun imageResult(read: CancellationSignal, result: AndroidLaunchHandoff.Subscription?, message: Int) {
+    private fun imageResult(read: CancellationSignal, result: AndroidQrScanResult) {
         if (imageRead !== read || isFinishing || isDestroyed) return
         imageRead = null
         pickImage.isEnabled = true
-        if (result != null) {
-            finishWith(result)
-        } else {
-            setHint(message)
-            startCamera()
+        showScanResult(result)
+        if (result is AndroidQrScanResult.Hint) startCamera()
+    }
+
+    private fun showScanResult(result: AndroidQrScanResult) {
+        when (result) {
+            is AndroidLaunchHandoff.Subscription -> finishWith(result)
+            is AndroidQrScanResult.Hint -> setHint(result.message)
         }
     }
 
@@ -352,7 +366,7 @@ class AndroidQrScanActivity : Activity(), TextureView.SurfaceTextureListener {
         private fun cancelImageRead(read: CancellationSignal) {
             // The read lane's deadline also owns cancellation if a provider stops responding.
             if (!read.isCanceled) {
-                imageReads.execute(1_000, action = { runCatching(read::cancel) }, onTimeout = {})
+                imageReads.execute(1_000, action = { runCatching(read::cancel) }, commitTimeout = {}, onTimeout = {})
             }
         }
 

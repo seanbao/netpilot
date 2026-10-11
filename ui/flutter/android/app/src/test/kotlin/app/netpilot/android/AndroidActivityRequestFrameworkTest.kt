@@ -1382,7 +1382,7 @@ class AndroidActivityRequestFrameworkTest {
                 ).claim
             val io = AndroidProfileFileReadIoCoordinator(
                 broker = fixture.owner.broker,
-                executor = AndroidProfileFileReadExecutor { _, action, _ ->
+                executor = AndroidProfileFileReadExecutor { _, action, _, _ ->
                     if (rejectExecutor) false else true.also { action() }
                 },
                 uploader = passingProfileUploader(),
@@ -1423,7 +1423,7 @@ class AndroidActivityRequestFrameworkTest {
                 ).claim
             AndroidProfileFileReadIoCoordinator(
                 broker = fixture.owner.broker,
-                executor = AndroidProfileFileReadExecutor { _, action, _ -> true.also { action() } },
+                executor = AndroidProfileFileReadExecutor { _, action, _, _ -> true.also { action() } },
                 uploader = passingProfileUploader(),
                 clock = fixture.clock,
             ).submit(
@@ -1455,7 +1455,7 @@ class AndroidActivityRequestFrameworkTest {
                 ).claim
             AndroidProfileFileReadIoCoordinator(
                 broker = fixture.owner.broker,
-                executor = AndroidProfileFileReadExecutor { _, action, _ -> true.also { action() } },
+                executor = AndroidProfileFileReadExecutor { _, action, _, _ -> true.also { action() } },
                 uploader = passingProfileUploader(),
                 clock = fixture.clock,
             ).submit(
@@ -1490,7 +1490,7 @@ class AndroidActivityRequestFrameworkTest {
         var uploaded = false
         val io = AndroidProfileFileReadIoCoordinator(
             broker = fixture.owner.broker,
-            executor = AndroidProfileFileReadExecutor { _, action, _ -> true.also { action() } },
+            executor = AndroidProfileFileReadExecutor { _, action, _, _ -> true.also { action() } },
             uploader = AndroidProfileContentUploader {
                 uploaded = true
                 error("file read must succeed before upload")
@@ -1540,7 +1540,7 @@ class AndroidActivityRequestFrameworkTest {
         try {
             val accepted = AndroidProfileFileReadIoCoordinator(
                 broker = fixture.owner.broker,
-                executor = AndroidProfileFileReadExecutor { _, action, _ -> true.also { action() } },
+                executor = AndroidProfileFileReadExecutor { _, action, _, _ -> true.also { action() } },
                 uploader = AndroidProfileContentUploader {
                     uploadCalls++
                     error("oversized source must not upload")
@@ -1647,6 +1647,37 @@ class AndroidActivityRequestFrameworkTest {
     }
 
     @Test
+    fun `blocked timeout cleanup never delays interruption or a later read deadline`() {
+        val cleanupStarted = CountDownLatch(1)
+        val releaseCleanup = CountDownLatch(1)
+        val interrupted = CountDownLatch(1)
+        val firstTimeout = AtomicInteger()
+        val secondTimeout = CountDownLatch(1)
+        AndroidBoundedProfileFileReadExecutor().use { executor ->
+            try {
+                assertTrue(executor.execute(100, action = {
+                    try {
+                        releaseCleanup.await()
+                    } catch (_: InterruptedException) {
+                        interrupted.countDown()
+                    }
+                }, commitTimeout = { firstTimeout.incrementAndGet() }, onTimeout = {
+                    cleanupStarted.countDown()
+                    awaitIgnoringInterrupts(releaseCleanup)
+                }))
+                assertTrue(cleanupStarted.await(2, TimeUnit.SECONDS))
+                assertTrue(interrupted.await(2, TimeUnit.SECONDS))
+                assertTrue(executor.execute(100, action = { awaitIgnoringInterrupts(releaseCleanup) },
+                    commitTimeout = secondTimeout::countDown, onTimeout = {}))
+                assertTrue(secondTimeout.await(2, TimeUnit.SECONDS))
+                assertEquals(1, firstTimeout.get())
+            } finally {
+                releaseCleanup.countDown()
+            }
+        }
+    }
+
+    @Test
     fun `bounded OP211 executor lets one stalled provider yield and caps permanent stalls`() {
         val executor = AndroidBoundedProfileFileReadExecutor(maxConcurrentReads = 2)
         val firstStarted = CountDownLatch(1)
@@ -1662,7 +1693,8 @@ class AndroidActivityRequestFrameworkTest {
                         firstStarted.countDown()
                         awaitIgnoringInterrupts(release)
                     },
-                    onTimeout = firstTimedOut::countDown,
+                    commitTimeout = firstTimedOut::countDown,
+                    onTimeout = {},
                 ),
             )
             assertTrue(firstStarted.await(1, TimeUnit.SECONDS))
@@ -1675,7 +1707,8 @@ class AndroidActivityRequestFrameworkTest {
                         secondStarted.countDown()
                         awaitIgnoringInterrupts(release)
                     },
-                    onTimeout = secondTimedOut::countDown,
+                    commitTimeout = secondTimedOut::countDown,
+                    onTimeout = {},
                 ),
             )
             assertTrue(secondStarted.await(1, TimeUnit.SECONDS))
@@ -1684,6 +1717,7 @@ class AndroidActivityRequestFrameworkTest {
                 executor.execute(
                     timeoutMs = 100,
                     action = {},
+                    commitTimeout = {},
                     onTimeout = {},
                 ),
             )
@@ -2298,12 +2332,13 @@ class AndroidActivityRequestFrameworkTest {
         override fun execute(
             timeoutMs: Long,
             action: () -> Unit,
+            commitTimeout: () -> Unit,
             onTimeout: () -> Unit,
         ): Boolean {
             check(timeoutMs > 0)
             check(this.action == null)
             this.action = action
-            this.onTimeout = onTimeout
+            this.onTimeout = { commitTimeout(); onTimeout() }
             return true
         }
 

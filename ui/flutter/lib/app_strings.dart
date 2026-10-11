@@ -1014,8 +1014,8 @@ class AppStrings {
   String get openBackgroundBatterySettings =>
       isZh ? '打开电池设置' : openBatterySettings;
   String get backgroundReliability => isZh ? '后台保活' : 'Background reliability';
-  String get backgroundBatteryUnrestricted =>
-      isZh ? batteryOptimizationIgnored : 'Unrestricted';
+  String get backgroundBatteryExempt =>
+      isZh ? '已获电池优化豁免' : 'Exempt from battery optimization';
   String get backgroundBatteryOptimized =>
       isZh ? '可能受省电策略限制' : 'Battery optimized';
   String get backgroundBatteryNotApplicable => isZh ? '不适用' : 'Not applicable';
@@ -1027,6 +1027,15 @@ class AppStrings {
   String get batterySettingsOpened => isZh
       ? '已打开电池优化设置。请允许 NetPilot 后台运行后重试。'
       : 'Battery optimization settings opened. Allow NetPilot background execution, then retry.';
+  String get appDetailsSettingsOpened => isZh
+      ? '已打开 NetPilot 应用详情。可在此查看通知和后台运行设置。'
+      : 'NetPilot app details opened. Check notifications and background usage here.';
+  String get appDetailsBatterySettingsOpened => isZh
+      ? '已打开 NetPilot 应用详情。点按“电池”可查看后台用电设置。'
+      : 'NetPilot app details opened. Select Battery to review background usage.';
+  String get systemBatterySettingsOpened => isZh
+      ? '已打开系统设置。在“应用”中找到 NetPilot，再查看电池设置。'
+      : 'System settings opened. Find NetPilot under Apps, then open Battery.';
   String get sampleProfileLoaded => isZh
       ? '示例配置已载入，导入后可用于体验流程。'
       : 'Sample profile loaded. Import it to try the flow.';

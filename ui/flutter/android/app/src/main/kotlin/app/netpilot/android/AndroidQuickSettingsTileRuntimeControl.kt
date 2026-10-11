@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.pm.PackageManager
 import android.net.VpnService
 import android.os.Build
+import app.netpilot.contract.v1.ProfileSummary
 import io.nekohasekai.netpilot.Netpilot
 
 /** The Quick Settings tile and widget share the same framework checks and durable command ports. */
@@ -41,14 +42,17 @@ internal class AndroidQuickSettingsTileRuntimeControl(private val context: Conte
         else -> AndroidQuickSettingsTileStartReadiness.Ready
     }
 
-    fun toggle(presented: AndroidQuickSettingsTileActionSnapshot): AndroidQuickSettingsTileToggleResult {
+    fun toggle(
+        presented: AndroidQuickSettingsTileActionSnapshot,
+        boundProfile: ProfileSummary? = null,
+    ): AndroidQuickSettingsTileToggleResult {
         val mutations = AndroidRepositoryControlV1PlatformHostMutationOperations(
             repository = composition.repository,
             outboxScheduler = composition.outboxScheduler,
         )
         val start = AndroidQuickSettingsTileStartCoordinator(
             snapshots = snapshots,
-            activeProfile = { activeProfile.activeProfileID() },
+            activeProfile = { boundProfile?.id ?: activeProfile.activeProfileID() },
             mutations = mutations,
         )
         val stop = AndroidVpnNotificationStopCoordinator(
@@ -61,7 +65,9 @@ internal class AndroidQuickSettingsTileRuntimeControl(private val context: Conte
             recoverAuthority = { composition.recoverDurableAuthorityNow() },
             snapshots = snapshots,
             readiness = AndroidQuickSettingsTileStartReadinessSource(::readiness),
-            startAction = start::start,
+            startAction = { baseline ->
+                start.start(baseline) { boundProfile == null || activeProfile.activeProfileSummary() == boundProfile }
+            },
             stopAction = AndroidQuickSettingsTileStopAction(stop::stopTarget),
         ).toggle(presented)
     }

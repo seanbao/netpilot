@@ -63,7 +63,7 @@ internal object AndroidLanAddressResolver {
         else -> null
     }
 
-    private fun isLanIPv4(ip: String): Boolean {
+    fun isLanIPv4(ip: String): Boolean {
         val parts = ip.split('.')
         if (parts.size != 4) return false
         val bytes = parts.map { part ->

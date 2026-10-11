@@ -2735,7 +2735,7 @@ void main() {
     expect(find.text(notificationTitle), findsOneWidget);
     await tester.tap(settings);
     await tester.pumpAndSettle();
-    expect(find.textContaining('已打开系统设置'), findsOneWidget);
+    expect(find.text('已打开 NetPilot 应用详情。可在此查看通知和后台运行设置。'), findsOneWidget);
   });
 
   testWidgets('NetPilot does not show independent VPN authorization', (
@@ -3516,7 +3516,7 @@ void main() {
     await tester.tap(find.widgetWithText(OutlinedButton, '打开系统设置'));
     await tester.pumpAndSettle();
 
-    expect(find.textContaining('已打开系统设置'), findsOneWidget);
+    expect(find.text('已打开 NetPilot 应用详情。可在此查看通知和后台运行设置。'), findsOneWidget);
 
     await tester.tap(find.widgetWithText(OutlinedButton, '打开电池优化'));
     await tester.pumpAndSettle();

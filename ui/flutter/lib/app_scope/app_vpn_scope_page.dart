@@ -27,7 +27,6 @@ const _bypassPresets = [
       'cn.com.cmbc.newmbank',
       'com.pingan.bank',
     },
-    prefixes: ['com.icbc.', 'cn.com.cmbc.'],
   ),
   (
     zh: '国内影音社交',
@@ -47,7 +46,6 @@ const _bypassPresets = [
       'com.netease.cloudmusic',
       'com.tencent.qqmusic',
     },
-    prefixes: ['com.ss.android.ugc.aweme.', 'tv.danmaku.bili.'],
   ),
 ];
 
@@ -809,11 +807,8 @@ class _AppVpnScopePageState extends State<AppVpnScopePage> {
   Widget _quickBypassPresets() {
     final chips = <Widget>[];
     for (final preset in _bypassPresets) {
-      final matches = _installedPackages
-          .where((package) =>
-              preset.packages.contains(package) ||
-              preset.prefixes.any(package.startsWith))
-          .toSet();
+      final matches =
+          _installedPackages.where(preset.packages.contains).toSet();
       if (matches.isEmpty) continue;
       final additions = matches.difference(_selected);
       chips.add(ActionChip(

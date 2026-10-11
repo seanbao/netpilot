@@ -33,7 +33,7 @@ internal object AndroidAppWidgetControl {
                 status = R.string.quick_settings_tile_state_on,
                 action = AndroidAppWidgetAction.Disconnect,
                 profileName = name,
-                toggleKey = snapshot.toggleKey(),
+                toggleKey = snapshot.stopTarget!!.value,
             )
             AndroidQuickSettingsTilePhase.Starting -> AndroidAppWidgetPresentation(
                 status = R.string.quick_settings_tile_state_starting,
@@ -61,7 +61,7 @@ internal object AndroidAppWidgetControl {
                     action = AndroidAppWidgetAction.Connect,
                     hint = R.string.widget_hint_ready,
                     profileName = name,
-                    toggleKey = snapshot.toggleKey(),
+                    toggleKey = snapshot.startKey(active),
                 )
             }
             AndroidQuickSettingsTilePhase.NeedsAttention -> AndroidAppWidgetPresentation()
@@ -71,34 +71,62 @@ internal object AndroidAppWidgetControl {
     fun click(
         displayedKey: String,
         snapshot: AndroidQuickSettingsTileActionSnapshot,
-        toggle: (AndroidQuickSettingsTileActionSnapshot) -> AndroidQuickSettingsTileToggleResult,
-    ): AndroidQuickSettingsTileToggleResult = when {
-        snapshot.phase == AndroidQuickSettingsTilePhase.NeedsAttention ->
-            AndroidQuickSettingsTileToggleResult.OpenApp(AndroidQuickSettingsTileOpenAppReason.NeedsAttention)
-        displayedKey == snapshot.toggleKey() -> toggle(snapshot)
-        else -> AndroidQuickSettingsTileToggleResult.NoChange(snapshot.phase)
+        activeProfile: () -> ProfileSummary?,
+        toggle: (AndroidQuickSettingsTileActionSnapshot, ProfileSummary?) -> AndroidQuickSettingsTileToggleResult,
+    ): AndroidQuickSettingsTileToggleResult {
+        when (snapshot.phase) {
+            AndroidQuickSettingsTilePhase.NeedsAttention -> return AndroidQuickSettingsTileToggleResult.OpenApp(
+                AndroidQuickSettingsTileOpenAppReason.NeedsAttention,
+            )
+            AndroidQuickSettingsTilePhase.On -> if (displayedKey == snapshot.stopTarget!!.value) {
+                return toggle(snapshot, null)
+            }
+            AndroidQuickSettingsTilePhase.Off -> {
+                val active = activeProfile() ?: return AndroidQuickSettingsTileToggleResult.OpenApp(
+                    AndroidQuickSettingsTileOpenAppReason.NoActiveProfile,
+                )
+                if (displayedKey == snapshot.startKey(active)) return toggle(snapshot, active)
+            }
+            else -> Unit
+        }
+        return AndroidQuickSettingsTileToggleResult.NoChange(snapshot.phase)
     }
 
-    // A launcher can retain RemoteViews across process death. Bind each pill to the displayed
-    // direction and owner without handing the launcher a tunnel token or the durable snapshot.
-    private fun AndroidQuickSettingsTileActionSnapshot.toggleKey(): String? = when (phase) {
-        AndroidQuickSettingsTilePhase.On -> checkNotNull(stopTarget).value
-        AndroidQuickSettingsTilePhase.Off -> {
-            val baseline = checkNotNull(startBaseline)
-            val cursor = baseline.expectedTunnel
-            val stoppedOwner = listOf(
-                "netpilot-widget-start-v1",
-                baseline.hostStateVersion.lineage,
-                cursor?.ref?.token.orEmpty(),
-                cursor?.ref?.generation?.toString().orEmpty(),
-                cursor?.revision?.toString().orEmpty(),
-                cursor?.updatedUnixMs?.toString().orEmpty(),
-            ).joinToString(":")
-            val digest = MessageDigest.getInstance("SHA-256")
-                .digest(stoppedOwner.toByteArray(Charsets.UTF_8)).toLowercaseHex()
-            "start1:$digest"
+    fun finishClick(
+        result: AndroidQuickSettingsTileToggleResult,
+        refreshAll: (() -> Unit) -> Unit,
+        openApp: () -> Unit,
+        finish: () -> Unit,
+    ) {
+        if (result is AndroidQuickSettingsTileToggleResult.NoChange) {
+            // Hold the asynchronous broadcast until the launcher has the current views.
+            refreshAll(finish)
+            return
         }
-        else -> null
+        try {
+            if (result is AndroidQuickSettingsTileToggleResult.OpenApp) openApp()
+        } finally {
+            finish()
+        }
+    }
+
+    // Only the digest leaves the process. Old launcher intents also fail this comparison.
+    private fun AndroidQuickSettingsTileActionSnapshot.startKey(active: ProfileSummary): String {
+        val baseline = checkNotNull(startBaseline)
+        val cursor = baseline.expectedTunnel
+        val identity = listOf(
+            "netpilot-widget-start-v2",
+            baseline.hostStateVersion.lineage,
+            cursor?.ref?.token.orEmpty(),
+            cursor?.ref?.generation?.toString().orEmpty(),
+            cursor?.revision?.toString().orEmpty(),
+            cursor?.updatedUnixMs?.toString().orEmpty(),
+            active.id,
+            active.contentSha256,
+            active.updatedUnixSeconds.toString(),
+        ).joinToString("\u0000")
+        val digest = MessageDigest.getInstance("SHA-256").digest(identity.toByteArray(Charsets.UTF_8))
+        return "start2:${digest.toLowercaseHex()}"
     }
 }
 

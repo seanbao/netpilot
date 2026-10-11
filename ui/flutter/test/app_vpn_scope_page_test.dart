@@ -136,10 +136,11 @@ void main() {
         ..apps = const [
           InstalledAppView(
               packageName: 'com.eg.android.AlipayGphone', label: 'Alipay'),
+          InstalledAppView(packageName: 'com.icbc', label: 'Mobile Banking'),
           InstalledAppView(
-              packageName: 'com.icbc.mobile', label: 'Mobile Banking'),
+              packageName: 'com.icbc.lookalike', label: 'Other app'),
           InstalledAppView(
-              packageName: 'com.icbclookalike', label: 'Other app'),
+              packageName: 'tv.danmaku.bili.lookalike', label: 'Other video'),
         ];
       await tester.pumpWidget(_app(client, scale: 1.3));
       await tester.pumpAndSettle();
@@ -151,7 +152,7 @@ void main() {
       if (!nearLimit) {
         await tester.tap(preset);
         await tester.pumpAndSettle();
-        expect(find.text('2 selected / 3 apps'), findsOneWidget);
+        expect(find.text('2 selected / 4 apps'), findsOneWidget);
         expect(tester.widget<ActionChip>(preset).onPressed, isNull);
       }
       expect(client.calls, isEmpty);

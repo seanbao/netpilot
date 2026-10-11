@@ -11,6 +11,7 @@ import android.provider.OpenableColumns
 import io.flutter.plugin.common.BinaryMessenger
 import io.flutter.plugin.common.EventChannel
 import java.io.InputStream
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 
 /** In-memory UI events. Every inbox and EventSink access is on the main looper. */
@@ -84,6 +85,7 @@ internal class AndroidLaunchHandoffChannel : EventChannel.StreamHandler, AutoClo
     private fun readFile(request: Long, resolver: ContentResolver, source: Uri) {
         val cancellation = CancellationSignal()
         val activeInput = AtomicReference<InputStream?>()
+        val settled = AtomicBoolean(false)
         val started = fileReads.execute(
             timeoutMs = AndroidActivityRequestLimits.PROFILE_FILE_READ_TIMEOUT_MS,
             action = {
@@ -114,10 +116,14 @@ internal class AndroidLaunchHandoffChannel : EventChannel.StreamHandler, AutoClo
                 } finally {
                     runCatching { activeInput.getAndSet(null)?.close() }
                 }
-                handler.post { complete(request, result) }
+                if (settled.compareAndSet(false, true)) handler.post { complete(request, result) }
+            },
+            commitTimeout = {
+                if (settled.compareAndSet(false, true)) {
+                    handler.post { complete(request, AndroidLaunchHandoff.Error.FILE_UNREADABLE) }
+                }
             },
             onTimeout = {
-                handler.post { complete(request, AndroidLaunchHandoff.Error.FILE_UNREADABLE) }
                 runCatching(cancellation::cancel)
                 runCatching { activeInput.getAndSet(null)?.close() }
             },

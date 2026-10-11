@@ -5,6 +5,7 @@ import java.nio.charset.CharacterCodingException
 import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.math.roundToInt
+import kotlin.math.sqrt
 
 /** QR Model 2, versions 1–14, with numeric, alphanumeric and byte segments. */
 internal object AndroidQrDecoder {
@@ -18,15 +19,33 @@ internal object AndroidQrDecoder {
             val image = QrImage.binarize(width, height, luminance, threshold, adaptive)
             for (triangle in finderTriangles(image)) {
                 val estimated = ((triangle.dimension - 17) / 4).roundToInt()
-                val versions = (1..MAX_VERSION).sortedBy { abs(it - estimated) }
-                for (version in versions.take(5)) {
-                    val dimension = 17 + 4 * version
-                    val grid = QrGrid(triangle, dimension)
-                    if (!grid.matchesFindersAndTiming(image)) continue
-                    decodeSymbol(version, grid.sample(image))?.let { return it }
-                    if (version == 1) continue
-                    for (refined in grid.align(image)) {
-                        decodeSymbol(version, refined.sample(image))?.let { return it }
+                val sizes = (1..MAX_VERSION).sortedBy { abs(it - estimated) }.take(5)
+                // Perspective can distort the timing lines even when all three finders are correct.
+                val candidates = sizes.map { version ->
+                    val grid = QrGrid(triangle, 17 + 4 * version)
+                    grid to grid.patternErrors(image)
+                }.sortedBy { it.second }
+                val (g, h) = triangle.finderPerspective(image)
+                for ((affine, errors) in candidates) {
+                    val corners = QrGrid(triangle, affine.size, g, h)
+                    val grids = when {
+                        g == 0.0 && h == 0.0 -> listOf(affine)
+                        corners.patternErrors(image) < errors -> listOf(corners, affine)
+                        else -> listOf(affine, corners)
+                    }
+                    for (grid in grids) grid.decode(image)?.let { return it }
+                    if (affine.size > 21) {
+                        for (grid in grids) {
+                            for (refined in grid.align(image)) refined.decode(image)?.let { return it }
+                        }
+                    } else {
+                        // Version 1 has no alignment mark. Refine the inferred far corner within
+                        // the raster uncertainty of the finder edges.
+                        for (dg in listOf(-0.04, 0.0, 0.04)) for (dh in listOf(-0.04, 0.0, 0.04)) {
+                            if (dg != 0.0 || dh != 0.0) {
+                                QrGrid(triangle, 21, g + dg, h + dh).decode(image)?.let { return it }
+                            }
+                        }
                     }
                 }
             }
@@ -238,8 +257,39 @@ internal object AndroidQrDecoder {
         return triangles.sortedByDescending { it.score }.take(18)
     }
 
+    /** Along a finder baseline a homography scales the two ends in ratio (1 + g) squared.
+     * Measure the outer edges on that same line, so rotation and unequal x/y pitch cancel. */
+    private fun Triangle.finderPerspective(image: QrImage): Pair<Double, Double> {
+        fun depth(end: Finder): Double {
+            val length = hypot(end.x - origin.x, end.y - origin.y)
+            val dx = (end.x - origin.x) / length
+            val dy = (end.y - origin.y) / length
+            fun width(finder: Finder): Double? {
+                fun edge(direction: Int): Double? {
+                    var transitions = 0
+                    var previous = true
+                    var distance = 0.0
+                    while (distance <= finder.pitch * 7) {
+                        val dark = image.dark(finder.x + direction * dx * distance, finder.y + direction * dy * distance)
+                        if (dark != previous) {
+                            if (++transitions == 3) return distance - 0.25
+                            previous = dark
+                        }
+                        distance += 0.5
+                    }
+                    return null
+                }
+                return (edge(-1) ?: return null) + (edge(1) ?: return null)
+            }
+            val startWidth = width(origin) ?: return 0.0
+            val endWidth = width(end) ?: return 0.0
+            return (sqrt(startWidth / endWidth) - 1).coerceIn(-0.45, 0.65)
+        }
+        return depth(right) to depth(bottom)
+    }
+
     private class QrGrid(
-        private val triangle: Triangle, private val size: Int,
+        private val triangle: Triangle, val size: Int,
         private val g: Double = 0.0, private val h: Double = 0.0,
     ) {
         private val origin = triangle.origin
@@ -253,30 +303,42 @@ internal object AndroidQrDecoder {
             val u = (x - 3) / span
             val v = (y - 3) / span
             val divisor = 1 + g * u + h * v
+            if (divisor <= 0) return false
             val a = (1 + g) * u / divisor
             val b = (1 + h) * v / divisor
             return image.dark(origin.x + rx * a + bx * b, origin.y + ry * a + by * b)
         }
 
-        fun matchesFindersAndTiming(image: QrImage): Boolean {
+        fun patternErrors(image: QrImage): Int {
+            var wrong = 0
             for ((left, top) in listOf(0 to 0, size - 7 to 0, 0 to size - 7)) {
-                var wrong = 0
                 for (y in 0..6) for (x in 0..6) {
                     val ring = maxOf(abs(x - 3), abs(y - 3))
                     if (dark(image, (left + x).toDouble(), (top + y).toDouble()) != (ring != 2)) wrong++
                 }
-                if (wrong > 11) return false
             }
-            var wrong = 0
             for (i in 8 until size - 8) {
                 val black = i % 2 == 0
                 if (dark(image, i.toDouble(), 6.0) != black) wrong++
                 if (dark(image, 6.0, i.toDouble()) != black) wrong++
             }
-            return wrong <= maxOf(3, (size - 16) * 2 / 3)
+            return wrong
         }
 
-        fun sample(image: QrImage): Array<BooleanArray> = Array(size) { y ->
+        fun decode(image: QrImage): String? {
+            val modules = sample(image)
+            val version = (size - 17) / 4
+            decodeSymbol(version, modules)?.let { return it }
+            // Finder ordering normalizes rotation. A reflected image swaps the two module axes.
+            for (y in 0 until size) for (x in 0 until y) {
+                val bit = modules[y][x]
+                modules[y][x] = modules[x][y]
+                modules[x][y] = bit
+            }
+            return decodeSymbol(version, modules)
+        }
+
+        private fun sample(image: QrImage): Array<BooleanArray> = Array(size) { y ->
             BooleanArray(size) { x ->
                 val center = dark(image, x.toDouble(), y.toDouble())
                 val left = dark(image, x - 0.19, y.toDouble())
@@ -316,13 +378,16 @@ internal object AndroidQrDecoder {
                 if (selected.size == 5) break
             }
             return selected.mapNotNull { match ->
-                val a = expected + match.dx / (2 * span)
-                val b = expected + match.dy / (2 * span)
+                val u = expected + match.dx / (2 * span)
+                val v = expected + match.dy / (2 * span)
+                val depth = 1 + g * u + h * v
+                val a = (1 + g) * u / depth
+                val b = (1 + h) * v / depth
                 val divisor = (1 - 2 * expected) / (1 - a - b)
                 if (divisor !in 0.55..1.8) return@mapNotNull null
                 val projectX = a * divisor / expected - 1
                 val projectY = b * divisor / expected - 1
-                if (abs(projectX) > 0.5 || abs(projectY) > 0.5) return@mapNotNull null
+                if (projectX !in -0.6..0.8 || projectY !in -0.6..0.8) return@mapNotNull null
                 QrGrid(triangle, size, projectX, projectY)
             }
         }

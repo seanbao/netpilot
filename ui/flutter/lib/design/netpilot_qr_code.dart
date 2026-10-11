@@ -17,10 +17,13 @@ class NetPilotQrMatrix {
 
   factory NetPilotQrMatrix.encode(String text) {
     final bytes = utf8.encode(text);
+    final utf8Eci = bytes.any((byte) => byte >= 0x80);
+    final headerBytes = utf8Eci ? 3 : 2;
     final index = _blockLayouts.indexWhere(
-      (layout) => bytes.length <= layout.blocks * layout.dataPerBlock - 2,
+      (layout) =>
+          bytes.length + headerBytes <= layout.blocks * layout.dataPerBlock,
     );
-    if (index == -1) throw ArgumentError('QR data exceeds 106 bytes');
+    if (index == -1) throw ArgumentError('QR data exceeds version 6 capacity');
     final (
       blocks: blocks,
       dataPerBlock: dataPerBlock,
@@ -28,7 +31,7 @@ class NetPilotQrMatrix {
     ) = _blockLayouts[index];
     final version = index + 1;
     final codewords =
-        _encodeCodewords(bytes, blocks, dataPerBlock, eccPerBlock);
+        _encodeCodewords(bytes, blocks, dataPerBlock, eccPerBlock, utf8Eci);
     final pattern = _QrPattern(version);
     return NetPilotQrMatrix._(version, pattern.placeData(codewords));
   }
@@ -49,17 +52,23 @@ List<int> _encodeCodewords(
   int blocks,
   int dataPerBlock,
   int eccPerBlock,
+  bool utf8Eci,
 ) {
   final capacity = blocks * dataPerBlock;
-  // Byte-mode indicator (0100), eight-bit byte count, data and terminator (0000).
-  // These fields use a total of exactly two extra bytes for versions 1–6.
-  final data = <int>[0x40 | (bytes.length >> 4)];
-  var highNibble = (bytes.length & 15) << 4;
-  for (final byte in bytes) {
-    data.add(highNibble | (byte >> 4));
-    highNibble = (byte & 15) << 4;
+  final data = <int>[];
+  if (utf8Eci) {
+    // ECI (0111), assignment 26 (00011010), byte mode (0100), then the byte count.
+    data.addAll([0x71, 0xa4, bytes.length, ...bytes]);
+    if (data.length < capacity) data.add(0); // Terminator and byte alignment.
+  } else {
+    data.add(0x40 | (bytes.length >> 4));
+    var highNibble = (bytes.length & 15) << 4;
+    for (final byte in bytes) {
+      data.add(highNibble | (byte >> 4));
+      highNibble = (byte & 15) << 4;
+    }
+    data.add(highNibble);
   }
-  data.add(highNibble);
   for (var pad = 0; data.length < capacity; pad++) {
     data.add(pad.isEven ? 0xec : 0x11);
   }

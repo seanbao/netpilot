@@ -14,6 +14,7 @@
     <string name="qr_scan_reading">Reading QR image…</string>
     <string name="qr_scan_image_failed">Could not read this image.</string>
     <string name="qr_scan_no_code">No readable QR code found in this image.</string>
+    <string name="qr_scan_lan_proxy">LAN proxy address. Enter it in the other device’s Wi-Fi proxy settings. To import a subscription, scan its HTTPS URL.</string>
     <string name="qr_scan_invalid_link">This QR code does not contain a subscription link.</string>
     <string name="quick_settings_tile_label">NetPilot</string>
     <string name="quick_settings_tile_state_off">Disconnected</string>

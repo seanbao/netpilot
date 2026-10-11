@@ -34,6 +34,7 @@ class Grants implements EnhancementGrantClientPort {
   String savedSourceProfile = 'p';
   Object? choiceError;
   Object? previewError;
+  Completer<void>? choiceGate;
   Completer<void>? previewGate;
   Completer<void>? sendGate;
   Completer<void>? queryGate;
@@ -98,6 +99,7 @@ class Grants implements EnhancementGrantClientPort {
   Future<pb.ReadEnhancementGrantChoicesResponse> choices(
       pb.ReadEnhancementGrantChoicesRequest r) async {
     choiceReads++;
+    if (choiceGate != null) await choiceGate!.future;
     choiceGenerations.add(r.expectedStateVersion.generation.toInt());
     if (choiceError != null) throw choiceError!;
     if (staleChoiceFailures > 0) {
@@ -752,7 +754,7 @@ void main() {
     c.groupName = 'Replacement';
     await refreshExpiredScope();
     expect(t.widget<RadioGroup<String>>(selection).groupValue, isNull);
-    expect(find.text('原选范围已不可用，请重新选择。'), findsOneWidget);
+    expect(find.text('未找到原选范围，请重新选择。'), findsOneWidget);
     expect(t.widget<OutlinedButton>(preview).onPressed, isNull);
     expect(c.choiceReads, 3);
     expect([c.previews, c.prepares, c.sends], [0, 0, 0]);
@@ -787,6 +789,74 @@ void main() {
         scope);
     expect([c.previews, c.prepares, c.sends], [0, 0, 0]);
   });
+
+  testWidgets('missing draft reads at most eight extra catalog pages',
+      (t) async {
+    final c = _PagedGrants()
+      ..additionalGroupNames.addAll(List.generate(400, (i) => 'Group $i'));
+    await show(t, c, language: AppLanguage.en);
+    await t.tap(find.text('Next page'));
+    await t.pumpAndSettle();
+    final item = find.widgetWithText(RadioListTile<String>, 'Group 33');
+    await t.ensureVisible(item);
+    await t.tap(item);
+    await t.pumpAndSettle();
+    c.additionalGroupNames.remove('Group 33');
+    c.offsets.clear();
+    await t.ensureVisible(find.byTooltip('Refresh'));
+    await t.tap(find.byTooltip('Refresh'));
+    await t.pumpAndSettle();
+    expect(c.offsets, [for (var page = 0; page <= 8; page++) page * 32]);
+    expect(find.text('Previous scope not found. Choose a scope again.'),
+        findsOneWidget);
+    expect([c.previews, c.prepares, c.sends], [0, 0, 0]);
+  });
+
+  for (final backDuringPreview in [false, true]) {
+    testWidgets('back cancels slow review refresh (preview=$backDuringPreview)',
+        (t) async {
+      var now = 1800000000000;
+      final c = Grants()..reviewDeadlineUnixMs = now + 30000;
+      final authority = GrantSourceAuthority();
+      addTearDown(authority.dispose);
+      void renew() =>
+          authority.tunnel = grantAuthorityTunnel(scoped: status(now + 30000));
+      renew();
+      await show(t, c, nowMs: () => now, sourceAuthority: authority);
+      await t.tap(find.byKey(const Key('grant-preset-safe')));
+      await t.pumpAndSettle();
+      await t.tap(find.byKey(const Key('grant-preview')));
+      await t.pumpAndSettle();
+      now += 30000;
+      await t.pump(const Duration(seconds: 30));
+      renew();
+      c.reviewDeadlineUnixMs = now + 30000;
+      final gate = Completer<void>();
+      if (backDuringPreview) {
+        c.previewGate = gate;
+      } else {
+        c.choiceGate = gate;
+      }
+      final refresh = find.byKey(const Key('grant-refresh-preview'));
+      await t.ensureVisible(refresh);
+      await t.tap(refresh);
+      await t.pump();
+      if (backDuringPreview) {
+        await t.binding.handlePopRoute();
+      } else {
+        await t.tap(find.byKey(const Key('grant-review-close')));
+      }
+      await t.pumpAndSettle();
+      final sheet = find.byKey(const Key('grant-review-sheet'));
+      expect(sheet, findsNothing);
+      gate.complete();
+      await t.pumpAndSettle();
+      expect(sheet, findsNothing);
+      expect(c.previews, backDuringPreview ? 2 : 1);
+      expect([c.prepares, c.sends], [0, 0]);
+      expect(t.takeException(), isNull);
+    });
+  }
 
   testWidgets(
       'losing VPN authority during refresh retires the automatic preview',

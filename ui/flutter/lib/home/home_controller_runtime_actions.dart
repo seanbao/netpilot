@@ -988,21 +988,18 @@ extension HomeRuntimeActions on HomeController {
 
   Future<void> openAppSettings() => _openPlatformSettings(
         PlatformSettingsAction.appSettings,
-        _bridge.openAppSettings,
       );
 
   Future<void> openBatteryOptimizationSettings() => _openPlatformSettings(
         PlatformSettingsAction.batteryOptimization,
-        _bridge.openBatteryOptimizationSettings,
       );
 
   Future<void> _openPlatformSettings(
     PlatformSettingsAction action,
-    Future<void> Function() openSettings,
   ) {
     return _platformSettingsAction.open(
       action: action,
-      openSettings: openSettings,
+      openSettings: () => _bridge.openPlatformSettings(action.destination),
       currentOperation: () => _operation,
       isActive: () => isActive,
       applyUpdate: (update) => _commit(() => _operation = update.operation),

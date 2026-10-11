@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 
 import '../app/netpilot_theme.dart';
 import '../app_strings.dart';
+import '../app_operation_state.dart';
 import '../platform/desktop/desktop_proxy_tile.dart';
 import '../bridge/models.dart';
 import '../bridge/control_v1_transport.dart'
@@ -50,6 +51,17 @@ Future<void> showNetPilotSettingsSheet(
             appDiagnostics: diagnostics?.app ?? appDiagnostics,
             batteryOptimization: diagnostics?.android?.batteryOptimization,
             onOpenBatterySettings: controller?.openBatteryOptimizationSettings,
+            batterySettingsFeedback: switch (
+                controller?.state.operation.notice) {
+              final message?
+                  when {
+                    UiMessageKind.batterySettingsOpened,
+                    UiMessageKind.appDetailsBatterySettingsOpened,
+                    UiMessageKind.systemBatterySettingsOpened,
+                  }.contains(message.kind) =>
+                message.text(context.t),
+              _ => null,
+            },
             androidInspections: controller?.androidInspections,
             openQuickSettingsGuide: openQuickSettingsGuide,
             onOpenDiagnostics: onOpenDiagnostics,
@@ -78,6 +90,7 @@ class AppSettingsSheet extends StatelessWidget {
     this.appDiagnostics,
     this.batteryOptimization,
     this.onOpenBatterySettings,
+    this.batterySettingsFeedback,
     this.androidInspections,
     this.haptics = const NetPilotHaptics(),
     this.openQuickSettingsGuide = false,
@@ -87,6 +100,7 @@ class AppSettingsSheet extends StatelessWidget {
   final HostApplicationDiagnosticsView? appDiagnostics;
   final AndroidBatteryOptimizationStateView? batteryOptimization;
   final VoidCallback? onOpenBatterySettings;
+  final String? batterySettingsFeedback;
   final NetPilotAndroidInspections? androidInspections;
   final NetPilotHaptics haptics;
   final bool openQuickSettingsGuide;
@@ -180,6 +194,7 @@ class AppSettingsSheet extends StatelessWidget {
                                 _BatterySettingsTile(
                                   state: batteryOptimization,
                                   onOpen: openBatterySettings,
+                                  feedback: batterySettingsFeedback,
                                 ),
                               ],
                               if (!kIsWeb &&
@@ -405,7 +420,10 @@ class _NotificationLiveSpeedTileState
 }
 
 class _BatterySettingsTile extends StatelessWidget {
-  const _BatterySettingsTile({required this.state, required this.onOpen});
+  const _BatterySettingsTile(
+      {required this.state, required this.onOpen, this.feedback});
+
+  final String? feedback;
 
   final AndroidBatteryOptimizationStateView? state;
   final VoidCallback onOpen;
@@ -414,8 +432,7 @@ class _BatterySettingsTile extends StatelessWidget {
   Widget build(BuildContext context) {
     final t = context.t;
     final status = switch (state) {
-      AndroidBatteryOptimizationStateView.exempt =>
-        t.backgroundBatteryUnrestricted,
+      AndroidBatteryOptimizationStateView.exempt => t.backgroundBatteryExempt,
       AndroidBatteryOptimizationStateView.notExempt =>
         t.backgroundBatteryOptimized,
       AndroidBatteryOptimizationStateView.notApplicable =>
@@ -433,7 +450,12 @@ class _BatterySettingsTile extends StatelessWidget {
             size: 32,
           ),
           title: Text(t.backgroundReliability),
-          subtitle: Text(status),
+          subtitle:
+              Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text(status),
+            if (feedback case final message?)
+              Semantics(liveRegion: true, child: Text(message)),
+          ]),
         ),
         Padding(
           padding: const EdgeInsetsDirectional.only(end: 12, bottom: 4),

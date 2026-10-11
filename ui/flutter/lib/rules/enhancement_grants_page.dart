@@ -880,14 +880,15 @@ class _EnhancementGrantsPageState extends State<EnhancementGrantsPage> {
   Future<pb.ReadEnhancementGrantChoicesResponse> _loadDraftPage(
       pb.ReadEnhancementGrantChoicesRequest request,
       pb.ReadEnhancementGrantChoicesResponse first,
-      bool Function() isCurrent) async {
+      bool Function() isCurrent,
+      bool Function() takePage) async {
     if (_draftScopeLabel == null ||
         _findDraftScope(first) != null ||
         first.nextOffset >= first.totalChoices) {
       return first;
     }
     Future<pb.ReadEnhancementGrantChoicesResponse?> readPage(int offset) async {
-      if (!isCurrent()) return null;
+      if (!isCurrent() || !takePage()) return null;
       final next = request.deepCopy()
         ..offset = offset
         ..expectedStateVersion = first.sourceStateVersion.deepCopy();
@@ -929,6 +930,8 @@ class _EnhancementGrantsPageState extends State<EnhancementGrantsPage> {
     if (_busy || !_current) return;
     _observeAuthority();
     var preparePreview = false;
+    // Includes the saved page when it is not page zero. Share the budget across source retries.
+    var remainingDraftPages = 8;
     final previousChoices = _choices;
     final previousOwner = _knownOwner;
     final previousSession = _tunnel?.lifecycle.sessionCursor;
@@ -1035,11 +1038,15 @@ class _EnhancementGrantsPageState extends State<EnhancementGrantsPage> {
             final page = await widget.client.choices(request);
             choices = offset != null
                 ? page
-                : await _loadDraftPage(request, page,
-                    () => _current && epoch == _readEpoch && sourceUnchanged());
+                : await _loadDraftPage(
+                    request,
+                    page,
+                    () => _current && epoch == _readEpoch && sourceUnchanged(),
+                    () => remainingDraftPages-- > 0);
           }
           break;
         } on NetPilotControlV1Exception catch (e) {
+          if (!_current || epoch != _readEpoch) return;
           if (attempt != 0 ||
               !{
                 common.ErrorCode.ERROR_CODE_FAILED_PRECONDITION,
@@ -1438,7 +1445,8 @@ class _EnhancementGrantsPageState extends State<EnhancementGrantsPage> {
     }
     final c = _choices!;
     final request = _previewDraft(c)..freeze();
-    final ownerEpoch = _ownerEpoch;
+    final epoch = _readEpoch;
+    bool currentPreview() => _current && epoch == _readEpoch;
     final draftRevision = _draftRevision;
     final bindingAtSend = _knownSelectedBinding(request);
     final retained = _reviewSnapshot;
@@ -1475,6 +1483,7 @@ class _EnhancementGrantsPageState extends State<EnhancementGrantsPage> {
       try {
         review = await widget.client.preview(request);
       } on NetPilotControlV1Exception catch (error) {
+        if (!currentPreview()) return;
         // Preview is read-only. A newer telemetry generation may justify one
         // fresh read and preview of the SAME selected binding and permissions.
         // Never retry Confirm, unknown transport outcomes or unchanged state.
@@ -1492,12 +1501,13 @@ class _EnhancementGrantsPageState extends State<EnhancementGrantsPage> {
           return;
         }
         final source = await widget.loadSource();
+        if (!currentPreview()) return;
         final sourceReadUnixMs = _nowMs;
         if (!_sourceCurrent ||
             _snapshotStale ||
             _deadlineElapsed ||
             _authorityRevision != originalAuthorityRevision) {
-          if (_current && ownerEpoch == _ownerEpoch) _invalidateSnapshot();
+          _invalidateSnapshot();
           return;
         }
         final owner = source.tunnel.runtime.monitor?.routeAuthoritySource;
@@ -1542,11 +1552,17 @@ class _EnhancementGrantsPageState extends State<EnhancementGrantsPage> {
             expectedChoicesRevision:
                 targetKind && offset > 0 ? c.choicesRevision : null);
         final fresh = widget.ordinaryTraffic
-            ? await ordinaryTrafficRulePage(widget.client, refreshRequest,
-                () => _sourceCurrent && _draftRevision == draftRevision)
+            ? await ordinaryTrafficRulePage(
+                widget.client,
+                refreshRequest,
+                () =>
+                    currentPreview() &&
+                    _sourceCurrent &&
+                    _draftRevision == draftRevision)
             : await widget.client.choices(refreshRequest);
+        if (!currentPreview()) return;
         if (fresh == null) {
-          if (_current && ownerEpoch == _ownerEpoch) _invalidateSnapshot();
+          _invalidateSnapshot();
           return;
         }
         if (_draftRevision != draftRevision ||
@@ -1600,7 +1616,7 @@ class _EnhancementGrantsPageState extends State<EnhancementGrantsPage> {
             _authorityRevision != originalAuthorityRevision ||
             fresh.catalogIdentitySha256 != c.catalogIdentitySha256 ||
             !sameSelection()) {
-          if (_current && ownerEpoch == _ownerEpoch) _invalidateSnapshot();
+          _invalidateSnapshot();
           return;
         }
         // Publish only the read snapshot whose complete source and selected
@@ -1621,6 +1637,7 @@ class _EnhancementGrantsPageState extends State<EnhancementGrantsPage> {
         reviewedBinding = _knownSelectedBinding(next);
         review = await widget.client.preview(next);
       }
+      if (!currentPreview()) return;
       // A callback from a previous frame can still edit while Preview awaits.
       // An edit (including ABA) retires this reply, never the user's new draft.
       if (_draftRevision != draftRevision ||
@@ -1681,14 +1698,14 @@ class _EnhancementGrantsPageState extends State<EnhancementGrantsPage> {
                     : _GrantInvalidation.configuration);
       }
     } catch (e) {
-      if (mounted && ownerEpoch == _ownerEpoch) {
+      if (mounted && epoch == _readEpoch) {
         setState(() {
           _error = _readFailureMessage(e, preview: true);
           _errorCause = e;
         });
       }
     } finally {
-      if (mounted && ownerEpoch == _ownerEpoch) {
+      if (mounted && epoch == _readEpoch) {
         setState(() {
           _activity = null;
         });
@@ -1750,15 +1767,27 @@ class _EnhancementGrantsPageState extends State<EnhancementGrantsPage> {
                         ? s('请返回编辑并核对其他组。',
                             'Return to editing to review the other groups.')
                         : _choices != null && !_hasScope
-                            ? s('原选范围已不可用，请返回编辑。',
-                                'The selected scope is unavailable. Return to editing.')
+                            ? s('未找到原选范围，请返回编辑并重新选择。',
+                                'Previous scope not found. Return to editing and choose again.')
                             : s('预览已失效，请返回编辑。',
                                 'This preview is no longer valid. Return to editing.');
                 final pendingSnapshot = widget.operations.snapshot;
                 final until = _grantClock(review.validUntilUnixMs.toInt());
                 final readAtText = _grantClock(displayed.readAtUnixMs);
                 return PopScope(
-                    canPop: !_busy,
+                    canPop: !_busy || refreshing,
+                    onPopInvokedWithResult: (popped, _) {
+                      if (popped &&
+                          mounted &&
+                          ownerEpoch == _ownerEpoch &&
+                          (_activity == _GrantActivity.loading ||
+                              _activity == _GrantActivity.previewing)) {
+                        setState(() {
+                          _readEpoch++;
+                          _activity = null;
+                        });
+                      }
+                    },
                     child: SizedBox(
                         height: MediaQuery.sizeOf(context).height * .88,
                         child: Column(children: [
@@ -1775,9 +1804,9 @@ class _EnhancementGrantsPageState extends State<EnhancementGrantsPage> {
                             trailing: IconButton(
                               key: const Key('grant-review-close'),
                               tooltip: s('返回编辑', 'Return to editing'),
-                              onPressed: _busy
-                                  ? null
-                                  : () => Navigator.pop(sheetContext),
+                              onPressed: !_busy || refreshing
+                                  ? () => Navigator.pop(sheetContext)
+                                  : null,
                               icon: const Icon(Icons.close),
                             ),
                           ),
@@ -2917,8 +2946,8 @@ class _EnhancementGrantsPageState extends State<EnhancementGrantsPage> {
     if (blocker != null) return blocker;
     if (_choices == null) return s('请刷新授权范围', 'Refresh the permission scope.');
     if (!_hasScope && _draftScopeLabel != null) {
-      return s('原选范围已不可用，请重新选择。',
-          'The selected scope is unavailable. Choose a scope again.');
+      return s(
+          '未找到原选范围，请重新选择。', 'Previous scope not found. Choose a scope again.');
     }
     if (_targets && !_hasScope) {
       if (!targets.any(_canSelectTargetChoice)) {

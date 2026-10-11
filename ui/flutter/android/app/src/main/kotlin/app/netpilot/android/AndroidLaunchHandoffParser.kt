@@ -9,6 +9,15 @@ import java.nio.ByteBuffer
 import java.nio.charset.CharacterCodingException
 import java.util.Locale
 
+internal sealed interface AndroidQrScanResult {
+    enum class Hint(val message: Int) : AndroidQrScanResult {
+        InvalidLink(R.string.qr_scan_invalid_link),
+        LanProxy(R.string.qr_scan_lan_proxy),
+        NoCode(R.string.qr_scan_no_code),
+        ImageFailed(R.string.qr_scan_image_failed),
+    }
+}
+
 /** Presentation inputs only. Sensitive payloads deliberately have no generated toString. */
 internal sealed interface AndroidLaunchHandoff {
     enum class Shortcut(val action: String, private val destination: String) : AndroidLaunchHandoff {
@@ -24,7 +33,7 @@ internal sealed interface AndroidLaunchHandoff {
         }
     }
 
-    class Subscription(val url: String, val name: String?) : AndroidLaunchHandoff
+    class Subscription(val url: String, val name: String?) : AndroidLaunchHandoff, AndroidQrScanResult
 
     class YamlFile(val name: String, val content: String) : AndroidLaunchHandoff
 
@@ -61,14 +70,16 @@ internal object AndroidLaunchHandoffParser {
 
     fun isYamlMimeType(mimeType: String): Boolean = mimeType in yamlMimeTypes
 
-    fun scannedSubscription(text: String): AndroidLaunchHandoff.Subscription? {
-        if (text.length > MAX_INSTALL_LINK_LENGTH) return null
-        val scheme = parseUri(text)?.scheme ?: return null
-        return if (isInstallScheme(scheme)) {
-            subscription(text) as? AndroidLaunchHandoff.Subscription
-        } else {
-            text.takeIf(::isSubscriptionPrefillUrl)?.let { AndroidLaunchHandoff.Subscription(it, null) }
-        }
+    fun scannedSubscription(text: String): AndroidQrScanResult {
+        val invalid = AndroidQrScanResult.Hint.InvalidLink
+        if (text.length > MAX_INSTALL_LINK_LENGTH) return invalid
+        val uri = parseUri(text) ?: return invalid
+        if (isInstallScheme(uri.scheme)) return subscription(text) as? AndroidLaunchHandoff.Subscription ?: invalid
+        if (!isSubscriptionPrefillUrl(text)) return invalid
+        if (uri.scheme.equals("http", ignoreCase = true) && uri.port in 1..65535 &&
+            uri.rawPath in listOf("", "/") && uri.rawQuery == null && AndroidLanAddressResolver.isLanIPv4(uri.host)
+        ) return AndroidQrScanResult.Hint.LanProxy
+        return AndroidLaunchHandoff.Subscription(text, null)
     }
 
     fun subscription(rawLink: String): AndroidLaunchHandoff {

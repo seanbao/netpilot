@@ -290,7 +290,10 @@ internal class AndroidQuickSettingsTileStartCoordinator(
     private val nonceFactory: () -> String = AndroidQuickSettingsTileNonce::next,
     private val retryWait: () -> Unit = { Thread.sleep(RETRY_DELAY_MS) },
 ) {
-    fun start(presented: AndroidQuickSettingsTileStartBaseline): AndroidQuickSettingsTileStartResult {
+    fun start(
+        presented: AndroidQuickSettingsTileStartBaseline,
+        profileIsCurrent: () -> Boolean = { true },
+    ): AndroidQuickSettingsTileStartResult {
         val profileID = try {
             activeProfile.activeProfileID()
         } catch (failure: Throwable) {
@@ -309,6 +312,7 @@ internal class AndroidQuickSettingsTileStartCoordinator(
                 return AndroidQuickSettingsTileStartResult.NotStartable(snapshot.phase)
             }
             val envelope = try {
+                if (!profileIsCurrent()) return AndroidQuickSettingsTileStartResult.NotStartable(snapshot.phase)
                 request(profileID, baseline)
             } catch (failure: Throwable) {
                 return failed("Quick Settings Start request could not be constructed", failure)

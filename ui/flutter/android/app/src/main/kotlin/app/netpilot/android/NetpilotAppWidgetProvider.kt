@@ -57,28 +57,29 @@ class NetpilotAppWidgetProvider : AppWidgetProvider() {
                     AndroidQuickSettingsTileToggleResult.NoChange(AndroidQuickSettingsTilePhase.NeedsAttention)
                 } else {
                     val control = AndroidQuickSettingsTileRuntimeControl(application)
-                    AndroidAppWidgetControl.click(key, control.snapshot(), control::toggle)
+                    AndroidAppWidgetControl.click(key, control.snapshot(), control::activeProfileSummary, control::toggle)
                 }
             },
             completion = { result ->
-                try {
-                    val outcome = result.getOrElse { failure ->
-                        logWidgetFailure("handle widget action", failure)
-                        AndroidQuickSettingsTileToggleResult.OpenApp(AndroidQuickSettingsTileOpenAppReason.ActionFailed)
-                    }
-                    if (outcome is AndroidQuickSettingsTileToggleResult.OpenApp &&
-                        !application.isWidgetDeviceLocked()
-                    ) {
-                        // The visible launcher sent this PendingIntent. A setup pill already uses
-                        // an Activity PendingIntent; this also handles setup changing after render.
-                        AndroidAppWidgetUpdater.request(application)
-                        application.startActivity(openAppIntent(application))
-                    }
-                } catch (failure: RuntimeException) {
-                    logWidgetFailure("open NetPilot from widget", failure)
-                } finally {
-                    pending.finish()
+                val outcome = result.getOrElse { failure ->
+                    logWidgetFailure("handle widget action", failure)
+                    AndroidQuickSettingsTileToggleResult.OpenApp(AndroidQuickSettingsTileOpenAppReason.ActionFailed)
                 }
+                AndroidAppWidgetControl.finishClick(
+                    outcome,
+                    refreshAll = { finish -> AndroidAppWidgetUpdater.request(application, force = true, finish = finish) },
+                    openApp = {
+                        try {
+                            if (!application.isWidgetDeviceLocked()) {
+                                AndroidAppWidgetUpdater.request(application)
+                                application.startActivity(openAppIntent(application))
+                            }
+                        } catch (failure: RuntimeException) {
+                            logWidgetFailure("open NetPilot from widget", failure)
+                        }
+                    },
+                    finish = pending::finish,
+                )
             },
         )
         if (!accepted) pending.finish()
@@ -92,7 +93,7 @@ class NetpilotAppWidgetProvider : AppWidgetProvider() {
     internal companion object {
         private const val ACTION_TOGGLE = "app.netpilot.android.action.WIDGET_TOGGLE"
         private const val ACTION_OPEN = "app.netpilot.android.action.OPEN_FROM_WIDGET"
-        private val TOGGLE_KEY = Regex("(?:start1|nst1):[0-9a-f]{64}")
+        private val TOGGLE_KEY = Regex("(?:start[12]|nst1):[0-9a-f]{64}")
 
         fun component(context: Context) = ComponentName(context, NetpilotAppWidgetProvider::class.java)
 

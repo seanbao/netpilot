@@ -1,3 +1,5 @@
+import 'package:netpilot/bridge/control_v1_client.dart'
+    show ControlV1PlatformSettingsDestination;
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:netpilot/app/netpilot_theme.dart';
@@ -53,11 +55,17 @@ void main() {
           await tester.tap(button);
           await tester.pumpAndSettle();
           expect(bridge.launchCount, 1);
+          expect(find.text(t.appDetailsBatterySettingsOpened), findsOneWidget);
+          bridge.destination = ControlV1PlatformSettingsDestination.general;
+          await tester.ensureVisible(button);
+          await tester.tap(button);
+          await tester.pumpAndSettle();
+          expect(find.text(t.systemBatterySettingsOpened), findsOneWidget);
 
           for (final (state, label) in [
             (
               AndroidBatteryOptimizationStateView.exempt,
-              t.backgroundBatteryUnrestricted
+              t.backgroundBatteryExempt
             ),
             (
               AndroidBatteryOptimizationStateView.notApplicable,
@@ -131,6 +139,7 @@ class _BatterySettingsBridge extends NetPilotBridge {
   AndroidBatteryOptimizationStateView? batteryOptimization =
       AndroidBatteryOptimizationStateView.notExempt;
   int launchCount = 0;
+  var destination = ControlV1PlatformSettingsDestination.applicationDetails;
 
   @override
   Future<HostDiagnosticsView> hostDiagnostics() async => HostDiagnosticsView(
@@ -140,7 +149,10 @@ class _BatterySettingsBridge extends NetPilotBridge {
       );
 
   @override
-  Future<void> openBatteryOptimizationSettings() async {
+  Future<ControlV1PlatformSettingsDestination> openPlatformSettings(
+      ControlV1PlatformSettingsDestination requested) async {
+    expect(requested, ControlV1PlatformSettingsDestination.batteryOptimization);
     launchCount++;
+    return destination;
   }
 }

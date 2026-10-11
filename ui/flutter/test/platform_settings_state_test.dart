@@ -1,3 +1,5 @@
+import 'package:netpilot/bridge/control_v1_client.dart'
+    show ControlV1PlatformSettingsDestination;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:netpilot/app_operation_state.dart';
 import 'package:netpilot/diagnostics/platform_settings_state.dart';
@@ -7,10 +9,12 @@ void main() {
     final appSettings = platformSettingsOpenedUpdate(
       current: const UiOperationState.idle(),
       action: PlatformSettingsAction.appSettings,
+      destination: ControlV1PlatformSettingsDestination.general,
     );
     final battery = platformSettingsOpenedUpdate(
       current: const UiOperationState.idle(),
       action: PlatformSettingsAction.batteryOptimization,
+      destination: ControlV1PlatformSettingsDestination.batteryOptimization,
     );
 
     expect(

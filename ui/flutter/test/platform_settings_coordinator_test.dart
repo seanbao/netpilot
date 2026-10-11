@@ -1,3 +1,5 @@
+import 'package:netpilot/bridge/control_v1_client.dart'
+    show ControlV1PlatformSettingsDestination;
 import 'dart:async';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -13,7 +15,10 @@ void main() {
 
     await coordinator.open(
       action: PlatformSettingsAction.appSettings,
-      openSettings: () async => calls.add('open'),
+      openSettings: () async {
+        calls.add('open');
+        return ControlV1PlatformSettingsDestination.general;
+      },
       currentOperation: () => operation,
       isActive: () => true,
       applyUpdate: (update) {
@@ -63,7 +68,8 @@ void main() {
     await expectLater(
       coordinator.open(
         action: PlatformSettingsAction.appSettings,
-        openSettings: () async {},
+        openSettings: () async =>
+            ControlV1PlatformSettingsDestination.applicationDetails,
         currentOperation: () => const UiOperationState.idle(),
         isActive: () => true,
         applyUpdate: (_) {
@@ -88,7 +94,8 @@ void main() {
     await expectLater(
       coordinator.open(
         action: PlatformSettingsAction.appSettings,
-        openSettings: () async {},
+        openSettings: () async =>
+            ControlV1PlatformSettingsDestination.applicationDetails,
         currentOperation: () => const UiOperationState.idle(),
         isActive: () => true,
         applyUpdate: (_) => updateCalls += 1,
@@ -106,7 +113,10 @@ void main() {
 
     await coordinator.open(
       action: PlatformSettingsAction.appSettings,
-      openSettings: () async => calls.add('open'),
+      openSettings: () async {
+        calls.add('open');
+        return ControlV1PlatformSettingsDestination.general;
+      },
       currentOperation: () => const UiOperationState.idle(),
       isActive: () => false,
       applyUpdate: (_) => calls.add('update'),
@@ -136,8 +146,8 @@ void main() {
   });
 
   test('newer settings action owns the visible result', () async {
-    final appSettings = Completer<void>();
-    final batterySettings = Completer<void>();
+    final appSettings = Completer<ControlV1PlatformSettingsDestination>();
+    final batterySettings = Completer<ControlV1PlatformSettingsDestination>();
     var operation = const UiOperationState.idle();
     final coordinator = PlatformSettingsActionCoordinator();
 
@@ -158,18 +168,20 @@ void main() {
       scheduleNoticeDismiss: () {},
     );
 
-    batterySettings.complete();
+    batterySettings
+        .complete(ControlV1PlatformSettingsDestination.batteryOptimization);
     await newer;
     expect(operation.notice?.kind, UiMessageKind.batterySettingsOpened);
 
-    appSettings.complete();
+    appSettings
+        .complete(ControlV1PlatformSettingsDestination.applicationDetails);
     await older;
     expect(operation.notice?.kind, UiMessageKind.batterySettingsOpened);
   });
 
   test('older settings failure cannot replace newer success', () async {
-    final appSettings = Completer<void>();
-    final batterySettings = Completer<void>();
+    final appSettings = Completer<ControlV1PlatformSettingsDestination>();
+    final batterySettings = Completer<ControlV1PlatformSettingsDestination>();
     var operation = const UiOperationState.idle();
     final coordinator = PlatformSettingsActionCoordinator();
 
@@ -190,7 +202,8 @@ void main() {
       scheduleNoticeDismiss: () {},
     );
 
-    batterySettings.complete();
+    batterySettings
+        .complete(ControlV1PlatformSettingsDestination.batteryOptimization);
     await newer;
     appSettings.completeError(StateError('stale activity failure'));
     await older;
@@ -200,7 +213,7 @@ void main() {
   });
 
   test('late settings success cannot overwrite a newer operation', () async {
-    final settings = Completer<void>();
+    final settings = Completer<ControlV1PlatformSettingsDestination>();
     var operation = const UiOperationState.idle();
     var updates = 0;
     var dismissals = 0;
@@ -219,7 +232,7 @@ void main() {
     );
 
     operation = operation.showNotice(UiMessage.text('newer operation'));
-    settings.complete();
+    settings.complete(ControlV1PlatformSettingsDestination.general);
     await pending;
 
     expect(operation.notice?.kind, UiMessageKind.rawText);
@@ -230,7 +243,7 @@ void main() {
   });
 
   test('late settings failure cannot overwrite a newer operation', () async {
-    final settings = Completer<void>();
+    final settings = Completer<ControlV1PlatformSettingsDestination>();
     var operation = const UiOperationState.idle();
     var updates = 0;
     final coordinator = PlatformSettingsActionCoordinator();

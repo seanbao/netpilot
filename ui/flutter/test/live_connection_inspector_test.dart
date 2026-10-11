@@ -1,3 +1,5 @@
+import 'dart:ui' as ui;
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -437,6 +439,47 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('wide foldable uses a single column on its narrow subscreen',
+      (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(1100, 900);
+    tester.view.displayFeatures = const [
+      ui.DisplayFeature(
+          bounds: Rect.fromLTWH(540, 0, 20, 900),
+          type: ui.DisplayFeatureType.hinge,
+          state: ui.DisplayFeatureState.postureFlat),
+    ];
+    addTearDown(tester.view.reset);
+    disableMotion(tester);
+    final owner = trafficOwner('7');
+    await tester.pumpWidget(_panel(
+        AppLanguage.en,
+        1.3,
+        Scaffold(
+            body: ListView(children: [
+          HomeTrafficOverview(
+              owner: owner,
+              minimumStateVersion: targetFixtureVersion,
+              liveWorkspace: true,
+              read: (_) async => _snapshot(owner)),
+        ]))));
+    await tester.pumpAndSettle();
+    final browse = find.byTooltip('Browse all observations');
+    await tester.ensureVisible(browse);
+    await tester.tap(browse);
+    await tester.pumpAndSettle();
+    expect(tester.getSize(_sheet).width, 540);
+    expect(find.byKey(_detailKey), findsNothing);
+    final row = find.descendant(
+        of: _sheet, matching: find.text('download.example:443'));
+    await tester.tap(row);
+    await tester.pumpAndSettle();
+    expect(find.byType(HomeLineDetails), findsOneWidget);
+    expect(find.byKey(_detailKey), findsNothing);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   testWidgets('wide connection inspector clears a removed selection in place',
       (tester) async {
     tester.view.devicePixelRatio = 1;
@@ -448,7 +491,8 @@ void main() {
     await tester.pumpWidget(_panel(
         AppLanguage.en,
         1,
-        Scaffold(body: ListView(children: [
+        Scaffold(
+            body: ListView(children: [
           HomeTrafficOverview(
             owner: owner,
             minimumStateVersion: targetFixtureVersion,
@@ -469,10 +513,42 @@ void main() {
     await tester.pump(const Duration(seconds: 8));
     await tester.pumpAndSettle();
     expect(find.byKey(_detailKey), findsOneWidget);
+    const ended = 'This connection ended or is outside the current filter';
+    final search =
+        find.descendant(of: _sheet, matching: find.byType(TextField));
+    final download = find.descendant(
+        of: _sheet, matching: find.text('download.example:443'));
+    expect(detail, findsNothing);
+    expect(find.text(ended), findsOneWidget);
+    expect(
+        find.byKey(const Key('network-line-close-connection')), findsNothing);
+    await tester.tap(download);
+    await tester.pumpAndSettle();
     expect(target(), 'download.example');
-    expect(find.descendant(of: _sheet, matching: find.text('stream.example:443')),
-        findsNothing);
 
+    snapshot = _snapshot(owner);
+    await tester.pump(const Duration(seconds: 8));
+    await tester.pumpAndSettle();
+    await tester.enterText(search, 'stream.example');
+    await tester.pumpAndSettle();
+    expect(find.text(ended), findsOneWidget);
+    expect(detail, findsNothing);
+    await tester.testTextInput.receiveAction(TextInputAction.search);
+    await tester.pumpAndSettle();
+    expect(detail, findsNothing);
+    await tester.enterText(search, '');
+    await tester.pumpAndSettle();
+    expect(detail, findsNothing);
+    await tester.tap(download);
+    await tester.pumpAndSettle();
+    expect(target(), 'download.example');
+
+    tester.view.physicalSize = const Size(540, 900);
+    await tester.pumpAndSettle();
+    expect(find.byKey(_detailKey), findsNothing);
+    expect(target(), 'download.example');
+    tester.view.physicalSize = const Size(760, 900);
+    await tester.pumpAndSettle();
     snapshot = trafficSnapshot(owner, const []);
     await tester.pump(const Duration(seconds: 8));
     await tester.pumpAndSettle();

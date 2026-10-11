@@ -1,7 +1,10 @@
 import '../app_operation_state.dart';
+import '../bridge/control_v1_client.dart'
+    show ControlV1PlatformSettingsDestination;
 import 'platform_settings_state.dart';
 
-typedef PlatformSettingsOpener = Future<void> Function();
+typedef PlatformSettingsOpener = Future<ControlV1PlatformSettingsDestination>
+    Function();
 typedef PlatformSettingsOperationProvider = UiOperationState Function();
 typedef PlatformSettingsActiveProvider = bool Function();
 typedef PlatformSettingsUpdateApplier = void Function(
@@ -21,8 +24,9 @@ class PlatformSettingsActionCoordinator {
   }) async {
     final resultGeneration = ++_resultGeneration;
     final operationOwner = currentOperation();
+    final ControlV1PlatformSettingsDestination destination;
     try {
-      await openSettings();
+      destination = await openSettings();
     } catch (error) {
       if (!isActive() ||
           resultGeneration != _resultGeneration ||
@@ -45,6 +49,7 @@ class PlatformSettingsActionCoordinator {
     final update = platformSettingsOpenedUpdate(
       current: operationOwner,
       action: action,
+      destination: destination,
     );
     applyUpdate(update);
     if (update.dismissNotice) {
