@@ -326,6 +326,61 @@ void main() {
     expect(client.sends, 0);
   });
 
+  testWidgets('manual refresh rebinds a rule by its reviewed identity',
+      (t) async {
+    final client = _ScenarioClient();
+    await editor.show(t, client, language: AppLanguage.en);
+    await _tap(t, find.text('Actual rules'));
+    await _tap(t,
+        find.widgetWithText(RadioListTile<int>, 'Exact domain site1.example'));
+    await _tap(t, _key('grant-preset-safe'));
+    final moved = client.rows[1].deepCopy()..bindingOrdinal = 0;
+    final other = client.rows[0].deepCopy()..bindingOrdinal = 1;
+    client.rows.replaceRange(0, 2, [moved, other]);
+    await _tap(t, find.byTooltip('Refresh'));
+    final selection = find.byType(RadioGroup<int>);
+    expect(t.widget<RadioGroup<int>>(selection).groupValue, 0);
+    expect(client.previews, 0);
+    await _tap(t, _key('grant-preview'));
+    expect(client.lastPreview!.rule.bindingOrdinal, 0);
+    expect(client.lastReview!.scope.rule.value, 'site1.example');
+    await editor.closeReview(t);
+
+    client.rows[0] = moved.deepCopy()..ruleFingerprint = editor.h('b');
+    await _tap(t, find.byTooltip('Refresh'));
+    expect(t.widget<RadioGroup<int>>(selection).groupValue, isNull);
+    expect(t.widget<OutlinedButton>(_key('grant-preview')).onPressed, isNull);
+    expect(client.previews, 1);
+    expect(client.prepares, 0);
+    expect(client.sends, 0);
+  });
+
+  testWidgets('refresh keeps the exact observed target match or clears it',
+      (t) async {
+    final client = targets.TargetPageClient();
+    final owner = targets.coordinator(client, CacheIntentStore());
+    addTearDown(owner.dispose);
+    await owner.refresh();
+    await targets.showTarget(t, client, owner, targetOnly: true);
+    final choices = find.byType(RadioListTile<String>);
+    final selection = find.byType(RadioGroup<String>);
+    await _tap(t, choices.last);
+    await _tap(t, _key('grant-preset-safe'));
+    await _tap(t, find.byTooltip('Refresh'));
+    expect(t.widget<RadioGroup<String>>(selection).groupValue,
+        'native-observation-b');
+
+    client.ambiguous = false;
+    await _tap(t, find.byTooltip('Refresh'));
+    expect(
+        t.widget<RadioListTile<String>>(choices).value, 'native-observation-a');
+    expect(t.widget<RadioGroup<String>>(selection).groupValue, isNull);
+    expect(t.widget<OutlinedButton>(_key('grant-preview')).onPressed, isNull);
+    expect(client.previews, 0);
+    expect(client.prepares, 0);
+    expect(client.sends, 0);
+  });
+
   testWidgets('an exact UDP target can compare paths without a TLS race',
       (t) async {
     final client = targets.TargetPageClient()

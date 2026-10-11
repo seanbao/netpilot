@@ -224,6 +224,22 @@ final class _GrantReviewSnapshot {
   final int readAtUnixMs;
 }
 
+typedef _GrantRuleKey = ({
+  String space,
+  int index,
+  String fingerprint,
+  String adapter,
+  String adapterKind,
+  bool adapterIsGroup,
+});
+typedef _GrantGroupCatalog = ({int total, Set<String> names});
+typedef _ExpiredGrantDraft = ({
+  pb.PreviewEnhancementGrantRequest request,
+  pb.ReadEnhancementGrantChoicesResponse? binding,
+  EnhancementGrantAuthorityToken? authority,
+  _GrantGroupCatalog? otherGroups,
+});
+
 /// The original rule/group journey: read choices, review exact permissions,
 /// explicitly confirm, then read desired and native context independently.
 class EnhancementGrantsPage extends StatefulWidget {
@@ -317,6 +333,11 @@ class _EnhancementGrantsPageState extends State<EnhancementGrantsPage> {
   StateSetter? _reviewSheetSetState;
   ModalRoute<void>? _reviewSheetRoute;
   String? _draftScopeLabel;
+  String? _draftGroupName;
+  _GrantRuleKey? _draftRuleKey;
+  pb.EnhancementGrantTargetReference? _draftTargetRef;
+  int _draftPageOffset = 0;
+  _ExpiredGrantDraft? _expiredDraft;
   String? _outcome;
   bool _reviewSheetOpen = false;
   _GrantReviewSnapshot? _reviewSnapshot;
@@ -549,6 +570,8 @@ class _EnhancementGrantsPageState extends State<EnhancementGrantsPage> {
     final authorityChanged = _observeAuthority();
     if (!widget.isCurrent() || authorityChanged || ownerChanged) {
       _rememberScopeDraft();
+      _clearOtherGroupSelection();
+      _expiredDraft = null;
       _deadlineTimer?.cancel();
       _invalidation = _GrantInvalidation.configuration;
       _sourceAuthority = null;
@@ -559,7 +582,7 @@ class _EnhancementGrantsPageState extends State<EnhancementGrantsPage> {
       _selectedRule = null;
       _selectedTarget = null;
       if (ownerChanged) {
-        _draftScopeLabel = null;
+        _clearScopeDraft();
         _draftOtherGroups.clear();
         _within =
             _proxyToDirect = _directToProxy = _activeProbe = _hedge = false;
@@ -598,23 +621,119 @@ class _EnhancementGrantsPageState extends State<EnhancementGrantsPage> {
   }
 
   void _rememberScopeDraft() {
+    final choices = _choices;
+    if (choices == null || !_hasScope) return;
     final target = _selectedTarget;
-    final rule = _choices?.rules
-        .where((r) => r.bindingOrdinal == _selectedRule)
-        .firstOrNull;
+    final rule = _originalRule;
+    _draftGroupName = _selectedGroup;
+    _draftRuleKey = rule == null ? null : _ruleKey(rule);
+    _draftTargetRef = target == null
+        ? null
+        : (pb.EnhancementGrantTargetReference(
+            observationRef: target.observationRef,
+            target: target.target.deepCopy(),
+          )..freeze());
+    _draftPageOffset = _choicePageOffset(choices);
     _draftScopeLabel = target != null
         ? '${formatHostPort(target.target.value, target.target.port)} · ${targetMatchedRuleTitle(context, target.rule.kind, target.rule.value)}'
         : rule != null
             ? '${targetMatchedRuleTitle(context, rule.kind, rule.value)} → ${rule.originalAdapter}'
-            : _selectedGroup ?? _draftScopeLabel;
-    _clearOtherGroupSelection();
+            : _selectedGroup;
+  }
+
+  void _clearScopeDraft() {
+    _draftGroupName = null;
+    _draftRuleKey = null;
+    _draftTargetRef = null;
+    _draftScopeLabel = null;
+    _draftPageOffset = 0;
+    _expiredDraft = null;
+  }
+
+  _GrantRuleKey _ruleKey(pb.EnhancementGrantRuleChoice rule) => (
+        space: rule.ruleSpace,
+        index: rule.ruleIndex,
+        fingerprint: rule.ruleFingerprint,
+        adapter: rule.originalAdapter,
+        adapterKind: rule.adapterKind,
+        adapterIsGroup: rule.adapterIsGroup,
+      );
+
+  int _choicePageOffset(pb.ReadEnhancementGrantChoicesResponse page) =>
+      page.nextOffset -
+      page.groups.length -
+      page.rules.length -
+      page.targets.length;
+
+  Object? _findDraftScope(pb.ReadEnhancementGrantChoicesResponse choices) {
+    if (_draftTargetRef case final ref?) {
+      if (!choices.targetReviewSupported) return null;
+      return _targetChoices(choices)
+          .where((row) =>
+              row.observationRef == ref.observationRef &&
+              row.target == ref.target &&
+              row.hasRule() &&
+              _ruleKey(row.rule) == _draftRuleKey &&
+              _canReviewRule(row.rule) &&
+              row.validUntilUnixMs.toInt() > _nowMs)
+          .singleOrNull;
+    }
+    if (_draftRuleKey != null) {
+      return choices.rules
+          .where((row) => _ruleKey(row) == _draftRuleKey && _canReviewRule(row))
+          .singleOrNull;
+    }
+    return choices.groups
+        .where((row) => row.name == _draftGroupName && _eligibleGroup(row))
+        .singleOrNull;
   }
 
   void _clearOtherGroupSelection() {
-    // Names preserve the user's intent only. They are never rebound to new
-    // descriptors or used by Preview without another explicit checkbox action.
+    // Keep intent separately from the groups validated for Preview.
     _draftOtherGroups.addAll(_otherGroups);
     _otherGroups.clear();
+  }
+
+  _GrantGroupCatalog? get _otherGroupCatalog {
+    final choices = _choices;
+    final groups = _groups;
+    if (choices == null ||
+        groups == null ||
+        choices.configurationRevision != groups.configurationRevision ||
+        choices.sourceStateVersion != groups.sourceStateVersion ||
+        choices.catalogIdentitySha256 != groups.catalogIdentitySha256) {
+      return null;
+    }
+    return (
+      total: groups.totalChoices,
+      names: groups.groups.map((row) => row.name).toSet(),
+    );
+  }
+
+  bool _restoreExpiredDraft(_ExpiredGrantDraft draft) {
+    final names = draft.request.permissions.otherGroupNames.toSet();
+    if (draft.binding == null ||
+        draft.binding != _knownSelectedBinding(draft.request) ||
+        !setEquals(names, _draftOtherGroups)) {
+      return false;
+    }
+    if (names.isNotEmpty) {
+      final old = draft.otherGroups;
+      final fresh = _otherGroupCatalog;
+      if (old == null ||
+          fresh == null ||
+          old.total != fresh.total ||
+          !setEquals(old.names, fresh.names)) {
+        return false;
+      }
+    }
+    _otherGroups.addAll(names);
+    if (!_sameDraftInputs(draft.request, _previewDraft(_choices!))) {
+      _otherGroups.clear();
+      return false;
+    }
+    _draftOtherGroups.clear();
+    return true;
   }
 
   bool _mayChooseOtherGroup(String name) =>
@@ -674,14 +793,29 @@ class _EnhancementGrantsPageState extends State<EnhancementGrantsPage> {
   }
 
   void _invalidateSnapshot({_GrantInvalidation? reason}) {
-    final invalidation = reason ??
-        (!_current || !_deadlineElapsed
-            ? _GrantInvalidation.configuration
-            : _GrantInvalidation.expired);
+    if (!mounted) return;
+    final invalidation = !_sourceCurrent
+        ? _GrantInvalidation.configuration
+        : reason ??
+            (!_deadlineElapsed
+                ? _GrantInvalidation.configuration
+                : _GrantInvalidation.expired);
+    final choices = _choices;
+    if (invalidation == _GrantInvalidation.configuration) {
+      _expiredDraft = null;
+    } else if (!widget.ordinaryTraffic && choices != null && _hasScope) {
+      final request = _previewDraft(choices)..freeze();
+      _expiredDraft = (
+        request: request,
+        binding: _knownSelectedBinding(request),
+        authority: _sourceAuthority,
+        otherGroups: _otherGroupCatalog,
+      );
+    }
     _rememberScopeDraft();
+    _clearOtherGroupSelection();
     _deadlineTimer?.cancel();
     _deadlineTimer = null;
-    if (!mounted) return;
     setState(() {
       _invalidation = invalidation;
       _sourceAuthority = null;
@@ -693,6 +827,25 @@ class _EnhancementGrantsPageState extends State<EnhancementGrantsPage> {
       _groups = null;
     });
     _updateReviewSheet();
+  }
+
+  bool get _canRefreshExpiredDraft =>
+      _invalidation == _GrantInvalidation.expired &&
+      _expiredDraft != null &&
+      !_busy &&
+      _current &&
+      _mayRead &&
+      _tunnel?.lifecycle.state == TunnelLifecycleStateView.running &&
+      _tunnel?.lifecycle.profileId == widget.profileId &&
+      _tunnel?.runtime.monitor?.connectionState ==
+          RuntimeMonitorConnectionStateView.connected &&
+      _knownOwner?.$1 == widget.profileId &&
+      (widget.authorityToken == null ||
+          _expiredDraft!.authority != null &&
+              widget.authorityToken!() == _expiredDraft!.authority);
+
+  Future<void> _refreshAndPreview() async {
+    if (_canRefreshExpiredDraft) await _load(previewAfterRefresh: true);
   }
 
   void _scheduleDeadline() {
@@ -724,20 +877,76 @@ class _EnhancementGrantsPageState extends State<EnhancementGrantsPage> {
     });
   }
 
-  Future<void> _load({int offset = 0}) async {
-    if (_busy) return;
+  Future<pb.ReadEnhancementGrantChoicesResponse> _loadDraftPage(
+      pb.ReadEnhancementGrantChoicesRequest request,
+      pb.ReadEnhancementGrantChoicesResponse first,
+      bool Function() isCurrent) async {
+    if (_draftScopeLabel == null ||
+        _findDraftScope(first) != null ||
+        first.nextOffset >= first.totalChoices) {
+      return first;
+    }
+    Future<pb.ReadEnhancementGrantChoicesResponse?> readPage(int offset) async {
+      if (!isCurrent()) return null;
+      final next = request.deepCopy()
+        ..offset = offset
+        ..expectedStateVersion = first.sourceStateVersion.deepCopy();
+      if (_targets) next.expectedChoicesRevision = first.choicesRevision;
+      final page = await widget.client.choices(next);
+      if (!isCurrent()) return null;
+      if (page.sourceStateVersion != first.sourceStateVersion ||
+          page.catalogIdentitySha256 != first.catalogIdentitySha256 ||
+          page.totalChoices != first.totalChoices ||
+          _choicePageOffset(page) != offset ||
+          page.nextOffset <= offset ||
+          page.nextOffset > first.totalChoices) {
+        throw const FormatException('Permission scope changed between pages');
+      }
+      return page;
+    }
+
+    // Refresh the catalog from page zero, then try the user's last page first.
+    final preferred = _draftPageOffset >= first.nextOffset &&
+            _draftPageOffset < first.totalChoices
+        ? await readPage(_draftPageOffset)
+        : null;
+    if (preferred != null && _findDraftScope(preferred) != null) {
+      return preferred;
+    }
+    var offset = first.nextOffset;
+    while (offset < first.totalChoices) {
+      final page = preferred != null && _choicePageOffset(preferred) == offset
+          ? preferred
+          : await readPage(offset);
+      if (page == null) break;
+      if (_findDraftScope(page) != null) return page;
+      offset = page.nextOffset;
+    }
+    return first;
+  }
+
+  Future<void> _load({int? offset, bool previewAfterRefresh = false}) async {
+    if (_busy || !_current) return;
     _observeAuthority();
-    var prepareOrdinary = false;
+    var preparePreview = false;
     final previousChoices = _choices;
+    final previousOwner = _knownOwner;
+    final previousSession = _tunnel?.lifecycle.sessionCursor;
+    final expiredDraft = _expiredDraft;
     final epoch = ++_readEpoch;
     final authorityRevision = _authorityRevision;
     final authorityAtRead = widget.authorityToken?.call();
+    final draftRevision = _draftRevision;
     bool sourceUnchanged() =>
         widget.authorityToken == null ||
         authorityAtRead != null &&
             authorityRevision == _authorityRevision &&
             widget.authorityToken!() == authorityAtRead;
     _rememberScopeDraft();
+    _clearOtherGroupSelection();
+    if (offset != null) _clearScopeDraft();
+    _deadlineTimer?.cancel();
+    _deadlineTimer = null;
     setState(() {
       _activity = _GrantActivity.loading;
       if (widget.ordinaryTraffic) {
@@ -810,19 +1019,25 @@ class _EnhancementGrantsPageState extends State<EnhancementGrantsPage> {
                           .ENHANCEMENT_GRANT_CHOICE_KIND_RULE
                       : pb.EnhancementGrantChoiceKind
                           .ENHANCEMENT_GRANT_CHOICE_KIND_GROUP,
-              offset: offset,
+              offset: offset ?? 0,
               limit: 32,
               target: _targets && widget.initialTarget != null
                   ? enhancementCacheTarget(widget.initialTarget!)
                   : null,
-              expectedChoicesRevision: _targets && offset > 0
+              expectedChoicesRevision: _targets && offset != null && offset > 0
                   ? previousChoices?.choicesRevision
                   : null);
-          choices = widget.ordinaryTraffic
-              ? await ordinaryTrafficRulePage(widget.client, request,
-                  () => _current && epoch == _readEpoch && sourceUnchanged(),
-                  onRules: (rows) => dailyRules = rows)
-              : await widget.client.choices(request);
+          if (widget.ordinaryTraffic) {
+            choices = await ordinaryTrafficRulePage(widget.client, request,
+                () => _current && epoch == _readEpoch && sourceUnchanged(),
+                onRules: (rows) => dailyRules = rows);
+          } else {
+            final page = await widget.client.choices(request);
+            choices = offset != null
+                ? page
+                : await _loadDraftPage(request, page,
+                    () => _current && epoch == _readEpoch && sourceUnchanged());
+          }
           break;
         } on NetPilotControlV1Exception catch (e) {
           if (attempt != 0 ||
@@ -909,11 +1124,40 @@ class _EnhancementGrantsPageState extends State<EnhancementGrantsPage> {
         _selectedGroup = null;
         _selectedRule = null;
         _selectedTarget = null;
-        // Suggest a scope only for a fresh draft. Never rebind an edited or
-        // invalidated draft to a newly read group.
+        if (_choices case final fresh? when !widget.ordinaryTraffic) {
+          switch (_findDraftScope(fresh)) {
+            case pb.EnhancementGrantGroupChoice(:final name):
+              _selectedGroup = name;
+            case pb.EnhancementGrantRuleChoice(:final bindingOrdinal):
+              _selectedRule = bindingOrdinal;
+            case final pb.EnhancementGrantTargetChoice target:
+              _selectedTarget = target;
+          }
+          _constrainPermissionsToScope();
+          final session = source.tunnel.lifecycle.sessionCursor;
+          final restored = _hasScope &&
+              expiredDraft != null &&
+              identical(expiredDraft, _expiredDraft) &&
+              draftRevision == _draftRevision &&
+              expiredDraft.authority == currentAuthority &&
+              previousOwner != null &&
+              previousOwner == _knownOwner &&
+              previousSession != null &&
+              previousSession.opaqueId == session?.opaqueId &&
+              previousSession.generation == session?.generation &&
+              source.tunnel.runtime.monitor?.connectionState ==
+                  RuntimeMonitorConnectionStateView.connected &&
+              _restoreExpiredDraft(expiredDraft);
+          preparePreview = previewAfterRefresh && restored;
+          if (_hasScope && _draftOtherGroups.isNotEmpty) {
+            _editingBoundaries = true;
+          }
+        }
+        _expiredDraft = null;
+        // A missing draft stays unselected until the user chooses a scope.
         if (!_targets &&
             !_rules &&
-            offset == 0 &&
+            offset == null &&
             _choices != null &&
             _draftScopeLabel == null &&
             !_hasPermission &&
@@ -921,7 +1165,8 @@ class _EnhancementGrantsPageState extends State<EnhancementGrantsPage> {
           _selectedGroup = _preferredGroup(_choices!.groups)?.name;
         }
         if (widget.targetOnly &&
-            offset == 0 &&
+            offset == null &&
+            _draftScopeLabel == null &&
             !_hasPermission &&
             _choices?.targetReviewSupported == true &&
             _choices!.totalChoices == 1) {
@@ -958,7 +1203,7 @@ class _EnhancementGrantsPageState extends State<EnhancementGrantsPage> {
             } else {
               _proxyToDirect = true;
             }
-            prepareOrdinary = _hasPermission &&
+            preparePreview = _hasPermission &&
                 _mayReview &&
                 !_usesDailyRuleSelection(rule,
                     hasOptions:
@@ -981,7 +1226,12 @@ class _EnhancementGrantsPageState extends State<EnhancementGrantsPage> {
       _updateReviewSheet();
       if (mounted && widget.ordinaryTraffic) _readOrdinaryAfterConnect();
     }
-    if (prepareOrdinary && _current && epoch == _readEpoch) await _preview();
+    if (preparePreview &&
+        _current &&
+        epoch == _readEpoch &&
+        draftRevision == _draftRevision) {
+      await _preview();
+    }
   }
 
   void _changePermission(VoidCallback change) {
@@ -1050,23 +1300,26 @@ class _EnhancementGrantsPageState extends State<EnhancementGrantsPage> {
       _within = _proxyToDirect = _directToProxy = _activeProbe = _hedge = false;
       _otherGroups.clear();
       _draftOtherGroups.clear();
-      _draftScopeLabel = null;
     }
+    _clearScopeDraft();
     _selectedGroup = group;
     _selectedRule = rule;
     _selectedTarget = target;
     _showGroupChoices = false;
-    if (_hasScope) {
-      if (!_hasOriginalGroup) _within = false;
-      if (_directOrigin) {
-        _proxyToDirect = false;
-      } else {
-        _directToProxy = false;
-      }
-      if (!_allowsTls) _hedge = false;
-    }
+    _constrainPermissionsToScope();
     _clearOtherGroupSelection();
     _retireEditedReview();
+  }
+
+  void _constrainPermissionsToScope() {
+    if (!_hasScope) return;
+    if (!_hasOriginalGroup) _within = false;
+    if (_directOrigin) {
+      _proxyToDirect = false;
+    } else {
+      _directToProxy = false;
+    }
+    if (!_allowsTls) _hedge = false;
   }
 
   void _retireEditedReview() {
@@ -1102,7 +1355,8 @@ class _EnhancementGrantsPageState extends State<EnhancementGrantsPage> {
         : (owner.profileId, owner.ownerEpoch, owner.artifactSha256);
   }
 
-  Object? _knownSelectedBinding(pb.PreviewEnhancementGrantRequest draft) {
+  pb.ReadEnhancementGrantChoicesResponse? _knownSelectedBinding(
+      pb.PreviewEnhancementGrantRequest draft) {
     final choices = _choices;
     if (choices == null) return null;
     final proof = pb.ReadEnhancementGrantChoicesResponse(kind: choices.kind);
@@ -1195,7 +1449,7 @@ class _EnhancementGrantsPageState extends State<EnhancementGrantsPage> {
         if (widget.ordinaryTraffic) return;
         // Back did not edit the draft. Show the same immutable snapshot without
         // refreshing its source, obtaining another lease or renewing its expiry.
-        await _showReview(retained.review);
+        await _showReview(retained);
       } else {
         _invalidateSnapshot();
       }
@@ -1209,6 +1463,8 @@ class _EnhancementGrantsPageState extends State<EnhancementGrantsPage> {
       _outcome = null;
       _outcomeSucceeded = false;
     });
+    _updateReviewSheet();
+    _GrantReviewSnapshot? snapshotToShow;
     try {
       final originalAuthorityRevision = _authorityRevision;
       final originalAuthority = _sourceAuthority;
@@ -1266,8 +1522,7 @@ class _EnhancementGrantsPageState extends State<EnhancementGrantsPage> {
             c.sourceStateVersion.generation) {
           rethrow;
         }
-        final offset =
-            c.nextOffset - c.groups.length - c.rules.length - c.targets.length;
+        final offset = _choicePageOffset(c);
         final targetKind = c.kind ==
             pb.EnhancementGrantChoiceKind.ENHANCEMENT_GRANT_CHOICE_KIND_TARGET;
         final refreshRequest = pb.ReadEnhancementGrantChoicesRequest(
@@ -1400,6 +1655,7 @@ class _EnhancementGrantsPageState extends State<EnhancementGrantsPage> {
       }
       if (_sourceCurrent &&
           !_snapshotStale &&
+          !_deadlineElapsed &&
           review.validUntilUnixMs.toInt() > _nowMs) {
         final snapshot = _GrantReviewSnapshot(
             review: review.deepCopy()..freeze(),
@@ -1416,15 +1672,13 @@ class _EnhancementGrantsPageState extends State<EnhancementGrantsPage> {
           _error = null;
         });
         _scheduleDeadline();
-        // Present the reviewed evidence independently of the long editor.
-        // Confirmation remains a second, explicit action with a fixed footer.
-        setState(() => _activity = null);
-        if (!widget.ordinaryTraffic) await _showReview(snapshot.review);
+        snapshotToShow = snapshot;
       } else if (_current) {
         _invalidateSnapshot(
-            reason: review.validUntilUnixMs.toInt() <= _nowMs
-                ? _GrantInvalidation.expired
-                : _GrantInvalidation.configuration);
+            reason:
+                _deadlineElapsed || review.validUntilUnixMs.toInt() <= _nowMs
+                    ? _GrantInvalidation.expired
+                    : _GrantInvalidation.configuration);
       }
     } catch (e) {
       if (mounted && ownerEpoch == _ownerEpoch) {
@@ -1441,20 +1695,14 @@ class _EnhancementGrantsPageState extends State<EnhancementGrantsPage> {
         _updateReviewSheet();
       }
     }
+    if (snapshotToShow != null && !widget.ordinaryTraffic) {
+      await _showReview(snapshotToShow);
+    }
   }
 
-  Future<void> _showReview(pb.EnhancementGrantReview displayedReview) async {
+  Future<void> _showReview(_GrantReviewSnapshot initial) async {
     if (!mounted || _reviewSheetOpen) return;
-    final readAt = _reviewSnapshot;
-    final readAtText =
-        readAt != null && identical(readAt.review, displayedReview)
-            ? DateTime.fromMillisecondsSinceEpoch(readAt.readAtUnixMs)
-                .toLocal()
-                .toIso8601String()
-                .replaceFirst('T', ' ')
-                .split('.')
-                .first
-            : null;
+    var displayed = initial;
     final ownerEpoch = _ownerEpoch;
     _reviewSheetOpen = true;
     try {
@@ -1482,20 +1730,33 @@ class _EnhancementGrantsPageState extends State<EnhancementGrantsPage> {
                 _reviewSheetSetState = update;
                 final zh = context.appLanguage == AppLanguage.zh;
                 String s(String cn, String en) => zh ? cn : en;
-                final usable = identical(_review, displayedReview) &&
+                if (_reviewSnapshot case final fresh?
+                    when identical(_review, fresh.review)) {
+                  displayed = fresh;
+                }
+                final review = displayed.review;
+                final usable = identical(_review, review) &&
                     !_snapshotStale &&
                     !_deadlineElapsed &&
                     _sourceCurrent &&
-                    displayedReview.validUntilUnixMs.toInt() > _nowMs;
-                final review = displayedReview;
+                    review.validUntilUnixMs.toInt() > _nowMs;
+                final refreshable = _canRefreshExpiredDraft;
+                final refreshing = _activity == _GrantActivity.loading ||
+                    _activity == _GrantActivity.previewing;
+                final invalidNote = refreshable
+                    ? s('预览已过期，点下方重新获取最新预览。',
+                        'Preview expired — refresh to get a current preview.')
+                    : _choices != null && _draftOtherGroups.isNotEmpty
+                        ? s('请返回编辑并核对其他组。',
+                            'Return to editing to review the other groups.')
+                        : _choices != null && !_hasScope
+                            ? s('原选范围已不可用，请返回编辑。',
+                                'The selected scope is unavailable. Return to editing.')
+                            : s('预览已失效，请返回编辑。',
+                                'This preview is no longer valid. Return to editing.');
                 final pendingSnapshot = widget.operations.snapshot;
-                final until = DateTime.fromMillisecondsSinceEpoch(
-                        review.validUntilUnixMs.toInt())
-                    .toLocal()
-                    .toIso8601String()
-                    .replaceFirst('T', ' ')
-                    .split('.')
-                    .first;
+                final until = _grantClock(review.validUntilUnixMs.toInt());
+                final readAtText = _grantClock(displayed.readAtUnixMs);
                 return PopScope(
                     canPop: !_busy,
                     child: SizedBox(
@@ -1534,8 +1795,7 @@ class _EnhancementGrantsPageState extends State<EnhancementGrantsPage> {
                                                     true &&
                                                 !_ownsGrant(
                                                     widget.operations.pending,
-                                                    displayedReview:
-                                                        displayedReview))
+                                                    displayedReview: review))
                                               TargetOperationPendingCard(
                                                   coordinator:
                                                       widget.operations,
@@ -1568,13 +1828,12 @@ class _EnhancementGrantsPageState extends State<EnhancementGrantsPage> {
                                                     'grant-review-deadline'),
                                                 style: const TextStyle(
                                                     fontFamily: 'monospace')),
-                                            if (readAtText != null)
-                                              Text(
-                                                  '${s('审阅读取时间', 'Review read at')}: $readAtText',
-                                                  key: const Key(
-                                                      'grant-review-read-at'),
-                                                  style: const TextStyle(
-                                                      fontFamily: 'monospace')),
+                                            Text(
+                                                '${s('审阅读取时间', 'Review read at')}: $readAtText',
+                                                key: const Key(
+                                                    'grant-review-read-at'),
+                                                style: const TextStyle(
+                                                    fontFamily: 'monospace')),
                                             Text(
                                                 s('这是已读取的审阅快照。再次打开保留原内容与期限；保存时会重新核对来源。',
                                                     'This is the previously read review snapshot. Reopening keeps its evidence and deadline; saving revalidates the source.'),
@@ -1614,12 +1873,15 @@ class _EnhancementGrantsPageState extends State<EnhancementGrantsPage> {
                                           Text(_outcome!,
                                               key: const Key(
                                                   'grant-save-outcome')),
-                                        if (!usable && _outcome == null)
-                                          Text(
-                                              s('此次审阅已失效。返回编辑并刷新，重新选择范围后预览；不会自动保存。',
-                                                  'This review is no longer valid. Return to editing, refresh, select the scope and review again; nothing is saved automatically.'),
-                                              key: const Key(
-                                                  'grant-review-invalid')),
+                                        if (!usable &&
+                                            !_busy &&
+                                            _outcome == null)
+                                          Semantics(
+                                            liveRegion: true,
+                                            child: Text(invalidNote,
+                                                key: const Key(
+                                                    'grant-review-invalid')),
+                                          ),
                                         if (usable && _pending)
                                           Text(
                                               s('仅预览，尚未保存。上一条操作仍待处理，保存授权暂不可用；原记录保留，不会重发。',
@@ -1632,29 +1894,24 @@ class _EnhancementGrantsPageState extends State<EnhancementGrantsPage> {
                                                   'grant-review-query'),
                                               onPressed: () => _queryPending(
                                                   pendingSnapshot,
-                                                  displayedReview:
-                                                      displayedReview),
+                                                  displayedReview: review),
                                               child: Text(s('查询原操作结果',
                                                   'Query original outcome'))),
-                                        if (usable)
+                                        if ((refreshable || refreshing) &&
+                                            _outcome == null)
+                                          FilledButton(
+                                              key: const Key(
+                                                  'grant-refresh-preview'),
+                                              onPressed: refreshable
+                                                  ? _refreshAndPreview
+                                                  : null,
+                                              child: Text(
+                                                  s('刷新预览', 'Refresh preview')))
+                                        else if (usable)
                                           FilledButton(
                                               key: const Key('grant-confirm'),
                                               onPressed: !_busy && _mayReview
-                                                  ? () => _submit(pb.ExecuteRequest(
-                                                      confirmEnhancementGrant: pb
-                                                          .ConfirmEnhancementGrantRequest(
-                                                              profileId: widget
-                                                                  .profileId,
-                                                              reviewId: review
-                                                                  .reviewId,
-                                                              reviewSha256: review
-                                                                  .reviewSha256,
-                                                              expectedCollectionRevision:
-                                                                  review
-                                                                      .collectionRevision,
-                                                              expectedSlotRevision:
-                                                                  review
-                                                                      .slotRevision)))
+                                                  ? () => _confirmReview(review)
                                                   : null,
                                               child: Text(s('确认并保存授权',
                                                   'Confirm and save permission'))),
@@ -1676,6 +1933,17 @@ class _EnhancementGrantsPageState extends State<EnhancementGrantsPage> {
       _reviewSheetSetState = null;
       _reviewSheetOpen = false;
     }
+  }
+
+  void _confirmReview(pb.EnhancementGrantReview review) {
+    if (!identical(_review, review)) return;
+    unawaited(_submit(pb.ExecuteRequest(
+        confirmEnhancementGrant: pb.ConfirmEnhancementGrantRequest(
+            profileId: widget.profileId,
+            reviewId: review.reviewId,
+            reviewSha256: review.reviewSha256,
+            expectedCollectionRevision: review.collectionRevision,
+            expectedSlotRevision: review.slotRevision))));
   }
 
   void _viewSavedPermissions(BuildContext sheetContext) {
@@ -2079,6 +2347,7 @@ class _EnhancementGrantsPageState extends State<EnhancementGrantsPage> {
                   _sourceCurrent &&
                       !_snapshotStale &&
                       review != null &&
+                      identical(_review, review) &&
                       review.validUntilUnixMs.toInt() > _nowMs &&
                       !_deadlineElapsed));
       if (!mounted || ownerEpoch != _ownerEpoch) return;
@@ -2328,19 +2597,6 @@ class _EnhancementGrantsPageState extends State<EnhancementGrantsPage> {
                 s('这是最近读取的快照，不是实时执行证明。连接、网络或配置变化后请手动刷新。',
                     'This is the last-read snapshot, not live execution proof. Refresh after connection, network or configuration changes.'),
                 style: theme.textTheme.bodySmall),
-          if (_snapshotStale &&
-              (exactTarget == null ||
-                  _lastSourceReadUnixMs != null ||
-                  _draftScopeLabel != null))
-            _contextCallout(
-              Text(
-                  s('当前执行上下文未确认。请检查连接状态，刷新并重新预览；不会自动提交授权。',
-                      'Current execution context is unconfirmed. Check the connection, refresh and review again; no permission is submitted automatically.'),
-                  key: const Key('grant-snapshot-stale')),
-            ),
-          if (!widget.isCurrent())
-            Text(s(
-                '配置已改变，请返回重新打开。', 'Configuration changed. Return and reopen.')),
           if (_pending)
             _contextCallout(Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -2566,9 +2822,9 @@ class _EnhancementGrantsPageState extends State<EnhancementGrantsPage> {
                   : null,
               title: Text(s(
                   '允许冷启动 TLS 握手竞速', 'Allow cold-start TLS handshake racing'))),
-          if (_draftOtherGroups.isNotEmpty) ...[
+          if (_choices != null && _draftOtherGroups.isNotEmpty) ...[
             Text(
-                '${s('此前选择的其他组', 'Previously selected other groups')}: ${draftOtherGroups.join(', ')}\n${s('这里只保留草稿。请从当前列表重新勾选；本次预览仅包含当前勾选，不会自动保存。', 'This is a draft only. Select again from the current list; the next preview includes only currently checked groups and nothing is saved automatically.')}',
+                '${s('此前选择的其他组', 'Previously selected other groups')}: ${draftOtherGroups.join(', ')}\n${s('请从当前列表重新勾选。', 'Select again from the current list.')}',
                 key: const Key('grant-other-group-draft')),
             Align(
                 alignment: Alignment.centerRight,
@@ -2579,7 +2835,8 @@ class _EnhancementGrantsPageState extends State<EnhancementGrantsPage> {
                         : null,
                     child: Text(s('清除跨组草稿', 'Clear other-group draft')))),
           ],
-          if (_draftOtherGroups.isNotEmpty &&
+          if (_choices != null &&
+              _draftOtherGroups.isNotEmpty &&
               _otherGroups.length + _draftOtherGroups.length >= 16)
             Text(s('跨组选择与草稿合计最多16组。可先清除不再需要的草稿，再增加其他组。',
                 'Other-group selections and drafts are limited to 16 groups. Clear drafts you no longer need before adding other groups.')),
@@ -2636,23 +2893,33 @@ class _EnhancementGrantsPageState extends State<EnhancementGrantsPage> {
       null => null,
     };
     if (progress != null) return progress;
-    if (!widget.isCurrent()) {
-      return s('配置已变化，请返回重新打开', 'The profile changed. Go back and reopen it.');
-    }
-    if (!_mayRead) {
-      return s('请先查询本机操作状态', 'Check the local operation status first.');
-    }
-    if (widget.authorityToken != null && widget.authorityToken!() == null) {
-      return s('连接此配置后刷新范围', 'Connect this profile and refresh the scope.');
-    }
-    if (_invalidation == _GrantInvalidation.expired) {
-      return s('审阅已过期，请刷新范围并重新预览',
-          'The review expired. Refresh the scope and preview again.');
-    }
+    final blocker = !widget.isCurrent()
+        ? s('配置已变化，请返回重新打开', 'The profile changed. Go back and reopen it.')
+        : !_mayRead
+            ? s('请先查询本机操作状态', 'Check the local operation status first.')
+            : widget.authorityToken != null && widget.authorityToken!() == null
+                ? s('连接此配置后刷新范围', 'Connect this profile and refresh the scope.')
+                : null;
     if (_snapshotStale) {
-      return s('配置已变化，请刷新', 'The configuration changed. Refresh the scope.');
+      final scope = _draftScopeLabel;
+      if (blocker == null && _invalidation == _GrantInvalidation.expired) {
+        return scope == null
+            ? s('范围已过期，请刷新。', 'The scope expired. Refresh to continue.')
+            : s('“$scope”的范围已过期。', 'Scope expired for $scope.');
+      }
+      final notice = blocker ??
+          s('连接或配置已变化，请刷新范围。',
+              'The connection or configuration changed. Refresh the scope.');
+      return scope == null
+          ? notice
+          : '$notice\n${s('草稿范围', 'Draft scope')}: $scope';
     }
+    if (blocker != null) return blocker;
     if (_choices == null) return s('请刷新授权范围', 'Refresh the permission scope.');
+    if (!_hasScope && _draftScopeLabel != null) {
+      return s('原选范围已不可用，请重新选择。',
+          'The selected scope is unavailable. Choose a scope again.');
+    }
     if (_targets && !_hasScope) {
       if (!targets.any(_canSelectTargetChoice)) {
         return s('访问此目标后刷新范围', 'Visit this target and refresh the scope.');
@@ -2686,6 +2953,16 @@ class _EnhancementGrantsPageState extends State<EnhancementGrantsPage> {
     final enabled = !_busy && _mayRead && widget.isCurrent();
     final mutationEnabled = enabled && _mayReview;
     final previewReason = _previewRequirement(targetChoices);
+    final refreshAndPreview = _canRefreshExpiredDraft;
+    final previewEnabled = refreshAndPreview || previewReason == null;
+    final reviewOtherGroups = enabled &&
+        _sourceCurrent &&
+        !_snapshotStale &&
+        _hasScope &&
+        _draftOtherGroups.isNotEmpty;
+    final footerNotice = reviewOtherGroups
+        ? s('请核对其他组选项。', 'Review the other group choices.')
+        : previewReason;
     final waitingForTarget = exactTarget != null &&
         !_busy &&
         _draftScopeLabel == null &&
@@ -2694,7 +2971,7 @@ class _EnhancementGrantsPageState extends State<EnhancementGrantsPage> {
     final quickFirst = !waitingForTarget &&
         (savedSlots.isEmpty || widget.showPresetsFirst && !_outcomeSucceeded) &&
         !_pending &&
-        _choices != null;
+        (_choices != null || _draftScopeLabel != null);
     final editor = <Widget>[
       Text(
           exactTarget == null
@@ -2702,10 +2979,6 @@ class _EnhancementGrantsPageState extends State<EnhancementGrantsPage> {
               : s('审阅此目标的授权', 'Review permission for this target'),
           style: Theme.of(context).textTheme.titleMedium),
       const SizedBox(height: 8),
-      if (_draftScopeLabel != null && !_hasScope)
-        Text(
-            '${s('草稿范围', 'Draft scope')}: $_draftScopeLabel\n${s('许可意图已保留。请重新选择范围；跨组许可需重新勾选，再预览并确认保存。', 'Permission intent is retained. Select the scope again and reselect any other groups, then preview and confirm saving.')}',
-            key: const Key('grant-draft-scope')),
       if (exactTarget == null)
         ExperienceSegmentedControl<int>(
             segments: [
@@ -2721,12 +2994,6 @@ class _EnhancementGrantsPageState extends State<EnhancementGrantsPage> {
             onChanged: enabled
                 ? (v) {
                     setState(() {
-                      if (_editingBoundaries &&
-                          (_hasPermission || _draftOtherGroups.isNotEmpty)) {
-                        _rememberScopeDraft();
-                      } else {
-                        _draftScopeLabel = null;
-                      }
                       _selectScope();
                       _choices = null;
                       _groups = null;
@@ -2741,16 +3008,15 @@ class _EnhancementGrantsPageState extends State<EnhancementGrantsPage> {
             padding: const EdgeInsets.symmetric(vertical: 12),
             child:
                 Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Text(
-                  _busy
-                      ? s('正在读取当前范围信息…', 'Reading current scope information…')
-                      : _snapshotStale
-                          ? s('范围信息已失效。请刷新后重新选择；许可意图已保留，跨组许可需重新勾选，不会自动保存。',
-                              'Scope information is no longer valid. Refresh and select again; permission intent is retained, other groups must be reselected and nothing is saved automatically.')
-                          : s('当前范围来源尚未确认。请检查连接状态后刷新范围。',
-                              'The current scope source is unconfirmed. Check the connection state, then refresh the scope.'),
-                  key: const Key('grant-choices-status')),
-              const SizedBox(height: 8),
+              if (!_snapshotStale) ...[
+                Text(
+                    _busy
+                        ? s('正在读取当前范围信息…', 'Reading current scope information…')
+                        : s('当前范围来源尚未确认。请检查连接状态后刷新范围。',
+                            'The current scope source is unconfirmed. Check the connection state, then refresh the scope.'),
+                    key: const Key('grant-choices-status')),
+                const SizedBox(height: 8),
+              ],
               OutlinedButton.icon(
                   key: const Key('grant-refresh-scope'),
                   onPressed: enabled ? () => _load() : null,
@@ -2875,7 +3141,7 @@ class _EnhancementGrantsPageState extends State<EnhancementGrantsPage> {
         ),
         if (_editingBoundaries) ...[
           const SizedBox(height: 8),
-          _permissionDetails(enabled: enabled),
+          _permissionDetails(enabled: enabled && !_snapshotStale),
         ],
       ]),
       const SizedBox(height: 12),
@@ -2969,21 +3235,42 @@ class _EnhancementGrantsPageState extends State<EnhancementGrantsPage> {
                       if (_busy)
                         const LinearProgressIndicator(
                             key: Key('grant-preview-busy')),
-                      if (previewReason != null)
-                        Text(previewReason,
-                            key: const Key('grant-preview-reason'),
+                      if (_snapshotStale && !_busy && previewReason != null)
+                        Semantics(
+                            key: const Key('grant-snapshot-stale'),
+                            liveRegion: true,
+                            child: Text(
+                              previewReason,
+                              key: _draftScopeLabel == null
+                                  ? null
+                                  : const Key('grant-draft-scope'),
+                              maxLines: 3,
+                              overflow: TextOverflow.ellipsis,
+                              style: Theme.of(context).textTheme.bodySmall,
+                            ))
+                      else if (footerNotice != null)
+                        Text(footerNotice,
+                            key: reviewOtherGroups
+                                ? const Key('grant-other-group-review')
+                                : const Key('grant-preview-reason'),
                             style: Theme.of(context).textTheme.bodySmall),
                       OutlinedButton(
                           key: const Key('grant-preview'),
-                          onPressed: previewReason == null ? _preview : null,
-                          style: previewReason == null
+                          onPressed: refreshAndPreview
+                              ? _refreshAndPreview
+                              : previewEnabled
+                                  ? _preview
+                                  : null,
+                          style: previewEnabled
                               ? OutlinedButton.styleFrom(
                                   backgroundColor:
                                       Theme.of(context).colorScheme.primary,
                                   foregroundColor:
                                       Theme.of(context).colorScheme.onPrimary)
                               : null,
-                          child: Text(s('预览授权范围', 'Preview permission scope'))),
+                          child: Text(refreshAndPreview
+                              ? s('刷新并预览', 'Refresh & preview')
+                              : s('预览授权范围', 'Preview permission scope'))),
                     ]))));
   }
 }

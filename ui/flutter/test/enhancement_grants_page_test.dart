@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:fixnum/fixnum.dart';
+import 'package:netpilot/app/netpilot_theme.dart';
 import 'package:netpilot/app_strings.dart';
 import 'package:netpilot/bridge/control_v1_enhancement_grants.dart';
 import 'package:netpilot/bridge/control_v1_errors.dart';
@@ -44,10 +45,13 @@ class Grants implements EnhancementGrantClientPort {
   void Function(int readCount)? afterChoiceRead;
   String? refreshedCatalogIdentity;
   String? refreshedGroupSelection;
+  String groupName = 'Proxy';
   bool includeOtherGroup = false;
   final additionalGroupNames = <String>[];
   String otherGroupSelection = 'first';
   int? reviewDeadlineUnixMs;
+  String reviewId = 'egrp1:${'a' * 32}';
+  String reviewSha256 = h();
   final choiceGenerations = <int>[];
   final previewGenerations = <int>[];
   final previewFrozenInputs = <bool>[];
@@ -114,7 +118,7 @@ class Grants implements EnhancementGrantClientPort {
         nextOffset: choiceCount,
         groups: [
           pb.EnhancementGrantGroupChoice(
-              name: 'Proxy',
+              name: groupName,
               kind: 'Selector',
               strategy: 'select',
               selectionMode: 'manual',
@@ -171,8 +175,8 @@ class Grants implements EnhancementGrantClientPort {
     if (previewError != null) throw previewError!;
     final reviewed = pb.EnhancementGrantReview(
         profileId: 'p',
-        reviewId: 'egrp1:${'a' * 32}',
-        reviewSha256: h(),
+        reviewId: reviewId,
+        reviewSha256: reviewSha256,
         collectionRevision: h(),
         slotRevision: h(),
         scopeSha256: h(),
@@ -252,6 +256,23 @@ class Grants implements EnhancementGrantClientPort {
     return pb.QueryMutationResponse(
         receipt:
             common.MutationReceipt(ref: p.handle.toProto(), state: queryState));
+  }
+}
+
+class _PagedGrants extends Grants {
+  final offsets = <int>[];
+
+  @override
+  Future<pb.ReadEnhancementGrantChoicesResponse> choices(
+      pb.ReadEnhancementGrantChoicesRequest request) async {
+    offsets.add(request.offset);
+    final response = await super.choices(request);
+    final page =
+        response.groups.skip(request.offset).take(request.limit).toList();
+    return response
+      ..groups.clear()
+      ..groups.addAll(page)
+      ..nextOffset = request.offset + page.length;
   }
 }
 
@@ -335,6 +356,7 @@ TunnelStatusView grantAuthorityTunnel({
   int sessionGeneration = 1,
   int sessionRevision = 1,
   int observedAt = 1,
+  ScopedEnhancementExecutionStatusView? scoped,
 }) =>
     tunnelStatusFixture(
         state: TunnelLifecycleStateView.running,
@@ -347,6 +369,7 @@ TunnelStatusView grantAuthorityTunnel({
         observedAt: observedAt,
         monitor: RuntimeMonitorStatusView(
             connectionState: RuntimeMonitorConnectionStateView.connected,
+            scopedEnhancement: scoped,
             routeAuthoritySource: RouteAuthoritySourceView(
                 ownerEpoch: ownerEpoch ?? 'rm1:${'a' * 32}:1',
                 artifactSha256: artifactSha256 ?? h(),
@@ -557,6 +580,311 @@ ScopedEnhancementExecutionStatusView status(int until,
         udpSniffBlocked: udpSniffBlocked);
 
 void main() {
+  for (final language in AppLanguage.values) {
+    final zh = language == AppLanguage.zh;
+    for (final viewport in [const Size(360, 640), const Size(760, 900)]) {
+      for (final scale in [1.2, 1.3]) {
+        testWidgets(
+            'one tap renews the draft and the open sheet in ${language.name} at $viewport, ${scale}x',
+            (t) async {
+          const scope = '日常代理';
+          var now = 1800000000000;
+          final c = Grants()..additionalGroupNames.add(scope);
+          final store = CacheIntentStore();
+          final authority = GrantSourceAuthority();
+          addTearDown(authority.dispose);
+          void renewSource() => authority.tunnel =
+              grantAuthorityTunnel(scoped: status(now + 30000));
+          renewSource();
+          await show(t, c,
+              nowMs: () => now,
+              sourceAuthority: authority,
+              intentStore: store,
+              language: language,
+              viewport: viewport,
+              textScale: scale,
+              theme: NetPilotTheme.data());
+          final preview = find.byKey(const Key('grant-preview'));
+          final confirm = find.byKey(const Key('grant-confirm'));
+          final sheet = find.byKey(const Key('grant-review-sheet'));
+          final refreshPreview = find.byKey(const Key('grant-refresh-preview'));
+
+          await t.tap(find.text(zh ? '更换策略组' : 'Change proxy group'));
+          await t.pumpAndSettle();
+          final choice = find.widgetWithText(RadioListTile<String>, scope);
+          await t.ensureVisible(choice);
+          await t.pumpAndSettle();
+          await t.tap(choice);
+          await t.pumpAndSettle();
+          final safe = find.byKey(const Key('grant-preset-safe'));
+          await t.ensureVisible(safe);
+          await t.pumpAndSettle();
+          await t.tap(safe);
+          await t.pumpAndSettle();
+          expect(c.previews, 0);
+
+          now += 30000;
+          await t.pump(const Duration(seconds: 30));
+          expect(authority.sourceReads, 1);
+          expect(c.choiceReads, 1);
+          expect(c.previews, 0);
+          expectInViewport(t, preview);
+          expect(t.getSize(preview).height, greaterThanOrEqualTo(48));
+          expect(t.widget<OutlinedButton>(preview).onPressed, isNotNull);
+          expect(find.text(zh ? '刷新并预览' : 'Refresh & preview'), findsOneWidget);
+          expectInViewport(t, find.byKey(const Key('grant-snapshot-stale')));
+          expect(
+              find.text(zh ? '“$scope”的范围已过期。' : 'Scope expired for $scope.'),
+              findsOneWidget);
+          expect(find.byKey(const Key('grant-choices-status')), findsNothing);
+          expect(find.byKey(const Key('grant-preview-reason')), findsNothing);
+          expect(t.takeException(), isNull);
+
+          renewSource();
+          c.reviewDeadlineUnixMs = now + 30000;
+          await t.tap(preview);
+          await t.pumpAndSettle();
+          expect(authority.sourceReads, 2);
+          expect(c.choiceReads, 2);
+          expect(c.previews, 1);
+          expect(c.lastPreview!.group.groupName, scope);
+          expect(c.lastPreview!.permissions.withinOriginalGroup, isTrue);
+          expectInViewport(t, sheet);
+          expectInViewport(t, confirm);
+          expect(t.getSize(confirm).height, greaterThanOrEqualTo(48));
+          final route = ModalRoute.of(t.element(sheet));
+          final previousConfirm = t.widget<FilledButton>(confirm).onPressed!;
+          final deadline = find.byKey(const Key('grant-review-deadline'));
+          final firstDeadline = t.widget<Text>(deadline).data;
+          expect([c.prepares, c.sends, store.creates], [0, 0, 0]);
+
+          now += 30000;
+          await t.pump(const Duration(seconds: 30));
+          expect(ModalRoute.of(t.element(sheet)), same(route));
+          expect(confirm, findsNothing);
+          expectInViewport(t, refreshPreview);
+          expect(t.getSize(refreshPreview).height, greaterThanOrEqualTo(48));
+          expect(find.text(zh ? '刷新预览' : 'Refresh preview'), findsOneWidget);
+          expect(
+              find.text(zh
+                  ? '预览已过期，点下方重新获取最新预览。'
+                  : 'Preview expired — refresh to get a current preview.'),
+              findsOneWidget);
+          expect(c.choiceReads, 2);
+          expect(c.previews, 1);
+          expect(t.takeException(), isNull);
+
+          renewSource();
+          final gate = Completer<void>();
+          c
+            ..previewGate = gate
+            ..reviewId = 'egrp1:${'b' * 32}'
+            ..reviewSha256 = h('b')
+            ..reviewDeadlineUnixMs = now + 30000;
+          await t.tap(refreshPreview);
+          await t.pump();
+          expect(confirm, findsNothing);
+          expect(t.widget<FilledButton>(refreshPreview).onPressed, isNull);
+          expect(ModalRoute.of(t.element(sheet)), same(route));
+          expect(c.choiceReads, 3);
+          expect(c.previews, 2);
+          expect([c.prepares, c.sends, store.creates], [0, 0, 0]);
+          gate.complete();
+          await t.pumpAndSettle();
+          expect(ModalRoute.of(t.element(sheet)), same(route));
+          expect(refreshPreview, findsNothing);
+          expect(find.byKey(const Key('grant-review-invalid')), findsNothing);
+          expect(t.widget<Text>(deadline).data, isNot(firstDeadline));
+          expect(c.lastPreview!.group.groupName, scope);
+          expectInViewport(t, confirm);
+          previousConfirm();
+          await t.pump();
+          expect([c.prepares, c.sends, store.creates], [0, 0, 0]);
+          await t.tap(confirm);
+          await t.pumpAndSettle();
+          expect([c.prepares, c.sends, store.creates], [1, 1, 1]);
+          final confirmation = c.lastPreparedCommand!.confirmEnhancementGrant;
+          expect(confirmation.reviewId, c.reviewId);
+          expect(confirmation.reviewSha256, c.reviewSha256);
+          expect(t.takeException(), isNull);
+        });
+      }
+    }
+  }
+
+  testWidgets(
+      'manual scope refresh restores a draft and clears a removed group',
+      (t) async {
+    const scope = '日常代理';
+    var now = 1800000000000;
+    final c = Grants()..groupName = scope;
+    final authority = GrantSourceAuthority();
+    addTearDown(authority.dispose);
+    void renewSource() =>
+        authority.tunnel = grantAuthorityTunnel(scoped: status(now + 30000));
+    renewSource();
+    await show(t, c,
+        nowMs: () => now,
+        sourceAuthority: authority,
+        theme: NetPilotTheme.data());
+    await t.tap(find.byKey(const Key('grant-preset-safe')));
+    await t.pumpAndSettle();
+    final selection = find.byType(RadioGroup<String>);
+    final preview = find.byKey(const Key('grant-preview'));
+    final refresh = find.byKey(const Key('grant-refresh-scope'));
+    Future<void> refreshExpiredScope() async {
+      now += 30000;
+      await t.pump(const Duration(seconds: 30));
+      expectInViewport(t, refresh);
+      expect(t.getSize(refresh).height, greaterThanOrEqualTo(48));
+      expect(find.text('刷新范围'), findsOneWidget);
+      renewSource();
+      await t.tap(refresh);
+      await t.pumpAndSettle();
+    }
+
+    await refreshExpiredScope();
+    expect(t.widget<RadioGroup<String>>(selection).groupValue, scope);
+    expect(t.widget<OutlinedButton>(preview).onPressed, isNotNull);
+    expect(c.choiceReads, 2);
+    expect(c.previews, 0);
+
+    c.groupName = 'Replacement';
+    await refreshExpiredScope();
+    expect(t.widget<RadioGroup<String>>(selection).groupValue, isNull);
+    expect(find.text('原选范围已不可用，请重新选择。'), findsOneWidget);
+    expect(t.widget<OutlinedButton>(preview).onPressed, isNull);
+    expect(c.choiceReads, 3);
+    expect([c.previews, c.prepares, c.sends], [0, 0, 0]);
+    expect(t.takeException(), isNull);
+  });
+
+  testWidgets(
+      'manual refresh rebinds a selected group that moved to a later page',
+      (t) async {
+    const scope = '日常代理';
+    final c = _PagedGrants()
+      ..additionalGroupNames.addAll(List.generate(70, (i) => 'Group $i'))
+      ..additionalGroupNames.insert(32, scope);
+    await show(t, c, language: AppLanguage.en);
+    await t.tap(find.text('Next page'));
+    await t.pumpAndSettle();
+    final daily = find.widgetWithText(RadioListTile<String>, scope);
+    await t.ensureVisible(daily);
+    await t.tap(daily);
+    await t.pumpAndSettle();
+    c.additionalGroupNames
+      ..remove(scope)
+      ..insert(66, scope);
+    await t.ensureVisible(find.byTooltip('Refresh'));
+    await t.tap(find.byTooltip('Refresh'));
+    await t.pumpAndSettle();
+    expect(c.offsets, [0, 32, 0, 32, 64]);
+    expect(
+        t
+            .widget<RadioGroup<String>>(find.byType(RadioGroup<String>))
+            .groupValue,
+        scope);
+    expect([c.previews, c.prepares, c.sends], [0, 0, 0]);
+  });
+
+  testWidgets(
+      'losing VPN authority during refresh retires the automatic preview',
+      (t) async {
+    var now = 1800000000000;
+    final c = Grants();
+    final authority = GrantSourceAuthority();
+    addTearDown(authority.dispose);
+    authority.tunnel = grantAuthorityTunnel(scoped: status(now + 30000));
+    await show(t, c, nowMs: () => now, sourceAuthority: authority);
+    await t.tap(find.byKey(const Key('grant-preset-safe')));
+    await t.pumpAndSettle();
+    now += 30000;
+    await t.pump(const Duration(seconds: 30));
+    expect(find.text('刷新并预览'), findsOneWidget);
+    authority.tunnel = grantAuthorityTunnel(scoped: status(now + 30000));
+    c.afterChoiceRead = (_) {
+      authority.stopInProgress = true;
+      authority.publish();
+    };
+    final preview = find.byKey(const Key('grant-preview'));
+    await t.tap(preview);
+    await t.pumpAndSettle();
+    expect(c.choiceReads, 2);
+    expect(t.widget<OutlinedButton>(preview).onPressed, isNull);
+    expect(find.byKey(const Key('grant-review-sheet')), findsNothing);
+    expect([c.previews, c.prepares, c.sends], [0, 0, 0]);
+  });
+
+  for (final change in [
+    'unchanged',
+    'removed',
+    'changed descriptor',
+    'new group'
+  ]) {
+    testWidgets('expired cross-group selections with $change catalog',
+        (t) async {
+      var now = 1800000000000;
+      final c = Grants()
+        ..includeOtherGroup = true
+        ..additionalGroupNames.add('Backup');
+      final authority = GrantSourceAuthority();
+      addTearDown(authority.dispose);
+      authority.tunnel = grantAuthorityTunnel(scoped: status(now + 30000));
+      await show(t, c, nowMs: () => now, sourceAuthority: authority);
+      await selectOriginalAndOtherGroup(t);
+      Finder group(String name) => find.widgetWithText(CheckboxListTile, name);
+      await t.ensureVisible(group('Backup'));
+      await t.tap(group('Backup'));
+      await t.pumpAndSettle();
+      final within = find.byKey(const Key('grant-within'));
+      await t.ensureVisible(within);
+      await t.tap(within);
+      await t.pumpAndSettle();
+      now += 30000;
+      await t.pump(const Duration(seconds: 30));
+      authority.tunnel = grantAuthorityTunnel(scoped: status(now + 30000));
+      c.reviewDeadlineUnixMs = now + 30000;
+      switch (change) {
+        case 'removed':
+          c.includeOtherGroup = false;
+        case 'changed descriptor':
+          c.otherGroupSelection = 'replacement';
+        case 'new group':
+          c.additionalGroupNames.add('New');
+      }
+      await t.tap(find.byKey(const Key('grant-preview')));
+      await t.pumpAndSettle();
+      expect(c.choiceReads, 2);
+      if (change == 'unchanged') {
+        expect(c.previews, 1);
+        expect(c.lastPreview!.permissions.otherGroupNames, ['Backup', 'Other']);
+        expect(find.byKey(const Key('grant-confirm')), findsOneWidget);
+      } else {
+        expect(c.previews, 0);
+        expect(find.byKey(const Key('grant-review-sheet')), findsNothing);
+        expectInViewport(t, find.byKey(const Key('grant-other-group-review')));
+        expect(
+            t
+                .widget<RadioGroup<String>>(find.byType(RadioGroup<String>))
+                .groupValue,
+            'Proxy');
+        expect(t.widget<CheckboxListTile>(group('Backup')).value, isFalse);
+        if (change == 'removed') {
+          expect(group('Other'), findsNothing);
+        } else {
+          expect(t.widget<CheckboxListTile>(group('Other')).value, isFalse);
+        }
+        final draft = find.byKey(const Key('grant-other-group-draft'));
+        expect(t.widget<Text>(draft).data, contains('Backup, Other'));
+        expect(t.widget<Text>(draft).data, contains('请从当前列表重新勾选'));
+      }
+      expect(c.prepares, 0);
+      expect(c.sends, 0);
+      expect(t.takeException(), isNull);
+    });
+  }
+
   for (final (udp, sniffBlocked, language) in [
     (true, false, AppLanguage.zh),
     (true, true, AppLanguage.en),
@@ -1614,16 +1942,16 @@ void main() {
     await t.pump(const Duration(milliseconds: 5001));
     await t.tap(find.byKey(const Key('grant-save-done')));
     await t.pumpAndSettle();
-    final scopeStatus = find.byKey(const Key('grant-choices-status'));
+    final scopeStatus = find.byKey(const Key('grant-draft-scope'));
     final refreshScope = find.byKey(const Key('grant-refresh-scope'));
-    await Scrollable.ensureVisible(t.element(scopeStatus), alignment: .4);
+    await t.scrollUntilVisible(refreshScope, 200,
+        scrollable: find.byType(Scrollable).first);
+    await Scrollable.ensureVisible(t.element(refreshScope), alignment: .4);
     await t.pumpAndSettle();
     expectInViewport(t, scopeStatus);
     expectInViewport(t, refreshScope);
-    expect(t.widget<Text>(scopeStatus).data, contains('范围信息已失效'));
+    expect(t.widget<Text>(scopeStatus).data, '“Proxy”的范围已过期。');
     expect(find.textContaining('连接此配置后'), findsNothing);
-    expect(t.widget<Text>(find.byKey(const Key('grant-draft-scope'))).data,
-        contains('Proxy'));
     expect(
         t.widget<CheckboxListTile>(find.byKey(const Key('grant-within'))).value,
         isTrue);
@@ -1631,7 +1959,8 @@ void main() {
         t
             .widget<OutlinedButton>(find.byKey(const Key('grant-preview')))
             .onPressed,
-        isNull);
+        isNotNull);
+    expect(find.text('刷新并预览'), findsOneWidget);
     expect(c.choiceReads, readsAfterSave);
     expect(c.previews, 1);
     expect(c.prepares, 1);
@@ -1651,12 +1980,12 @@ void main() {
         t
             .widget<RadioGroup<String>>(find.byType(RadioGroup<String>))
             .groupValue,
-        isNull);
+        'Proxy');
     expect(
         t
             .widget<OutlinedButton>(find.byKey(const Key('grant-preview')))
             .onPressed,
-        isNull);
+        isNotNull);
     await t.drag(find.byType(ListView), const Offset(0, 2000));
     await t.pumpAndSettle();
     await t.scrollUntilVisible(find.text('已授权'), 200,
@@ -1789,21 +2118,22 @@ void main() {
         t
             .widget<OutlinedButton>(find.byKey(const Key('grant-preview')))
             .onPressed,
-        isNull);
+        isNotNull);
+    expect(find.text('刷新并预览'), findsOneWidget);
     expect(c.choiceReads, 1);
     expect(c.previews, 1);
     expect(c.queries, 0);
-    final scopeStatus = find.byKey(const Key('grant-choices-status'));
+    final scopeStatus = find.byKey(const Key('grant-draft-scope'));
     final refreshScope = find.byKey(const Key('grant-refresh-scope'));
-    await Scrollable.ensureVisible(t.element(scopeStatus), alignment: .4);
+    await t.scrollUntilVisible(refreshScope, -200,
+        scrollable: find.byType(Scrollable).first);
+    await Scrollable.ensureVisible(t.element(refreshScope), alignment: .4);
     await t.pumpAndSettle();
     expectInViewport(t, scopeStatus);
     expectInViewport(
         t, refreshScope); // Same local viewport; no trip to the list header.
-    expect(t.widget<Text>(scopeStatus).data, contains('范围信息已失效'));
+    expect(t.widget<Text>(scopeStatus).data, '“Proxy”的范围已过期。');
     expect(find.textContaining('连接此配置后'), findsNothing);
-    expect(t.widget<Text>(find.byKey(const Key('grant-draft-scope'))).data,
-        contains('Proxy'));
     await t.tap(refreshScope);
     await t.pumpAndSettle();
     expect(c.choiceReads, 2);
@@ -1818,24 +2148,13 @@ void main() {
         t
             .widget<RadioGroup<String>>(find.byType(RadioGroup<String>))
             .groupValue,
-        isNull);
-    expect(
-        t
-            .widget<OutlinedButton>(find.byKey(const Key('grant-preview')))
-            .onPressed,
-        isNull);
-    final groupChoice = find.byWidgetPredicate(
-        (w) => w is RadioListTile<String> && w.value == 'Proxy');
-    await Scrollable.ensureVisible(t.element(groupChoice), alignment: .5);
-    await t.pumpAndSettle();
-    await t.tap(groupChoice);
-    await t.pump();
+        'Proxy');
     expect(
         t
             .widget<OutlinedButton>(find.byKey(const Key('grant-preview')))
             .onPressed,
         isNotNull);
-    expect(c.previews, 1); // Selection does not submit a new Preview.
+    expect(c.previews, 1); // Manual refresh does not submit a new Preview.
     expect(c.sends, 0);
   });
   testWidgets(
@@ -2686,10 +3005,10 @@ void main() {
       await t.pump(const Duration(milliseconds: 5001));
       await closeReview(t);
       expect(
-          t.widget<Text>(find.byKey(const Key('grant-preview-reason'))).data,
+          t.widget<Text>(find.byKey(const Key('grant-draft-scope'))).data,
           language == AppLanguage.zh
-              ? '审阅已过期，请刷新范围并重新预览'
-              : 'The review expired. Refresh the scope and preview again.');
+              ? '“Proxy”的范围已过期。'
+              : 'Scope expired for Proxy.');
       expect(client.sends, 0);
     });
   }
