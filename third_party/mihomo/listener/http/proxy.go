@@ -32,6 +32,11 @@ func (b *bodyWrapper) Read(p []byte) (n int, err error) {
 }
 
 func HandleConn(c net.Conn, tunnel C.Tunnel, store auth.AuthStore, additions ...inbound.Addition) {
+	HandleConnWithHeaderBudget(c, tunnel, store, nil, additions...)
+}
+
+// HandleConnWithHeaderBudget lets a listener bound each header read without limiting the body or tunnel.
+func HandleConnWithHeaderBudget(c net.Conn, tunnel C.Tunnel, store auth.AuthStore, beginHeader func(int) func(), additions ...inbound.Addition) {
 	additions = append(additions, inbound.Placeholder) // Add a placeholder for InUser
 	inUserIdx := len(additions) - 1
 	client := newClient(c, tunnel, additions)
@@ -48,7 +53,14 @@ func HandleConn(c net.Conn, tunnel C.Tunnel, store auth.AuthStore, additions ...
 
 	for {
 		peekMutex.Lock()
+		var finishHeader func()
+		if beginHeader != nil {
+			finishHeader = beginHeader(conn.Buffered())
+		}
 		request, err := ReadRequest(conn.Reader())
+		if finishHeader != nil {
+			finishHeader()
+		}
 		peekMutex.Unlock()
 		if err != nil {
 			break

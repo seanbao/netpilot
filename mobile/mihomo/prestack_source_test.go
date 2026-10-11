@@ -171,9 +171,15 @@ func TestPrestackOriginalSourceGateOpensOnlyAfterPublicationGCAndOperationsUnloc
 	if err := prestackWait(t, dispatch); err != nil {
 		t.Fatal(err)
 	}
+	if LanProxySessionID() <= 0 || LanProxyStatus().Active {
+		t.Fatal("dispatch did not publish a VPN generation with LAN sharing off")
+	}
 	prestackBorrowedAlive(t, borrowed)
 	StopTun()
 	StopTun()
+	if LanProxySessionID() != 0 {
+		t.Fatal("Stop retained the LAN sharing generation")
+	}
 	if real.calls.Load() != 1 {
 		t.Fatal("Stop double-closed actual listener", real.calls.Load())
 	}
@@ -434,6 +440,9 @@ func TestPrestackOriginalSourceStopAbortsBeforeBlockingCloseAfterLastCurrentChec
 	}
 	if real.calls.Load() != 1 {
 		t.Fatal("Stop and failed startup did not release the actual resource exactly once", real.calls.Load())
+	}
+	if LanProxySessionID() != 0 {
+		t.Fatal("failed startup published a retired LAN sharing generation")
 	}
 	if _, err := unix.FcntlInt(uintptr(real.fd), unix.F_GETFD, 0); err == nil {
 		t.Fatal("stopped startup leaked its owned descriptor")

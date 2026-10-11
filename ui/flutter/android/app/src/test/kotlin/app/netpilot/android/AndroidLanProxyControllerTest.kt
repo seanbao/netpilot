@@ -117,11 +117,45 @@ class AndroidLanProxyControllerTest {
         assertEquals(listOf("stop:1", "start:1:192.168.43.1", "stop:1"), fake.events.takeLast(3))
     }
 
+    @Test fun `address loss retires the endpoint only through the current watcher`() {
+        val fake = Fixture()
+        fake.running()
+        fake.controller.setEnabled(true)
+        val retiredWatcher = checkNotNull(fake.tick)
+        fake.controller.setEnabled(false)
+        fake.controller.setEnabled(true)
+
+        fake.address = null
+        val size = fake.events.size
+        retiredWatcher()
+        assertEquals(size, fake.events.size)
+        checkNotNull(fake.tick).invoke()
+        assertEquals("stop:1", fake.events.last())
+        assertEquals("no_lan_ipv4", fake.controller.status().reason)
+        assertNull(fake.controller.status().endpoint)
+    }
+
+    @Test fun `a reused address cannot keep clients from a lost link`() {
+        val fake = Fixture()
+        fake.running()
+        fake.controller.setEnabled(true)
+        val address = checkNotNull(fake.address)
+        checkNotNull(fake.addressWatcher).invoke(AndroidLanAddressLoss(addresses = setOf(address)))
+        assertEquals("stop:1", fake.events.last())
+        assertNull(fake.controller.status().endpoint)
+
+        checkNotNull(fake.tick).invoke()
+        assertEquals("start:1:${address.ip}", fake.events.last())
+        assertEquals(address.ip, fake.controller.status().endpoint?.ip)
+    }
+
     private class Fixture {
         val owner = Any()
         var nativeSession = 0L
         var address: AndroidLanAddress? = AndroidLanAddress("wlan0", "192.168.1.20")
-        var tick: (() -> Unit)? = null
+        var addressWatcher: ((AndroidLanAddressLoss) -> Unit)? = null
+        val tick: (() -> Unit)?
+            get() = addressWatcher?.let { watcher -> { watcher(AndroidLanAddressLoss()) } }
         var failBind = false
         val events = mutableListOf<String>()
 
@@ -135,8 +169,8 @@ class AndroidLanProxyControllerTest {
             },
             stopProxy = { session -> events += "stop:$session" },
             watchAddresses = { action ->
-                tick = action
-                AutoCloseable { tick = null }
+                addressWatcher = action
+                AutoCloseable { addressWatcher = null }
             },
         )
 

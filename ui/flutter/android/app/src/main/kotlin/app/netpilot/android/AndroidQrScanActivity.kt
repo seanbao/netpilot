@@ -30,6 +30,10 @@ import android.widget.FrameLayout
 import android.widget.ImageButton
 import android.widget.LinearLayout
 import android.widget.TextView
+import java.io.File
+import java.io.FileDescriptor
+import java.io.InputStream
+import java.io.RandomAccessFile
 import java.util.Locale
 import kotlin.math.roundToInt
 
@@ -185,12 +189,20 @@ class AndroidQrScanActivity : Activity(), TextureView.SurfaceTextureListener {
         stopCamera()
         pickImage.isEnabled = false
         setHint(R.string.qr_scan_reading)
-        val resolver = applicationContext.contentResolver
+        val application = applicationContext
+        val resolver = application.contentResolver
+        val cacheDir = application.cacheDir
         val started = imageReads.execute(
             timeoutMs = AndroidActivityRequestLimits.PROFILE_FILE_READ_TIMEOUT_MS,
             action = {
                 val (subscription, message) = try {
-                    val frame = imageLuminance(resolver, uri, read)
+                    val frame = resolver.openAssetFileDescriptor(uri, "r", read)?.use { descriptor ->
+                        descriptor.createInputStream().use { input ->
+                            withQrImageSnapshot(input, cacheDir, read::throwIfCanceled) { snapshot ->
+                                imageLuminance(snapshot.fd, read)
+                            }
+                        }
+                    }
                     val decoded = frame?.let { AndroidQrDecoder.decode(it.width, it.height, it.pixels) }
                     val result = decoded?.let(AndroidLaunchHandoffParser::scannedSubscription)
                     result to when {
@@ -335,7 +347,6 @@ class AndroidQrScanActivity : Activity(), TextureView.SurfaceTextureListener {
         const val NAME = "qrSubscriptionName"
         private const val CAMERA_PERMISSION = 1
         private const val PICK_IMAGE = 2
-        private const val MAX_SOURCE_PIXELS = 100_000_000L
         private val imageReads by lazy { AndroidBoundedProfileFileReadExecutor() }
 
         private fun cancelImageRead(read: CancellationSignal) {
@@ -347,24 +358,19 @@ class AndroidQrScanActivity : Activity(), TextureView.SurfaceTextureListener {
 
         private class Luminance(val width: Int, val height: Int, val pixels: ByteArray)
 
-        private fun imageLuminance(resolver: ContentResolver, uri: Uri, read: CancellationSignal): Luminance? {
-            fun decode(options: BitmapFactory.Options): Bitmap? {
+        private fun imageLuminance(snapshot: FileDescriptor, read: CancellationSignal): Luminance? {
+            val bitmap = try {
+                val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                BitmapFactory.decodeFileDescriptor(snapshot, null, options)
+                options.inSampleSize = qrImageSampleSize(options.outWidth, options.outHeight) ?: return null
+                options.inJustDecodeBounds = false
+                options.inPreferredConfig = Bitmap.Config.ARGB_8888
                 read.throwIfCanceled()
-                return resolver.openAssetFileDescriptor(uri, "r", read)?.use { descriptor ->
-                    descriptor.createInputStream().use { BitmapFactory.decodeStream(it, null, options) }
-                }
-            }
-            val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-            decode(options)
-            val width = options.outWidth
-            val height = options.outHeight
-            if (width < 21 || height < 21 || width.toLong() * height > MAX_SOURCE_PIXELS) return null
-            var scale = 1
-            while ((maxOf(width, height).toLong() + scale - 1) / scale > AndroidQrDecoder.MAX_SIDE) scale *= 2
-            options.inJustDecodeBounds = false
-            options.inSampleSize = scale
-            options.inPreferredConfig = Bitmap.Config.ARGB_8888
-            val bitmap = decode(options) ?: return null
+                BitmapFactory.decodeFileDescriptor(snapshot, null, options)
+            } catch (_: OutOfMemoryError) {
+                // A platform codec can still run out of scratch space on a low-memory device.
+                return null
+            } ?: return null
             return try {
                 read.throwIfCanceled()
                 if (bitmap.width !in 21..AndroidQrDecoder.MAX_SIDE ||
@@ -373,6 +379,7 @@ class AndroidQrScanActivity : Activity(), TextureView.SurfaceTextureListener {
                 val pixels = ByteArray(bitmap.width * bitmap.height)
                 val row = IntArray(bitmap.width)
                 for (y in 0 until bitmap.height) {
+                    read.throwIfCanceled()
                     bitmap.getPixels(row, 0, row.size, 0, y, row.size, 1)
                     for (x in row.indices) {
                         val color = row[x]
@@ -387,4 +394,44 @@ class AndroidQrScanActivity : Activity(), TextureView.SurfaceTextureListener {
             }
         }
     }
+}
+
+internal const val MAX_QR_IMAGE_BYTES = 32 * 1024 * 1024
+
+/** The bounds check and decode must see the same bytes, even with a remote document provider. */
+internal fun <T> withQrImageSnapshot(
+    input: InputStream,
+    cacheDir: File,
+    checkCanceled: () -> Unit,
+    decode: (RandomAccessFile) -> T?,
+): T? {
+    val path = File.createTempFile("qr-image-", ".tmp", cacheDir)
+    try {
+        RandomAccessFile(path, "rw").use { snapshot ->
+            // Make the snapshot anonymous before writing any potentially sensitive image bytes.
+            if (!path.delete()) return null
+            val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+            var remaining = MAX_QR_IMAGE_BYTES
+            while (true) {
+                checkCanceled()
+                val count = input.read(buffer, 0, minOf(buffer.size, remaining + 1))
+                if (count == -1) break
+                if (count > remaining) return null
+                snapshot.write(buffer, 0, count)
+                remaining -= count
+            }
+            checkCanceled()
+            snapshot.seek(0)
+            return decode(snapshot)
+        }
+    } finally {
+        path.delete()
+    }
+}
+
+internal fun qrImageSampleSize(width: Int, height: Int): Int? {
+    if (width < 21 || height < 21 || width.toLong() * height > 100_000_000L) return null
+    var scale = 1
+    while ((maxOf(width, height).toLong() + scale - 1) / scale > AndroidQrDecoder.MAX_SIDE) scale *= 2
+    return scale
 }

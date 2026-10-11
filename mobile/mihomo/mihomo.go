@@ -514,7 +514,6 @@ func StopTun() {
 }
 
 func stopTunLocked() {
-	lanProxy.closeSession()
 	// Retire dispatch before withdrawing any exact source. Release and Abort
 	// share the gate's linearization point; a concurrent startup can never
 	// open dispatch after Stop has withdrawn its owner/DNS/binding.
@@ -524,6 +523,7 @@ func stopTunLocked() {
 	if gated, ok := startingListener.(interface{ AbortStartupDispatch() }); ok {
 		gated.AbortStartupDispatch()
 	}
+	lanProxy.closeSession()
 	clearInstalledRoutePlanSnapshot()
 	state.mu.Lock()
 	listener := state.tun

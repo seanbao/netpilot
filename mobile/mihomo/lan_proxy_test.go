@@ -4,6 +4,7 @@ package mihomo
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -79,6 +80,15 @@ rules:
 	}
 	upstreamClosed := make(chan struct{})
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		if req.URL.Path == "/echo" {
+			body, err := io.ReadAll(req.Body)
+			if err != nil {
+				http.Error(w, "incomplete test request", http.StatusBadRequest)
+				return
+			}
+			_, _ = w.Write(body)
+			return
+		}
 		if req.URL.Path == "/hold" {
 			w.WriteHeader(http.StatusOK)
 			w.(http.Flusher).Flush()
@@ -168,23 +178,34 @@ rules:
 	readHTTP(fmt.Sprintf("http://127.0.0.1:%d/configs", controllerPort), http.StatusBadGateway)
 	readHTTP(fmt.Sprintf("http://controller-alias.lan.test:%d/configs", controllerPort), http.StatusBadGateway)
 
+	payload := bytes.Repeat([]byte("fixture body "), lanProxyMaxHeaderBytes/8)
+	assertEcho := func(resp *http.Response, err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		body, err := io.ReadAll(resp.Body)
+		if err != nil || resp.StatusCode != http.StatusOK || !bytes.Equal(body, payload) {
+			t.Fatalf("echo payload length = %d, HTTP status = %d, error = %v", len(body), resp.StatusCode, err)
+		}
+	}
+	assertEcho(client.Post("http://upstream.lan.test/echo", "application/octet-stream", bytes.NewReader(payload)))
+
 	socks := dialLanProxyTest(t, addr)
 	defer socks.Close()
 	if _, err := socks5.ClientHandshake(socks, socks5.ParseAddr("upstream.lan.test:80"), socks5.CmdConnect, nil); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := io.WriteString(socks, "GET / HTTP/1.0\r\nHost: upstream.lan.test\r\n\r\n"); err != nil {
-		t.Fatal(err)
-	}
-	resp, err := http.ReadResponse(bufio.NewReader(socks), nil)
+	request, err := http.NewRequest(http.MethodPost, "http://upstream.lan.test/echo", bytes.NewReader(payload))
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer resp.Body.Close()
-	body, err := io.ReadAll(resp.Body)
-	if err != nil || resp.StatusCode != http.StatusOK || string(body) != "via-live-rule" {
-		t.Fatalf("SOCKS payload = %q, HTTP status %d, %v", body, resp.StatusCode, err)
+	request.Close = true
+	if err := request.Write(socks); err != nil {
+		t.Fatal(err)
 	}
+	assertEcho(http.ReadResponse(bufio.NewReader(socks), request))
 	held, err := client.Get("http://upstream.lan.test/hold")
 	if err != nil {
 		t.Fatal(err)
@@ -243,6 +264,91 @@ rules:
 		t.Fatal(err)
 	}
 	assertLanProxyClosed(t, addr, idle)
+}
+
+func TestLanProxyHeaderBudgetCountsBufferedBytesAndReleasesPayload(t *testing.T) {
+	local, peer := net.Pipe()
+	defer local.Close()
+	defer peer.Close()
+	client := &lanProxyClient{Conn: local}
+
+	for _, payload := range []string{"abcdef", "uvwxyz"} {
+		finish := client.BeginProxyHeader(lanProxyMaxHeaderBytes - 3)
+		go func() { _, _ = io.WriteString(peer, payload) }()
+		data := make([]byte, len(payload))
+		if n, err := io.ReadFull(client, data); n != 3 || !errors.Is(err, errLanProxyHeaderLimit) {
+			t.Fatalf("header read = %d, %v", n, err)
+		}
+		finish()
+		if _, err := io.ReadFull(client, data[3:]); err != nil || string(data) != payload {
+			t.Fatalf("payload read = %q, %v", data, err)
+		}
+	}
+}
+
+func TestLanProxyClosesAtCapacityAndReleasesClientSlots(t *testing.T) {
+	raw, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	socket := &lanProxySocket{
+		Listener: raw,
+		clients:  make(map[*lanProxyClient]struct{}),
+		slots:    make(chan struct{}, 1),
+		closed:   make(chan struct{}),
+	}
+	defer socket.Close()
+	first := dialLanProxyTest(t, raw.Addr().String())
+	defer first.Close()
+	firstAccepted, err := socket.Accept()
+	if err != nil {
+		t.Fatal(err)
+	}
+	second := dialLanProxyTest(t, raw.Addr().String())
+	defer second.Close()
+	type receipt struct {
+		conn net.Conn
+		err  error
+	}
+	accept := func() <-chan receipt {
+		done := make(chan receipt, 1)
+		go func() {
+			conn, err := socket.Accept()
+			done <- receipt{conn, err}
+		}()
+		return done
+	}
+	secondPending := accept()
+	select {
+	case <-secondPending:
+		t.Fatal("listener accepted a client beyond its limit")
+	case <-time.After(25 * time.Millisecond):
+	}
+	if err := firstAccepted.Close(); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case accepted := <-secondPending:
+		if accepted.err != nil {
+			t.Fatal(accepted.err)
+		}
+		defer accepted.conn.Close()
+	case <-time.After(time.Second):
+		t.Fatal("closing a client did not reopen admission")
+	}
+	lastPending := accept()
+	if err := socket.Close(); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case accepted := <-lastPending:
+		if !errors.Is(accepted.err, net.ErrClosed) {
+			t.Fatalf("retired listener accepted another client: %+v", accepted)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("listener close did not unblock admission")
+	}
+	assertLanProxyClosed(t, raw.Addr().String(), second)
 }
 
 func TestLanProxyConcurrentStartStopAndStatus(t *testing.T) {

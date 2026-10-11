@@ -160,6 +160,10 @@ func handleConn(conn net.Conn, tunnel C.Tunnel, store auth.AuthStore, additions 
 	case socks5.Version:
 		socks.HandleSocks5(bufConn, tunnel, store, additions...)
 	default:
-		http.HandleConn(bufConn, tunnel, store, additions...)
+		if limited, ok := conn.(interface{ BeginProxyHeader(int) func() }); ok {
+			http.HandleConnWithHeaderBudget(bufConn, tunnel, store, limited.BeginProxyHeader, additions...)
+		} else {
+			http.HandleConn(bufConn, tunnel, store, additions...)
+		}
 	}
 }

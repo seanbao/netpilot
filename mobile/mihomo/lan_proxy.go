@@ -8,7 +8,9 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
+	"time"
 
 	"github.com/metacubex/mihomo/adapter/inbound"
 	"github.com/metacubex/mihomo/component/dialer"
@@ -17,9 +19,15 @@ import (
 	LC "github.com/metacubex/mihomo/listener/config"
 	"github.com/metacubex/mihomo/listener/mixed"
 	"github.com/metacubex/mihomo/tunnel"
+	"github.com/metacubex/sing/common"
 )
 
-const lanProxyDefaultPort = 7890
+const (
+	lanProxyDefaultPort      = 7890
+	lanProxyMaxClients       = 64
+	lanProxyMaxHeaderBytes   = 64 * 1024
+	lanProxyHandshakeTimeout = 10 * time.Second
+)
 
 // LanProxyEndpoint is a snapshot of the sharing socket, independent of the
 // profiles and of the loopback controller.
@@ -33,6 +41,7 @@ var (
 	lanProxy               lanProxyRuntime
 	errLanProxySession     = errors.New("LAN proxy VPN session is inactive")
 	errLanProxyDestination = errors.New("LAN proxy cannot reach a local proxy or controller")
+	errLanProxyHeaderLimit = errors.New("LAN proxy header exceeds its byte limit")
 )
 
 type lanProxyRuntime struct {
@@ -42,10 +51,26 @@ type lanProxyRuntime struct {
 	active     *lanProxyIngress
 }
 
-// Called under operations after startup succeeds and before TUN teardown.
+// Called under operations after startup succeeds.
 func (r *lanProxyRuntime) openSession() {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	r.openSessionLocked()
+}
+
+// The dispatch gate opens with operations unlocked. Stop aborts the gate before
+// taking this same lock to clear the LAN session.
+func (r *lanProxyRuntime) openGatedSession(releaseDispatch func() bool) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if !releaseDispatch() {
+		return false
+	}
+	r.openSessionLocked()
+	return true
+}
+
+func (r *lanProxyRuntime) openSessionLocked() {
 	r.generation++
 	r.sessionID = r.generation
 }
@@ -150,7 +175,12 @@ func newLanProxyIngress(requested netip.AddrPort, port uint16) (*lanProxyIngress
 	}
 	socketAddress := raw.Addr().(*net.TCPAddr).AddrPort()
 	bound := netip.AddrPortFrom(socketAddress.Addr().Unmap(), socketAddress.Port())
-	socket := &lanProxySocket{Listener: raw, clients: make(map[*lanProxyClient]struct{})}
+	socket := &lanProxySocket{
+		Listener: raw,
+		clients:  make(map[*lanProxyClient]struct{}),
+		slots:    make(chan struct{}, lanProxyMaxClients),
+		closed:   make(chan struct{}),
+	}
 	route := &lanProxyTunnel{bound: bound}
 	ctx, cancel := context.WithCancel(context.Background())
 	route.ctx = dialer.WithDialDestinationGuard(ctx, route)
@@ -177,6 +207,9 @@ type lanProxySocket struct {
 	acceptMu sync.Mutex
 	mu       sync.Mutex
 	clients  map[*lanProxyClient]struct{}
+	slots    chan struct{}
+	closed   chan struct{}
+	close    sync.Once
 }
 
 func (l *lanProxySocket) Listen(context.Context, string, string) (net.Listener, error) {
@@ -190,11 +223,18 @@ func (l *lanProxySocket) ListenPacket(context.Context, string, string) (net.Pack
 func (l *lanProxySocket) Accept() (net.Conn, error) {
 	l.acceptMu.Lock()
 	defer l.acceptMu.Unlock()
+	select {
+	case l.slots <- struct{}{}:
+	case <-l.closed:
+		return nil, net.ErrClosed
+	}
 	conn, err := l.Listener.Accept()
 	if err != nil {
+		<-l.slots
 		return nil, err
 	}
 	client := &lanProxyClient{Conn: conn, owner: l}
+	client.beginProxyHeader(0)
 	l.mu.Lock()
 	l.clients[client] = struct{}{}
 	l.mu.Unlock()
@@ -202,27 +242,65 @@ func (l *lanProxySocket) Accept() (net.Conn, error) {
 }
 
 func (l *lanProxySocket) Close() error {
-	err := l.Listener.Close()
-	l.acceptMu.Lock()
-	defer l.acceptMu.Unlock()
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	for client := range l.clients {
-		_ = client.Conn.Close()
-	}
-	clear(l.clients)
+	var err error
+	l.close.Do(func() {
+		close(l.closed)
+		err = l.Listener.Close()
+		l.acceptMu.Lock()
+		defer l.acceptMu.Unlock()
+		l.mu.Lock()
+		defer l.mu.Unlock()
+		for client := range l.clients {
+			_ = client.Conn.Close()
+			<-l.slots
+		}
+		clear(l.clients)
+	})
 	return err
 }
 
 type lanProxyClient struct {
 	net.Conn
-	owner *lanProxySocket
+	owner           *lanProxySocket
+	headerRemaining atomic.Int64 // Negative after negotiation, during unrestricted payload reads.
+}
+
+// BeginProxyHeader is used by the mixed listener for every HTTP request, including keep-alive.
+func (c *lanProxyClient) BeginProxyHeader(buffered int) func() {
+	c.beginProxyHeader(buffered)
+	return c.finishProxyHeader
+}
+
+func (c *lanProxyClient) beginProxyHeader(buffered int) {
+	c.headerRemaining.Store(int64(max(0, lanProxyMaxHeaderBytes-buffered)))
+	_ = c.SetReadDeadline(time.Now().Add(lanProxyHandshakeTimeout))
+}
+
+func (c *lanProxyClient) finishProxyHeader() {
+	c.headerRemaining.Store(-1)
+	_ = c.SetReadDeadline(time.Time{})
+}
+
+func (c *lanProxyClient) Read(p []byte) (int, error) {
+	remaining := c.headerRemaining.Load()
+	if remaining < 0 {
+		return c.Conn.Read(p)
+	}
+	if remaining == 0 {
+		return 0, errLanProxyHeaderLimit
+	}
+	n, err := c.Conn.Read(p[:min(int64(len(p)), remaining)])
+	c.headerRemaining.Add(-int64(n))
+	return n, err
 }
 
 func (c *lanProxyClient) Close() error {
 	err := c.Conn.Close()
 	c.owner.mu.Lock()
-	delete(c.owner.clients, c)
+	if _, live := c.owner.clients[c]; live {
+		delete(c.owner.clients, c)
+		<-c.owner.slots
+	}
 	c.owner.mu.Unlock()
 	return err
 }
@@ -243,6 +321,11 @@ func (t *lanProxyTunnel) HandleTCPConn(conn net.Conn, metadata *C.Metadata) {
 		t.blocked(metadata.DstIP, metadata.DstPort) || t.blocked(ip, metadata.DstPort) {
 		_ = conn.Close()
 		return
+	}
+	if metadata.Type == C.SOCKS4 || metadata.Type == C.SOCKS5 {
+		if client, ok := common.Cast[*lanProxyClient](conn); ok {
+			client.finishProxyHeader()
+		}
 	}
 	tunnel.Tunnel.HandleTCPConnContext(t.ctx, conn, metadata)
 }

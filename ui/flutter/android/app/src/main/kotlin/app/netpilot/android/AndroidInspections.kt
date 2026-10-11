@@ -35,6 +35,7 @@ internal object AndroidInspections {
     fun register(messenger: BinaryMessenger, context: Context): AutoCloseable {
         val apps = AndroidInstalledAppsProvider.production(context)
         val icons = AndroidLauncherIcons(context)
+        val lanProxy by lazy { AndroidLanProxySharing.controller(context) }
         val queue = messenger.makeBackgroundTaskQueue(BinaryMessenger.TaskQueueOptions().setIsSerial(false))
         val channel = BasicMessageChannel(messenger, CHANNEL, StandardMessageCodec.INSTANCE, queue)
         channel.setMessageHandler { message, reply ->
@@ -58,11 +59,11 @@ internal object AndroidInspections {
                         AndroidVpnNotificationSpeedPreference.setEnabled(context, enabled)
                     } else null
                     "lanProxyStatus" -> if (request.size == 1) {
-                        AndroidLanProxySharing.controller.status().toWire()
+                        lanProxy.status().toWire()
                     } else null
                     "setLanProxySharing" -> if (request.size == 2) {
                         val enabled = request[1] as? Boolean ?: return@runCatching null
-                        AndroidLanProxySharing.controller.setEnabled(enabled).toWire()
+                        lanProxy.setEnabled(enabled).toWire()
                     } else null
                     else -> null
                 }

@@ -169,14 +169,11 @@ func startTunWithObservation(service *appservice.Service, fd int32, stack, gatew
 		return err
 	}
 	beforePrestackGateRelease()
-	operations.Lock()
-	locked = true
-	if !gate.Release() {
+	if !lanProxy.openGatedSession(gate.Release) {
 		err = errors.New("pre-stack dispatch retired before release")
 		gate.Abort()
 		_ = ownedTun.Close()
 		return err
 	}
-	lanProxy.openSession()
 	return nil
 }

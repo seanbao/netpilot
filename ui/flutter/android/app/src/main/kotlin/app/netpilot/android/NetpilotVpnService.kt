@@ -1414,9 +1414,10 @@ class NetpilotVpnService : VpnService() {
         get() = AndroidVpnProcessController
     private val activeService: NetpilotVpnService?
         get() = processController.activeService
+    private val lanProxyController by lazy { AndroidLanProxySharing.controller(applicationContext) }
     private fun setStatus(status: AndroidVpnLifecycleStatus, message: String) {
         if (status == AndroidVpnLifecycleStatus.Failed || status == AndroidVpnLifecycleStatus.Stopped) {
-            AndroidLanProxySharing.controller.onVpnStopped(this, commandServerCoordinator.currentHandle()?.lanProxySessionID)
+            lanProxyController.onVpnStopped(this, commandServerCoordinator.currentHandle()?.lanProxySessionID)
         }
         processController.setStatus(status, message)
     }
@@ -4250,7 +4251,7 @@ class NetpilotVpnService : VpnService() {
             publishPlatformOwnershipRevoked = {
                 platformOwnershipFence.revoke()
                 activeService?.retireLanProxySharing()
-                AndroidLanProxySharing.controller.onVpnRevoked()
+                lanProxyController.onVpnRevoked()
                 retireUnderlaySelfHeal()
             },
             fenceIngress = { durableLifecycle.fenceIngress(it) },
@@ -4321,7 +4322,7 @@ class NetpilotVpnService : VpnService() {
     }
 
     private fun stopDurableCommandServer(handle: AndroidEngineRuntimeHandle): Boolean {
-        AndroidLanProxySharing.controller.onVpnStopped(this, handle.lanProxySessionID)
+        lanProxyController.onVpnStopped(this, handle.lanProxySessionID)
         val handleStopped = commandServerCoordinator.stopIfCurrent(handle)
         return handleStopped && !physicalUnderlayRunning()
     }
@@ -4331,12 +4332,12 @@ class NetpilotVpnService : VpnService() {
             platformOwnershipFence.isRevoked()
         ) return@synchronized
         val handle = commandServerCoordinator.currentHandle() ?: return@synchronized
-        AndroidLanProxySharing.controller.onVpnRunning(this, handle.lanProxySessionID)
+        lanProxyController.onVpnRunning(this, handle.lanProxySessionID)
     }
 
     private fun retireLanProxySharing() = synchronized(lanProxyLifecycleLock) {
         lanProxyRetired = true
-        AndroidLanProxySharing.controller.onVpnStopped(this)
+        lanProxyController.onVpnStopped(this)
     }
 
     /** No Store access is permitted while Android tears down a durable-only Service instance. */
@@ -4599,7 +4600,7 @@ class NetpilotVpnService : VpnService() {
     private fun handleRuntimeMonitorDisconnected(failure: AndroidRuntimeMonitorFailure) {
         val handle = commandServerCoordinator.currentHandle()
         if (handle != null && runtimeMonitorCoordinator.isCurrent(failure.lease)) {
-            AndroidLanProxySharing.controller.onVpnStopped(this, handle.lanProxySessionID)
+            lanProxyController.onVpnStopped(this, handle.lanProxySessionID)
         }
         val dispatched = AndroidNetpilotTunnelTransitions.dispatch(
             name = "runtime-monitor-disconnected",
