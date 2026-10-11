@@ -29,6 +29,14 @@ var (
 	tcpConcurrent = atomic.NewBool(false)
 )
 
+type dialDestinationGuardKey struct{}
+
+// WithDialDestinationGuard restricts sockets for an ingress and remains in
+// effect alongside any route-specific destination guard.
+func WithDialDestinationGuard(ctx context.Context, guard ResolvedDestinationGuard) context.Context {
+	return context.WithValue(ctx, dialDestinationGuardKey{}, guard)
+}
+
 func SetTcpConcurrent(concurrent bool) {
 	tcpConcurrent.Store(concurrent)
 }
@@ -137,10 +145,15 @@ func ListenPacket(ctx context.Context, network, address string, rAddrPort netip.
 func dialContext(ctx context.Context, network string, destination netip.Addr, port string, opt option) (net.Conn, error) {
 	var address string
 	destination, port = resolver.LookupIP4P(destination, port)
+	lazy := opt.tfo && !DisableTFO && DefaultSocketHook == nil
 	// This is after every resolver/IPv4-in-IPv6/IP4P transformation and before
 	// custom dialers, socket hooks, normal allocations or deferred TFO sockets.
+	if guard, ok := ctx.Value(dialDestinationGuardKey{}).(ResolvedDestinationGuard); ok {
+		if err := guard.CheckResolvedDestination(ctx, network, destination, port, lazy); err != nil {
+			return nil, err
+		}
+	}
 	if opt.resolvedDestinationGuard != nil {
-		lazy := opt.tfo && !DisableTFO && DefaultSocketHook == nil
 		if err := opt.resolvedDestinationGuard.CheckResolvedDestination(ctx, network, destination, port, lazy); err != nil {
 			return nil, err
 		}

@@ -786,6 +786,10 @@ func handleTCPConnWithContext(parent context.Context, connCtx C.ConnContext) {
 	defer func(conn net.Conn) {
 		_ = conn.Close()
 	}(connCtx.Conn())
+	if parent != nil && parent.Done() != nil {
+		stopClose := context.AfterFunc(parent, func() { _ = connCtx.Conn().Close() })
+		defer stopClose()
+	}
 
 	metadata := connCtx.Metadata()
 	if !metadata.Valid() {
@@ -891,6 +895,10 @@ func handleTCPConnWithContext(parent context.Context, connCtx C.ConnContext) {
 			if hello := inspectScopedClientHello(conn, &peekMutex, inspectionDeadline); hello != nil {
 				winner := race.run(ctx, dialMetadata, conn, hello)
 				if winner != nil {
+					if parent.Done() != nil {
+						stopClose := context.AfterFunc(parent, func() { _ = winner.conn.Close() })
+						defer stopClose()
+					}
 					copyTCPRouteDialOutcome(metadata, winner.metadata)
 					metadata.RouteScopedExecution = winner.actor
 					if winner.metadata.DstIP.IsValid() {
@@ -919,6 +927,10 @@ func handleTCPConnWithContext(parent context.Context, connCtx C.ConnContext) {
 	if err != nil {
 		rememberFailedTCPRoutePlan(metadata, rule, proxy, dialStartedAt)
 		return
+	}
+	if parent.Done() != nil {
+		stopClose := context.AfterFunc(parent, func() { _ = remoteConn.Close() })
+		defer stopClose()
 	}
 	dialMetadata = winningMetadata
 	if dialMetadata.RouteScopedExecution != nil {

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 
@@ -5,8 +7,14 @@ import '../app/netpilot_theme.dart';
 import '../app_strings.dart';
 import '../platform/desktop/desktop_proxy_tile.dart';
 import '../bridge/models.dart';
-import '../bridge/control_v1_transport.dart' show NetPilotAndroidInspections;
+import '../bridge/control_v1_transport.dart'
+    show
+        AndroidLanProxyStatus,
+        NetPilotAndroidInspections,
+        writePlatformClipboardText;
 import '../design/connection_controls.dart';
+import '../design/netpilot_haptics.dart';
+import '../design/netpilot_qr_code.dart';
 import 'home_controller.dart';
 import 'home_network_inspector.dart';
 import '../design/experience_components.dart';
@@ -71,6 +79,7 @@ class AppSettingsSheet extends StatelessWidget {
     this.batteryOptimization,
     this.onOpenBatterySettings,
     this.androidInspections,
+    this.haptics = const NetPilotHaptics(),
     this.openQuickSettingsGuide = false,
     this.onOpenDiagnostics,
   });
@@ -79,6 +88,7 @@ class AppSettingsSheet extends StatelessWidget {
   final AndroidBatteryOptimizationStateView? batteryOptimization;
   final VoidCallback? onOpenBatterySettings;
   final NetPilotAndroidInspections? androidInspections;
+  final NetPilotHaptics haptics;
   final bool openQuickSettingsGuide;
   final VoidCallback? onOpenDiagnostics;
 
@@ -181,6 +191,12 @@ class AppSettingsSheet extends StatelessWidget {
                                     height: 1, indent: 16, endIndent: 16),
                                 _NotificationLiveSpeedTile(
                                     inspections: androidInspections!),
+                                const Divider(
+                                    height: 1, indent: 16, endIndent: 16),
+                                _LanProxySharingTile(
+                                  inspections: androidInspections!,
+                                  haptics: haptics,
+                                ),
                               ],
                               const Divider(
                                   height: 1, indent: 16, endIndent: 16),
@@ -433,6 +449,189 @@ class _BatterySettingsTile extends StatelessWidget {
             ),
           ),
         ),
+      ],
+    );
+  }
+}
+
+class _LanProxySharingTile extends StatefulWidget {
+  const _LanProxySharingTile({
+    required this.inspections,
+    required this.haptics,
+  });
+
+  final NetPilotAndroidInspections inspections;
+  final NetPilotHaptics haptics;
+
+  @override
+  State<_LanProxySharingTile> createState() => _LanProxySharingTileState();
+}
+
+class _LanProxySharingTileState extends State<_LanProxySharingTile> {
+  AndroidLanProxyStatus? _status;
+  NetPilotQrMatrix? _matrix;
+  Timer? _poll;
+  bool _enabled = false;
+  bool _ready = false;
+  bool _reading = false;
+  bool _saving = false;
+  int _edit = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_read());
+  }
+
+  @override
+  void dispose() {
+    _poll?.cancel();
+    super.dispose();
+  }
+
+  Future<void> _read() async {
+    if (_reading || _saving) return;
+    _reading = true;
+    final edit = _edit;
+    final current = await widget.inspections.readLanProxyStatus();
+    _reading = false;
+    if (mounted && edit == _edit && (!_ready || current != _status)) {
+      setState(() => _update(current));
+    }
+  }
+
+  Future<void> _set(bool enabled) async {
+    if (_saving) return;
+    setState(() {
+      _edit++;
+      _saving = true;
+    });
+    final current = await widget.inspections.setLanProxySharing(enabled);
+    if (!mounted) return;
+    setState(() {
+      _saving = false;
+      _update(current);
+    });
+  }
+
+  void _update(AndroidLanProxyStatus? current) {
+    final address = current?.address;
+    if (_status?.address != address) {
+      _matrix =
+          address == null ? null : NetPilotQrMatrix.encode('http://$address');
+    }
+    _status = current;
+    _ready = true;
+    _enabled = current?.enabled ?? _enabled;
+    if (_enabled) {
+      _poll ??= Timer.periodic(const Duration(seconds: 1), (_) => _read());
+    } else {
+      _poll?.cancel();
+      _poll = null;
+    }
+  }
+
+  Future<void> _copy(String value) async {
+    unawaited(widget.haptics.selection());
+    var copied = false;
+    try {
+      await writePlatformClipboardText(value);
+      copied = true;
+    } catch (_) {
+      // Android may reject clipboard writes as the app loses focus.
+    }
+    if (!mounted) return;
+    final zh = context.t.isZh;
+    final message =
+        copied ? (zh ? '已复制' : 'Copied') : (zh ? '复制失败' : 'Copy failed');
+    ScaffoldMessenger.maybeOf(context)
+      ?..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(message)));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final zh = context.t.isZh;
+    final address = _saving ? null : _status?.address;
+    final matrix = _matrix;
+    final hint = switch (_status?.reason) {
+      'vpn_disconnected' => zh ? '请先连接 VPN' : 'Connect the VPN first',
+      'no_lan_ipv4' =>
+        zh ? '请先连接 Wi-Fi 或开启热点' : 'Connect to Wi-Fi or hotspot first',
+      'bind_failed' => zh ? '暂时无法启动共享代理' : 'Could not start the proxy',
+      _ when _ready && _status == null =>
+        zh ? '暂时无法确认共享状态' : 'Sharing status unavailable',
+      _ => null,
+    };
+    final copyStyle = OutlinedButton.styleFrom(
+      minimumSize: const Size(48, 48),
+      visualDensity: VisualDensity.standard,
+      shape: const StadiumBorder(),
+    );
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        SwitchListTile(
+          key: const Key('lan-proxy-sharing'),
+          secondary: const ExperienceIconTile(Icons.lan_outlined),
+          title: Text(zh ? '局域网共享代理' : 'LAN proxy sharing'),
+          subtitle: Text(zh
+              ? '仅限受信任的同一 Wi-Fi 或热点设备使用'
+              : 'Only share on a trusted Wi-Fi or hotspot'),
+          value: _enabled,
+          onChanged: !_ready || _saving ? null : _set,
+        ),
+        if (!_saving && hint != null)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+            child: Semantics(liveRegion: true, child: Text(hint)),
+          ),
+        if (address != null && matrix != null)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+            child: Column(
+              spacing: 8,
+              children: [
+                Text('HTTP / SOCKS5: $address',
+                    textAlign: TextAlign.center,
+                    style: Theme.of(context).textTheme.titleSmall),
+                DecoratedBox(
+                  decoration: BoxDecoration(
+                    border: Border.all(color: NetPilotTheme.graphBorder),
+                    borderRadius: BorderRadius.circular(NetPilotRadii.control),
+                  ),
+                  child: Padding(
+                    padding: const EdgeInsets.all(4),
+                    child: NetPilotQrCode(
+                      matrix: matrix,
+                      semanticLabel: zh ? '共享代理二维码' : 'Sharing proxy QR code',
+                    ),
+                  ),
+                ),
+                Wrap(
+                  alignment: WrapAlignment.center,
+                  spacing: 8,
+                  runSpacing: 4,
+                  children: [
+                    OutlinedButton.icon(
+                      style: copyStyle,
+                      onPressed: () => _copy(address),
+                      icon: const Icon(Icons.copy_rounded),
+                      label: Text(zh ? '复制地址' : 'Copy IP:Port'),
+                    ),
+                    OutlinedButton.icon(
+                      style: copyStyle,
+                      onPressed: () =>
+                          _copy('export http_proxy=http://$address '
+                              'https_proxy=http://$address'),
+                      icon: const Icon(Icons.terminal_rounded),
+                      label: Text(zh ? '复制代理命令' : 'Copy export cmd'),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
       ],
     );
   }

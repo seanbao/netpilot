@@ -309,6 +309,16 @@ func embeddedConfig(yaml string) (*config.Config, error) {
 	cfg.General.Tun.AutoDetectInterface = false
 	cfg.General.Tun.FileDescriptor = 0
 
+	// The Host owns LAN ingress. These profile features can bind independently
+	// of allow-lan, so keep them out of the embedded runtime.
+	cfg.General.AllowLan = false
+	cfg.General.ShadowSocksConfig = ""
+	cfg.General.VmessConfig = ""
+	cfg.General.TuicServer = LC.TuicServer{}
+	cfg.Listeners = nil
+	cfg.Tunnels = nil
+	cfg.DNS.Listen = ""
+
 	// The controller is Host-owned configuration. Core rejects user-supplied or
 	// non-loopback listeners before OP109 and injects the exact loopback address
 	// consumed by Android's MihomoDelayProbeClient, so preserve it here.
@@ -346,7 +356,11 @@ func validateEmbeddedController(cfg *config.Config) error {
 func StartTun(fd int32, stack string, gateway string, dnsHijack string, mtu int32) error {
 	operations.Lock()
 	defer operations.Unlock()
-	return startTunLocked(fd, stack, gateway, dnsHijack, mtu, newTunListener)
+	if err := startTunLocked(fd, stack, gateway, dnsHijack, mtu, newTunListener); err != nil {
+		return err
+	}
+	lanProxy.openSession()
+	return nil
 }
 
 func startTunLocked(fd int32, stack, gateway, dnsHijack string, mtu int32, create func(LC.Tun) (tunListenerStartResult, error)) error {
@@ -500,6 +514,7 @@ func StopTun() {
 }
 
 func stopTunLocked() {
+	lanProxy.closeSession()
 	// Retire dispatch before withdrawing any exact source. Release and Abort
 	// share the gate's linearization point; a concurrent startup can never
 	// open dispatch after Stop has withdrawn its owner/DNS/binding.

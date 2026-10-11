@@ -100,6 +100,12 @@ class NetPilotControlV1BinaryTransport {
   }
 }
 
+typedef AndroidLanProxyStatus = ({
+  bool enabled,
+  String? address,
+  String? reason,
+});
+
 /// Android-only presentation data that the Control-V1 read models do not
 /// carry. A missing value leaves the standard Control-V1 surfaces available.
 class NetPilotAndroidInspections {
@@ -141,6 +147,39 @@ class NetPilotAndroidInspections {
     final value = await _inspect(
         ['setNotificationLiveSpeed', enabled], const Duration(seconds: 3));
     return value is bool ? value : null;
+  }
+
+  Future<AndroidLanProxyStatus?> readLanProxyStatus() =>
+      _lanProxyStatus(const ['lanProxyStatus']);
+
+  Future<AndroidLanProxyStatus?> setLanProxySharing(bool enabled) =>
+      _lanProxyStatus(['setLanProxySharing', enabled]);
+
+  Future<AndroidLanProxyStatus?> _lanProxyStatus(List<Object?> request) async {
+    final value = await _inspect(request, const Duration(seconds: 3));
+    if (value is! Map) return null;
+    final enabled = value['enabled'];
+    final active = value['active'];
+    final reason = value['reason'];
+    if (enabled is! bool || active is! bool) return null;
+    if (!active) {
+      return (
+        enabled: enabled,
+        address: null,
+        reason: reason is String ? reason : null,
+      );
+    }
+    final ip = value['ip'];
+    final port = value['port'];
+    if (!enabled ||
+        ip is! String ||
+        !RegExp(r'^\d{1,3}(\.\d{1,3}){3}$').hasMatch(ip) ||
+        port is! int ||
+        port < 1 ||
+        port > 65535) {
+      return null;
+    }
+    return (enabled: true, address: '$ip:$port', reason: null);
   }
 
   Future<bool> closeConnection(RuntimeEvidenceOwner owner, String producerEpoch,

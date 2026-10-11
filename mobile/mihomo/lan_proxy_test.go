@@ -1,0 +1,316 @@
+//go:build !windows
+
+package mihomo
+
+import (
+	"bufio"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"maps"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"net/netip"
+	"net/url"
+	"os"
+	"strconv"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/metacubex/mihomo/adapter/outbound"
+	C "github.com/metacubex/mihomo/constant"
+	LC "github.com/metacubex/mihomo/listener/config"
+	"github.com/metacubex/mihomo/transport/socks5"
+	"github.com/metacubex/mihomo/tunnel"
+)
+
+func TestLanProxyBindValidation(t *testing.T) {
+	for _, ip := range []string{
+		"0.0.0.0", "127.0.0.1", "8.8.8.8", "100.64.0.1", "172.32.0.1",
+		"224.0.0.1", "192.168.0.256", "localhost", "::ffff:192.168.1.2", "fe80::1", "",
+	} {
+		if endpoint, err := StartLanProxy(0, ip, 0); endpoint != nil || err == nil || errors.Is(err, errLanProxySession) {
+			t.Errorf("%q passed address validation: %+v, %v", ip, endpoint, err)
+		}
+	}
+	for _, ip := range []string{"10.0.0.2", "172.16.0.2", "172.31.0.2", "192.168.1.2", "169.254.0.2"} {
+		_, err := StartLanProxy(0, ip, 0)
+		if !errors.Is(err, errLanProxySession) {
+			t.Errorf("%q failed address validation: %v", ip, err)
+		}
+	}
+	for _, port := range []int32{-1, 65536} {
+		if _, err := StartLanProxy(0, "192.168.1.2", port); err == nil || errors.Is(err, errLanProxySession) {
+			t.Errorf("invalid preferred port %d was accepted: %v", port, err)
+		}
+	}
+}
+
+func TestLanProxyMixedUsesLiveTunnelAndRetiresWithTun(t *testing.T) {
+	if err := Init(t.TempDir(), t.TempDir(), testPlatform{}); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := Shutdown(); err != nil {
+			t.Error(err)
+		}
+	})
+	controllerPort, err := AvailablePort()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := LoadConfig(fmt.Sprintf(`
+external-controller: 127.0.0.1:%d
+secret: test-lan-controller-secret
+mixed-port: 0
+hosts:
+  controller-alias.lan.test: 127.0.0.1
+proxies:
+  - {name: lan-fixture, type: direct}
+rules:
+  - DOMAIN,upstream.lan.test,lan-fixture
+  - DOMAIN,controller-alias.lan.test,DIRECT
+  - MATCH,REJECT
+`, controllerPort)); err != nil {
+		t.Fatal(err)
+	}
+	upstreamClosed := make(chan struct{})
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		if req.URL.Path == "/hold" {
+			w.WriteHeader(http.StatusOK)
+			w.(http.Flusher).Flush()
+			<-req.Context().Done()
+			close(upstreamClosed)
+			return
+		}
+		_, _ = io.WriteString(w, "via-live-rule")
+	}))
+	defer upstream.Close()
+	proxies := maps.Clone(tunnel.Proxies())
+	proxies["lan-fixture"] = &lanProxyTestOutbound{
+		Proxy: proxies["lan-fixture"], upstream: upstream.Listener.Addr().String(),
+	}
+	tunnel.UpdateProxies(proxies, tunnel.Providers())
+
+	readEnd, writeEnd, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer readEnd.Close()
+	defer writeEnd.Close()
+	originalFactory := newTunListener
+	defer func() { newTunListener = originalFactory }()
+	newTunListener = func(options LC.Tun) (tunListenerStartResult, error) {
+		return tunListenerStartResult{
+			listener: descriptorCloser{fd: options.FileDescriptor}, descriptorOwnershipTransferred: true,
+		}, nil
+	}
+	startTun := func() int64 {
+		t.Helper()
+		if err := StartTun(int32(readEnd.Fd()), "system", "172.19.0.1/30", "172.19.0.2", 1500); err != nil {
+			t.Fatal(err)
+		}
+		if id := LanProxySessionID(); id > 0 && !LanProxyStatus().Active {
+			return id
+		}
+		t.Fatal("TUN must publish its session with sharing off")
+		return 0
+	}
+	session := startTun()
+
+	// Exercise real sockets without exposing a test listener to the host LAN.
+	// The public entry point's address checks are covered independently.
+	loopback := netip.MustParseAddr("127.0.0.1")
+	occupied, err := net.ListenTCP("tcp4", &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer occupied.Close()
+	preferred := uint16(occupied.Addr().(*net.TCPAddr).Port)
+	endpoint, err := lanProxy.start(session, loopback, preferred)
+	if err != nil || !endpoint.Active || endpoint.BindIP != loopback.String() ||
+		endpoint.Port == 0 || endpoint.Port == int32(preferred) || *LanProxyStatus() != *endpoint {
+		t.Fatalf("fallback endpoint or status is wrong: %+v, %v", endpoint, err)
+	}
+	same, err := lanProxy.start(session, loopback, preferred)
+	if err != nil || *same != *endpoint {
+		t.Fatalf("repeating start changed endpoint: %+v, %v", same, err)
+	}
+	addr := net.JoinHostPort(endpoint.BindIP, strconv.Itoa(int(endpoint.Port)))
+	transport := &http.Transport{Proxy: http.ProxyURL(&url.URL{Scheme: "http", Host: addr})}
+	defer transport.CloseIdleConnections()
+	client := &http.Client{Transport: transport, Timeout: 6 * time.Second}
+	readHTTP := func(target string, code int) string {
+		t.Helper()
+		request, err := http.NewRequest(http.MethodGet, target, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		request.Header.Set("Authorization", "Bearer test-lan-controller-secret")
+		resp, err := client.Do(request)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		body, err := io.ReadAll(resp.Body)
+		if err != nil || resp.StatusCode != code {
+			t.Fatalf("%s: status %d, body %q, err %v", target, resp.StatusCode, body, err)
+		}
+		return string(body)
+	}
+	if body := readHTTP("http://upstream.lan.test/", http.StatusOK); body != "via-live-rule" {
+		t.Fatalf("HTTP payload = %q", body)
+	}
+	readHTTP("http://rejected.lan.test/", http.StatusBadGateway)
+	readHTTP(fmt.Sprintf("http://127.0.0.1:%d/configs", controllerPort), http.StatusBadGateway)
+	readHTTP(fmt.Sprintf("http://controller-alias.lan.test:%d/configs", controllerPort), http.StatusBadGateway)
+
+	socks := dialLanProxyTest(t, addr)
+	defer socks.Close()
+	if _, err := socks5.ClientHandshake(socks, socks5.ParseAddr("upstream.lan.test:80"), socks5.CmdConnect, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := io.WriteString(socks, "GET / HTTP/1.0\r\nHost: upstream.lan.test\r\n\r\n"); err != nil {
+		t.Fatal(err)
+	}
+	resp, err := http.ReadResponse(bufio.NewReader(socks), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	body, err := io.ReadAll(resp.Body)
+	if err != nil || resp.StatusCode != http.StatusOK || string(body) != "via-live-rule" {
+		t.Fatalf("SOCKS payload = %q, HTTP status %d, %v", body, resp.StatusCode, err)
+	}
+	held, err := client.Get("http://upstream.lan.test/hold")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer held.Body.Close()
+	idle := dialLanProxyTest(t, addr)
+	defer idle.Close()
+	partial := dialLanProxyTest(t, addr)
+	defer partial.Close()
+	if _, err := partial.Write([]byte{5}); err != nil {
+		t.Fatal(err)
+	}
+	StopLanProxy()
+	StopLanProxy()
+	assertLanProxyClosed(t, addr, idle, partial)
+	select {
+	case <-upstreamClosed:
+	case <-time.After(time.Second):
+		t.Fatal("turning sharing off left an active forwarding connection")
+	}
+	if LanProxySessionID() != session {
+		t.Fatal("turning off LAN sharing retired the TUN")
+	}
+
+	endpoint, err = lanProxy.start(session, loopback, preferred)
+	if err != nil {
+		t.Fatal(err)
+	}
+	addr = net.JoinHostPort(endpoint.BindIP, strconv.Itoa(int(endpoint.Port)))
+	idle = dialLanProxyTest(t, addr)
+	defer idle.Close()
+	StopTun()
+	assertLanProxyClosed(t, addr, idle)
+	if LanProxySessionID() != 0 {
+		t.Fatal("StopTun retained a LAN proxy session")
+	}
+	next := startTun()
+	if next <= session {
+		t.Fatal("new TUN reused a retired LAN proxy session")
+	}
+	if _, err := StartLanProxy(session, "192.168.1.2", 0); !errors.Is(err, errLanProxySession) {
+		t.Fatal("retired session reached the binder", err)
+	}
+	endpoint, err = lanProxy.start(next, loopback, preferred)
+	if err != nil {
+		t.Fatal(err)
+	}
+	StopLanProxyForSession(session)
+	if *LanProxyStatus() != *endpoint {
+		t.Fatal("retired session closed its successor")
+	}
+	addr = net.JoinHostPort(endpoint.BindIP, strconv.Itoa(int(endpoint.Port)))
+	idle = dialLanProxyTest(t, addr)
+	defer idle.Close()
+	if err := Shutdown(); err != nil {
+		t.Fatal(err)
+	}
+	assertLanProxyClosed(t, addr, idle)
+}
+
+func TestLanProxyConcurrentStartStopAndStatus(t *testing.T) {
+	loopback := netip.MustParseAddr("127.0.0.1")
+	lanProxy.openSession()
+	t.Cleanup(lanProxy.closeSession)
+	session := LanProxySessionID()
+	port, err := AvailablePort()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var workers sync.WaitGroup
+	for range 5 {
+		workers.Go(func() {
+			for range 20 {
+				if _, err := lanProxy.start(session, loopback, uint16(port)); err != nil {
+					t.Error(err)
+					return
+				}
+				if status := LanProxyStatus(); status.Active && (status.BindIP != loopback.String() || status.Port < 1) {
+					t.Errorf("inconsistent endpoint: %+v", status)
+				}
+				StopLanProxy()
+			}
+		})
+	}
+	workers.Wait()
+	if LanProxyStatus().Active {
+		t.Fatal("concurrent stop left the listener open")
+	}
+}
+
+func dialLanProxyTest(t *testing.T, addr string) net.Conn {
+	t.Helper()
+	conn, err := net.DialTimeout("tcp4", addr, time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = conn.SetDeadline(time.Now().Add(3 * time.Second))
+	return conn
+}
+
+func assertLanProxyClosed(t *testing.T, addr string, connections ...net.Conn) {
+	t.Helper()
+	if status := LanProxyStatus(); *status != (LanProxyEndpoint{}) {
+		t.Fatalf("retirement retained an endpoint: %+v", status)
+	}
+	if unexpected, err := net.DialTimeout("tcp4", addr, time.Second); err == nil {
+		unexpected.Close()
+		t.Fatal("retired listener still accepts")
+	}
+	for _, conn := range connections {
+		if _, err := conn.Read(make([]byte, 1)); err == nil || errors.Is(err, os.ErrDeadlineExceeded) {
+			t.Fatalf("accepted client was not disconnected: %v", err)
+		}
+	}
+}
+
+type lanProxyTestOutbound struct {
+	C.Proxy
+	upstream string
+}
+
+func (p *lanProxyTestOutbound) DialContext(ctx context.Context, _ *C.Metadata) (C.Conn, error) {
+	dialer := net.Dialer{}
+	conn, err := dialer.DialContext(ctx, "tcp4", p.upstream)
+	if err != nil {
+		return nil, err
+	}
+	return outbound.NewConn(conn, p), nil
+}

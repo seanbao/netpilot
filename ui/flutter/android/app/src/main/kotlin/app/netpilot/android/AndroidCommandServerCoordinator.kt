@@ -6,6 +6,7 @@ import io.nekohasekai.mihomo.Mihomo
 internal interface AndroidEngineRuntimeHandle {
     val selectorControlState: AndroidSelectorControlState get() = AndroidSelectorControlState()
     val selectorControlRevision: Long get() = selectorControlState.revision
+    val lanProxySessionID: Long get() = 0L
 
     fun start(config: String)
     fun startWithObservation(config: String, context: AndroidPrestackObservationContext?, profileID: String? = null) = start(config)
@@ -48,11 +49,15 @@ internal class AndroidMihomoEngineRuntimeHandle(
     private val reportStartStage: (AndroidMihomoNativeStartStage) -> Unit = {},
     private val startTunWithObservation: ((Int, AndroidPrestackObservationContext) -> Unit)? = null,
     private val selectorControl: AndroidMihomoSelectorControl = AndroidMihomoSelectorControl(),
+    private val readLanProxySessionID: () -> Long = { 0L },
 ) : AndroidEngineRuntimeHandle {
     private val lock = Any()
     private var started = false
     private var closed = false
     override var selectorControlState = AndroidSelectorControlState()
+        private set
+    @Volatile
+    override var lanProxySessionID = 0L
         private set
 
     override fun start(config: String) = startWithObservation(config, null)
@@ -80,6 +85,7 @@ internal class AndroidMihomoEngineRuntimeHandle(
                 if (context == null) startTun(fd) else requireNotNull(startTunWithObservation) {
                     "source-aware TUN start port unavailable"
                 }(fd, context)
+                lanProxySessionID = readLanProxySessionID()
                 started = true
                 reportStage(AndroidMihomoNativeStartStage.Completed)
             } catch (failure: Throwable) {

@@ -57,6 +57,13 @@ internal object AndroidInspections {
                         val enabled = request[1] as? Boolean ?: return@runCatching null
                         AndroidVpnNotificationSpeedPreference.setEnabled(context, enabled)
                     } else null
+                    "lanProxyStatus" -> if (request.size == 1) {
+                        AndroidLanProxySharing.controller.status().toWire()
+                    } else null
+                    "setLanProxySharing" -> if (request.size == 2) {
+                        val enabled = request[1] as? Boolean ?: return@runCatching null
+                        AndroidLanProxySharing.controller.setEnabled(enabled).toWire()
+                    } else null
                     else -> null
                 }
             }.getOrNull()
