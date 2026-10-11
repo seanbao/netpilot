@@ -61,6 +61,16 @@ internal object AndroidLaunchHandoffParser {
 
     fun isYamlMimeType(mimeType: String): Boolean = mimeType in yamlMimeTypes
 
+    fun scannedSubscription(text: String): AndroidLaunchHandoff.Subscription? {
+        if (text.length > MAX_INSTALL_LINK_LENGTH) return null
+        val scheme = parseUri(text)?.scheme ?: return null
+        return if (isInstallScheme(scheme)) {
+            subscription(text) as? AndroidLaunchHandoff.Subscription
+        } else {
+            text.takeIf(::isSubscriptionPrefillUrl)?.let { AndroidLaunchHandoff.Subscription(it, null) }
+        }
+    }
+
     fun subscription(rawLink: String): AndroidLaunchHandoff {
         val invalid = AndroidLaunchHandoff.Error.INVALID_SUBSCRIPTION
         if (rawLink.length > MAX_INSTALL_LINK_LENGTH) return invalid

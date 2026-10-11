@@ -13,6 +13,7 @@ import '../diagnostics/value_formatters.dart' show formatUnixTimestampMinute;
 import '../design/connection_controls.dart';
 import '../bridge/control_v1_errors.dart';
 import '../bridge/control_v1_transport.dart' show readPlatformClipboardText;
+import '../bridge/android_launch_handoff.dart' show AndroidSubscriptionHandoff;
 import '../bridge/daily_use_models.dart';
 import '../bridge/models.dart';
 import '../bridge/subscription_url_prefill.dart';
@@ -76,6 +77,7 @@ class ProfileLifecyclePage extends StatefulWidget {
       this.reviewSubscriptionUpdate,
       this.creationSource,
       this.initialSubscription,
+      this.scanSubscriptionQr,
       this.onConnectProfile,
       this.canChangeProfiles,
       this.authority,
@@ -83,6 +85,8 @@ class ProfileLifecyclePage extends StatefulWidget {
       this.connectionControlsBuilder});
   final ProfileCreationSource? creationSource;
   final ({String url, String? name})? initialSubscription;
+  final Future<AndroidSubscriptionHandoff?> Function(String language)?
+      scanSubscriptionQr;
   final ProfileMaintenanceSection? initialSection;
   final ProfileSubscriptionCheckSettingsView? reviewSubscriptionUpdate;
   final ConnectionControlsBuilder? connectionControlsBuilder;
@@ -131,6 +135,7 @@ class _ProfileLifecyclePageState extends State<ProfileLifecyclePage>
   bool _importUrlWasEdited = false;
   ({String url, String host})? _clipboardSubscription;
   bool _importTrustedLanHttps = false;
+  bool _scanningSubscriptionQr = false;
   String? _createdProfileName;
   String? _createdProfileId;
 
@@ -209,6 +214,38 @@ class _ProfileLifecyclePageState extends State<ProfileLifecyclePage>
         _clipboardSubscription = null;
         _importTrustedLanHttps = false;
       });
+
+  Future<void> _scanSubscriptionQr() async {
+    final scan = widget.scanSubscriptionQr;
+    if (scan == null || _scanningSubscriptionQr || _profileMutationBlocked) {
+      return;
+    }
+    FocusScope.of(context).unfocus();
+    unawaited(const NetPilotHaptics().selection());
+    setState(() => _scanningSubscriptionQr = true);
+    try {
+      final result =
+          await scan(context.appLanguage == AppLanguage.zh ? 'zh' : 'en');
+      if (result == null ||
+          !mounted ||
+          ModalRoute.isCurrentOf(context) == false) {
+        return;
+      }
+      _importUrl.value = TextEditingValue(
+        text: result.url,
+        selection: TextSelection.collapsed(offset: result.url.length),
+      );
+      if (result.name case final name?) _importName.text = name;
+      _subscriptionUrlEdited();
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+            SnackBar(content: Text(_t('无法打开扫码', 'Could not open QR scanner'))));
+      }
+    } finally {
+      if (mounted) setState(() => _scanningSubscriptionQr = false);
+    }
+  }
 
   Future<void> _loadInitial() async {
     final epoch = _ownerEpoch;
@@ -1473,6 +1510,21 @@ class _ProfileLifecyclePageState extends State<ProfileLifecyclePage>
             ),
           ),
         ],
+        if (widget.scanSubscriptionQr != null)
+          Align(
+            alignment: AlignmentDirectional.centerStart,
+            child: TextButton.icon(
+              key: const Key('subscription-import-scan-qr'),
+              onPressed: blocked || _scanningSubscriptionQr
+                  ? null
+                  : _scanSubscriptionQr,
+              style: TextButton.styleFrom(
+                  minimumSize: const Size(48, 48),
+                  visualDensity: VisualDensity.standard),
+              icon: const Icon(Icons.qr_code_scanner_rounded),
+              label: Text(_t('扫码导入', 'Scan QR')),
+            ),
+          ),
         const SizedBox(height: 12),
         TextField(
           key: const Key('subscription-import-name'),

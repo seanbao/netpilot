@@ -1,6 +1,55 @@
 part of 'home_controller.dart';
 
 extension HomeRuntimeActions on HomeController {
+  Future<bool> resetLearnedRouteMemory(
+      ProfileView profile, TargetIdentityView target,
+      {required bool Function() isCurrentOwner}) async {
+    final operations = targetOperations;
+    final cache = operations?.enhancementCacheClient;
+    if (operations == null ||
+        cache == null ||
+        !operations.canCreate ||
+        !isCurrentOwner()) {
+      return false;
+    }
+
+    final authority = state.tunnelStatus.runtime.monitor?.routeAuthoritySource;
+    final config = state.workspace.runtimeConfig;
+    if (authority == null || config == null) return false;
+    final page = await cache.read(profile.id,
+        target: target, minimumStateVersion: config.stateVersion);
+    final hasMemory = page.facts.entries.any((entry) =>
+        entry.source.configurationRevision == config.configurationRevision &&
+        entry.source.publication.ownerEpoch == authority.ownerEpoch &&
+        entry.source.publication.artifactSha256 == authority.artifactSha256);
+    if (!hasMemory) return false;
+
+    final commit = await operations.changeEnhancementCache(
+        pb.ExecuteRequest(
+            clearRuntimeEnhancementTargetCache:
+                pb.ClearRuntimeEnhancementTargetCacheRequest(
+                    profileId: profile.id,
+                    expectedCacheRevision: page.facts.cacheRevision,
+                    target: enhancementCacheTarget(target))),
+        profileDisplayName: profile.sourceName,
+        canSendReviewed: () =>
+            isCurrentOwner() &&
+            page.freshAt(DateTime.now().millisecondsSinceEpoch));
+    final reviewed = operations.snapshot;
+    if (reviewed != null &&
+        identical(commit, operations.enhancementCacheCommit) &&
+        operations.canDismiss) {
+      // A successful one-tap reset acknowledges this exact terminal receipt.
+      // Unconfirmed operations retain their existing recovery entry.
+      try {
+        await operations.dismissReviewed(reviewed);
+      } catch (_) {
+        // The clear receipt is already confirmed. The saved intent can be reviewed again.
+      }
+    }
+    return commit.result.affectedTargets > 0;
+  }
+
   void _wireRuntimeCoordinators() {
     final importedRulesToggle = ImportedRulesToggleCoordinator(
       applyImportedRules: _bridge.applyImportedRules,

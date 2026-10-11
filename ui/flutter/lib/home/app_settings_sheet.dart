@@ -5,6 +5,7 @@ import '../app/netpilot_theme.dart';
 import '../app_strings.dart';
 import '../platform/desktop/desktop_proxy_tile.dart';
 import '../bridge/models.dart';
+import '../bridge/control_v1_transport.dart' show NetPilotAndroidInspections;
 import '../design/connection_controls.dart';
 import 'home_controller.dart';
 import 'home_network_inspector.dart';
@@ -41,6 +42,7 @@ Future<void> showNetPilotSettingsSheet(
             appDiagnostics: diagnostics?.app ?? appDiagnostics,
             batteryOptimization: diagnostics?.android?.batteryOptimization,
             onOpenBatterySettings: controller?.openBatteryOptimizationSettings,
+            androidInspections: controller?.androidInspections,
             openQuickSettingsGuide: openQuickSettingsGuide,
             onOpenDiagnostics: onOpenDiagnostics,
           );
@@ -68,6 +70,7 @@ class AppSettingsSheet extends StatelessWidget {
     this.appDiagnostics,
     this.batteryOptimization,
     this.onOpenBatterySettings,
+    this.androidInspections,
     this.openQuickSettingsGuide = false,
     this.onOpenDiagnostics,
   });
@@ -75,6 +78,7 @@ class AppSettingsSheet extends StatelessWidget {
   final HostApplicationDiagnosticsView? appDiagnostics;
   final AndroidBatteryOptimizationStateView? batteryOptimization;
   final VoidCallback? onOpenBatterySettings;
+  final NetPilotAndroidInspections? androidInspections;
   final bool openQuickSettingsGuide;
   final VoidCallback? onOpenDiagnostics;
 
@@ -167,6 +171,16 @@ class AppSettingsSheet extends StatelessWidget {
                                   state: batteryOptimization,
                                   onOpen: openBatterySettings,
                                 ),
+                              ],
+                              if (!kIsWeb &&
+                                  !t.isDesktop &&
+                                  Theme.of(context).platform ==
+                                      TargetPlatform.android &&
+                                  androidInspections != null) ...[
+                                const Divider(
+                                    height: 1, indent: 16, endIndent: 16),
+                                _NotificationLiveSpeedTile(
+                                    inspections: androidInspections!),
                               ],
                               const Divider(
                                   height: 1, indent: 16, endIndent: 16),
@@ -309,6 +323,68 @@ class AppSettingsSheet extends StatelessWidget {
     final code = appDiagnostics?.versionCode;
     if (name.isEmpty) return null;
     return t.versionInformationValue(name, code);
+  }
+}
+
+class _NotificationLiveSpeedTile extends StatefulWidget {
+  const _NotificationLiveSpeedTile({required this.inspections});
+
+  final NetPilotAndroidInspections inspections;
+
+  @override
+  State<_NotificationLiveSpeedTile> createState() =>
+      _NotificationLiveSpeedTileState();
+}
+
+class _NotificationLiveSpeedTileState
+    extends State<_NotificationLiveSpeedTile> {
+  bool _enabled = false;
+  bool _busy = true;
+  bool _failed = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    final current = await widget.inspections.readNotificationLiveSpeed();
+    if (mounted) {
+      setState(() {
+        _enabled = current ?? false;
+        _busy = false;
+        _failed = current == null;
+      });
+    }
+  }
+
+  Future<void> _set(bool enabled) async {
+    if (_busy) return;
+    setState(() => _busy = true);
+    final saved = await widget.inspections.setNotificationLiveSpeed(enabled);
+    if (mounted) {
+      setState(() {
+        _enabled = saved ?? _enabled;
+        _busy = false;
+        _failed = saved != enabled;
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final zh = context.t.isZh;
+    return SwitchListTile(
+      key: const Key('notification-live-speed'),
+      title: Text(zh ? '通知栏实时网速' : 'Live speed in notification'),
+      subtitle: _failed
+          ? Text(zh ? '暂时无法确认设置' : 'Setting could not be confirmed')
+          : null,
+      secondary: const ExperienceIconTile(Icons.speed_rounded),
+      value: _enabled,
+      onChanged: _busy ? null : _set,
+    );
   }
 }
 

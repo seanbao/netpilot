@@ -14,6 +14,7 @@ import android.widget.Toast
 import app.netpilot.contract.v1.ReadLiveSelectorGroupsResponse
 import io.nekohasekai.mihomo.Mihomo
 import io.nekohasekai.netpilot.Netpilot
+import org.json.JSONObject
 import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.ThreadPoolExecutor
@@ -1730,6 +1731,19 @@ class NetpilotVpnService : VpnService() {
     }
     private val frameworkHost: AndroidVpnServiceFrameworkHost
         get() = frameworkHostOwner.value
+    private val notificationLiveSpeed = AndroidVpnLiveSpeedThrottle()
+    private val notificationIdleHandler = lazy { Handler(Looper.getMainLooper()) }
+    private val notificationIdleLock = Any()
+    private var notificationIdleRequest: AndroidRuntimeMonitorRequest? = null
+    private var notificationIdleQueued = false
+    private var notificationIdleRetired = false
+    private val notificationIdleRefresh = Runnable {
+        val request = synchronized(notificationIdleLock) {
+            notificationIdleQueued = false
+            notificationIdleRequest
+        } ?: return@Runnable
+        offerNotificationLiveSpeed(request, AndroidVpnNotificationSpeed.Idle)
+    }
     private val commandServerCoordinator = AndroidCommandServerCoordinator(
         setupRuntime = { NetpilotRuntime.setup(applicationContext) },
         // Keep the lazy receiver behind invocation. A bound member reference would evaluate
@@ -1821,6 +1835,7 @@ class NetpilotVpnService : VpnService() {
                 ordinaryObservations = AndroidOrdinaryRouteObservation,
                 initialSelectorControlRevision = request.selectorControlState.revision,
                 initialOverriddenSelectorGroups = request.selectorControlState.overriddenGroups,
+                onNotificationSpeedTick = { hasActive -> sampleNotificationLiveSpeed(request, hasActive) },
             )
         },
         onConnectionFailed = ::handleRuntimeMonitorDisconnected,
@@ -4496,6 +4511,10 @@ class NetpilotVpnService : VpnService() {
     }
 
     private fun retireFrameworkNotificationReplay() {
+        synchronized(notificationIdleLock) {
+            notificationIdleRetired = true
+            setNotificationIdleRequest(null)
+        }
         if (frameworkHostOwner.isInitialized()) {
             frameworkHostOwner.value.retireNotificationReplay()
         }
@@ -4628,6 +4647,95 @@ class NetpilotVpnService : VpnService() {
         if (instanceComposition.snapshot().ownerLease != expectedLease || activeService !== this) return null
         val snapshot = runtimeMonitorCoordinator.readLiveConnectionTelemetry(request)
         return snapshot.takeIf { instanceComposition.snapshot().ownerLease == expectedLease && activeService === this }
+    }
+
+    internal fun resolveLiveConnectionIdFromProcess(
+        expectedLease: AndroidVpnServiceOwnerLease,
+        request: AndroidLiveConnectionRequest,
+        producerEpoch: String,
+        observationId: String,
+    ): String? {
+        if (instanceComposition.snapshot().ownerLease != expectedLease || activeService !== this) return null
+        val id = runtimeMonitorCoordinator.resolveLiveConnectionId(request, producerEpoch, observationId)
+        return id.takeIf { instanceComposition.snapshot().ownerLease == expectedLease && activeService === this }
+    }
+
+    private fun sampleNotificationLiveSpeed(request: AndroidRuntimeMonitorRequest, hasActive: Boolean) {
+        if (!AndroidVpnNotificationSpeedPreference.enabled(this)) return
+        setNotificationIdleRequest(request.takeUnless { hasActive })
+        val speed = if (hasActive) {
+            val rates = JSONObject(Mihomo.trafficJSON())
+            AndroidVpnNotificationSpeed(rates.getLong("upload").coerceAtLeast(0),
+                rates.getLong("download").coerceAtLeast(0))
+        } else AndroidVpnNotificationSpeed.Idle
+        if (!offerNotificationLiveSpeed(request, speed) && !hasActive) scheduleNotificationIdleRefresh()
+    }
+
+    private fun offerNotificationLiveSpeed(
+        request: AndroidRuntimeMonitorRequest,
+        speed: AndroidVpnNotificationSpeed,
+    ): Boolean {
+        val update = notificationLiveSpeed.sample(request.observationOwnerEpoch, speed, SystemClock.elapsedRealtime())
+            ?: return false
+        val accepted = AndroidNetpilotTunnelTransitions.dispatch(
+            name = "vpn-notification-live-speed",
+            onAcceptedFailure = { notificationLiveSpeed.settle(update, false, SystemClock.elapsedRealtime()) },
+        ) {
+            var published = false
+            try {
+                published = runCatching {
+                    AndroidVpnNotificationSpeedPreference.enabled(this) &&
+                        runtimeMonitorCoordinator.isCurrentActiveRequest(request) &&
+                        updateNotificationSpeedSubtext(update.subtext)
+                }.getOrDefault(false)
+            } finally {
+                notificationLiveSpeed.settle(update, published, SystemClock.elapsedRealtime())
+            }
+            if (published && !update.idle) scheduleNotificationIdleRefresh()
+        }
+        if (!accepted) notificationLiveSpeed.settle(update, false, SystemClock.elapsedRealtime())
+        return accepted
+    }
+
+    private fun setNotificationIdleRequest(request: AndroidRuntimeMonitorRequest?) {
+        synchronized(notificationIdleLock) {
+            notificationIdleRequest = request.takeUnless { notificationIdleRetired }
+            if (notificationIdleRequest == null && notificationIdleQueued) {
+                notificationIdleHandler.value.removeCallbacks(notificationIdleRefresh)
+                notificationIdleQueued = false
+            }
+        }
+    }
+
+    private fun scheduleNotificationIdleRefresh() {
+        synchronized(notificationIdleLock) {
+            if (notificationIdleRequest == null || notificationIdleQueued) return
+            val waitMs = notificationLiveSpeed.idleDelayMs(SystemClock.elapsedRealtime()) ?: return
+            notificationIdleQueued = notificationIdleHandler.value.postDelayed(notificationIdleRefresh, waitMs)
+        }
+    }
+
+    internal fun clearNotificationLiveSpeed() {
+        setNotificationIdleRequest(null)
+        if (!notificationLiveSpeed.disable()) return
+        AndroidNetpilotTunnelTransitions.dispatch(
+            name = "clear-vpn-notification-live-speed",
+            onAcceptedFailure = {},
+        ) {
+            runCatching {
+                if (!AndroidVpnNotificationSpeedPreference.enabled(this)) updateNotificationSpeedSubtext(null)
+            }
+            Unit
+        }
+    }
+
+    private fun updateNotificationSpeedSubtext(subtext: String?): Boolean {
+        var applied = false
+        durableLifecycle.runIfActive {
+            val target = currentNotificationStopTarget() ?: return@runIfActive
+            applied = frameworkHost.updateLiveSpeed(target, subtext)
+        }
+        return applied
     }
 
     /**

@@ -17,6 +17,7 @@ class MainActivity : FlutterActivity() {
     private val firstFlutterUi = CountDownLatch(1)
     private var vpnPermissionGeneration: Long? = null
     private var activityRequestLifecycle: AndroidActivityRequestLifecycleAdapter? = null
+    private var qrScanner: AndroidQrScanChannel? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         val launchIntent = intent?.takeIf(launchHandoffs::handles)
@@ -50,6 +51,7 @@ class MainActivity : FlutterActivity() {
             }
         } catch (failure: Throwable) {
             launchHandoffs.close()
+            qrScanner?.close()
             activityRequestLifecycle?.detach()
             activityRequestLifecycle = null
             composition.vpnPermissionLifecycle.destroyed(generation)
@@ -92,6 +94,8 @@ class MainActivity : FlutterActivity() {
             flutterEngine.dartExecutor.binaryMessenger,
         )
         launchHandoffs.register(flutterEngine.dartExecutor.binaryMessenger)
+        qrScanner?.close()
+        qrScanner = AndroidQrScanChannel(this, flutterEngine.dartExecutor.binaryMessenger)
     }
 
     override fun onFlutterUiDisplayed() {
@@ -108,6 +112,8 @@ class MainActivity : FlutterActivity() {
 
     override fun onDestroy() {
         if (isChangingConfigurations) launchHandoffs.detach() else launchHandoffs.close()
+        qrScanner?.close()
+        qrScanner = null
         composition.beginDestroy()
         activityRequestLifecycle?.detach()
         activityRequestLifecycle = null
@@ -147,6 +153,10 @@ class MainActivity : FlutterActivity() {
             return
         }
         super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == AndroidQrScanChannel.REQUEST_CODE) {
+            qrScanner?.receive(resultCode, data)
+            return
+        }
         if (requestCode == AndroidActivityRequestFrameworkLauncher.DIAGNOSTICS_EXPORT_REQUEST_CODE) {
             val destination = data?.data
             when (

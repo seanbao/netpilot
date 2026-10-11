@@ -270,6 +270,7 @@ internal data class AndroidVpnNotificationPresentation<Token : Any>(
     val stop: Token?,
     val stopTarget: String?,
     val stamp: AndroidPlatformNotificationReceiptStamp?,
+    val subtext: String? = null,
 )
 
 internal fun <Token : Any> publishChangedVpnNotification(
@@ -320,6 +321,7 @@ internal class AndroidVpnNotificationController(
     private val retainedDurableStamp = AtomicReference<AndroidPlatformNotificationReceiptStamp?>(null)
     private val durableStampAdopted = AtomicBoolean(false)
     private val frameworkNotifications = AndroidVpnFrameworkNotificationArbiter<Notification>()
+    private var liveSpeedSubtext: Pair<AndroidVpnNotificationStopTarget, String>? = null
 
     fun text(key: NativeNotificationText): String {
         return nativeNotificationText(languageProvider(), key)
@@ -352,6 +354,34 @@ internal class AndroidVpnNotificationController(
         }
     }
 
+    /** Reuses the exact active notification's actions and receipt. Only subtext is cosmetic. */
+    fun updateLiveSpeed(expectedTarget: AndroidVpnNotificationStopTarget, subtext: String?): Boolean =
+        synchronized(publicationLock) {
+            if (subtext == null) liveSpeedSubtext = null
+            val manager = notificationManager()
+            val active = manager.activeNotifications.singleOrNull { it.id == notificationID && it.tag == null }
+                ?.notification ?: return@synchronized false
+            val current = active.presentation() ?: return@synchronized false
+            val target = current.stamp?.stopTarget ?: standaloneStopTarget(active.extras)
+            if (target != expectedTarget || !isRunningTitle(current.title) ||
+                !stopActionMatchesTarget(context, current.stop, target)
+            ) return@synchronized false
+            if (current.subtext != subtext) {
+                val updated = Notification.Builder.recoverBuilder(context, active.clone())
+                    .setSubText(subtext)
+                    .setOnlyAlertOnce(true)
+                    .build()
+                frameworkNotifications.prepareForPublication(updated)
+                manager.notify(notificationID, updated)
+            }
+            liveSpeedSubtext = subtext?.let { expectedTarget to it }
+            true
+        }
+
+    private fun isRunningTitle(title: String): Boolean =
+        title == nativeNotificationText("zh", NativeNotificationText.RUNNING_TITLE) ||
+            title == nativeNotificationText("en", NativeNotificationText.RUNNING_TITLE)
+
     private fun Notification.presentation(): AndroidVpnNotificationPresentation<PendingIntent>? {
         if (flags and Notification.FLAG_ONGOING_EVENT == 0 || (actions?.size ?: 0) > 1) return null
         val action = actions?.singleOrNull()
@@ -366,6 +396,7 @@ internal class AndroidVpnNotificationController(
             stop = action?.actionIntent,
             stopTarget = extras.getString(EXTRA_ACTION_STOP_TARGET),
             stamp = stamp,
+            subtext = extras.getCharSequence(Notification.EXTRA_SUB_TEXT)?.toString(),
         )
     }
 
@@ -667,6 +698,9 @@ internal class AndroidVpnNotificationController(
             builder.addExtras(Bundle().apply { putString(EXTRA_ACTION_STOP_TARGET, target.value) })
         }
         stamp?.let { builder.addExtras(receiptExtras(it)) }
+        liveSpeedSubtext?.takeIf { it.first == actionTarget && isRunningTitle(title) }?.let { (_, subtext) ->
+            builder.setSubText(subtext).setOnlyAlertOnce(true)
+        }
         return builder.build()
     }
 

@@ -1,0 +1,390 @@
+package app.netpilot.android
+
+import android.Manifest
+import android.app.Activity
+import android.content.ContentResolver
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.content.res.Configuration
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.SurfaceTexture
+import android.hardware.camera2.CameraManager
+import android.hardware.display.DisplayManager
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.os.CancellationSignal
+import android.os.Handler
+import android.os.HandlerThread
+import android.os.Looper
+import android.view.Gravity
+import android.view.TextureView
+import android.view.View
+import android.view.WindowInsets
+import android.widget.Button
+import android.widget.FrameLayout
+import android.widget.ImageButton
+import android.widget.LinearLayout
+import android.widget.TextView
+import java.util.Locale
+import kotlin.math.roundToInt
+
+/** This private screen returns validated import fields to the form that opened it. */
+class AndroidQrScanActivity : Activity(), TextureView.SurfaceTextureListener {
+    private val main = Handler(Looper.getMainLooper())
+    private val frameWorker = lazy { HandlerThread("netpilot-qr-frames").apply { start() } }
+    private lateinit var localized: android.content.Context
+    private lateinit var texture: TextureView
+    private lateinit var hint: TextView
+    private lateinit var pickImage: Button
+    private var camera: AndroidQrCamera? = null
+    private var resumed = false
+    private var permissionAsked = false
+    private var picking = false
+    private var cameraUnavailable = false
+    private var imageRead: CancellationSignal? = null
+
+    @Suppress("DEPRECATION")
+    override fun onCreate(state: Bundle?) {
+        super.onCreate(state)
+        permissionAsked = state?.getBoolean("permissionAsked") == true
+        picking = state?.getBoolean("picking") == true
+        val locale = if (intent.getBooleanExtra(LANGUAGE, false)) Locale.SIMPLIFIED_CHINESE else Locale.US
+        localized = createConfigurationContext(Configuration(resources.configuration).apply { setLocale(locale) })
+        cameraUnavailable = !packageManager.hasSystemFeature(PackageManager.FEATURE_CAMERA_ANY)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) window.setDecorFitsSystemWindows(false)
+        setContentView(scannerLayout())
+        showCameraHint()
+    }
+
+    override fun onSaveInstanceState(state: Bundle) {
+        state.putBoolean("permissionAsked", permissionAsked)
+        state.putBoolean("picking", picking)
+        super.onSaveInstanceState(state)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        resumed = true
+        if (!cameraUnavailable && !permissionAsked && !picking && !hasPermission()) {
+            permissionAsked = true
+            requestPermissions(arrayOf(Manifest.permission.CAMERA), CAMERA_PERMISSION)
+        }
+        startCamera()
+    }
+
+    override fun onPause() {
+        resumed = false
+        stopCamera()
+        super.onPause()
+    }
+
+    override fun onDestroy() {
+        stopCamera()
+        val read = imageRead
+        imageRead = null
+        // A document provider may block cancellation; keep that Binder call off the UI thread.
+        if (read != null) cancelImageRead(read)
+        if (frameWorker.isInitialized()) frameWorker.value.quitSafely()
+        super.onDestroy()
+    }
+
+    override fun onRequestPermissionsResult(code: Int, permissions: Array<out String>, results: IntArray) {
+        super.onRequestPermissionsResult(code, permissions, results)
+        if (code != CAMERA_PERMISSION) return
+        showCameraHint()
+        startCamera()
+    }
+
+    private fun hasPermission() = checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
+
+    private fun startCamera() {
+        if (!resumed || !texture.isAvailable || picking || imageRead != null || cameraUnavailable ||
+            camera != null || !hasPermission() || isFinishing
+        ) return
+        val manager = getSystemService(CameraManager::class.java) ?: return cameraFailed()
+        camera = AndroidQrCamera(manager, getSystemService(DisplayManager::class.java), texture,
+            main, Handler(frameWorker.value.looper),
+            onDecoded = { result ->
+                if (!isFinishing && resumed && !picking && imageRead == null) {
+                    if (result == null) setHint(R.string.qr_scan_invalid_link) else finishWith(result)
+                }
+            },
+            onUnavailable = ::cameraFailed,
+        )
+        camera?.open()
+    }
+
+    private fun cameraFailed() {
+        cameraUnavailable = true
+        stopCamera()
+        showCameraHint()
+    }
+
+    private fun stopCamera() {
+        camera?.close()
+        camera = null
+    }
+
+    override fun onSurfaceTextureAvailable(surface: SurfaceTexture, width: Int, height: Int) = startCamera()
+    override fun onSurfaceTextureSizeChanged(surface: SurfaceTexture, width: Int, height: Int) {
+        camera?.updateTransform()
+    }
+    override fun onSurfaceTextureUpdated(surface: SurfaceTexture) = Unit
+    override fun onSurfaceTextureDestroyed(surface: SurfaceTexture): Boolean {
+        stopCamera()
+        return true
+    }
+
+    @Suppress("DEPRECATION")
+    private fun pickQrImage() {
+        if (picking || imageRead != null) return
+        picking = true
+        stopCamera()
+        try {
+            startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                addCategory(Intent.CATEGORY_OPENABLE)
+                type = "image/*"
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }, PICK_IMAGE)
+        } catch (_: RuntimeException) {
+            picking = false
+            startCamera()
+            setHint(R.string.qr_scan_image_failed)
+        }
+    }
+
+    @Deprecated("Receives the result of the system document picker.")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode != PICK_IMAGE) return
+        picking = false
+        if (resultCode != RESULT_OK) {
+            startCamera()
+            return
+        }
+        val uri = data?.data?.takeIf {
+            it.scheme == ContentResolver.SCHEME_CONTENT && !it.authority.isNullOrBlank() &&
+                it.toString().length <= AndroidLaunchHandoffParser.MAX_CONTENT_URI_LENGTH
+        }
+        if (uri == null) {
+            setHint(R.string.qr_scan_image_failed)
+            startCamera()
+        } else {
+            readImage(uri)
+        }
+    }
+
+    private fun readImage(uri: Uri) {
+        val read = CancellationSignal()
+        imageRead = read
+        stopCamera()
+        pickImage.isEnabled = false
+        setHint(R.string.qr_scan_reading)
+        val resolver = applicationContext.contentResolver
+        val started = imageReads.execute(
+            timeoutMs = AndroidActivityRequestLimits.PROFILE_FILE_READ_TIMEOUT_MS,
+            action = {
+                val (subscription, message) = try {
+                    val frame = imageLuminance(resolver, uri, read)
+                    val decoded = frame?.let { AndroidQrDecoder.decode(it.width, it.height, it.pixels) }
+                    val result = decoded?.let(AndroidLaunchHandoffParser::scannedSubscription)
+                    result to when {
+                        frame == null -> R.string.qr_scan_image_failed
+                        decoded == null -> R.string.qr_scan_no_code
+                        else -> R.string.qr_scan_invalid_link
+                    }
+                } catch (_: Exception) {
+                    null to R.string.qr_scan_image_failed
+                }
+                main.post { imageResult(read, subscription, message) }
+            },
+            onTimeout = {
+                main.post { imageResult(read, null, R.string.qr_scan_image_failed) }
+                runCatching(read::cancel)
+            },
+        )
+        if (!started) imageResult(read, null, R.string.qr_scan_image_failed)
+    }
+
+    private fun imageResult(read: CancellationSignal, result: AndroidLaunchHandoff.Subscription?, message: Int) {
+        if (imageRead !== read || isFinishing || isDestroyed) return
+        imageRead = null
+        pickImage.isEnabled = true
+        if (result != null) {
+            finishWith(result)
+        } else {
+            setHint(message)
+            startCamera()
+        }
+    }
+
+    private fun finishWith(subscription: AndroidLaunchHandoff.Subscription) {
+        setResult(RESULT_OK, Intent().putExtra(URL, subscription.url).putExtra(NAME, subscription.name))
+        finish()
+    }
+
+    private fun showCameraHint() = setHint(when {
+        cameraUnavailable -> R.string.qr_scan_camera_unavailable
+        !hasPermission() -> R.string.qr_scan_camera_denied
+        else -> R.string.qr_scan_hint
+    })
+
+    private fun setHint(message: Int) {
+        val text = localized.getText(message)
+        if (hint.text != text) hint.text = text
+    }
+
+    private fun scannerLayout(): View {
+        val brand = localized.getColor(R.color.netpilot_brand_deep)
+        val root = LinearLayout(localized).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(localized.getColor(R.color.netpilot_canvas))
+            setPadding(dp(16), dp(12), dp(16), dp(12))
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                setOnApplyWindowInsetsListener { view, insets ->
+                    val safe = insets.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout())
+                    view.setPadding(safe.left + dp(16), safe.top + dp(12), safe.right + dp(16), safe.bottom + dp(12))
+                    insets
+                }
+            }
+        }
+        val header = LinearLayout(localized).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            addView(TextView(localized).apply {
+                text = localized.getText(R.string.qr_scan_title)
+                textSize = 22f
+                setTextColor(brand)
+            }, LinearLayout.LayoutParams(0, -2, 1f))
+            addView(ImageButton(localized).apply {
+                setImageResource(android.R.drawable.ic_menu_close_clear_cancel)
+                setColorFilter(brand)
+                contentDescription = localized.getText(R.string.qr_scan_close)
+                setOnClickListener { finish() }
+            }, LinearLayout.LayoutParams(dp(48), dp(48)))
+        }
+        texture = TextureView(localized).also { it.surfaceTextureListener = this }
+        val viewfinder = FrameLayout(localized).apply {
+            setBackgroundColor(0xffdce8f6.toInt())
+            addView(texture, FrameLayout.LayoutParams(-1, -1))
+            addView(QrViewfinder(), FrameLayout.LayoutParams(-1, -1))
+        }
+        hint = TextView(localized).apply {
+            textSize = 15f
+            setTextColor(brand)
+            gravity = Gravity.CENTER_VERTICAL
+            minimumHeight = dp(48)
+            setPadding(0, dp(8), 0, dp(8))
+            accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+        }
+        pickImage = Button(localized).apply {
+            text = localized.getText(R.string.qr_scan_pick)
+            isAllCaps = false
+            minimumHeight = dp(48)
+            setOnClickListener { pickQrImage() }
+        }
+        root.addView(header)
+        root.addView(viewfinder, LinearLayout.LayoutParams(-1, 0, 1f))
+        root.addView(hint)
+        root.addView(pickImage, LinearLayout.LayoutParams(-1, -2))
+        return root
+    }
+
+    private fun dp(value: Int) = (value * resources.displayMetrics.density).roundToInt()
+
+    private inner class QrViewfinder : View(localized) {
+        private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+
+        override fun onDraw(canvas: Canvas) {
+            val size = minOf(width, height) * 0.78f
+            val left = (width - size) / 2f
+            val top = (height - size) / 2f
+            val right = left + size
+            val bottom = top + size
+            paint.color = 0x580d2540
+            canvas.drawRect(0f, 0f, width.toFloat(), top, paint)
+            canvas.drawRect(0f, top, left, bottom, paint)
+            canvas.drawRect(right, top, width.toFloat(), bottom, paint)
+            canvas.drawRect(0f, bottom, width.toFloat(), height.toFloat(), paint)
+            paint.color = 0x66a8ddff
+            paint.strokeWidth = dp(1).toFloat()
+            for (i in 1..3) {
+                val step = size * i / 4
+                canvas.drawLine(left + step, top, left + step, bottom, paint)
+                canvas.drawLine(left, top + step, right, top + step, paint)
+            }
+            paint.color = 0xffa8ddff.toInt()
+            paint.strokeWidth = dp(3).toFloat()
+            val corner = size * 0.13f
+            for ((x, inwardX) in listOf(left to 1, right to -1)) {
+                for ((y, inwardY) in listOf(top to 1, bottom to -1)) {
+                    canvas.drawLine(x, y, x + inwardX * corner, y, paint)
+                    canvas.drawLine(x, y, x, y + inwardY * corner, paint)
+                }
+            }
+        }
+    }
+
+    internal companion object {
+        const val LANGUAGE = "qrScanChinese"
+        const val URL = "qrSubscriptionUrl"
+        const val NAME = "qrSubscriptionName"
+        private const val CAMERA_PERMISSION = 1
+        private const val PICK_IMAGE = 2
+        private const val MAX_SOURCE_PIXELS = 100_000_000L
+        private val imageReads by lazy { AndroidBoundedProfileFileReadExecutor() }
+
+        private fun cancelImageRead(read: CancellationSignal) {
+            // The read lane's deadline also owns cancellation if a provider stops responding.
+            if (!read.isCanceled) {
+                imageReads.execute(1_000, action = { runCatching(read::cancel) }, onTimeout = {})
+            }
+        }
+
+        private class Luminance(val width: Int, val height: Int, val pixels: ByteArray)
+
+        private fun imageLuminance(resolver: ContentResolver, uri: Uri, read: CancellationSignal): Luminance? {
+            fun decode(options: BitmapFactory.Options): Bitmap? {
+                read.throwIfCanceled()
+                return resolver.openAssetFileDescriptor(uri, "r", read)?.use { descriptor ->
+                    descriptor.createInputStream().use { BitmapFactory.decodeStream(it, null, options) }
+                }
+            }
+            val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            decode(options)
+            val width = options.outWidth
+            val height = options.outHeight
+            if (width < 21 || height < 21 || width.toLong() * height > MAX_SOURCE_PIXELS) return null
+            var scale = 1
+            while ((maxOf(width, height).toLong() + scale - 1) / scale > AndroidQrDecoder.MAX_SIDE) scale *= 2
+            options.inJustDecodeBounds = false
+            options.inSampleSize = scale
+            options.inPreferredConfig = Bitmap.Config.ARGB_8888
+            val bitmap = decode(options) ?: return null
+            return try {
+                read.throwIfCanceled()
+                if (bitmap.width !in 21..AndroidQrDecoder.MAX_SIDE ||
+                    bitmap.height !in 21..AndroidQrDecoder.MAX_SIDE
+                ) return null
+                val pixels = ByteArray(bitmap.width * bitmap.height)
+                val row = IntArray(bitmap.width)
+                for (y in 0 until bitmap.height) {
+                    bitmap.getPixels(row, 0, row.size, 0, y, row.size, 1)
+                    for (x in row.indices) {
+                        val color = row[x]
+                        val gray = (77 * Color.red(color) + 150 * Color.green(color) + 29 * Color.blue(color)) / 256
+                        val alpha = Color.alpha(color)
+                        pixels[y * row.size + x] = ((gray * alpha + 255 * (255 - alpha)) / 255).toByte()
+                    }
+                }
+                Luminance(bitmap.width, bitmap.height, pixels)
+            } finally {
+                bitmap.recycle()
+            }
+        }
+    }
+}

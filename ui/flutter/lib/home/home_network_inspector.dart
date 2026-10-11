@@ -2,6 +2,8 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import '../app_scope/app_launcher_icon.dart';
+
 import '../activity/access_path_map.dart';
 import '../activity/target_evidence_presentation.dart';
 import '../activity/target_recent_result.dart';
@@ -503,6 +505,8 @@ Future<void> showHomeLineDetails(
   ValueChanged<HomeNetworkConnection>? onRestoreRouting,
   AndroidConnectionOwnerView? appOwner,
   ValueChanged<String>? onManageAppScope,
+  AppLauncherIconLoader? loadAppIcon,
+  Future<bool> Function()? onCloseConnection,
 }) =>
     showHomeNetworkInspectionSheet<void>(
       context,
@@ -514,6 +518,8 @@ Future<void> showHomeLineDetails(
             line: line,
             appOwner: appOwner,
             onManageAppScope: onManageAppScope,
+            loadAppIcon: loadAppIcon,
+            onCloseConnection: onCloseConnection,
             onOpen: onOpen,
             onCheck: onCheck,
             onAdjustRouting: onAdjustRouting,
@@ -524,9 +530,12 @@ Future<void> showHomeLineDetails(
     );
 
 class HomeConnectionOwnerBadge extends StatelessWidget {
-  const HomeConnectionOwnerBadge({super.key, required this.owner});
+  const HomeConnectionOwnerBadge(
+      {super.key, required this.owner, this.loadAppIcon, this.iconSize = 24});
 
   final AndroidConnectionOwnerView owner;
+  final AppLauncherIconLoader? loadAppIcon;
+  final double iconSize;
 
   @override
   Widget build(BuildContext context) {
@@ -535,11 +544,22 @@ class HomeConnectionOwnerBadge extends StatelessWidget {
     return Tooltip(
       message:
           package == null || owner.label == null ? name : '$name · $package',
-      child: ExperienceStatusPill(
-        label: name,
-        icon: Icons.apps_rounded,
-        monospace: owner.label == null,
-      ),
+      child: loadAppIcon == null
+          ? ExperienceStatusPill(
+              label: name,
+              icon: Icons.apps_rounded,
+              monospace: owner.label == null)
+          : Row(mainAxisSize: MainAxisSize.min, children: [
+              AppLauncherIcon(
+                  packageName: package,
+                  uid: owner.uid,
+                  size: iconSize,
+                  load: loadAppIcon),
+              const SizedBox(width: 6),
+              Flexible(
+                  child: ExperienceStatusPill(
+                      label: name, monospace: owner.label == null)),
+            ]),
     );
   }
 }
@@ -551,6 +571,8 @@ class HomeLineDetails extends StatelessWidget {
       this.inPane = false,
       this.appOwner,
       this.onManageAppScope,
+      this.loadAppIcon,
+      this.onCloseConnection,
       this.onOpen,
       this.onCheck,
       this.onAdjustRouting,
@@ -561,6 +583,8 @@ class HomeLineDetails extends StatelessWidget {
   final bool inPane;
   final AndroidConnectionOwnerView? appOwner;
   final ValueChanged<String>? onManageAppScope;
+  final AppLauncherIconLoader? loadAppIcon;
+  final Future<bool> Function()? onCloseConnection;
   final ValueChanged<TargetIdentityView>? onOpen, onCheck, onAdjustRouting;
   final ValueChanged<HomeNetworkConnection>? onRestoreRouting;
   final NetPilotHaptics haptics;
@@ -630,7 +654,10 @@ class HomeLineDetails extends StatelessWidget {
                           runSpacing: 4,
                           crossAxisAlignment: WrapCrossAlignment.center,
                           children: [
-                            HomeConnectionOwnerBadge(owner: owner),
+                            HomeConnectionOwnerBadge(
+                                owner: owner,
+                                loadAppIcon: loadAppIcon,
+                                iconSize: 28),
                             if (owner.label != null && package != null)
                               Text(package,
                                   style:
@@ -640,6 +667,9 @@ class HomeLineDetails extends StatelessWidget {
                       ),
                     const SizedBox(height: 8),
                     Wrap(spacing: 8, runSpacing: 4, children: [
+                      if (onCloseConnection case final close?)
+                        _CloseConnectionButton(
+                            onClose: close, inPane: inPane, haptics: haptics),
                       if (package != null && onManageAppScope != null)
                         OutlinedButton.icon(
                           key: const Key('network-line-app-scope'),
@@ -715,6 +745,56 @@ class HomeLineDetails extends StatelessWidget {
   }
 }
 
+class _CloseConnectionButton extends StatefulWidget {
+  const _CloseConnectionButton(
+      {required this.onClose, required this.inPane, required this.haptics});
+
+  final Future<bool> Function() onClose;
+  final bool inPane;
+  final NetPilotHaptics haptics;
+
+  @override
+  State<_CloseConnectionButton> createState() => _CloseConnectionButtonState();
+}
+
+class _CloseConnectionButtonState extends State<_CloseConnectionButton> {
+  bool _pending = false;
+
+  Future<void> _close() async {
+    if (_pending) return;
+    setState(() => _pending = true);
+    unawaited(widget.haptics.selection());
+    var closed = false;
+    try {
+      closed = await widget.onClose();
+    } catch (_) {
+      // Transport errors leave the connection available for another attempt.
+    }
+    if (!mounted) return;
+    if (closed && !widget.inPane && ModalRoute.isCurrentOf(context) == true) {
+      Navigator.of(context).pop();
+    } else if (!closed) {
+      setState(() => _pending = false);
+      ScaffoldMessenger.maybeOf(context)
+        ?..hideCurrentSnackBar()
+        ..showSnackBar(SnackBar(
+            content: Text(
+                targetText(context, '未能断开连接', 'Could not close connection'))));
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => OutlinedButton.icon(
+        key: const Key('network-line-close-connection'),
+        onPressed: _pending ? null : _close,
+        style: OutlinedButton.styleFrom(
+            minimumSize: const Size(48, 48),
+            visualDensity: VisualDensity.standard),
+        icon: const Icon(Icons.link_off_rounded),
+        label: Text(targetText(context, '断开连接', 'Close connection')),
+      );
+}
+
 Future<void> showHomeNodeDetails(
   BuildContext context,
   Future<HomeNodeInspection?> inspection, {
@@ -722,6 +802,7 @@ Future<void> showHomeNodeDetails(
   ValueChanged<TargetIdentityView>? onCheck,
   ValueChanged<TargetIdentityView>? onAdjustRouting,
   ValueChanged<HomeNetworkConnection>? onRestoreRouting,
+  Future<void> Function(HomeNetworkConnection)? onInspectConnection,
 }) async {
   inspection.ignore();
   final line = await showHomeNetworkInspectionSheet<HomeNetworkConnection>(
@@ -755,6 +836,10 @@ Future<void> showHomeNodeDetails(
     ),
   );
   if (line != null && context.mounted) {
+    if (onInspectConnection != null) {
+      await onInspectConnection(line);
+      return;
+    }
     await showHomeLineDetails(context, line,
         onOpen: onOpen,
         onCheck: onCheck,

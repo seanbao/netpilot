@@ -8,6 +8,48 @@ import '../design/connection_controls.dart';
 import '../bridge/gen/netpilot/v1/common.pb.dart' as common;
 import '../bridge/control_v1_errors.dart';
 import '../bridge/daily_use_models.dart';
+import 'app_launcher_icon.dart';
+
+const _bypassPresets = [
+  (
+    zh: '金融支付',
+    en: 'Banking & Pay',
+    packages: {
+      'com.eg.android.AlipayGphone',
+      'com.unionpay',
+      'cmb.pb',
+      'com.chinamworld.main',
+      'com.chinamworld.bocmbci',
+      'com.icbc',
+      'com.android.bankabc',
+      'com.bankcomm.Bankcomm',
+      'com.citic.mobilebank',
+      'cn.com.cmbc.newmbank',
+      'com.pingan.bank',
+    },
+    prefixes: ['com.icbc.', 'cn.com.cmbc.'],
+  ),
+  (
+    zh: '国内影音社交',
+    en: 'Domestic Media & Social',
+    packages: {
+      'com.tencent.mm',
+      'com.tencent.mobileqq',
+      'com.sina.weibo',
+      'com.xingin.xhs',
+      'com.ss.android.ugc.aweme',
+      'com.smile.gifmaker',
+      'tv.danmaku.bili',
+      'com.tencent.qqlive',
+      'com.qiyi.video',
+      'com.youku.phone',
+      'com.hunantv.imgo.activity',
+      'com.netease.cloudmusic',
+      'com.tencent.qqmusic',
+    },
+    prefixes: ['com.ss.android.ugc.aweme.', 'tv.danmaku.bili.'],
+  ),
+];
 
 /// Edits one captured profile. Running updates use the Host's durable artifact
 /// replacement path; the form never issues a separate implicit VPN Start.
@@ -17,12 +59,14 @@ class AppVpnScopePage extends StatefulWidget {
       required this.client,
       required this.profileId,
       this.initialSearchQuery,
+      this.loadAppIcon,
       this.onSaved,
       this.connectionControlsBuilder});
   final ConnectionControlsBuilder? connectionControlsBuilder;
   final DailyUseClientPort client;
   final String profileId;
   final String? initialSearchQuery;
+  final AppLauncherIconLoader? loadAppIcon;
   final Future<void> Function(RuntimeMutationCommit)? onSaved;
 
   @override
@@ -485,14 +529,20 @@ class _AppVpnScopePageState extends State<AppVpnScopePage> {
                                             final app = visible[index];
                                             final label = app.label.trim();
                                             final package = app.packageName;
+                                            final icon = AppLauncherIcon(
+                                              packageName: _installedPackages
+                                                      .contains(package)
+                                                  ? package
+                                                  : null,
+                                              load: widget.loadAppIcon,
+                                            );
                                             if (_mode == 'all') {
                                               return ListTile(
                                                 key: ValueKey(
                                                     'app-scope-$package'),
                                                 minTileHeight: NetPilotLayout
                                                     .minimumTouchTarget,
-                                                leading: const Icon(
-                                                    Icons.apps_outlined),
+                                                leading: icon,
                                                 title: Text(label.isEmpty
                                                     ? package
                                                     : label),
@@ -519,6 +569,10 @@ class _AppVpnScopePageState extends State<AppVpnScopePage> {
                                               controlAffinity:
                                                   ListTileControlAffinity
                                                       .leading,
+                                              secondary:
+                                                  widget.loadAppIcon == null
+                                                      ? null
+                                                      : icon,
                                               value:
                                                   _selected.contains(package),
                                               title: Text(label.isNotEmpty
@@ -676,6 +730,7 @@ class _AppVpnScopePageState extends State<AppVpnScopePage> {
           if (visible != total && _mode != 'all')
             Text(text('显示 $visible 个应用', '$visible apps shown'),
                 style: theme.textTheme.bodySmall),
+          if (_mode == 'exclude') _quickBypassPresets(),
           if (hasAppKinds)
             Wrap(
               spacing: 6,
@@ -749,6 +804,34 @@ class _AppVpnScopePageState extends State<AppVpnScopePage> {
         ],
       ),
     );
+  }
+
+  Widget _quickBypassPresets() {
+    final chips = <Widget>[];
+    for (final preset in _bypassPresets) {
+      final matches = _installedPackages
+          .where((package) =>
+              preset.packages.contains(package) ||
+              preset.prefixes.any(package.startsWith))
+          .toSet();
+      if (matches.isEmpty) continue;
+      final additions = matches.difference(_selected);
+      chips.add(ActionChip(
+        avatar: Icon(
+            additions.isEmpty ? Icons.check_rounded : Icons.add_rounded,
+            size: 18),
+        label: Text('${text(preset.zh, preset.en)} (${matches.length})'),
+        materialTapTargetSize: MaterialTapTargetSize.padded,
+        visualDensity: VisualDensity.standard,
+        onPressed: _editingBlocked ||
+                additions.isEmpty ||
+                _selected.length + additions.length >
+                    AppVpnScopeView.maxPackages
+            ? null
+            : () => _selectMatching(additions),
+      ));
+    }
+    return Wrap(spacing: 8, runSpacing: 4, children: chips);
   }
 
   Widget _scopeModes(BuildContext context) {

@@ -51,6 +51,14 @@ Stream<AndroidLaunchHandoff> androidLaunchHandoffs() =>
         .where((event) => event != null)
         .cast<AndroidLaunchHandoff>();
 
+Future<AndroidSubscriptionHandoff?> scanAndroidSubscriptionQr(
+    String language) async {
+  const channel = BasicMessageChannel<Object?>(
+      'netpilot/android-subscription-qr.v1', StandardMessageCodec());
+  final result = AndroidLaunchHandoff.decode(await channel.send(language));
+  return result is AndroidSubscriptionHandoff ? result : null;
+}
+
 typedef NetPilotControlV1Exchange = Future<Uint8List> Function(
   Uint8List request,
   Duration timeout,
@@ -104,6 +112,55 @@ class NetPilotAndroidInspections {
 
   final BasicMessageChannel<Object?> _channel;
 
+  Future<Object?> _inspect(List<Object?> request, Duration timeout) async {
+    try {
+      return await _channel.send(request).timeout(timeout);
+    } on TimeoutException {
+      return null;
+    } on PlatformException {
+      return null;
+    }
+  }
+
+  Future<Uint8List?> loadInstalledAppIcon(String packageName,
+      {int? uid}) async {
+    final response = await _inspect(
+        ['installedAppIcon', packageName, uid], const Duration(seconds: 3));
+    return response is Uint8List && response.length <= 64 * 64 * 5
+        ? response
+        : null;
+  }
+
+  Future<bool?> readNotificationLiveSpeed() async {
+    final value = await _inspect(
+        const ['notificationLiveSpeed'], const Duration(seconds: 3));
+    return value is bool ? value : null;
+  }
+
+  Future<bool?> setNotificationLiveSpeed(bool enabled) async {
+    final value = await _inspect(
+        ['setNotificationLiveSpeed', enabled], const Duration(seconds: 3));
+    return value is bool ? value : null;
+  }
+
+  Future<bool> closeConnection(RuntimeEvidenceOwner owner, String producerEpoch,
+          String observationId) async =>
+      await _inspect([
+        'closeConnection',
+        ..._connectionOwner(owner),
+        producerEpoch,
+        observationId,
+      ], const Duration(seconds: 4)) ==
+      true;
+
+  List<Object> _connectionOwner(RuntimeEvidenceOwner owner) => [
+        owner.profileId,
+        owner.session.opaqueId,
+        owner.session.generation,
+        owner.session.revision,
+        owner.artifact.configSha256,
+      ];
+
   Future<Map<String, bool>> installedAppKinds() async {
     try {
       final response = await _channel.send(const ['installedAppKinds']).timeout(
@@ -119,21 +176,10 @@ class NetPilotAndroidInspections {
 
   Future<AndroidLiveConnectionTelemetry?> readLiveConnectionTelemetry(
       RuntimeEvidenceOwner owner) async {
-    try {
-      final response = await _channel.send([
-        'liveConnectionTelemetry',
-        owner.profileId,
-        owner.session.opaqueId,
-        owner.session.generation,
-        owner.session.revision,
-        owner.artifact.configSha256,
-      ]).timeout(const Duration(seconds: 2));
-      return AndroidLiveConnectionTelemetry.decode(response);
-    } on TimeoutException {
-      return null;
-    } on PlatformException {
-      return null;
-    }
+    final response = await _inspect(
+        ['liveConnectionTelemetry', ..._connectionOwner(owner)],
+        const Duration(seconds: 2));
+    return AndroidLiveConnectionTelemetry.decode(response);
   }
 
   Future<Map<String, int?>?> probeSelectorGroup({

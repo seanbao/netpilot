@@ -16,7 +16,9 @@ import '../app_operation_coordinator.dart';
 import '../app_operation_state.dart';
 import '../app_route.dart';
 import '../bridge/control_v1_errors.dart';
+import '../bridge/control_v1_transport.dart' show NetPilotAndroidInspections;
 import '../bridge/gen/netpilot/v1/common.pb.dart' as common;
+import '../bridge/gen/netpilot/v1/control.pb.dart' as pb;
 import '../bridge/host_control_coordinator.dart';
 import '../bridge/models.dart';
 import '../bridge/daily_use_models.dart';
@@ -556,6 +558,9 @@ class HomeController extends ChangeNotifier {
     }
     unawaited(syncTunnelStatus(ensureFreshAfterActive: true));
   }
+
+  NetPilotAndroidInspections? get androidInspections =>
+      _bridge.androidInspections;
 
   TargetEvidenceClientPort? get targetEvidenceClient =>
       _bridge.targetEvidenceClient;

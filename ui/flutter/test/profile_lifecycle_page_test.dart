@@ -8,13 +8,22 @@ import 'package:fixnum/fixnum.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart'
-    show MethodChannel, PlatformException, StandardMethodCodec, SystemChannels;
+    show
+        BasicMessageChannel,
+        MethodChannel,
+        PlatformException,
+        StandardMessageCodec,
+        StandardMethodCodec,
+        SystemChannels;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:netpilot/app/netpilot_app.dart';
 import 'package:netpilot/app/netpilot_theme.dart';
 import 'package:netpilot/app_strings.dart';
 import 'package:netpilot/bridge/control_v1_errors.dart';
-import 'package:netpilot/bridge/control_v1_transport.dart' show androidLaunchHandoffs;
+import 'package:netpilot/bridge/android_launch_handoff.dart'
+    show AndroidSubscriptionHandoff;
+import 'package:netpilot/bridge/control_v1_transport.dart'
+    show androidLaunchHandoffs, scanAndroidSubscriptionQr;
 import 'package:netpilot/bridge/daily_use_models.dart';
 import 'package:netpilot/bridge/gen/netpilot/v1/common.pb.dart' as common;
 import 'package:netpilot/bridge/models.dart';
@@ -38,6 +47,60 @@ import 'support/product_test_fonts.dart';
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   setUpAll(loadProductTestFonts);
+
+  for (final language in AppLanguage.values) {
+    testWidgets('QR scan only prefills the subscription at 1.3x $language',
+        (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(320, 640);
+      addTearDown(tester.view.reset);
+      _mockClipboard(() async => null);
+      const channel = BasicMessageChannel<Object?>(
+          'netpilot/android-subscription-qr.v1', StandardMessageCodec());
+      final messenger = tester.binding.defaultBinaryMessenger;
+      final requests = <Object?>[];
+      messenger.setMockDecodedMessageHandler(channel, (message) async {
+        requests.add(message);
+        return {
+          'kind': 'subscription',
+          'url': 'https://example.com/sub.yaml',
+          'name': 'Travel'
+        };
+      });
+      addTearDown(() => messenger.setMockDecodedMessageHandler(channel, null));
+      final h = _Harness(language: language);
+      await h.mount(tester,
+          creationSource: ProfileCreationSource.subscription,
+          scanSubscriptionQr: scanAndroidSubscriptionQr,
+          scale: 1.3);
+      expect(requests, isEmpty);
+      final scan = find.byKey(const Key('subscription-import-scan-qr'));
+      await tester.ensureVisible(scan);
+      expect(tester.getSize(scan).height, greaterThanOrEqualTo(48));
+      expect(find.text(language == AppLanguage.zh ? '扫码导入' : 'Scan QR'),
+          findsOneWidget);
+      await tester.tap(scan);
+      await tester.pumpAndSettle();
+      expect(requests, [language == AppLanguage.zh ? 'zh' : 'en']);
+      expect(
+          tester
+              .widget<TextField>(
+                  find.byKey(const Key('subscription-import-url')))
+              .controller!
+              .text,
+          'https://example.com/sub.yaml');
+      expect(
+          tester
+              .widget<TextField>(
+                  find.byKey(const Key('subscription-import-name')))
+              .controller!
+              .text,
+          'Travel');
+      expect(h.client.downloads, isEmpty);
+      expect(h.client.applies, isEmpty);
+      expect(tester.takeException(), isNull);
+    });
+  }
 
   for (final language in AppLanguage.values) {
     for (final scale in [1.2, 1.3]) {
@@ -2407,10 +2470,12 @@ class _Harness {
       {ProfileView? profile,
       bool nested = false,
       double scale = 1,
+      Future<AndroidSubscriptionHandoff?> Function(String)? scanSubscriptionQr,
       ProfileCreationSource? creationSource}) async {
     final page = ProfileLifecyclePage(
       key: const ValueKey('maintenance'),
       creationSource: creationSource,
+      scanSubscriptionQr: scanSubscriptionQr,
       client: client,
       connectionControlsBuilder: controller == null
           ? null

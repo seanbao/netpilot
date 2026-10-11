@@ -118,6 +118,47 @@ Widget _app(_Client client,
 }
 
 void main() {
+  for (final nearLimit in [false, true]) {
+    testWidgets(
+        'exclude presets use installed matches and respect the cap $nearLimit',
+        (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(360, 800);
+      addTearDown(tester.view.reset);
+      final client = _Client()
+        ..scope = AppVpnScopeView(
+            mode: 'exclude',
+            packages: [
+              if (nearLimit)
+                for (var i = 0; i < 511; i++) 'org.old.app$i'
+            ],
+            configurationRevision: 'revision-a')
+        ..apps = const [
+          InstalledAppView(
+              packageName: 'com.eg.android.AlipayGphone', label: 'Alipay'),
+          InstalledAppView(
+              packageName: 'com.icbc.mobile', label: 'Mobile Banking'),
+          InstalledAppView(
+              packageName: 'com.icbclookalike', label: 'Other app'),
+        ];
+      await tester.pumpWidget(_app(client, scale: 1.3));
+      await tester.pumpAndSettle();
+      final preset = find.widgetWithText(ActionChip, 'Banking & Pay (2)');
+      await _reveal(tester, preset);
+      expect(find.textContaining('Domestic Media & Social'), findsNothing);
+      expect(tester.widget<ActionChip>(preset).onPressed == null, nearLimit);
+      expect(tester.getSize(preset).height, greaterThanOrEqualTo(48));
+      if (!nearLimit) {
+        await tester.tap(preset);
+        await tester.pumpAndSettle();
+        expect(find.text('2 selected / 3 apps'), findsOneWidget);
+        expect(tester.widget<ActionChip>(preset).onPressed, isNull);
+      }
+      expect(client.calls, isEmpty);
+      expect(tester.takeException(), isNull);
+    });
+  }
+
   testWidgets('app rows are lazy and disambiguate labels only where needed',
       (tester) async {
     final client = _Client()

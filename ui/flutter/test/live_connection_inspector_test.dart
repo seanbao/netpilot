@@ -110,6 +110,68 @@ final _sheet = find.byType(BottomSheet);
 void main() {
   setUpAll(loadProductTestFonts);
 
+  testWidgets(
+      'closing an Android connection refreshes and removes just that live row',
+      (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(360, 790);
+    addTearDown(tester.view.reset);
+    disableMotion(tester);
+    final owner = trafficOwner('7');
+    final snapshot = _snapshot(owner);
+    final closed = <(RuntimeEvidenceOwner, String, String)>[];
+    final icons = <(String, int?)>[];
+    var reads = 0;
+    await tester.pumpWidget(_panel(
+        AppLanguage.en,
+        1.3,
+        Scaffold(
+            body: ListView(
+          children: [
+            HomeTrafficOverview(
+              owner: owner,
+              minimumStateVersion: targetFixtureVersion,
+              liveWorkspace: true,
+              read: (_) async {
+                reads++;
+                return snapshot;
+              },
+              readLiveConnectionTelemetry: (_) async =>
+                  AndroidLiveConnectionTelemetry(
+                      producerEpoch: _producer,
+                      capturedMs: 1,
+                      owners: const {'activity-0': _browser}),
+              loadAppIcon: (package, {uid}) async {
+                icons.add((package, uid));
+                return null;
+              },
+              closeConnection: (owner, epoch, id) async {
+                closed.add((owner, epoch, id));
+                return true;
+              },
+            )
+          ],
+        ))));
+    await tester.pumpAndSettle();
+    final row = _row('download.example:443');
+    await tester.ensureVisible(row);
+    await tester.tap(row);
+    await tester.pumpAndSettle();
+    final close = find.byKey(const Key('network-line-close-connection'));
+    expect(tester.getSize(close).height, greaterThanOrEqualTo(48));
+    expect(icons, contains((_browser.packageName, _browser.uid)));
+    final beforeClose = reads;
+    await tester.tap(close);
+    await tester.pumpAndSettle();
+    expect(closed, [(owner, _producer, 'activity-0')]);
+    expect(reads, greaterThan(beforeClose));
+    expect(row, findsNothing);
+    expect(_row('stream.example:443'), findsOneWidget);
+    expect(find.byType(BottomSheet), findsNothing);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   test('Android payload accepts bounded owner data and real rates', () {
     final id = 'connection-${'a' * 64}';
     final payload = {

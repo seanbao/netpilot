@@ -28,9 +28,13 @@ internal data class AndroidLiveConnectionTelemetry(
 internal object AndroidInspections {
     private const val CHANNEL = "netpilot/android-inspections"
     private val probing = AtomicBoolean()
+    private val closing = AtomicBoolean()
+    private val observationIdPattern = Regex("connection-[0-9a-f]{64}")
+    private val producerEpochPattern = Regex("rm1:[0-9a-f]{32}:[1-9][0-9]{0,18}")
 
     fun register(messenger: BinaryMessenger, context: Context): AutoCloseable {
         val apps = AndroidInstalledAppsProvider.production(context)
+        val icons = AndroidLauncherIcons(context)
         val queue = messenger.makeBackgroundTaskQueue(BinaryMessenger.TaskQueueOptions().setIsSerial(false))
         val channel = BasicMessageChannel(messenger, CHANNEL, StandardMessageCodec.INSTANCE, queue)
         channel.setMessageHandler { message, reply ->
@@ -38,8 +42,21 @@ internal object AndroidInspections {
                 val request = message as? List<*> ?: return@runCatching null
                 when (request.firstOrNull()) {
                     "installedAppKinds" -> if (request.size == 1) apps.installedAppKinds() else null
+                    "installedAppIcon" -> if (request.size == 3) {
+                        val name = request[1] as? String ?: return@runCatching null
+                        val uid = request[2]?.let { it as? Int ?: return@runCatching null }
+                        icons.load(name, uid)
+                    } else null
                     "probeSelectorGroup" -> probeSelectorGroup(request)
                     "liveConnectionTelemetry" -> liveConnectionTelemetry(context, request)
+                    "closeConnection" -> closeConnection(request)
+                    "notificationLiveSpeed" -> if (request.size == 1) {
+                        AndroidVpnNotificationSpeedPreference.enabled(context)
+                    } else null
+                    "setNotificationLiveSpeed" -> if (request.size == 2) {
+                        val enabled = request[1] as? Boolean ?: return@runCatching null
+                        AndroidVpnNotificationSpeedPreference.setEnabled(context, enabled)
+                    } else null
                     else -> null
                 }
             }.getOrNull()
@@ -48,16 +65,41 @@ internal object AndroidInspections {
         return AutoCloseable { channel.setMessageHandler(null) }
     }
 
-    private fun liveConnectionTelemetry(context: Context, request: List<*>): Map<String, Any>? {
-        if (request.size != 6) return null
+    private fun liveConnectionOwner(request: List<*>): AndroidLiveConnectionRequest? {
         val profile = request[1] as? String ?: return null
         val session = request[2] as? String ?: return null
         val generation = (request[3] as? Number)?.toLong() ?: return null
         val revision = (request[4] as? Number)?.toLong() ?: return null
         val artifact = request[5] as? String ?: return null
-        val snapshot = AndroidVpnProcessController.readLiveConnectionTelemetry(
-            AndroidLiveConnectionRequest(profile, AndroidTunnelSessionRef(session, generation), revision, artifact),
-        ) ?: return null
+        return AndroidLiveConnectionRequest(profile, AndroidTunnelSessionRef(session, generation), revision, artifact)
+    }
+
+    private fun closeConnection(request: List<*>): Boolean {
+        if (request.size != 8) return false
+        val owner = liveConnectionOwner(request) ?: return false
+        val epoch = (request[6] as? String)?.takeIf(producerEpochPattern::matches) ?: return false
+        val observationId = (request[7] as? String)?.takeIf(observationIdPattern::matches) ?: return false
+        if (!closing.compareAndSet(false, true)) return false
+        try {
+            val access = AndroidPathProbeRuntimeAuthority.access()
+            val artifact = access.artifactOwner ?: return false
+            if (access.vpnStatus != "running" || access.defaultProfileID != owner.profileID ||
+                artifact.sessionCursor.ref != owner.session || artifact.sessionCursor.revision != owner.revision ||
+                artifact.artifact.configSHA256 != owner.artifactSHA256
+            ) return false
+            val secret = AndroidMihomoControllerSecrets.secretFor(owner.session)
+            // Resolve the scoped Core observation to the current monitor's active tracker in memory.
+            val id = AndroidVpnProcessController.resolveLiveConnectionId(owner, epoch, observationId) ?: return false
+            return MihomoConnectionsSnapshotClient(access.clashPort, secret).closeConnection(id)
+        } finally {
+            closing.set(false)
+        }
+    }
+
+    private fun liveConnectionTelemetry(context: Context, request: List<*>): Map<String, Any>? {
+        if (request.size != 6) return null
+        val owner = liveConnectionOwner(request) ?: return null
+        val snapshot = AndroidVpnProcessController.readLiveConnectionTelemetry(owner) ?: return null
         val manager = context.packageManager
         val labels = mutableMapOf<AndroidLiveConnectionOwner, String>()
         val owners = snapshot.owners.mapValues { (_, owner) ->

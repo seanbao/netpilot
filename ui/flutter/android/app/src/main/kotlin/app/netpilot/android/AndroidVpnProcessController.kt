@@ -154,6 +154,19 @@ internal object AndroidVpnProcessController {
         return owner.readLiveConnectionTelemetryFromProcess(lease, request)
     }
 
+    fun resolveLiveConnectionId(
+        request: AndroidLiveConnectionRequest,
+        producerEpoch: String,
+        observationId: String,
+    ): String? {
+        val (owner, lease) = state.captureActiveOwner { owner, lease -> owner to lease } ?: return null
+        return owner.resolveLiveConnectionIdFromProcess(lease, request, producerEpoch, observationId)
+    }
+
+    fun clearNotificationLiveSpeed() {
+        activeService?.clearNotificationLiveSpeed()
+    }
+
     /**
      * One Service-generation-fenced data-plane bundle for OP218.
      *

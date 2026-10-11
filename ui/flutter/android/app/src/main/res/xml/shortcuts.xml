@@ -30,4 +30,14 @@
             android:targetPackage="app.netpilot.android"
             android:targetClass="app.netpilot.android.AndroidShortcutActivity" />
     </shortcut>
+    <shortcut
+        android:shortcutId="toggle_vpn"
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_toggle_vpn"
+        android:shortcutShortLabel="@string/shortcut_toggle_vpn">
+        <intent
+            android:action="app.netpilot.android.shortcut.TOGGLE_VPN"
+            android:targetPackage="app.netpilot.android"
+            android:targetClass="app.netpilot.android.AndroidShortcutActivity" />
+    </shortcut>
 </shortcuts>

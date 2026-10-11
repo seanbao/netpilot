@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import '../activity/access_path_map.dart';
 import '../activity/target_evidence_presentation.dart';
 import '../app/netpilot_theme.dart';
+import '../app_scope/app_launcher_icon.dart';
 import '../app_strings.dart';
 import '../bridge/live_connection_telemetry.dart';
 import '../bridge/models.dart';
@@ -120,6 +121,8 @@ class HomeLiveConnections extends StatefulWidget {
     required this.scene,
     required this.sessionTraffic,
     this.telemetry,
+    this.loadAppIcon,
+    this.onClearTargetMemory,
     this.throughput = const [],
     this.desktopOwnerEpoch,
     required this.onInspectNode,
@@ -146,6 +149,8 @@ class HomeLiveConnections extends StatefulWidget {
   final String? desktopOwnerEpoch;
   final ValueListenable<Map<String, RuntimeNodeTrafficView>?>? sessionTraffic;
   final AndroidLiveConnectionTelemetry? telemetry;
+  final AppLauncherIconLoader? loadAppIcon;
+  final ClearTargetMemory? onClearTargetMemory;
   final List<LiveThroughputSample> throughput;
   final ValueChanged<HomeNetworkNode> onInspectNode;
   final ValueChanged<HomeNetworkConnection> onInspectLine;
@@ -753,6 +758,7 @@ class _HomeLiveConnectionsState extends State<HomeLiveConnections> {
               showDetails: wide,
               showProtocol: !scaled,
               appOwner: widget.telemetry?.ownerFor(line.observation),
+              loadAppIcon: widget.loadAppIcon,
               onTap: () => widget.onInspectLine(line),
             ),
           ],
@@ -774,20 +780,24 @@ class _HomeLiveConnectionsState extends State<HomeLiveConnections> {
               if (learned != null)
                 Padding(
                   padding: const EdgeInsets.only(bottom: 6),
-                  child: FastestRouteInsightsCard(observations: [
-                    (
-                      kind: FastestRouteObservationKind.learned,
-                      target: learned.target,
-                      direct: learned.direct,
-                      exit: learned.hops.last,
-                      tlsElapsedUs: null,
-                      backupWon: null,
-                      downloadBytesPerSec:
-                          learnedRate != null && learnedRate > 0
-                              ? learnedRate
-                              : null,
-                    )
-                  ], onInspectTarget: widget.onOpenTarget),
+                  child: FastestRouteInsightsCard(
+                      key: ValueKey(learned.id),
+                      observations: [
+                        (
+                          kind: FastestRouteObservationKind.learned,
+                          target: learned.target,
+                          direct: learned.direct,
+                          exit: learned.hops.last,
+                          tlsElapsedUs: null,
+                          backupWon: null,
+                          downloadBytesPerSec:
+                              learnedRate != null && learnedRate > 0
+                                  ? learnedRate
+                                  : null,
+                        )
+                      ],
+                      onInspectTarget: widget.onOpenTarget,
+                      onClearTargetMemory: widget.onClearTargetMemory),
                 ),
               if (!wide) filters,
               AnimatedSwitcher(
@@ -1146,6 +1156,7 @@ class _ConnectionRow extends StatelessWidget {
     required this.showProtocol,
     required this.onTap,
     this.appOwner,
+    this.loadAppIcon,
   });
 
   final Key rowKey;
@@ -1155,6 +1166,7 @@ class _ConnectionRow extends StatelessWidget {
   final bool problematic, showDetails, showProtocol;
   final VoidCallback onTap;
   final AndroidConnectionOwnerView? appOwner;
+  final AppLauncherIconLoader? loadAppIcon;
 
   @override
   Widget build(BuildContext context) {
@@ -1217,7 +1229,8 @@ class _ConnectionRow extends StatelessWidget {
                   if (appOwner case final owner?)
                     Padding(
                       padding: const EdgeInsets.only(top: 3),
-                      child: HomeConnectionOwnerBadge(owner: owner),
+                      child: HomeConnectionOwnerBadge(
+                          owner: owner, loadAppIcon: loadAppIcon),
                     ),
                   if (_rerouted(line) ||
                       sample?.recentDownloadRateDropped == true)

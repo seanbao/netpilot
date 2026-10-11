@@ -7,6 +7,9 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.IOException
+import java.net.HttpURLConnection
+import java.net.URL
 import java.text.SimpleDateFormat
 import java.util.Locale
 import java.util.concurrent.CountDownLatch
@@ -15,6 +18,55 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 
 class MihomoConnectionsSnapshotClientTest {
+    @Test
+    fun `closes exactly one connection over authenticated loopback delete`() {
+        lateinit var connection: CloseResponse
+        val client = MihomoConnectionsSnapshotClient(8765, CLOSE_SECRET) { url ->
+            CloseResponse(url, HttpURLConnection.HTTP_NO_CONTENT).also { connection = it }
+        }
+        assertTrue(client.closeConnection(TRACKER_ID))
+        assertEquals("http://127.0.0.1:8765/connections/$TRACKER_ID", connection.url.toExternalForm())
+        assertEquals("DELETE", connection.requestMethod)
+        assertEquals("Bearer $CLOSE_SECRET", connection.getRequestProperty("Authorization"))
+        assertFalse(connection.instanceFollowRedirects)
+        assertEquals(1_000, connection.connectTimeout)
+        assertEquals(1_000, connection.readTimeout)
+        assertTrue(connection.disconnected)
+    }
+
+    @Test
+    fun `rejects malformed tracker ids and controller credentials before opening a connection`() {
+        val untouched: (URL) -> HttpURLConnection = { error("invalid request reached transport") }
+        val client = MihomoConnectionsSnapshotClient(8765, CLOSE_SECRET, untouched)
+        for (id in listOf("", "$TRACKER_ID/", "..", "%2e%2e", "$TRACKER_ID?extra=true", "$TRACKER_ID\n",
+            "connection-" + "a".repeat(64), "a".repeat(1024))) {
+            assertFalse(client.closeConnection(id))
+        }
+        assertFalse(MihomoConnectionsSnapshotClient(0, CLOSE_SECRET, untouched).closeConnection(TRACKER_ID))
+        assertFalse(MihomoConnectionsSnapshotClient(8765, "", untouched).closeConnection(TRACKER_ID))
+    }
+
+    @Test
+    fun `non-success redirects and I O failures do not acknowledge a close`() {
+        for (status in listOf(200, 302, 401, 404, 500, -1)) {
+            lateinit var connection: CloseResponse
+            val client = MihomoConnectionsSnapshotClient(8765, CLOSE_SECRET) { url ->
+                CloseResponse(url, status).also { connection = it }
+            }
+            assertFalse(client.closeConnection(TRACKER_ID))
+            assertTrue(connection.disconnected)
+        }
+    }
+
+    private class CloseResponse(url: URL, private val status: Int) : HttpURLConnection(url) {
+        var disconnected = false
+            private set
+        override fun connect() = Unit
+        override fun usingProxy() = false
+        override fun disconnect() { disconnected = true }
+        override fun getResponseCode(): Int = if (status < 0) throw IOException("timeout") else status
+    }
+
     @Test
     fun `disconnect releases a parked empty poller without an extra read or error`() {
         val waiting = CountDownLatch(1)
@@ -464,6 +516,9 @@ class MihomoConnectionsSnapshotClientTest {
     ).single().createdAt
 
 }
+
+private val CLOSE_SECRET = "ab".repeat(32)
+private const val TRACKER_ID = "817cec2d-6a79-45d3-9f5d-42230bdf4321"
 
 internal fun mihomoTestFrame(
     sequence: Int,

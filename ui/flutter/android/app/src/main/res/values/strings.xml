@@ -4,6 +4,17 @@
     <string name="shortcut_profiles">Profiles</string>
     <string name="shortcut_activity">Activity</string>
     <string name="shortcut_access">Access</string>
+    <string name="shortcut_toggle_vpn">Toggle VPN</string>
+    <string name="qr_scan_title">Scan QR</string>
+    <string name="qr_scan_close">Close scanner</string>
+    <string name="qr_scan_pick">Pick QR image</string>
+    <string name="qr_scan_hint">Place the subscription QR code in the frame.</string>
+    <string name="qr_scan_camera_unavailable">Camera unavailable. You can pick a QR image.</string>
+    <string name="qr_scan_camera_denied">Camera access is off. You can pick a QR image.</string>
+    <string name="qr_scan_reading">Reading QR image…</string>
+    <string name="qr_scan_image_failed">Could not read this image.</string>
+    <string name="qr_scan_no_code">No readable QR code found in this image.</string>
+    <string name="qr_scan_invalid_link">This QR code does not contain a subscription link.</string>
     <string name="quick_settings_tile_label">NetPilot</string>
     <string name="quick_settings_tile_state_off">Disconnected</string>
     <string name="quick_settings_tile_state_on">Connected</string>

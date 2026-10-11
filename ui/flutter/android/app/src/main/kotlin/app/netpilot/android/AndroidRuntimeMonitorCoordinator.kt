@@ -75,6 +75,7 @@ internal interface AndroidRuntimeMonitorHandle {
     fun readLiveSelectorGroups(): ReadLiveSelectorGroupsResponse =
         ReadLiveSelectorGroupsResponse.getDefaultInstance()
     fun readLiveConnectionTelemetry(): AndroidLiveConnectionTelemetry? = null
+    fun resolveLiveConnectionId(producerEpoch: String, observationId: String): String? = null
     fun statusSnapshot(): AndroidRuntimeMonitorSnapshot? = null
 }
 
@@ -189,7 +190,10 @@ internal class AndroidRuntimeMonitorCoordinator(
         }
     }
 
-    fun readLiveConnectionTelemetry(request: AndroidLiveConnectionRequest): AndroidLiveConnectionTelemetry? {
+    private fun <T> inspectLiveConnectionMonitor(
+        request: AndroidLiveConnectionRequest,
+        inspect: (AndroidRuntimeMonitorHandle) -> T?,
+    ): T? {
         val entry = synchronized(stateLock) { current?.takeUnless { it.failurePending } } ?: return null
         val owner = entry.request.artifactOwner ?: return null
         val cursor = owner.sessionCursor
@@ -197,11 +201,21 @@ internal class AndroidRuntimeMonitorCoordinator(
             cursor.revision != request.revision || owner.artifact.configSHA256 != request.artifactSHA256 ||
             !entry.monitor.active
         ) return null
-        val snapshot = entry.monitor.readLiveConnectionTelemetry()
+        val result = inspect(entry.monitor)
+        if (!entry.monitor.active) return null
         return synchronized(stateLock) {
-            snapshot.takeIf { current === entry && !entry.failurePending }
+            result.takeIf { current === entry && !entry.failurePending }
         }
     }
+
+    fun readLiveConnectionTelemetry(request: AndroidLiveConnectionRequest): AndroidLiveConnectionTelemetry? =
+        inspectLiveConnectionMonitor(request) { it.readLiveConnectionTelemetry() }
+
+    fun resolveLiveConnectionId(
+        request: AndroidLiveConnectionRequest,
+        producerEpoch: String,
+        observationId: String,
+    ): String? = inspectLiveConnectionMonitor(request) { it.resolveLiveConnectionId(producerEpoch, observationId) }
 
     /** Strong resource ownership proof used by owner-free/physical-abandon barriers. */
     val resourceOwned: Boolean
@@ -321,6 +335,11 @@ internal class AndroidRuntimeMonitorCoordinator(
         return synchronized(stateLock) {
             current === entry && !entry.failurePending
         }
+    }
+
+    fun isCurrentActiveRequest(request: AndroidRuntimeMonitorRequest): Boolean {
+        val lease = synchronized(stateLock) { current?.takeIf { it.request === request }?.lease } ?: return false
+        return isCurrentActive(lease)
     }
 
     /**

@@ -1,0 +1,221 @@
+package app.netpilot.android
+
+import android.annotation.SuppressLint
+import android.graphics.ImageFormat
+import android.graphics.Matrix
+import android.graphics.SurfaceTexture
+import android.hardware.display.DisplayManager
+import android.hardware.camera2.CameraCaptureSession
+import android.hardware.camera2.CameraCharacteristics
+import android.hardware.camera2.CameraDevice
+import android.hardware.camera2.CameraManager
+import android.hardware.camera2.CaptureRequest
+import android.media.Image
+import android.media.ImageReader
+import android.os.Handler
+import android.os.SystemClock
+import android.util.Size
+import android.view.Surface
+import android.view.TextureView
+import kotlin.math.abs
+
+/** Camera2 resources are main-thread confined. Only the bounded Y-plane scan runs on the worker. */
+internal class AndroidQrCamera(
+    private val manager: CameraManager,
+    private val displays: DisplayManager?,
+    private val view: TextureView,
+    private val main: Handler,
+    private val decoder: Handler,
+    private val onDecoded: (AndroidLaunchHandoff.Subscription?) -> Unit,
+    private val onUnavailable: () -> Unit,
+) : AutoCloseable {
+    private var closed = false
+    private var device: CameraDevice? = null
+    private var session: CameraCaptureSession? = null
+    private var preview: Surface? = null
+    private var reader: ImageReader? = null
+    private var previewSize: Size? = null
+    private var sensorRotation = 0
+    private val displayListener = object : DisplayManager.DisplayListener {
+        override fun onDisplayAdded(displayId: Int) = Unit
+        override fun onDisplayRemoved(displayId: Int) = Unit
+        override fun onDisplayChanged(displayId: Int) {
+            if (view.display?.displayId == displayId) updateTransform()
+        }
+    }
+    // Accessed only by the image listener on the decoder looper.
+    private var nextFrameMs = 0L
+
+    @SuppressLint("MissingPermission")
+    fun open() {
+        val texture = view.surfaceTexture ?: return
+        try {
+            val candidates = manager.cameraIdList.map { it to manager.getCameraCharacteristics(it) }
+            val (id, camera) = candidates.firstOrNull { (_, characteristics) ->
+                characteristics.get(CameraCharacteristics.LENS_FACING) == CameraCharacteristics.LENS_FACING_BACK
+            } ?: candidates.firstOrNull() ?: return unavailable()
+            val config = camera.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP) ?: return unavailable()
+            val frame = config.getOutputSizes(ImageFormat.YUV_420_888)
+                ?.filter { it.width in 21..AndroidQrDecoder.MAX_SIDE && it.height in 21..AndroidQrDecoder.MAX_SIDE }
+                ?.minByOrNull { abs(maxOf(it.width, it.height) - 960) } ?: return unavailable()
+            val display = config.getOutputSizes(SurfaceTexture::class.java)
+                ?.filter { maxOf(it.width, it.height) <= 1_920 }
+                ?.minByOrNull {
+                    val aspectError = abs(it.width.toDouble() / it.height - frame.width.toDouble() / frame.height)
+                    aspectError * 1_000 + abs(maxOf(it.width, it.height) - maxOf(frame.width, frame.height))
+                } ?: return unavailable()
+            previewSize = display
+            sensorRotation = camera.get(CameraCharacteristics.SENSOR_ORIENTATION) ?: 0
+            val continuousFocus = camera.get(CameraCharacteristics.CONTROL_AF_AVAILABLE_MODES)
+                ?.contains(CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_PICTURE) == true
+            texture.setDefaultBufferSize(display.width, display.height)
+            val surface = Surface(texture).also { preview = it }
+            val frames = ImageReader.newInstance(frame.width, frame.height, ImageFormat.YUV_420_888, 2)
+                .also { reader = it }
+            frames.setOnImageAvailableListener(::scanFrame, decoder)
+            updateTransform()
+            displays?.registerDisplayListener(displayListener, main)
+            manager.openCamera(id, object : CameraDevice.StateCallback() {
+                override fun onOpened(opened: CameraDevice) {
+                    if (closed) {
+                        opened.close()
+                        return
+                    }
+                    device = opened
+                    startPreview(opened, surface, frames.surface, continuousFocus)
+                }
+
+                override fun onDisconnected(disconnected: CameraDevice) {
+                    disconnected.close()
+                    unavailable()
+                }
+
+                override fun onError(failed: CameraDevice, error: Int) {
+                    failed.close()
+                    unavailable()
+                }
+            }, main)
+        } catch (_: Exception) {
+            unavailable()
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun startPreview(device: CameraDevice, surface: Surface, frames: Surface, continuousFocus: Boolean) {
+        try {
+            device.createCaptureSession(listOf(surface, frames), object : CameraCaptureSession.StateCallback() {
+                override fun onConfigured(configured: CameraCaptureSession) {
+                    if (closed) {
+                        configured.close()
+                        return
+                    }
+                    session = configured
+                    try {
+                        val capture = device.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW).apply {
+                            addTarget(surface)
+                            addTarget(frames)
+                            if (continuousFocus) {
+                                set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_PICTURE)
+                            }
+                        }
+                        configured.setRepeatingRequest(capture.build(), null, main)
+                    } catch (_: Exception) {
+                        unavailable()
+                    }
+                }
+
+                override fun onConfigureFailed(failed: CameraCaptureSession) {
+                    failed.close()
+                    unavailable()
+                }
+            }, main)
+        } catch (_: Exception) {
+            unavailable()
+        }
+    }
+
+    fun updateTransform() {
+        val size = previewSize ?: return
+        val width = view.width.toFloat()
+        val height = view.height.toFloat()
+        if (width <= 0 || height <= 0) return
+        val degrees = when (view.display?.rotation) {
+            Surface.ROTATION_90 -> 90
+            Surface.ROTATION_180 -> 180
+            Surface.ROTATION_270 -> 270
+            else -> 0
+        }
+        // The preview buffer already includes sensor orientation. Undo the TextureView's
+        // stretch, compensate for display rotation, and then uniformly center-crop.
+        val (naturalWidth, naturalHeight) =
+            if (sensorRotation % 180 == 0) size.width to size.height else size.height to size.width
+        val (rotatedWidth, rotatedHeight) =
+            if (degrees % 180 == 0) naturalWidth to naturalHeight else naturalHeight to naturalWidth
+        val scale = maxOf(width / rotatedWidth, height / rotatedHeight)
+        view.setTransform(Matrix().apply {
+            setTranslate(-width / 2, -height / 2)
+            postScale(naturalWidth / width, naturalHeight / height)
+            postRotate(-degrees.toFloat())
+            postScale(scale, scale)
+            postTranslate(width / 2, height / 2)
+        })
+    }
+
+    private fun scanFrame(frames: ImageReader) {
+        val pixels = try {
+            frames.acquireLatestImage()?.use { image ->
+                val now = SystemClock.elapsedRealtime()
+                if (now < nextFrameMs) return
+                nextFrameMs = now + 350
+                copyLuminance(image)
+            }
+        } catch (_: RuntimeException) {
+            // Closing an ImageReader can race its last queued callback.
+            null
+        } ?: return
+        val decoded = AndroidQrDecoder.decode(frames.width, frames.height, pixels) ?: return
+        val subscription = AndroidLaunchHandoffParser.scannedSubscription(decoded)
+        main.post { if (!closed) onDecoded(subscription) }
+    }
+
+    private fun copyLuminance(image: Image): ByteArray? {
+        val plane = image.planes.firstOrNull() ?: return null
+        val buffer = plane.buffer
+        val start = buffer.position()
+        val width = image.width
+        val height = image.height
+        val last = start.toLong() + (height - 1L) * plane.rowStride + (width - 1L) * plane.pixelStride
+        if (last >= buffer.limit()) return null
+        val pixels = ByteArray(width * height)
+        for (y in 0 until height) {
+            val row = start + y * plane.rowStride
+            if (plane.pixelStride == 1) {
+                buffer.position(row)
+                buffer.get(pixels, y * width, width)
+            } else {
+                for (x in 0 until width) pixels[y * width + x] = buffer.get(row + x * plane.pixelStride)
+            }
+        }
+        return pixels
+    }
+
+    private fun unavailable() {
+        if (closed) return
+        close()
+        onUnavailable()
+    }
+
+    override fun close() {
+        if (closed) return
+        closed = true
+        displays?.unregisterDisplayListener(displayListener)
+        session?.close()
+        device?.close()
+        reader?.close()
+        preview?.release()
+        session = null
+        device = null
+        reader = null
+        preview = null
+    }
+}

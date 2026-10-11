@@ -3,6 +3,11 @@ package app.netpilot.android
 import io.nekohasekai.mihomo.Mihomo
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.IOException
+import java.net.HttpURLConnection
+import java.net.Proxy
+import java.net.URL
+import java.net.URLEncoder
 import java.text.ParsePosition
 import java.text.SimpleDateFormat
 import java.util.Locale
@@ -11,11 +16,47 @@ import java.util.concurrent.Semaphore
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 
+/** Closes one tracker on the authenticated, session-local controller. */
+internal class MihomoConnectionsSnapshotClient(
+    private val clashPort: Int,
+    private val controllerSecret: String,
+    private val openConnection: (URL) -> HttpURLConnection = {
+        it.openConnection(Proxy.NO_PROXY) as HttpURLConnection
+    },
+) {
+    fun closeConnection(connectionId: String): Boolean {
+        if (clashPort !in 1..65535 || !secret.matches(controllerSecret) || !trackerId.matches(connectionId)) {
+            return false
+        }
+        val segment = URLEncoder.encode(connectionId, Charsets.UTF_8.name())
+        var connection: HttpURLConnection? = null
+        return try {
+            connection = openConnection(URL("http://127.0.0.1:$clashPort/connections/$segment"))
+            connection.requestMethod = "DELETE"
+            connection.instanceFollowRedirects = false
+            connection.connectTimeout = 1_000
+            connection.readTimeout = 1_000
+            connection.setRequestProperty("Authorization", "Bearer $controllerSecret")
+            connection.responseCode == HttpURLConnection.HTTP_NO_CONTENT
+        } catch (_: IOException) {
+            false
+        } finally {
+            connection?.disconnect()
+        }
+    }
+
+    private companion object {
+        val trackerId = Regex("[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
+        val secret = Regex("[0-9a-f]{64}")
+    }
+}
+
 internal interface RuntimeConnectionSnapshotHandler {
     fun connected()
     fun disconnected(message: String)
     fun writeConnectionSnapshots(snapshots: List<RuntimeConnectionSnapshot>)
     fun writeSessionNodeTraffic(traffic: Map<String, AndroidNodeTraffic>?) = Unit
+    fun sampleNotificationSpeed(hasActiveConnections: Boolean) = Unit
     fun hasPendingConnectionRetry(): Boolean = false
 }
 
@@ -108,6 +149,7 @@ internal class MihomoRuntimeCommandClientConnection(
         delta.nodeTraffic?.let(handler::writeSessionNodeTraffic)
         // Empty polls are retry ticks for a preserved failed observation batch.
         handler.writeConnectionSnapshots(delta.snapshots)
+        handler.sampleNotificationSpeed(cursor.hasActiveConnections)
     }
 
     override fun disconnect() {

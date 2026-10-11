@@ -87,6 +87,7 @@ final class HomeNetworkScene {
     ProfileView? profile,
     RuntimeConfigView? snapshot,
     RuntimeEvidenceOwner? owner,
+    Set<String> closingObservationIds = const {},
   }) {
     final nodes = <String, HomeNetworkNode>{};
     final configuredByName = <String, HomeNetworkNode?>{};
@@ -132,6 +133,7 @@ final class HomeNetworkScene {
           row.profileId != owner.profileId ||
           !runtimeEvidenceProvenanceMatchesOwner(provenance, owner) ||
           row.id.isEmpty ||
+          row.active && closingObservationIds.contains(row.id) ||
           !const {'tcp', 'udp'}.contains(row.network)) {
         continue;
       }

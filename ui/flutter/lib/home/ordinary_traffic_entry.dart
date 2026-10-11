@@ -93,6 +93,7 @@ class OrdinaryTrafficEntry extends StatefulWidget {
       this.network,
       this.paused = false,
       this.onInspectTarget,
+      this.onClearTargetMemory,
       this.safetyFences = false});
   final EnhancementGrantClientPort client;
   final EnhancementTargetCacheClientPort? cache;
@@ -102,6 +103,7 @@ class OrdinaryTrafficEntry extends StatefulWidget {
   final bool safetyFences;
   final Future<void> Function() onOpen;
   final ValueChanged<TargetIdentityView>? onInspectTarget;
+  final ClearTargetMemory? onClearTargetMemory;
   @override
   State<OrdinaryTrafficEntry> createState() => _OrdinaryTrafficEntryState();
 }
@@ -542,7 +544,15 @@ class _OrdinaryTrafficEntryState extends State<OrdinaryTrafficEntry> {
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       entry,
       FastestRouteInsightsCard(
-          observations: observations, onInspectTarget: widget.onInspectTarget),
+          observations: observations,
+          onInspectTarget: widget.onInspectTarget,
+          onClearTargetMemory: widget.onClearTargetMemory == null
+              ? null
+              : (target) async {
+                  final cleared = await widget.onClearTargetMemory!(target);
+                  if (cleared && mounted) setState(_restart);
+                  return cleared;
+                }),
     ]);
   }
 }

@@ -15,6 +15,7 @@ import '../activity/enhancement_target_cache_page.dart';
 import '../bridge/target_evidence_models.dart';
 import '../bridge/target_verification_models.dart';
 import '../bridge/daily_use_models.dart';
+import '../bridge/control_v1_transport.dart' show scanAndroidSubscriptionQr;
 import '../bridge/models.dart';
 import '../design/connection_controls.dart';
 import '../design/experience_navigation.dart' show homeNavigationRailWidth;
@@ -159,6 +160,9 @@ class HomePagePresenter {
               controller.androidConnectionOwnerRulesAvailable,
           creationSource: creationSource,
           initialSubscription: initialSubscription,
+          scanSubscriptionQr: controller.androidInspections == null
+              ? null
+              : scanAndroidSubscriptionQr,
           reviewSubscriptionUpdate: subscriptionUpdate,
           canChangeProfiles: canChangeProfiles,
           authority: controller.presentationChanges,
@@ -315,6 +319,14 @@ class HomePagePresenter {
               liveRevision &&
           liveNetworkOwner() == liveOwner;
     }
+
+    final clearTargetMemory = liveOwner == null ||
+            profile == null ||
+            targetOperations?.enhancementCacheClient == null
+        ? null
+        : (TargetIdentityView target) => controller.resetLearnedRouteMemory(
+            profile, target,
+            isCurrentOwner: currentLiveScope);
 
     void openObservedTargetCheck(TargetIdentityView target) {
       if (!context.mounted ||
@@ -498,6 +510,7 @@ class HomePagePresenter {
           client: client,
           profileId: profile.id,
           initialSearchQuery: initialSearchQuery,
+          loadAppIcon: controller.androidInspections?.loadInstalledAppIcon,
           onSaved: controller.synchronizeProfileMaintenanceCommit,
           connectionControlsBuilder: targetConnectionControls,
         ),
@@ -773,6 +786,10 @@ class HomePagePresenter {
                 read: controller.readHomeTraffic,
                 readLiveConnectionTelemetry:
                     controller.readLiveConnectionTelemetry,
+                loadAppIcon:
+                    controller.androidInspections?.loadInstalledAppIcon,
+                closeConnection: controller.androidInspections?.closeConnection,
+                onClearTargetMemory: clearTargetMemory,
                 onManageAppScope: !context.t.isDesktop &&
                         liveOwner != null &&
                         controller.dailyUseClient != null &&
@@ -839,6 +856,7 @@ class HomePagePresenter {
                         TunnelLifecycleStateView.running &&
                     state.tunnelStatus.lifecycle.profileId == profile.id,
                 onInspectTarget: openTarget,
+                onClearTargetMemory: clearTargetMemory,
                 onOpen: () => openEnhancementGrants(ordinary: true)),
         profile: profile,
         profiles: workspace.profiles,

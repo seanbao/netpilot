@@ -162,6 +162,47 @@ class _Cache extends Fake implements EnhancementTargetCacheClientPort {
 void main() {
   setUpAll(loadProductTestFonts);
 
+  testWidgets('reset acts on the learned target once and confirms completion',
+      (tester) async {
+    final now = DateTime.now().millisecondsSinceEpoch;
+    final observations = latestFastestRouteInsights(
+      EnhancementTargetCachePage(_observed(now),
+          target: null, limit: 16, receivedUnixMs: now),
+      _grants(),
+      owner: _owner,
+      artifact: _artifact,
+      network: _network,
+      now: now,
+    ).map((item) => item.observation).toList();
+    final cleared = <TargetIdentityView>[];
+    final receipt = Completer<bool>();
+    await tester.pumpWidget(AppStringsScope(
+      language: AppLanguage.en,
+      onLanguageChanged: (_) {},
+      child: MaterialApp(
+          home: Scaffold(
+              body: FastestRouteInsightsCard(
+        observations: observations,
+        onClearTargetMemory: (target) {
+          cleared.add(target);
+          return receipt.future;
+        },
+      ))),
+    ));
+    final reset = find.text('Reset memory');
+    expect(reset, findsOneWidget);
+    expect(tester.getSize(find.byType(TextButton)).height,
+        greaterThanOrEqualTo(48));
+    await tester.tap(reset);
+    await tester.tap(reset);
+    await tester.pump();
+    expect(cleared.map((target) => target.value), ['download.example']);
+    receipt.complete(true);
+    await tester.pumpAndSettle();
+    expect(reset, findsNothing);
+    expect(find.text('Route memory reset'), findsOneWidget);
+  });
+
   test('insights require the current source and a matching learned selection',
       () {
     const now = 100000;

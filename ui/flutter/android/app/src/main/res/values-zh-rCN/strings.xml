@@ -4,6 +4,17 @@
     <string name="shortcut_profiles">配置</string>
     <string name="shortcut_activity">活动</string>
     <string name="shortcut_access">快速授权</string>
+    <string name="shortcut_toggle_vpn">切换连接</string>
+    <string name="qr_scan_title">扫码导入</string>
+    <string name="qr_scan_close">关闭扫码</string>
+    <string name="qr_scan_pick">从相册选图</string>
+    <string name="qr_scan_hint">请将订阅二维码放入取景框。</string>
+    <string name="qr_scan_camera_unavailable">摄像头不可用，可从相册选图。</string>
+    <string name="qr_scan_camera_denied">未开启相机权限，可从相册选图。</string>
+    <string name="qr_scan_reading">正在读取二维码图片…</string>
+    <string name="qr_scan_image_failed">无法读取这张图片。</string>
+    <string name="qr_scan_no_code">未在图片中找到可识别的二维码。</string>
+    <string name="qr_scan_invalid_link">此二维码不包含有效的订阅链接。</string>
     <string name="quick_settings_tile_label">NetPilot</string>
     <string name="quick_settings_tile_state_off">已断开</string>
     <string name="quick_settings_tile_state_on">已连接</string>

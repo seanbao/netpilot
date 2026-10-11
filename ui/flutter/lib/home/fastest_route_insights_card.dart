@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../activity/target_evidence_presentation.dart';
@@ -6,6 +8,7 @@ import '../bridge/control_v1_enhancement_target_cache.dart';
 import '../bridge/gen/netpilot/v1/control.pb.dart' as pb;
 import '../bridge/target_evidence_models.dart';
 import '../design/experience_components.dart';
+import '../design/netpilot_haptics.dart';
 import '../diagnostics/value_formatters.dart';
 
 enum FastestRouteObservationKind { tlsHello, learned }
@@ -187,16 +190,65 @@ List<({FastestRouteObservation observation, int until})>
   ];
 }
 
-class FastestRouteInsightsCard extends StatelessWidget {
+typedef ClearTargetMemory = Future<bool> Function(TargetIdentityView target);
+
+class FastestRouteInsightsCard extends StatefulWidget {
   const FastestRouteInsightsCard(
-      {super.key, required this.observations, this.onInspectTarget});
+      {super.key,
+      required this.observations,
+      this.onInspectTarget,
+      this.onClearTargetMemory});
 
   final List<FastestRouteObservation> observations;
   final ValueChanged<TargetIdentityView>? onInspectTarget;
+  final ClearTargetMemory? onClearTargetMemory;
+
+  @override
+  State<FastestRouteInsightsCard> createState() =>
+      _FastestRouteInsightsCardState();
+}
+
+class _FastestRouteInsightsCardState extends State<FastestRouteInsightsCard> {
+  TargetIdentityView? _pending;
+  final _cleared = <TargetIdentityView>{};
+
+  @override
+  void didUpdateWidget(FastestRouteInsightsCard oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    _cleared.retainAll(widget.observations.map((item) => item.target));
+  }
+
+  Future<void> _reset(
+      TargetIdentityView target, ClearTargetMemory clear) async {
+    if (_pending != null || _cleared.contains(target)) return;
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    final zh = context.t.isZh;
+    setState(() => _pending = target);
+    unawaited(const NetPilotHaptics().selection());
+    var cleared = false;
+    try {
+      cleared = await clear(target);
+    } catch (_) {
+      // The durable target operation retains any unconfirmed receipt.
+    }
+    if (mounted) {
+      setState(() {
+        _pending = null;
+        if (cleared) _cleared.add(target);
+      });
+    }
+    if (messenger?.mounted != true) return;
+    final message = cleared
+        ? (zh ? '测速记忆已重置' : 'Route memory reset')
+        : (zh ? '未能确认测速记忆已重置' : 'Could not confirm the memory reset');
+    messenger!
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(message)));
+  }
 
   @override
   Widget build(BuildContext context) {
-    final visible = observations
+    final visible = widget.observations
         .where((win) =>
             win.kind != FastestRouteObservationKind.tlsHello ||
             (win.tlsElapsedUs ?? 0) > 0)
@@ -205,7 +257,8 @@ class FastestRouteInsightsCard extends StatelessWidget {
     final t = context.t;
     String text(String zh, String en) => t.isZh ? zh : en;
     final theme = Theme.of(context);
-    final inspect = onInspectTarget;
+    final inspect = widget.onInspectTarget;
+    final clear = widget.onClearTargetMemory;
 
     return ExperienceSection(
       tone: ExperienceTone.action,
@@ -228,16 +281,35 @@ class FastestRouteInsightsCard extends StatelessWidget {
                     Text(targetEndpoint(win.target),
                         style: theme.textTheme.labelLarge),
                     Text(_summary(win, text), style: theme.textTheme.bodySmall),
-                    if (inspect != null)
-                      TextButton.icon(
-                        onPressed: () => inspect(win.target),
-                        icon: const Icon(Icons.arrow_forward_rounded, size: 16),
-                        label: Text(text('查看目标详情', 'Inspect destination')),
-                        style: TextButton.styleFrom(
-                          minimumSize: const Size(48, 48),
-                          visualDensity: VisualDensity.standard,
+                    Wrap(spacing: 4, children: [
+                      if (inspect != null)
+                        TextButton.icon(
+                          onPressed: () => inspect(win.target),
+                          icon:
+                              const Icon(Icons.arrow_forward_rounded, size: 16),
+                          label: Text(text('查看目标详情', 'Inspect destination')),
+                          style: TextButton.styleFrom(
+                            minimumSize: const Size(48, 48),
+                            visualDensity: VisualDensity.standard,
+                          ),
                         ),
-                      ),
+                      if (clear != null &&
+                          win.kind == FastestRouteObservationKind.learned &&
+                          win.target.value.isNotEmpty &&
+                          win.target.port > 0 &&
+                          !_cleared.contains(win.target))
+                        TextButton.icon(
+                          onPressed: _pending != null
+                              ? null
+                              : () => _reset(win.target, clear),
+                          icon: const Icon(Icons.restart_alt_rounded, size: 18),
+                          label: Text(text('重置测速', 'Reset memory')),
+                          style: TextButton.styleFrom(
+                            minimumSize: const Size(48, 48),
+                            visualDensity: VisualDensity.standard,
+                          ),
+                        ),
+                    ]),
                   ]),
             ),
           ],
@@ -261,7 +333,8 @@ class FastestRouteInsightsCard extends StatelessWidget {
       _ => text('首选线路', 'The primary route'),
     };
     final tlsElapsedUs = win.tlsElapsedUs;
-    if (win.kind == FastestRouteObservationKind.tlsHello && tlsElapsedUs != null) {
+    if (win.kind == FastestRouteObservationKind.tlsHello &&
+        tlsElapsedUs != null) {
       final elapsed = (tlsElapsedUs / 1000).toStringAsFixed(2);
       return text('TLS ClientHello 竞速由 $route 胜出，$elapsed ms 收到 ServerHello。',
           '$route won the TLS ClientHello race. ServerHello arrived in $elapsed ms.');

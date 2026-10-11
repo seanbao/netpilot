@@ -78,6 +78,9 @@ internal class AndroidVpnServiceFrameworkHost(
         notifications.notifyState(title, text, languageTag)
     }
 
+    fun updateLiveSpeed(expectedTarget: AndroidVpnNotificationStopTarget, subtext: String?): Boolean =
+        notifications.updateLiveSpeed(expectedTarget, subtext)
+
     fun rearmFailedNotificationStop(
         expectedTarget: AndroidVpnNotificationStopTarget,
         currentTarget: () -> AndroidVpnNotificationStopTarget?,

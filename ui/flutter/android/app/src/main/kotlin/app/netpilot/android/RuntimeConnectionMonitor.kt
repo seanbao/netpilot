@@ -74,6 +74,7 @@ internal class RuntimeConnectionMonitor(
     initialSelectorControlRevision: Long = 0L,
     private val selectorControl: AndroidMihomoSelectorControl = AndroidMihomoSelectorControl(),
     initialOverriddenSelectorGroups: Set<String> = emptySet(),
+    private val onNotificationSpeedTick: (Boolean) -> Unit = {},
 ) : RuntimeConnectionSnapshotHandler, AndroidRuntimeMonitorHandle {
     init {
         require(observationOwnerEpoch.isEmpty() || appliedSourceReceipt != null && AndroidPrestackObservationContext.validEpoch(observationOwnerEpoch))
@@ -869,6 +870,11 @@ internal class RuntimeConnectionMonitor(
         if (active && traffic != null) sessionNodeTraffic.set(traffic)
     }
 
+    override fun sampleNotificationSpeed(hasActiveConnections: Boolean) {
+        // Optional presentation failures cannot retire the connection monitor.
+        if (active) runCatching { onNotificationSpeedTick(hasActiveConnections) }
+    }
+
     override fun readLiveConnectionTelemetry(): AndroidLiveConnectionTelemetry? {
         if (!active) return null
         val traffic = JSONObject(Mihomo.trafficJSON())
@@ -888,6 +894,15 @@ internal class RuntimeConnectionMonitor(
             hasTraffic = traffic.getLong("uploadTotal") > 0 || traffic.getLong("downloadTotal") > 0,
             owners = owners,
         ).takeIf { active }
+    }
+
+    override fun resolveLiveConnectionId(producerEpoch: String, observationId: String): String? {
+        if (!active || producerEpoch != "$connectionProducerID:1") return null
+        return synchronized(connectionSnapshotLock) {
+            unsettledConnectionSnapshots.values.firstOrNull {
+                !it.closed && RuntimeConnectionEventMapper.observationID(profileID, it) == observationId
+            }?.id
+        }
     }
 
     private fun enqueueConnectionSnapshots(snapshots: List<RuntimeConnectionSnapshot>) {

@@ -3,8 +3,12 @@ package app.netpilot.android
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ApplicationInfo
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.util.LruCache
 import app.netpilot.contract.v1.InstalledApp
 import app.netpilot.contract.v1.ListInstalledAppsResponse
+import java.io.ByteArrayOutputStream
 import java.util.Locale
 
 internal data class AndroidInstalledApp(
@@ -29,7 +33,7 @@ internal class AndroidInstalledAppsProvider(
 
     private fun installedApps(): List<AndroidInstalledApp> {
         val apps = query().asSequence()
-            .filter { it.packageName != ownPackageName && PACKAGE.matches(it.packageName) && it.packageName.length <= 255 }
+            .filter { it.packageName != ownPackageName && validPackageName(it.packageName) }
             .distinctBy { it.packageName }
             .map { app ->
                 val label = app.label.filterNot(Char::isISOControl).trim().take(MAX_LABEL)
@@ -45,6 +49,9 @@ internal class AndroidInstalledAppsProvider(
         const val MAX_APPS = 512
         const val MAX_LABEL = 200
         private val PACKAGE = Regex("[A-Za-z][A-Za-z0-9_]*(\\.[A-Za-z][A-Za-z0-9_]*)+")
+
+        fun validPackageName(value: String): Boolean =
+            value.length <= 255 && PACKAGE.matches(value)
 
         fun production(context: Context): AndroidInstalledAppsProvider {
             val application = context.applicationContext
@@ -65,4 +72,36 @@ internal class AndroidInstalledAppsProvider(
             }
         }
     }
+}
+
+/** Used only on the inspection worker. Retains encoded thumbnails, never Drawables or Bitmaps. */
+internal class AndroidLauncherIcons(context: Context) {
+    private val manager = context.applicationContext.packageManager
+    private val cache = LruCache<IconKey, ByteArray>(64)
+
+    @Synchronized
+    @Suppress("DEPRECATION")
+    fun load(packageName: String, expectedUid: Int?): ByteArray? {
+        if (!AndroidInstalledAppsProvider.validPackageName(packageName)) return null
+        val info = manager.getApplicationInfo(packageName, 0)
+        if (!info.enabled || expectedUid != null && info.uid != expectedUid) return null
+        val updated = manager.getPackageInfo(packageName, 0).lastUpdateTime
+        val key = IconKey(packageName, info.uid, updated)
+        cache.get(key)?.let { return it }
+        val component = manager.getLaunchIntentForPackage(packageName)?.component
+        val icon = component?.let { runCatching { manager.getActivityIcon(it) }.getOrNull() }
+            ?: manager.getApplicationIcon(info)
+        val bitmap = Bitmap.createBitmap(64, 64, Bitmap.Config.ARGB_8888)
+        return try {
+            icon.setBounds(0, 0, bitmap.width, bitmap.height)
+            icon.draw(Canvas(bitmap))
+            val output = ByteArrayOutputStream()
+            if (!bitmap.compress(Bitmap.CompressFormat.PNG, 100, output)) return null
+            output.toByteArray().also { cache.put(key, it) }
+        } finally {
+            bitmap.recycle()
+        }
+    }
+
+    private data class IconKey(val packageName: String, val uid: Int, val updated: Long)
 }
