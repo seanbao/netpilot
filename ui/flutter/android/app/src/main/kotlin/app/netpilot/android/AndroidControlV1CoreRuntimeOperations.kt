@@ -150,6 +150,7 @@ internal class AndroidCoreControlV1RuntimeOperations(
     private val onCommittedRuntimeMutation: (AndroidCommittedCoreMutation) -> Unit,
     private val onReconcileFailure: (Throwable) -> Unit = {},
     private val currentTargetEvidenceNetwork: (() -> RuntimeNetworkContextSnapshot?)? = null,
+    private val onProfileCatalogChanged: () -> Unit = {},
 ) : AndroidControlV1CoreRuntimeOperations {
     override fun execute(request: RequestEnvelope): ExecuteResponse {
         val operation = request.execute.operationCase.internalCoreRuntimeOperation()
@@ -272,7 +273,15 @@ internal class AndroidCoreControlV1RuntimeOperations(
             throw data("target.network_context", "Android network changed while reading target evidence; read a new snapshot")
         }
         return when (response.responseCase) {
-            ResponseEnvelope.ResponseCase.EXECUTE -> validateResult(forwarded, operation, response.execute)
+            ResponseEnvelope.ResponseCase.EXECUTE -> validateResult(forwarded, operation, response.execute).also { result ->
+                val receipt = if (result.hasQueryMutation()) result.queryMutation.receipt else null
+                if (operation in PROFILE_CATALOG_MUTATIONS ||
+                    (receipt?.state == MutationState.MUTATION_STATE_COMMITTED &&
+                        receipt.ref.operation in PROFILE_CATALOG_MUTATIONS)
+                ) {
+                    runCatching(onProfileCatalogChanged)
+                }
+            }
             ResponseEnvelope.ResponseCase.ERROR -> throw coreFailure(response.error)
             ResponseEnvelope.ResponseCase.NEGOTIATE,
             ResponseEnvelope.ResponseCase.CANCEL,
@@ -2653,12 +2662,14 @@ internal class AndroidCoreControlV1RuntimeOperations(
             Operation.OPERATION_REVOKE_RUNTIME_PERSISTENT_REPAIR,
             Operation.OPERATION_SET_RUNTIME_PERSISTENT_REPAIR_ENABLED,
         )
-        val CORE_MUTATION_OPERATIONS = RUNTIME_MUTATION_OPERATIONS + setOf(
-            Operation.OPERATION_UPDATE_PROFILE_SUBSCRIPTION,
+        val PROFILE_CATALOG_MUTATIONS = setOf(
             Operation.OPERATION_SAVE_PROFILE,
             Operation.OPERATION_ACTIVATE_PROFILE,
             Operation.OPERATION_RENAME_PROFILE,
             Operation.OPERATION_DELETE_PROFILE,
+        )
+        val CORE_MUTATION_OPERATIONS = RUNTIME_MUTATION_OPERATIONS + PROFILE_CATALOG_MUTATIONS + setOf(
+            Operation.OPERATION_UPDATE_PROFILE_SUBSCRIPTION,
             Operation.OPERATION_ADOPT_LEGACY_ROUTING_POLICY_AUTHORITY,
         )
     }

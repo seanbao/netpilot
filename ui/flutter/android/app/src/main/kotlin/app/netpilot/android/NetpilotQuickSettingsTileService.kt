@@ -1,23 +1,18 @@
 package app.netpilot.android
 
-import android.Manifest
 import android.annotation.SuppressLint
-import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
-import android.content.pm.PackageManager
-import android.net.VpnService
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.service.quicksettings.Tile
 import android.service.quicksettings.TileService
 import android.widget.Toast
-import io.nekohasekai.netpilot.Netpilot
-import java.util.concurrent.Executors
 import java.util.concurrent.CopyOnWriteArraySet
+import java.util.concurrent.Executors
 
 /** Framework adapter for the NetPilot Quick Settings toggle. */
 class NetpilotQuickSettingsTileService : TileService() {
@@ -103,7 +98,7 @@ class NetpilotQuickSettingsTileService : TileService() {
         render(null)
         val applicationContext = applicationContext
         val accepted = AndroidQuickSettingsTileProcessRuntime.submitToggle(
-            action = { productionCoordinator(applicationContext).toggle(presented) },
+            action = { AndroidQuickSettingsTileRuntimeControl(applicationContext).toggle(presented) },
             completion = { result ->
                 mainHandler.post {
                     togglePending = false
@@ -133,14 +128,7 @@ class NetpilotQuickSettingsTileService : TileService() {
         val applicationContext = applicationContext
         val fence = readFence
         AndroidQuickSettingsTileProcessRuntime.submitRead(
-            action = {
-                val composition = AndroidNetpilotPlatformStateProcessRuntime.acquire(
-                    applicationContext,
-                )
-                AndroidQuickSettingsTileActionSnapshot.from(
-                    composition.repository.snapshotAuthority(),
-                )
-            },
+            action = { AndroidQuickSettingsTileRuntimeControl(applicationContext).snapshot() },
             completion = { result ->
                 mainHandler.post {
                     if (!destroyed && listening && readFence === fence) {
@@ -155,59 +143,6 @@ class NetpilotQuickSettingsTileService : TileService() {
                     }
                 }
             },
-        )
-    }
-
-    private fun productionCoordinator(
-        context: Context,
-    ): AndroidQuickSettingsTileToggleCoordinator {
-        val composition = AndroidNetpilotPlatformStateProcessRuntime.acquire(context)
-        val snapshots = AndroidQuickSettingsTileActionSnapshotSource {
-            AndroidQuickSettingsTileActionSnapshot.from(
-                composition.repository.snapshotAuthority(),
-            )
-        }
-        val mutations = AndroidRepositoryControlV1PlatformHostMutationOperations(
-            repository = composition.repository,
-            outboxScheduler = composition.outboxScheduler,
-        )
-        val core = AndroidCoreControlV1RuntimeOperations(
-            ensureCoreInitialized = { AndroidNetpilotCoreRuntime.ensureInitialized(context) },
-            executeCoreControlV1 = Netpilot::executeCoreControlV1,
-            // The tile performs only OP105. Start artifact preparation remains owned by the
-            // process Host graph and no Core mutation can arrive through this read-only client.
-            onCommittedRuntimeMutation = {},
-        )
-        val start = AndroidQuickSettingsTileStartCoordinator(
-            snapshots = snapshots,
-            activeProfile = AndroidQuickSettingsCoreActiveProfileSource(core),
-            mutations = mutations,
-        )
-        val stop = AndroidVpnNotificationStopCoordinator(
-            authority = AndroidVpnNotificationStopAuthoritySource {
-                composition.repository.snapshotAuthority().notificationStopAuthority()
-            },
-            mutations = mutations,
-        )
-        return AndroidQuickSettingsTileToggleCoordinator(
-            recoverAuthority = { composition.recoverDurableAuthorityNow() },
-            snapshots = snapshots,
-            readiness = AndroidQuickSettingsTileStartReadinessSource {
-                when {
-                    VpnService.prepare(context) != null ->
-                        AndroidQuickSettingsTileStartReadiness.VpnPermissionRequired
-                    !context.getSystemService(NotificationManager::class.java)
-                        .areNotificationsEnabled() ->
-                        AndroidQuickSettingsTileStartReadiness.NotificationPermissionRequired
-                    Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-                        context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) !=
-                        PackageManager.PERMISSION_GRANTED ->
-                        AndroidQuickSettingsTileStartReadiness.NotificationPermissionRequired
-                    else -> AndroidQuickSettingsTileStartReadiness.Ready
-                }
-            },
-            startAction = start::start,
-            stopAction = AndroidQuickSettingsTileStopAction(stop::stopTarget),
         )
     }
 
@@ -344,7 +279,7 @@ internal fun AndroidQuickSettingsTilePhase?.systemTileStatusResource(): Int = wh
     AndroidQuickSettingsTilePhase.NeedsAttention -> R.string.quick_settings_tile_state_needs_attention
 }
 
-/** Process-owned lane prevents rapid tile taps from minting concurrent lifecycle commands. */
+/** Process-owned lane prevents tile and widget taps from racing lifecycle commands. */
 internal object AndroidQuickSettingsTileProcessRuntime {
     private val lane = AndroidQuickSettingsTileTaskLane(
         toggleExecutor = Executors.newSingleThreadExecutor(
@@ -374,9 +309,14 @@ internal class AndroidQuickSettingsTileAuthorityObserver(
     private val phaseChanges = AndroidQuickSettingsTilePhaseChangeNotifier {
         AndroidQuickSettingsTileRefresh.request(applicationContext)
     }
+    private val widgetPhaseChanges = AndroidQuickSettingsTilePhaseChangeNotifier {
+        AndroidAppWidgetUpdater.request(applicationContext)
+    }
 
     override fun published(authority: AndroidPlatformStateAuthority) {
-        phaseChanges.observe(AndroidQuickSettingsTileStateProjector.project(authority))
+        val phase = AndroidQuickSettingsTileStateProjector.project(authority)
+        phaseChanges.observe(phase)
+        widgetPhaseChanges.observe(phase)
     }
 }
 

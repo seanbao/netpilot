@@ -3686,6 +3686,7 @@ class NetpilotVpnService : VpnService() {
     ) {
         // A recovered native owner can become observable without a durable phase change.
         AndroidQuickSettingsTileRefresh.request(applicationContext)
+        AndroidAppWidgetUpdater.request(applicationContext)
         alwaysOnBootEnrollment.value.running()
         AndroidPlatformVpnServiceAuthorityNotificationRefresher(
             readCurrentLanguageTag = {
@@ -4215,7 +4216,10 @@ class NetpilotVpnService : VpnService() {
             retireNotificationReplay = { retireFrameworkNotificationReplay() },
             stageDurableStop = {
                 val context = applicationContext
-                Handler(Looper.getMainLooper()).post { AndroidQuickSettingsTileRefresh.request(context) }
+                Handler(Looper.getMainLooper()).post {
+                    AndroidQuickSettingsTileRefresh.request(context)
+                    AndroidAppWidgetUpdater.request(context)
+                }
                 val composition = AndroidNetpilotPlatformStateProcessRuntime.acquire(this)
                 AndroidRevokedVpnPermissionStopCoordinator(
                     repository = composition.repository,

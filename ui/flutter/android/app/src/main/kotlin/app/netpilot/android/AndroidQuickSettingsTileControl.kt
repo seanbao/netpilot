@@ -7,6 +7,7 @@ import app.netpilot.contract.v1.ListProfilesRequest
 import app.netpilot.contract.v1.MutationRef
 import app.netpilot.contract.v1.MutationState
 import app.netpilot.contract.v1.Operation
+import app.netpilot.contract.v1.ProfileSummary
 import app.netpilot.contract.v1.RequestEnvelope
 import app.netpilot.contract.v1.SchemaMetadata
 import app.netpilot.contract.v1.StartTunnelRequest
@@ -72,7 +73,7 @@ internal object AndroidQuickSettingsTileStateProjector {
     )
 }
 
-/** Deduplicates non-authoritative SystemUI refresh hints by user-visible phase. */
+/** Deduplicates non-authoritative refresh hints by user-visible phase. */
 internal class AndroidQuickSettingsTilePhaseChangeNotifier(
     private val requestRefresh: () -> Boolean,
 ) {
@@ -192,7 +193,13 @@ internal class AndroidQuickSettingsCoreActiveProfileSource(
 ) : AndroidQuickSettingsActiveProfileSource {
     override fun activeProfileID(): String? = activeProfile()?.id
 
-    fun activeProfile(): AndroidSavedCoreProfile? {
+    fun activeProfile(): AndroidSavedCoreProfile? = readActiveProfile()?.let { (summary, version) ->
+        AndroidSavedCoreProfile(summary.id, summary.contentSha256, version)
+    }
+
+    fun activeProfileSummary(): ProfileSummary? = readActiveProfile()?.first
+
+    private fun readActiveProfile(): Pair<ProfileSummary, AndroidCoreStateVersion>? {
         val nowUnixMs = checkedNow()
         val execute = ExecuteRequest.newBuilder()
             .setListProfiles(ListProfilesRequest.newBuilder().setPageSize(MAX_PROFILES))
@@ -236,7 +243,7 @@ internal class AndroidQuickSettingsCoreActiveProfileSource(
                 "Core profile catalog active identity is not exact",
             )
         }
-        return AndroidSavedCoreProfile(activeID, matching.single().contentSha256, version)
+        return matching.single() to version
     }
 
     private fun checkedNow(): Long = clock().also { now ->

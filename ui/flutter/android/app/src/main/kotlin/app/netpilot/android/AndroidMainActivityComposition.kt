@@ -166,6 +166,7 @@ internal class AndroidMainActivityComposition private constructor(
                     onCommittedRuntimeMutation = { commit ->
                         adaptiveRoutingEffectRouter.route(commit)
                     },
+                    onProfileCatalogChanged = { AndroidAppWidgetUpdater.request(applicationContext) },
                     onReconcileFailure = { error ->
                         NetpilotLog.w(
                             "NetpilotMain",

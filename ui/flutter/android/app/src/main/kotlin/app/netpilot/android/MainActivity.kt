@@ -125,20 +125,24 @@ class MainActivity : FlutterActivity() {
     ) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
         if (requestCode == AndroidActivityRequestFrameworkLauncher.NOTIFICATION_PERMISSION_REQUEST_CODE) {
+            val granted = notificationPermissionDecision(permissions, grantResults)
             activityRequestLifecycle?.onRequestPermissionsResult(
                 requestCode,
-                notificationPermissionDecision(permissions, grantResults),
+                granted,
             )
+            if (granted == true) AndroidAppWidgetUpdater.request(applicationContext)
         }
     }
 
     @Deprecated("Deprecated in Android framework; FlutterActivity still supports this callback.")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         if (AndroidHostVpnPermissionPolicy.manages(requestCode)) {
+            val granted = resultCode == Activity.RESULT_OK
             captureDurableVpnPermissionResult(
                 requestCode = requestCode,
-                granted = resultCode == Activity.RESULT_OK,
+                granted = granted,
             )
+            if (granted) AndroidAppWidgetUpdater.request(applicationContext)
             super.onActivityResult(requestCode, resultCode, data)
             return
         }
