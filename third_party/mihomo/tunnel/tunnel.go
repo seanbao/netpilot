@@ -713,6 +713,7 @@ func handleUDPConn(packet C.PacketAdapter) {
 				}
 				var conn C.PacketConn
 				var err error
+				metadata.UnderlayGeneration = statistic.UnderlayGeneration()
 				conn, attempt, err = listenRoutePacket(ctx, proxy, dialMetadata)
 				if errors.Is(err, C.ErrScopedExecutionRevoked) {
 					cancel()
@@ -737,6 +738,9 @@ func handleUDPConn(packet C.PacketAdapter) {
 
 			recordObservedRouteSource(metadata, rawPc.Chains(), nil, false)
 			pc := statistic.NewUDPTracker(rawPc, statistic.DefaultManager, metadata, rule, 0, 0, true)
+			if pc == nil {
+				return nil, nil, statistic.ErrUnderlayChanged
+			}
 			if dialMetadata.RouteScopedExecution != nil {
 				if err := admitRouteScopedDial(ctx, dialMetadata, proxy); err != nil {
 					_ = pc.Close()
@@ -899,6 +903,7 @@ func handleTCPConnWithContext(parent context.Context, connCtx C.ConnContext) {
 						stopClose := context.AfterFunc(parent, func() { _ = winner.conn.Close() })
 						defer stopClose()
 					}
+					metadata.UnderlayGeneration = winner.metadata.UnderlayGeneration
 					copyTCPRouteDialOutcome(metadata, winner.metadata)
 					metadata.RouteScopedExecution = winner.actor
 					if winner.metadata.DstIP.IsValid() {
@@ -933,6 +938,7 @@ func handleTCPConnWithContext(parent context.Context, connCtx C.ConnContext) {
 		defer stopClose()
 	}
 	dialMetadata = winningMetadata
+	metadata.UnderlayGeneration = winningMetadata.UnderlayGeneration
 	if dialMetadata.RouteScopedExecution != nil {
 		proxy = winningProxy // Exact retained scoped actor, never a name relookup.
 	}
@@ -971,7 +977,11 @@ func handleTCPConnWithContext(parent context.Context, connCtx C.ConnContext) {
 func relayTrackedTCP(conn *N.BufferedConn, remoteConn C.Conn, metadata *C.Metadata, rule C.Rule, scoped *routeScopedProxy, peekMutex *sync.Mutex, up, down int) {
 	logMetadata(metadata, rule, remoteConn)
 	recordObservedRouteSource(metadata, remoteConn.Chains(), scoped, false)
-	remoteConn = statistic.NewTCPTracker(remoteConn, statistic.DefaultManager, metadata, rule, int64(up), int64(down), true)
+	tracker := statistic.NewTCPTracker(remoteConn, statistic.DefaultManager, metadata, rule, int64(up), int64(down), true)
+	if tracker == nil {
+		return
+	}
+	remoteConn = tracker
 	defer func(remoteConn C.Conn) {
 		_ = remoteConn.Close()
 	}(remoteConn)
@@ -1055,6 +1065,9 @@ func match(metadata *C.Metadata, helper C.RuleMatchHelper) (C.Proxy, C.Rule, err
 	GetRules:
 		for ruleIndex, rule := range getRules(metadata) {
 			matched, ada := rule.Match(metadata, helper)
+			if helper.SkipOwnerRule != nil && helper.SkipOwnerRule() {
+				continue
+			}
 			if helper.OwnerLookupError != nil {
 				if err := helper.OwnerLookupError(); err != nil {
 					return nil, nil, err

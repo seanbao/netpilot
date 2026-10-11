@@ -158,6 +158,7 @@ type RuleMatchHelper struct {
 	FindProcessPath  func()
 	FindUID          func()
 	OwnerLookupError func() error
+	SkipOwnerRule    func() bool // Consume a remote LAN owner's inapplicable match at the rule boundary.
 	CheckPassRule    func(adapterName string) bool
 }
 

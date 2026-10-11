@@ -189,7 +189,11 @@ func strategyStickySessions(url string) strategyFn {
 	return func(proxies []C.Proxy, metadata *C.Metadata, touch bool) C.Proxy {
 		key := utils.MapHash(getKeyWithSrcAndDst(metadata))
 		length := len(proxies)
-		idx, has := lruCache.Get(key)
+		lookup := lruCache.Peek
+		if touch {
+			lookup = lruCache.Get
+		}
+		idx, has := lookup(key)
 		if !has || idx >= length {
 			idx = int(jumpHash(key+uint64(time.Now().UnixNano()), int32(length)))
 		}
@@ -198,7 +202,7 @@ func strategyStickySessions(url string) strategyFn {
 		for i := 1; i < maxRetry; i++ {
 			proxy := proxies[nowIdx]
 			if proxy.AliveForTestUrl(url) {
-				if !has || nowIdx != idx {
+				if touch && (!has || nowIdx != idx) {
 					lruCache.Set(key, nowIdx)
 				}
 
@@ -208,9 +212,15 @@ func strategyStickySessions(url string) strategyFn {
 			}
 		}
 
-		lruCache.Set(key, 0)
+		if touch {
+			lruCache.Set(key, 0)
+		}
 		return proxies[0]
 	}
+}
+
+func (lb *LoadBalance) ManualProbeChild(metadata *C.Metadata) C.Proxy {
+	return lb.Unwrap(metadata, false)
 }
 
 // Unwrap implements C.ProxyAdapter

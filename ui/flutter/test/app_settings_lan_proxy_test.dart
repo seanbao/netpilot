@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -52,6 +54,12 @@ void main() {
           expect(tester.widget<SwitchListTile>(tile).value, isTrue);
           final qr = tester.widget<NetPilotQrCode>(find.byType(NetPilotQrCode));
           expect(qr.matrix.version, 3);
+          expect(find.text(zh ? '共享接口 ap0' : 'Sharing on ap0'), findsOneWidget);
+          expect(
+              find.text(zh
+                  ? '在另一台设备的 Wi-Fi 代理设置中填写此地址'
+                  : "Enter this address in the other device's Wi-Fi proxy settings"),
+              findsOneWidget);
           expect(
               find.bySemanticsLabel(zh ? '共享代理二维码' : 'Sharing proxy QR code'),
               findsOneWidget);
@@ -73,29 +81,25 @@ void main() {
           ]);
           expect(host.haptics, 2);
 
-          host.ip = '169.254.19.7';
-          host.port = 40200;
-          await tester.pump(const Duration(seconds: 1));
-          await tester.pumpAndSettle();
-          expect(
-              find.text('HTTP / SOCKS5: 169.254.19.7:40200'), findsOneWidget);
-          expect(find.text('HTTP / SOCKS5: $address'), findsNothing);
-
-          host.ip = null;
-          await tester.pump(const Duration(seconds: 1));
+          host.enabled = false;
+          host.reason = 'link_changed';
+          await tester.pump(const Duration(seconds: 5));
           await tester.pumpAndSettle();
           expect(find.byType(NetPilotQrCode), findsNothing);
           expect(
-            find.text(
-                zh ? '请先连接 Wi-Fi 或开启热点' : 'Connect to Wi-Fi or hotspot first'),
-            findsOneWidget,
-          );
+              find.text(zh
+                  ? '网络已更改，共享已关闭'
+                  : 'Sharing stopped because the network changed'),
+              findsOneWidget);
+          expect(tester.widget<SwitchListTile>(tile).value, isFalse);
+
           await tester.ensureVisible(tile);
           await tester.pumpAndSettle();
           await tester.tap(tile);
           await tester.pumpAndSettle();
-          expect(host.toggles, [true, false]);
-          expect(tester.widget<SwitchListTile>(tile).value, isFalse);
+          await tester.tap(tile);
+          await tester.pumpAndSettle();
+          expect(host.toggles, [true, true, false]);
           expect(tester.takeException(), isNull);
           await tester.pumpWidget(const SizedBox.shrink());
         });
@@ -117,16 +121,82 @@ void main() {
     expect(find.text('Connect the VPN first'), findsOneWidget);
     expect(find.byType(NetPilotQrCode), findsNothing);
     host.vpnRunning = true;
-    await tester.pump(const Duration(seconds: 1));
+    await tester.pump(const Duration(seconds: 5));
+    expect(find.byType(NetPilotQrCode), findsNothing);
+    await tester.tap(tile);
     await tester.pumpAndSettle();
     expect(find.byType(NetPilotQrCode), findsOneWidget);
-    host
-      ..vpnRunning = false
-      ..enabled = false;
-    await tester.pump(const Duration(seconds: 1));
+    host.enabled = false;
+    await tester.pump(const Duration(seconds: 5));
     await tester.pumpAndSettle();
     expect(tester.widget<SwitchListTile>(tile).value, isFalse);
     expect(find.byType(NetPilotQrCode), findsNothing);
+  });
+
+  for (final stop in [false, true]) {
+    testWidgets('timed-out enable reconciles and offers idempotent stop=$stop',
+        (tester) async {
+      final host = _LanSharingHost(tester);
+      await tester.pumpWidget(_settings(AppLanguage.en));
+      await tester.pumpAndSettle();
+      host.holdEnableReply = true;
+      host.holdStatus = true;
+      await tester.ensureVisible(find.byKey(toggle));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(toggle));
+      await tester.pump(const Duration(seconds: 3));
+      await tester.pump();
+      expect(host.enabled, isTrue);
+      expect(find.text('Status unconfirmed'), findsOneWidget);
+      expect(find.byKey(toggle), findsNothing);
+      final action = find.widgetWithText(OutlinedButton, 'Stop sharing');
+      expect(action, findsOneWidget);
+      expect(tester.getSize(action).height, greaterThanOrEqualTo(48));
+      if (stop) {
+        await tester.ensureVisible(action);
+        await tester.pumpAndSettle();
+        await tester.tap(action);
+        await tester.pumpAndSettle();
+        expect(host.toggles, [true, false]);
+      }
+      host.holdStatus = false;
+      host.readReply.complete(null); // Obsolete if stop already confirmed.
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 2));
+      await tester.pumpAndSettle();
+      expect(tester.widget<SwitchListTile>(find.byKey(toggle)).value, !stop);
+      expect(find.text('Status unconfirmed'), findsNothing);
+      host.enableReply.complete(null);
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+  }
+
+  testWidgets('sharing refreshes only on the visible foreground route',
+      (tester) async {
+    final host = _LanSharingHost(tester)..enabled = true;
+    await tester.pumpWidget(_settings(AppLanguage.en));
+    await tester.pumpAndSettle();
+    final navigator = Navigator.of(tester.element(find.byKey(toggle)));
+    unawaited(navigator
+        .push<void>(MaterialPageRoute(builder: (_) => const Scaffold())));
+    await tester.pumpAndSettle();
+    final before = host.reads;
+    await tester.pump(const Duration(seconds: 20));
+    expect(host.reads, before);
+    navigator.pop();
+    await tester.pumpAndSettle();
+    expect(host.reads, greaterThan(before));
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+    final paused = host.reads;
+    await tester.pump(const Duration(seconds: 20));
+    expect(host.reads, paused);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pumpAndSettle();
+    expect(host.reads, greaterThan(paused));
+    await tester.pumpWidget(const SizedBox.shrink());
+    final disposed = host.reads;
+    await tester.pump(const Duration(seconds: 20));
+    expect(host.reads, disposed);
   });
 
   testWidgets('LAN sharing is hidden on non-Android Settings', (tester) async {
@@ -160,8 +230,8 @@ Widget _settings(
         ),
         home: Scaffold(
           body: AppSettingsSheet(
-            androidInspections:
-                const NetPilotAndroidInspections(channel: _channel),
+            androidInspections: const NetPilotAndroidInspections(
+                channel: _channel, lanChannel: _channel),
             onOpenBatterySettings: () {},
             haptics: const NetPilotHaptics.forTesting(isAndroid: true),
           ),
@@ -178,9 +248,20 @@ class _LanSharingHost {
         case 'notificationLiveSpeed':
           return false;
         case 'setLanProxySharing':
-          enabled = request[1]! as bool;
-          toggles.add(enabled);
+          final requested = request[1]! as bool;
+          toggles.add(requested);
+          enabled = requested && vpnRunning && ip != null;
+          reason = !requested
+              ? 'disabled'
+              : !vpnRunning
+                  ? 'vpn_disconnected'
+                  : ip == null
+                      ? 'no_lan_ipv4'
+                      : null;
+          if (requested && holdEnableReply) return enableReply.future;
         case 'lanProxyStatus':
+          reads++;
+          if (holdStatus) return readReply.future;
           break;
         default:
           throw StateError('Unknown inspection ${request.first}');
@@ -191,13 +272,8 @@ class _LanSharingHost {
         'active': active,
         'ip': active ? ip : null,
         'port': active ? port : null,
-        'reason': !enabled
-            ? 'disabled'
-            : !vpnRunning
-                ? 'vpn_disconnected'
-                : !active
-                    ? 'no_lan_ipv4'
-                    : null,
+        'interface': active ? 'ap0' : null,
+        'reason': reason,
       };
     });
     messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
@@ -209,6 +285,12 @@ class _LanSharingHost {
     });
   }
 
+  int reads = 0;
+  String? reason;
+  bool holdEnableReply = false;
+  bool holdStatus = false;
+  final enableReply = Completer<Object?>();
+  final readReply = Completer<Object?>();
   bool enabled = false;
   bool vpnRunning = true;
   String? ip = '192.168.255.255';

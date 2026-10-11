@@ -22,7 +22,7 @@ func New(proxy C.ProxyAdapter, statistic bool) C.Dialer {
 }
 
 func (p proxyDialer) DialContext(ctx context.Context, network, address string) (net.Conn, error) {
-	currentMeta := &C.Metadata{Type: C.INNER}
+	currentMeta := &C.Metadata{UnderlayGeneration: statistic.UnderlayGeneration(), Type: C.INNER}
 	if err := currentMeta.SetRemoteAddress(address); err != nil {
 		return nil, err
 	}
@@ -45,7 +45,11 @@ func (p proxyDialer) DialContext(ctx context.Context, network, address string) (
 		return nil, err
 	}
 	if p.statistic {
-		conn = statistic.NewTCPTracker(conn, statistic.DefaultManager, currentMeta, nil, 0, 0, false)
+		tracked := statistic.NewTCPTracker(conn, statistic.DefaultManager, currentMeta, nil, 0, 0, false)
+		if tracked == nil {
+			return nil, statistic.ErrUnderlayChanged
+		}
+		return tracked, nil
 	}
 	return conn, err
 }
@@ -54,7 +58,7 @@ func (p proxyDialer) ListenPacket(ctx context.Context, network, address string, 
 	if !strings.HasPrefix(network, "udp") {
 		return nil, fmt.Errorf("proxyDialer only support udp network, but got: %s", network)
 	}
-	currentMeta := &C.Metadata{Type: C.INNER, DstIP: rAddrPort.Addr(), DstPort: rAddrPort.Port()}
+	currentMeta := &C.Metadata{UnderlayGeneration: statistic.UnderlayGeneration(), Type: C.INNER, DstIP: rAddrPort.Addr(), DstPort: rAddrPort.Port()}
 	return p.listenPacket(ctx, currentMeta)
 }
 
@@ -65,7 +69,11 @@ func (p proxyDialer) listenPacket(ctx context.Context, currentMeta *C.Metadata) 
 		return nil, err
 	}
 	if p.statistic {
-		pc = statistic.NewUDPTracker(pc, statistic.DefaultManager, currentMeta, nil, 0, 0, false)
+		tracked := statistic.NewUDPTracker(pc, statistic.DefaultManager, currentMeta, nil, 0, 0, false)
+		if tracked == nil {
+			return nil, statistic.ErrUnderlayChanged
+		}
+		return tracked, nil
 	}
 	return pc, nil
 }

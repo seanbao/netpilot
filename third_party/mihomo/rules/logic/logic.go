@@ -178,12 +178,16 @@ func (logic *Logic) RuleType() C.RuleType {
 
 func matchSubRules(metadata *C.Metadata, name string, subRules map[string][]C.Rule, helper C.RuleMatchHelper) (bool, string) {
 	for _, rule := range subRules[name] {
-		if m, a := rule.Match(metadata, helper); m {
+		m, a := rule.Match(metadata, helper)
+		if helper.SkipOwnerRule != nil && helper.SkipOwnerRule() {
+			continue
+		}
+		if m {
 			if rule.RuleType() == C.SubRules {
 				m, a = matchSubRules(metadata, rule.Adapter(), subRules, helper)
 			}
 			if m && (a == "PASS-RULE" || (helper.CheckPassRule != nil && helper.CheckPassRule(a))) {
-				continue 
+				continue
 			}
 			return m, a
 		}
@@ -194,7 +198,11 @@ func matchSubRules(metadata *C.Metadata, name string, subRules map[string][]C.Ru
 func (logic *Logic) Match(metadata *C.Metadata, helper C.RuleMatchHelper) (bool, string) {
 	switch logic.ruleType {
 	case C.SubRules:
-		if m, _ := logic.rules[0].Match(metadata, helper); m {
+		m, _ := logic.rules[0].Match(metadata, helper)
+		if helper.SkipOwnerRule != nil && helper.SkipOwnerRule() {
+			return false, ""
+		}
+		if m {
 			return matchSubRules(metadata, logic.adapter, logic.subRules, helper)
 		}
 		return false, ""

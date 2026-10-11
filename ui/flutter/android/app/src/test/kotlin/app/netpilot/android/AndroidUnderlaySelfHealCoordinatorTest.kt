@@ -95,7 +95,8 @@ class AndroidUnderlaySelfHealCoordinatorTest {
             fixture.commit(303, Transport.WIFI)
             fixture.scheduler.advanceBy(500)
             assertEquals(listOf(1), fixture.closed)
-            fixture.closeAction = {}
+            fixture.closeAction = { 1 }
+            1
         }
         fixture.scheduler.advanceBy(300)
         fixture.commit(404, Transport.CELLULAR)
@@ -136,6 +137,7 @@ class AndroidUnderlaySelfHealCoordinatorTest {
         fixture.closeAction = {
             fixture.commit(303, Transport.WIFI)
             fixture.coordinator.retire()
+            1
         }
         fixture.scheduler.advanceBy(5_000)
 
@@ -157,23 +159,43 @@ class AndroidUnderlaySelfHealCoordinatorTest {
     }
 
     @Test
-    fun closeTimeoutAndRefusalAreContainedAndNeverRetriedOnTheirOwn() {
-        for (failure in listOf(SocketTimeoutException("private address"), ConnectException("private address"))) {
+    fun aRetiredSessionCannotAdvanceItsSuccessorsGeneration() {
+        val fixture = Fixture()
+        fixture.commit(101, Transport.WIFI)
+        fixture.sessionLive = false
+        fixture.commit(202, Transport.CELLULAR)
+        assertEquals(0, fixture.checkpoints)
+    }
+
+    @Test
+    fun busyAndTimeoutRetryTheSameCutoffUntilItCompletes() {
+        val fixture = Fixture()
+        fixture.commit(101, Transport.WIFI)
+        fixture.commit(202, Transport.CELLULAR)
+        fixture.closeAction = {
+            when (fixture.closed.size) {
+                1 -> -1
+                2 -> throw SocketTimeoutException()
+                else -> 3
+            }
+        }
+        fixture.scheduler.advanceBy(30_000)
+        assertEquals(listOf(1, 1, 1), fixture.closed)
+        assertEquals(listOf(300L, 1_800L, 4_800L), fixture.closeTimes)
+        assertTrue(fixture.events.last().endsWith("result=ok closed=3"))
+    }
+
+    @Test
+    fun retriesAreBoundedAndPermanentFailuresAreTerminal() {
+        for (busy in listOf(true, false)) {
             val fixture = Fixture()
             fixture.commit(101, Transport.WIFI)
             fixture.commit(202, Transport.CELLULAR)
-            fixture.closeAction = { throw failure }
-            fixture.scheduler.advanceBy(5_000)
-
-            assertEquals(listOf(1), fixture.closed)
-            assertTrue(fixture.events.single().endsWith("result=failed"))
+            fixture.closeAction = { if (busy) -1 else throw ConnectException("private address") }
+            fixture.scheduler.advanceBy(60_000)
+            assertEquals(if (busy) 4 else 1, fixture.closed.size)
+            assertTrue(fixture.events.last().endsWith(if (busy) "result=retry_exhausted" else "result=failed"))
             assertTrue(fixture.events.none { "private address" in it })
-
-            fixture.closeAction = {}
-            fixture.commit(303, Transport.WIFI)
-            fixture.scheduler.advanceBy(300)
-            assertEquals(listOf(1, 2), fixture.closed)
-            assertTrue(fixture.events.last().endsWith("result=ok closed=1"))
         }
     }
 
@@ -257,7 +279,7 @@ class AndroidUnderlaySelfHealCoordinatorTest {
         val closeTimes = mutableListOf<Long>()
         val events = mutableListOf<String>()
         var checkpoints = 0
-        var closeAction: () -> Unit = {}
+        var closeAction: () -> Int = { 1 }
         var sessionLive = true
         val coordinator = AndroidUnderlaySelfHealCoordinator(
             scheduler = scheduler,
@@ -268,7 +290,6 @@ class AndroidUnderlaySelfHealCoordinatorTest {
                     closed += checkpoint
                     closeTimes += scheduler.now
                     closeAction()
-                    1
                 }
                 close
             },

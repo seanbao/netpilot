@@ -74,6 +74,11 @@ func (f *Fallback) ListenPacketContext(ctx context.Context, metadata *C.Metadata
 	return pc, err
 }
 
+func (f *Fallback) ManualProbeChild(*C.Metadata) C.Proxy {
+	return nativeSelectFirstAlive(f.GetProxies(false), f.selected.Load(),
+		func(p C.Proxy) bool { return p.AliveForTestUrl(f.testUrl) }, func(string) string { return "" })
+}
+
 // SupportUDP implements C.ProxyAdapter
 func (f *Fallback) SupportUDP() bool {
 	if f.disableUDP {

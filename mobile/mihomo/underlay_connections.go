@@ -3,8 +3,6 @@ package mihomo
 import (
 	"context"
 	"errors"
-	"io"
-	"reflect"
 	"sync"
 	"time"
 
@@ -12,87 +10,150 @@ import (
 	"github.com/metacubex/mihomo/tunnel/statistic"
 )
 
-// UnderlayConnectionCutoff belongs to one native TUN and uses the same monotonic clock as the
-// live TCP and UDP trackers. Android captures it with outbound route admission suspended.
+var errUnderlayRetired = errors.New("underlay recovery TUN retired")
+
+type underlaySession struct {
+	first   uint64
+	mu      sync.Mutex
+	jobs    map[string]*underlayCloseJob
+	queue   []*underlayCloseJob
+	workers int
+}
+
+type underlayCloseJob struct {
+	tracker statistic.Tracker
+	done    chan struct{}
+	closed  bool
+	err     error
+}
+
+// UnderlayConnectionCutoff belongs to one TUN. Retries join the same cleanup.
 type UnderlayConnectionCutoff struct {
-	tun    io.Closer
-	before time.Time
+	session    *underlaySession
+	generation uint64
+	once       sync.Once
+	done       chan struct{}
+	closed     int32
+	err        error
+}
+
+func retireUnderlayLocked() {
+	if state.underlay != nil {
+		statistic.AdvanceUnderlayGeneration()
+		state.underlay = nil
+	}
 }
 
 func CaptureUnderlayConnectionCutoff() *UnderlayConnectionCutoff {
-	state.mu.RLock()
-	defer state.mu.RUnlock()
-	if state.tun == nil || !reflect.TypeOf(state.tun).Comparable() {
+	state.mu.Lock()
+	defer state.mu.Unlock()
+	if state.tun == nil || state.underlay == nil {
 		return nil
 	}
-	return &UnderlayConnectionCutoff{tun: state.tun, before: time.Now()}
+	// Android has suspended new physical binds until this generation is published.
+	return &UnderlayConnectionCutoff{session: state.underlay, generation: statistic.AdvanceUnderlayGeneration()}
 }
 
-var (
-	underlayCloseWorker sync.Mutex
-	errUnderlayRetired  = errors.New("underlay recovery TUN retired")
-	errUnderlayBusy     = errors.New("underlay recovery close in progress")
-	errUnderlayClose    = errors.New("underlay recovery connection close failed")
-)
-
-func (c *UnderlayConnectionCutoff) current() bool {
+func (s *underlaySession) current() bool {
 	state.mu.RLock()
 	defer state.mu.RUnlock()
-	return c != nil && c.tun != nil && state.tun == c.tun
+	return s != nil && state.underlay == s && state.tun != nil
 }
 
-// CloseStaleConnections closes only live trackers older than the cutover. Fresh transport and
-// DNS/FakeIP state are independent of tracker removal. A slow adapter close may finish after the
-// caller's deadline. Keep the worker claimed until it returns and stop before the next tracker.
+// CloseStaleConnections returns -1 while cleanup is still running. Android can
+// retry this same cutoff without parsing a translated gomobile exception.
 func (c *UnderlayConnectionCutoff) CloseStaleConnections() (int32, error) {
-	return c.closeStaleConnections(statistic.DefaultManager, time.Second)
+	count, err := c.closeStaleConnections(statistic.DefaultManager, time.Second)
+	if errors.Is(err, context.DeadlineExceeded) {
+		return -1, nil
+	}
+	return count, err
 }
 
 func (c *UnderlayConnectionCutoff) closeStaleConnections(manager *statistic.Manager, timeout time.Duration) (int32, error) {
-	if !c.current() {
+	if c == nil || !c.session.current() {
 		return 0, errUnderlayRetired
 	}
-	if !underlayCloseWorker.TryLock() {
-		return 0, errUnderlayBusy
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), timeout)
-	defer cancel()
-	type outcome struct {
-		closed int32
-		err    error
-	}
-	done := make(chan outcome, 1)
-	go func() {
-		result := outcome{}
-		manager.Range(func(tracker statistic.Tracker) bool {
-			if ctx.Err() != nil {
-				return false
+	c.once.Do(func() {
+		c.done = make(chan struct{})
+		go func() {
+			defer close(c.done)
+			for _, job := range c.session.schedule(manager, c.generation) {
+				<-job.done
+				if job.err != nil {
+					c.err = job.err
+				} else if job.closed {
+					c.closed++
+				}
 			}
-			if !tracker.Info().Start.Before(c.before) {
-				return true
-			}
-			if !c.current() {
-				result.err = errUnderlayRetired
-				return false
-			}
-			closed, err := tunnel.CloseTrackedTransport(tracker)
-			if err != nil {
-				result.err = errUnderlayClose
-			} else if closed {
-				result.closed++
-			}
-			return true
-		})
-		underlayCloseWorker.Unlock()
-		done <- result
-	}()
+		}()
+	})
+	timer := time.NewTimer(timeout)
+	defer timer.Stop()
 	select {
-	case <-ctx.Done():
-		return 0, ctx.Err()
-	case result := <-done:
-		if err := ctx.Err(); err != nil {
-			return 0, err
+	case <-timer.C:
+		return 0, context.DeadlineExceeded
+	case <-c.done:
+		return c.closed, c.err
+	}
+}
+
+func (s *underlaySession) schedule(manager *statistic.Manager, cutoff uint64) []*underlayCloseJob {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.jobs == nil {
+		s.jobs = make(map[string]*underlayCloseJob)
+	}
+	manager.Range(func(t statistic.Tracker) bool {
+		metadata := t.Info().Metadata
+		if metadata == nil {
+			return true
 		}
-		return result.closed, result.err
+		generation := metadata.UnderlayGeneration
+		id := t.ID()
+		if generation >= s.first && generation < cutoff && s.jobs[id] == nil {
+			job := &underlayCloseJob{tracker: t, done: make(chan struct{})}
+			s.jobs[id] = job
+			s.queue = append(s.queue, job)
+		}
+		return true
+	})
+	// Include closes that have already left the tracker registry but still own a socket.
+	var batch []*underlayCloseJob
+	for _, job := range s.jobs {
+		if job.tracker.Info().Metadata.UnderlayGeneration < cutoff {
+			batch = append(batch, job)
+		}
+	}
+	for count := min(len(s.queue), 4-s.workers); count > 0; count-- {
+		s.workers++
+		go s.worker(manager)
+	}
+	return batch
+}
+
+func (s *underlaySession) worker(manager *statistic.Manager) {
+	for {
+		s.mu.Lock()
+		if len(s.queue) == 0 {
+			s.workers--
+			s.mu.Unlock()
+			return
+		}
+		job := s.queue[0]
+		s.queue[0] = nil
+		s.queue = s.queue[1:]
+		s.mu.Unlock()
+
+		id := job.tracker.ID()
+		if !s.current() {
+			job.err = errUnderlayRetired
+		} else if manager.Get(id) == job.tracker {
+			job.closed, job.err = tunnel.CloseTrackedTransport(job.tracker)
+		}
+		s.mu.Lock()
+		delete(s.jobs, id)
+		close(job.done)
+		s.mu.Unlock()
 	}
 }

@@ -12,6 +12,7 @@ import (
 	"github.com/metacubex/mihomo/common/ruleauthority"
 	"github.com/metacubex/mihomo/component/dialer"
 	C "github.com/metacubex/mihomo/constant"
+	"github.com/metacubex/mihomo/tunnel/statistic"
 )
 
 // Implemented only by the trusted composition layer retaining Core's opaque
@@ -1233,6 +1234,7 @@ func (p *routeScopedProxy) openTCPLeaf(ctx context.Context, m *C.Metadata, race 
 		return nil, C.ErrScopedExecutionRevoked
 	}
 	adapterInvoked = true
+	m.UnderlayGeneration = statistic.UnderlayGeneration()
 	conn, err := p.entry.DialContext(ctx, m)
 	if race != nil {
 		race.dialFinished = time.Now()

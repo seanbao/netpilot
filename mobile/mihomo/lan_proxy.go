@@ -39,6 +39,7 @@ type LanProxyEndpoint struct {
 
 var (
 	lanProxy               lanProxyRuntime
+	listenLanProxy         = net.Listen
 	errLanProxySession     = errors.New("LAN proxy VPN session is inactive")
 	errLanProxyDestination = errors.New("LAN proxy cannot reach a local proxy or controller")
 	errLanProxyHeaderLimit = errors.New("LAN proxy header exceeds its byte limit")
@@ -169,7 +170,7 @@ type lanProxyIngress struct {
 }
 
 func newLanProxyIngress(requested netip.AddrPort, port uint16) (*lanProxyIngress, error) {
-	raw, err := net.ListenTCP("tcp4", net.TCPAddrFromAddrPort(netip.AddrPortFrom(requested.Addr(), port)))
+	raw, err := listenLanProxy("tcp4", netip.AddrPortFrom(requested.Addr(), port).String())
 	if err != nil {
 		return nil, err
 	}
@@ -233,12 +234,26 @@ func (l *lanProxySocket) Accept() (net.Conn, error) {
 		<-l.slots
 		return nil, err
 	}
+	peer, ok := conn.RemoteAddr().(*net.TCPAddr)
+	if !ok || !privateLanProxyPeer(peer) {
+		_ = conn.Close()
+		<-l.slots
+		return nil, errors.New("LAN proxy requires a private IPv4 peer")
+	}
 	client := &lanProxyClient{Conn: conn, owner: l}
 	client.beginProxyHeader(0)
 	l.mu.Lock()
 	l.clients[client] = struct{}{}
 	l.mu.Unlock()
 	return client, nil
+}
+
+func privateLanProxyPeer(peer *net.TCPAddr) bool {
+	if peer == nil {
+		return false
+	}
+	ip := peer.AddrPort().Addr().Unmap()
+	return ip.Is4() && ip.IsPrivate()
 }
 
 func (l *lanProxySocket) Close() error {
@@ -327,6 +342,7 @@ func (t *lanProxyTunnel) HandleTCPConn(conn net.Conn, metadata *C.Metadata) {
 			client.finishProxyHeader()
 		}
 	}
+	metadata.AndroidLANInbound = true
 	tunnel.Tunnel.HandleTCPConnContext(t.ctx, conn, metadata)
 }
 

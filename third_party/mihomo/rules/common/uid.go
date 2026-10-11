@@ -47,6 +47,9 @@ func (u *Uid) Match(metadata *C.Metadata, helper C.RuleMatchHelper) (bool, strin
 	} else if helper.FindProcess != nil {
 		helper.FindProcess()
 	}
+	if helper.SkipOwnerRule != nil {
+		return false, ""
+	}
 	if metadata.Uid != 0 {
 		if u.uids.Check(metadata.Uid) {
 			return true, u.adapter

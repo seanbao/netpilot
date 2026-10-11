@@ -4,7 +4,15 @@ import java.net.Inet4Address
 import java.net.NetworkInterface
 import java.util.Collections
 
-internal data class AndroidLanAddress(val interfaceName: String, val ip: String)
+internal data class AndroidLanAddress(
+    val interfaceName: String,
+    val ip: String,
+    val prefixLength: Int,
+    val interfaceIndex: Int,
+    val networkHandle: Long? = null,
+    val pointToPoint: Boolean = false,
+    val tethered: Boolean = false,
+)
 
 internal object AndroidLanAddressResolver {
     // Tethering interfaces are often missing from ConnectivityManager's Network list.
@@ -13,30 +21,44 @@ internal object AndroidLanAddressResolver {
     private val hotspot = Regex("(?:ap|ap_br|swlan|softap)[0-9]+")
     private val ethernet = Regex("eth[0-9]+")
 
-    fun resolve(): AndroidLanAddress? = runCatching {
-        val interfaces = NetworkInterface.getNetworkInterfaces() ?: return null
-        select(Collections.list(interfaces).flatMap { network ->
-            if (priority(network.name) == null || !network.isUp || network.isLoopback || network.isPointToPoint) {
+    fun addresses(networks: Map<Long, Set<Triple<String, String, Int>>>, tethered: Set<String>): List<AndroidLanAddress> = runCatching {
+        Collections.list(NetworkInterface.getNetworkInterfaces()).flatMap { network ->
+            // Include competing IP assignments even when their interface is ineligible for sharing.
+            if (!network.isUp || network.isLoopback) {
                 emptyList()
             } else {
-                Collections.list(network.inetAddresses)
-                    .filterIsInstance<Inet4Address>()
-                    .mapNotNull { address -> address.hostAddress?.let { AndroidLanAddress(network.name, it) } }
+                network.interfaceAddresses.flatMap address@{ link ->
+                    val ip = (link.address as? Inet4Address)?.hostAddress ?: return@address emptyList()
+                    val prefix = link.networkPrefixLength.toInt()
+                    if (prefix !in 0..32 || !isLanIPv4(ip)) return@address emptyList()
+                    val key = Triple(network.name, ip, prefix)
+                    val base = AndroidLanAddress(network.name, ip, prefix, network.index,
+                        pointToPoint = network.isPointToPoint, tethered = hotspot.matches(network.name) || network.name in tethered)
+                    networks.filterValues { key in it }.keys.map { base.copy(networkHandle = it) }.ifEmpty { listOf(base) }
+                }
             }
-        })
-    }.getOrNull()
+        }
+    }.getOrDefault(emptyList())
 
-    fun select(addresses: Iterable<AndroidLanAddress>): AndroidLanAddress? = addresses
+    fun select(addresses: List<AndroidLanAddress>): AndroidLanAddress? = addresses
         .mapNotNull { address ->
-            val rank = priority(address.interfaceName) ?: return@mapNotNull null
-            if (isLanIPv4(address.ip)) rank to address else null
+            val rank = if (address.tethered) 0 else priority(address.interfaceName) ?: return@mapNotNull null
+            // A generic WLAN address alone cannot distinguish two access points using the same subnet.
+            if (address.pointToPoint || (address.networkHandle == null && rank != 0)) {
+                return@mapNotNull null
+            }
+            if (isLanIPv4(address.ip) && uniquelyBound(address, addresses)) rank to address else null
         }
         .minWithOrNull(compareBy({ it.first }, { it.second.interfaceName }, { it.second.ip }))
         ?.second
 
+    // Binding an address shared by two interfaces cannot identify a single link.
+    fun uniquelyBound(address: AndroidLanAddress, addresses: List<AndroidLanAddress>): Boolean =
+        address in addresses && addresses.none { it.ip == address.ip && it != address }
+
     private fun priority(name: String): Int? = when {
-        wifi.matches(name) -> 0
-        hotspot.matches(name) -> 1
+        hotspot.matches(name) -> 0
+        wifi.matches(name) -> 1
         ethernet.matches(name) -> 2
         else -> null
     }

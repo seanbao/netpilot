@@ -64,9 +64,9 @@ func getGroupDelay(w http.ResponseWriter, r *http.Request) {
 
 	query := r.URL.Query()
 	test := group.URLTest
-	if query.Get("selector-only") == "true" {
-		selector, ok := proxy.Adapter().(*outboundgroup.Selector)
-		if !ok {
+	selector, isSelector := group.(*outboundgroup.Selector)
+	if isSelector || query.Get("selector-only") == "true" {
+		if !isSelector {
 			render.Status(r, http.StatusConflict)
 			render.JSON(w, r, newError("selector group is no longer available"))
 			return

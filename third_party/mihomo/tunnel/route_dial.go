@@ -9,6 +9,7 @@ import (
 
 	N "github.com/metacubex/mihomo/common/net"
 	C "github.com/metacubex/mihomo/constant"
+	"github.com/metacubex/mihomo/tunnel/statistic"
 )
 
 type tcpRouteDialResult struct {
@@ -130,6 +131,7 @@ func dialTCPRoutePlanOnce(
 			if actualMatchAttempt != nil {
 				observedContext = C.WithNativeRouteAdapterObserver(ctx, actualMatchAttempt)
 			}
+			metadata.UnderlayGeneration = statistic.UnderlayGeneration()
 			conn, err := primary.DialContext(observedContext, metadata)
 			actualMatchAttempt.settle(ctx, metadata, conn, err)
 			observation.complete(ctx, conn, err)
@@ -189,6 +191,7 @@ func dialTCPRoutePlanOnce(
 				return
 			}
 			observation := handle.begin(dialMetadata, proxy)
+			dialMetadata.UnderlayGeneration = statistic.UnderlayGeneration()
 			conn, err := proxy.DialContext(dialCtx, dialMetadata)
 			observation.complete(dialCtx, conn, err)
 			if err != nil {
@@ -318,6 +321,7 @@ func dialTCPRoutePlanOnce(
 			return nil, metadata, primary, err
 		}
 		observation := beginRouteAttempt(fallbackMetadata, fallback)
+		fallbackMetadata.UnderlayGeneration = statistic.UnderlayGeneration()
 		conn, err := fallback.DialContext(ctx, fallbackMetadata)
 		observation.complete(ctx, conn, err)
 		if errors.Is(err, C.ErrTransferPathChanged) {

@@ -203,6 +203,8 @@ type Metadata struct {
 	Uid                  uint32     `json:"uid"`
 	Process              string     `json:"process"`
 	ProcessPath          string     `json:"processPath"`
+	UnderlayGeneration   uint64     `json:"-"` // Embedded underlay at outbound dial entry.
+	AndroidLANInbound    bool       `json:"-"` // Set only by the embedded sharing listener.
 	AndroidOwnerVerified bool       `json:"-"`
 	SpecialProxy         string     `json:"specialProxy"`
 	SpecialRules         string     `json:"specialRules"`

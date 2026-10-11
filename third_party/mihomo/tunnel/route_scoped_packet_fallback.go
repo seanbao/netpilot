@@ -186,7 +186,7 @@ type routeScopedUDPPacketConn struct {
 	timeout      time.Duration
 	attemptLimit uint32
 	dialNext     func(context.Context, *routeScopedUDPAttempt) (*routeScopedUDPAttempt, error)
-	track        func(*routeScopedUDPAttempt)
+	track        func(*routeScopedUDPAttempt) bool
 	mappingPin   resolver.FakeIPMappingPin
 
 	// writeMu serializes client writes and replay. mu arbitrates replies, writes
@@ -310,8 +310,11 @@ func (c *routeScopedUDPPacketConn) retry(prior *routeScopedUDPAttempt, timedOut 
 	_ = next.io.SetWriteDeadline(c.writeDeadline)
 	next.fallbackUsed = true
 	c.active = next
-	if c.track != nil {
-		c.track(next)
+	if c.track != nil && !c.track(next) {
+		c.mu.Unlock()
+		c.writeMu.Unlock()
+		_ = c.Close()
+		return
 	}
 	batch := slices.Clone(c.buffer) // The datagrams are already privately owned and immutable.
 	close(c.transition)

@@ -66,6 +66,7 @@ type runtimeState struct {
 	tempDir      string
 	platform     Platform
 	tun          io.Closer
+	underlay     *underlaySession
 	controller   controllerIdentity
 	routeConfig  string
 }
@@ -393,6 +394,18 @@ func startTunLocked(fd int32, stack, gateway, dnsHijack string, mtu int32, creat
 	}
 	options.FileDescriptor = ownedFD
 	statistic.DefaultManager.ResetNodeTraffic()
+	// A plain TUN listener may dispatch as soon as its factory starts.
+	state.mu.Lock()
+	state.underlay = &underlaySession{first: statistic.AdvanceUnderlayGeneration()}
+	state.mu.Unlock()
+	started := false
+	defer func() {
+		if !started {
+			state.mu.Lock()
+			retireUnderlayLocked()
+			state.mu.Unlock()
+		}
+	}()
 	result, err := create(options)
 	if !result.descriptorOwnershipTransferred {
 		closeErr := closeFileDescriptor(ownedFD)
@@ -420,6 +433,7 @@ func startTunLocked(fd int32, stack, gateway, dnsHijack string, mtu int32, creat
 	// sing-tun wraps FileDescriptor in an os.File and owns it after New returns.
 	state.mu.Lock()
 	state.tun = result.listener
+	started = true
 	state.mu.Unlock()
 	// Config parsing and sing-tun startup create sizeable short-lived native
 	// allocations on Android. Reclaim them before StartTun returns and the Host
@@ -527,6 +541,7 @@ func stopTunLocked() {
 	clearInstalledRoutePlanSnapshot()
 	state.mu.Lock()
 	listener := state.tun
+	retireUnderlayLocked()
 	state.tun = nil
 	state.mu.Unlock()
 	if listener != nil {

@@ -35,6 +35,19 @@ func SetAndroidOwnerRulesEnabled(enabled bool) {
 }
 
 func installAndroidOwnerRuleHelpers(ctx context.Context, metadata *C.Metadata, lookup AndroidConnectionOwnerResolver, helper *C.RuleMatchHelper) {
+	if metadata.AndroidLANInbound && metadata.Type != C.TUN {
+		// Suppress the whole rule that consults a local owner, even under NOT
+		// or a wildcard that would otherwise match the empty process name.
+		var consulted bool
+		mark := func() { consulted = true }
+		helper.FindUID, helper.FindProcess, helper.FindProcessPath = mark, mark, mark
+		helper.SkipOwnerRule = func() bool {
+			skip := consulted
+			consulted = false
+			return skip
+		}
+		return
+	}
 	// Destination IP may already be a DNS resolution, hosts override, or empty
 	// after FakeIP lookup. Reuse the literal captured before this preprocessing.
 	destination, _ := netip.ParseAddr(metadata.RouteTargetOriginalIP)

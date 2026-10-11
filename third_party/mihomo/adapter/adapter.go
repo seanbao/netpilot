@@ -77,6 +77,15 @@ func (p *Proxy) DialContext(ctx context.Context, metadata *C.Metadata) (C.Conn, 
 		return nil, err
 	}
 	ctx = C.ObserveNativeRouteAdapter(ctx, metadata, p)
+	if ctx.Value(manualURLTestKey{}) != nil {
+		if group, ok := p.ProxyAdapter.(interface{ ManualProbeChild(*C.Metadata) C.Proxy }); ok {
+			conn, err := group.ManualProbeChild(metadata).DialContext(ctx, metadata)
+			if err == nil {
+				conn.AppendToChains(p.ProxyAdapter)
+			}
+			return conn, err
+		}
+	}
 	conn, err := p.ProxyAdapter.DialContext(ctx, metadata)
 	return conn, err
 }
@@ -217,41 +226,62 @@ func (p *Proxy) MarshalJSON() ([]byte, error) {
 // URLTest get the delay for the specified URL
 // implements C.Proxy
 func (p *Proxy) URLTest(ctx context.Context, url string, expectedStatus utils.IntRanges[uint16]) (t uint16, err error) {
-	var satisfied bool
+	delay, status, err := p.probeURL(ctx, url)
+	p.recordURLTest(url, delay, err == nil, err == nil && expectedStatus.Check(status))
+	return delay, err
+}
 
-	defer func() {
-		alive := err == nil
-		record := C.DelayHistory{Time: time.Now()}
-		if alive {
-			record.Delay = t
+func (p *Proxy) recordURLTest(url string, t uint16, alive, satisfied bool) {
+	record := C.DelayHistory{Time: time.Now()}
+	if alive {
+		record.Delay = t
+	}
+
+	p.alive.Store(alive)
+	p.history.Put(record)
+	if p.history.Len() > defaultHistoriesNum {
+		p.history.Pop()
+	}
+
+	state, _ := p.extra.LoadOrStoreFn(url, func() *internalProxyState {
+		return &internalProxyState{
+			history: queue.New[C.DelayHistory](defaultHistoriesNum),
+			alive:   atomic.NewBool(true),
 		}
+	})
 
-		p.alive.Store(alive)
-		p.history.Put(record)
-		if p.history.Len() > defaultHistoriesNum {
-			p.history.Pop()
+	if !satisfied {
+		record.Delay = 0
+		alive = false
+	}
+
+	state.alive.Store(alive)
+	state.history.Put(record)
+	if state.history.Len() > defaultHistoriesNum {
+		state.history.Pop()
+	}
+}
+
+type manualURLTestKey struct{}
+
+// URLTestNoHistory measures a manual request without publishing health or activating group health checks.
+func (p *Proxy) URLTestNoHistory(ctx context.Context, url string, expected ...utils.IntRanges[uint16]) (uint16, error) {
+	delay, status, err := p.probeURL(context.WithValue(ctx, manualURLTestKey{}, true), url)
+	if err != nil {
+		return 0, err
+	}
+	for _, allowed := range expected {
+		if !allowed.Check(status) {
+			return 0, fmt.Errorf("unexpected probe HTTP status %d", status)
 		}
+	}
+	if delay == 0 { // Zero is reserved for failed health readings by controller clients.
+		delay = 1
+	}
+	return delay, nil
+}
 
-		state, _ := p.extra.LoadOrStoreFn(url, func() *internalProxyState {
-			return &internalProxyState{
-				history: queue.New[C.DelayHistory](defaultHistoriesNum),
-				alive:   atomic.NewBool(true),
-			}
-		})
-
-		if !satisfied {
-			record.Delay = 0
-			alive = false
-		}
-
-		state.alive.Store(alive)
-		state.history.Put(record)
-		if state.history.Len() > defaultHistoriesNum {
-			state.history.Pop()
-		}
-
-	}()
-
+func (p *Proxy) probeURL(ctx context.Context, url string) (t, status uint16, err error) {
 	unifiedDelay := UnifiedDelay.Load()
 
 	addr, err := urlToMetadata(url)
@@ -326,7 +356,7 @@ func (p *Proxy) URLTest(ctx context.Context, url string, expectedStatus utils.In
 		}
 	}
 
-	satisfied = resp != nil && (expectedStatus == nil || expectedStatus.Check(uint16(resp.StatusCode)))
+	status = uint16(resp.StatusCode)
 	t = uint16(time.Since(start) / time.Millisecond)
 	return
 }

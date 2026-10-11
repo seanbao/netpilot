@@ -101,6 +101,17 @@ func (c *LruCache[K, V]) Get(key K) (V, bool) {
 	return value, true
 }
 
+// Peek reads a live entry without changing its age, recency, or eviction order.
+func (c *LruCache[K, V]) Peek(key K) (V, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	el := c.cache[key]
+	if el == nil || (!c.staleReturn && c.maxAge > 0 && el.Value.expires <= time.Now().Unix()) {
+		return lo.Empty[V](), false
+	}
+	return el.Value.value, true
+}
+
 func (c *LruCache[K, V]) GetOrStore(key K, constructor func() V) (V, bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()

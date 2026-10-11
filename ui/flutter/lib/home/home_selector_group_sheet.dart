@@ -464,9 +464,11 @@ class _SelectorGroupSheetState extends State<HomeSelectorMemberPicker> {
                 group.proxies.contains(item.path.name)))
           pathName(item): item,
     };
+    final currentBatch = scopeAvailable &&
+        _recentProbe != null &&
+        _probeRevision == (overrides.controlRevision, selection?.liveRevision);
     final recent = <String, PathProbeItemView>{
-      if (scopeAvailable &&
-          _probeRevision == (overrides.controlRevision, selection?.liveRevision))
+      if (currentBatch)
         for (final item in _recentProbe?.results ?? const <PathProbeItemView>[])
           if (validReading(item) && memberNames.contains(pathName(item)))
             pathName(item): item,
@@ -474,6 +476,7 @@ class _SelectorGroupSheetState extends State<HomeSelectorMemberPicker> {
     final native = liveStale && showTools ? null : live?.memberLatencyMs;
     int? reachableDelay(String member) {
       if (recent[member] case final item?) return item.ok ? item.delayMs : null;
+      if (currentBatch || _probeFailed) return null;
       if (native?[member] case final delay?) return delay;
       final item = measurements[member];
       return item?.ok == true ? item!.delayMs : null;
@@ -485,7 +488,7 @@ class _SelectorGroupSheetState extends State<HomeSelectorMemberPicker> {
             (native?.keys.any(memberNames.contains) ?? false));
     String? fastest;
     int? fastestDelay;
-    if (hasReadings) {
+    if (hasReadings && !_probeFailed) {
       for (final member in members) {
         final delay = reachableDelay(member);
         if (delay != null &&
@@ -828,8 +831,9 @@ class _SelectorGroupSheetState extends State<HomeSelectorMemberPicker> {
                       final member = visibleMembers[index].name;
                       final active = member == source.member;
                       final latest = recent[member];
-                      final nativeDelay = native?[member];
-                      final measurement = measurements[member];
+                      final nativeDelay = currentBatch ? null : native?[member];
+                      final measurement =
+                          currentBatch ? null : measurements[member];
                       final latency = latest != null
                           ? HomeProbeLatencyPill(
                               measurement: latest, selectorColors: showTools)

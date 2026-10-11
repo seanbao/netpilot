@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"time"
 
 	"github.com/metacubex/mihomo/common/atomic"
 	"github.com/metacubex/mihomo/common/ruleauthority"
@@ -20,6 +21,7 @@ type Selector struct {
 	*GroupBase
 	disableUDP           bool
 	selected             atomic.TypedValue[string]
+	expectedStatus       utils.IntRanges[uint16]
 	testUrl              string
 	routeDefaultSelected string
 	dynamicMembership    bool
@@ -140,6 +142,8 @@ func (s *Selector) CurrentMember(proxies []C.Proxy) string {
 	return s.selectionFrom(proxies).Name()
 }
 
+func (s *Selector) ManualProbeChild(*C.Metadata) C.Proxy { return s.selectionFrom(s.Proxies()) }
+
 func (s *Selector) HasDynamicMembership() bool {
 	return s.dynamicMembership
 }
@@ -152,10 +156,17 @@ func (s *Selector) Proxies() []C.Proxy {
 	return s.GetProxies(false)
 }
 
+const manualProbeConcurrency = 16
+
+// Requests share the dial budget, including overlapping controller callers.
+var manualProbeSlots = make(chan struct{}, manualProbeConcurrency)
+
 var ErrSelectorDelayMemberLimit = errors.New("selector delay member limit exceeded")
 
 // Test one captured provider roster so an update cannot expand the batch after admission.
 func (s *Selector) BoundedURLTest(ctx context.Context, url string, expected utils.IntRanges[uint16], limit int) (map[string]uint16, error) {
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
 	var members []C.Proxy
 	seen := make(map[string]struct{})
 	for _, proxy := range s.Proxies() {
@@ -169,11 +180,52 @@ func (s *Selector) BoundedURLTest(ctx context.Context, url string, expected util
 		seen[name] = struct{}{}
 		members = append(members, proxy)
 	}
-	return urlTestMembers(ctx, url, expected, members)
+	results := make(map[string]uint16)
+	type result struct {
+		name  string
+		delay uint16
+		err   error
+	}
+	// Every admitted worker can finish after the caller's deadline without
+	// blocking on delivery. It retains its dial slot until the probe exits.
+	finished := make(chan result, len(members))
+	for active := 0; (len(members) > 0 || active > 0) && ctx.Err() == nil; {
+		var slots chan struct{}
+		if len(members) > 0 {
+			slots = manualProbeSlots
+		}
+		select {
+		case <-ctx.Done():
+			return results, nil
+		case slots <- struct{}{}:
+			member := members[0]
+			members = members[1:]
+			active++
+			go func() {
+				defer func() { <-manualProbeSlots }()
+				if ctx.Err() != nil {
+					return
+				}
+				delay, err := member.URLTestNoHistory(ctx, url, expected, s.expectedStatus)
+				finished <- result{member.Name(), delay, err}
+			}()
+		case r := <-finished:
+			active--
+			if r.err == nil {
+				results[r.name] = r.delay
+			}
+		}
+	}
+	return results, nil
 }
 
 func NewSelector(option GroupCommonOption, selectorOption SelectorOption, emptyFallback C.Proxy, providers []P.ProxyProvider) (*Selector, error) {
+	expected, err := utils.NewUnsignedRanges[uint16](option.ExpectedStatus)
+	if err != nil {
+		return nil, err
+	}
 	return &Selector{
+		expectedStatus: expected,
 		GroupBase: NewGroupBase(GroupBaseOption{
 			Name:           option.Name,
 			Type:           C.Selector,

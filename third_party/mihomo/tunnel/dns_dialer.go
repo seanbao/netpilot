@@ -40,8 +40,9 @@ func (d *DNSDialer) DialContext(ctx context.Context, network, addr string) (net.
 	var opts []dialer.Option
 	var rule C.Rule
 	metadata := &C.Metadata{
-		NetWork: C.TCP,
-		Type:    C.INNER,
+		UnderlayGeneration: statistic.UnderlayGeneration(),
+		NetWork:            C.TCP,
+		Type:               C.INNER,
 	}
 	err := metadata.SetRemoteAddress(addr) // tcp can resolve host by remote
 	if err != nil {
@@ -108,9 +109,12 @@ func (d *DNSDialer) DialContext(ctx context.Context, network, addr string) (net.
 		}
 		logMetadata(metadata, rule, conn)
 
-		conn = statistic.NewTCPTracker(conn, statistic.DefaultManager, metadata, rule, 0, 0, false)
+		tracked := statistic.NewTCPTracker(conn, statistic.DefaultManager, metadata, rule, 0, 0, false)
 
-		return conn, nil
+		if tracked == nil {
+			return nil, statistic.ErrUnderlayChanged
+		}
+		return tracked, nil
 	} else {
 		if proxyAdapter == nil {
 			return dialer.DialContext(ctx, network, metadata.AddrPort().String(), opts...)
@@ -127,9 +131,12 @@ func (d *DNSDialer) DialContext(ctx context.Context, network, addr string) (net.
 		}
 		logMetadata(metadata, rule, packetConn)
 
-		packetConn = statistic.NewUDPTracker(packetConn, statistic.DefaultManager, metadata, rule, 0, 0, false)
+		tracked := statistic.NewUDPTracker(packetConn, statistic.DefaultManager, metadata, rule, 0, 0, false)
 
-		return N.NewBindPacketConn(packetConn, metadata.UDPAddr()), nil
+		if tracked == nil {
+			return nil, statistic.ErrUnderlayChanged
+		}
+		return N.NewBindPacketConn(tracked, metadata.UDPAddr()), nil
 	}
 
 }
@@ -140,8 +147,9 @@ func (d *DNSDialer) ListenPacket(ctx context.Context, network, addr string) (net
 	proxyName := d.proxyName
 	var opts []dialer.Option
 	metadata := &C.Metadata{
-		NetWork: C.UDP,
-		Type:    C.INNER,
+		UnderlayGeneration: statistic.UnderlayGeneration(),
+		NetWork:            C.UDP,
+		Type:               C.INNER,
 	}
 	err := metadata.SetRemoteAddress(addr)
 	if err != nil {
@@ -189,7 +197,10 @@ func (d *DNSDialer) ListenPacket(ctx context.Context, network, addr string) (net
 	}
 	logMetadata(metadata, rule, packetConn)
 
-	packetConn = statistic.NewUDPTracker(packetConn, statistic.DefaultManager, metadata, rule, 0, 0, false)
+	tracked := statistic.NewUDPTracker(packetConn, statistic.DefaultManager, metadata, rule, 0, 0, false)
 
-	return packetConn, nil
+	if tracked == nil {
+		return nil, statistic.ErrUnderlayChanged
+	}
+	return tracked, nil
 }

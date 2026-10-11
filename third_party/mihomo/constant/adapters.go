@@ -168,6 +168,7 @@ type Proxy interface {
 	ExtraDelayHistories() map[string]ProxyState
 	LastDelayForTestUrl(url string) uint16
 	URLTest(ctx context.Context, url string, expectedStatus utils.IntRanges[uint16]) (uint16, error)
+	URLTestNoHistory(ctx context.Context, url string, expected ...utils.IntRanges[uint16]) (uint16, error)
 }
 
 // AdapterType is enum of adapter type

@@ -21,12 +21,51 @@ import (
 	"testing"
 	"time"
 
+	"github.com/metacubex/mihomo/adapter/inbound"
 	"github.com/metacubex/mihomo/adapter/outbound"
 	C "github.com/metacubex/mihomo/constant"
+	"github.com/metacubex/mihomo/listener/auth"
 	LC "github.com/metacubex/mihomo/listener/config"
+	"github.com/metacubex/mihomo/listener/mixed"
 	"github.com/metacubex/mihomo/transport/socks5"
 	"github.com/metacubex/mihomo/tunnel"
 )
+
+// The transport remains loopback-only. Supply a LAN peer identity at Accept
+// so admission and forwarding can run on hosts without a physical LAN.
+type lanTestListener struct{ net.Listener }
+type lanTestPeer struct{ net.Conn }
+
+func (lanTestPeer) RemoteAddr() net.Addr {
+	return &net.TCPAddr{IP: net.IPv4(192, 168, 1, 42), Port: 53123}
+}
+
+func (l lanTestListener) Accept() (net.Conn, error) {
+	conn, err := l.Listener.Accept()
+	if err != nil {
+		return nil, err
+	}
+	return lanTestPeer{conn}, nil
+}
+
+func TestLanProxyRejectsNonPrivatePeersBeforeTracking(t *testing.T) {
+	for _, ip := range []string{"8.8.8.8", "127.0.0.1", "100.64.0.1", "169.254.1.1", "fd00::1", "::1"} {
+		if privateLanProxyPeer(&net.TCPAddr{IP: net.ParseIP(ip)}) {
+			t.Fatalf("admitted %s", ip)
+		}
+	}
+	raw, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	socket := &lanProxySocket{Listener: raw, clients: make(map[*lanProxyClient]struct{}), slots: make(chan struct{}, 1), closed: make(chan struct{})}
+	defer socket.Close()
+	client := dialLanProxyTest(t, raw.Addr().String())
+	defer client.Close()
+	if c, err := socket.Accept(); err == nil || c != nil || len(socket.slots) != 0 || len(socket.clients) != 0 {
+		t.Fatal("public admission path retained a non-private client")
+	}
+}
 
 func TestLanProxyBindValidation(t *testing.T) {
 	for _, ip := range []string{
@@ -51,6 +90,12 @@ func TestLanProxyBindValidation(t *testing.T) {
 }
 
 func TestLanProxyMixedUsesLiveTunnelAndRetiresWithTun(t *testing.T) {
+	originalListen := listenLanProxy
+	listenLanProxy = func(network, addr string) (net.Listener, error) {
+		l, err := originalListen(network, addr)
+		return lanTestListener{l}, err
+	}
+	t.Cleanup(func() { listenLanProxy = originalListen })
 	if err := Init(t.TempDir(), t.TempDir(), testPlatform{}); err != nil {
 		t.Fatal(err)
 	}
@@ -67,14 +112,25 @@ func TestLanProxyMixedUsesLiveTunnelAndRetiresWithTun(t *testing.T) {
 external-controller: 127.0.0.1:%d
 secret: test-lan-controller-secret
 mixed-port: 0
+netpilot-android-owner-rules: true
+find-process-mode: strict
 hosts:
   controller-alias.lan.test: 127.0.0.1
 proxies:
   - {name: lan-fixture, type: direct}
+sub-rules:
+  remote:
+    - UID,12345,REJECT
+    - MATCH,lan-fixture
 rules:
-  - DOMAIN,upstream.lan.test,lan-fixture
+  - PROCESS-NAME,com.example.local,REJECT
+  - UID,12345,REJECT
+  - NOT,((UID,12345)),REJECT
+  - SUB-RULE,(DOMAIN,nested.lan.test),remote
+  - DOMAIN,nested.lan.test,REJECT
+  - DOMAIN,rejected.lan.test,REJECT
   - DOMAIN,controller-alias.lan.test,DIRECT
-  - MATCH,REJECT
+  - MATCH,lan-fixture
 `, controllerPort)); err != nil {
 		t.Fatal(err)
 	}
@@ -174,6 +230,7 @@ rules:
 	if body := readHTTP("http://upstream.lan.test/", http.StatusOK); body != "via-live-rule" {
 		t.Fatalf("HTTP payload = %q", body)
 	}
+	readHTTP("http://nested.lan.test/", http.StatusOK)
 	readHTTP("http://rejected.lan.test/", http.StatusBadGateway)
 	readHTTP(fmt.Sprintf("http://127.0.0.1:%d/configs", controllerPort), http.StatusBadGateway)
 	readHTTP(fmt.Sprintf("http://controller-alias.lan.test:%d/configs", controllerPort), http.StatusBadGateway)
@@ -206,6 +263,20 @@ rules:
 		t.Fatal(err)
 	}
 	assertEcho(http.ReadResponse(bufio.NewReader(socks), request))
+	// The same profile must still abort a local TUN flow whose owner is unknown.
+	localApp, ingress := net.Pipe()
+	defer localApp.Close()
+	_ = localApp.SetDeadline(time.Now().Add(time.Second))
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		tunnel.Tunnel.HandleTCPConn(ingress, &C.Metadata{Type: C.TUN, NetWork: C.TCP,
+			SrcIP: netip.MustParseAddr("172.19.0.1"), SrcPort: 50101, DstIP: netip.MustParseAddr("192.0.2.4"), DstPort: 80})
+	}()
+	if _, err := localApp.Read(make([]byte, 1)); !errors.Is(err, io.EOF) {
+		t.Fatalf("unverified local TUN fell through to MATCH: %v", err)
+	}
+	<-done
 	held, err := client.Get("http://upstream.lan.test/hold")
 	if err != nil {
 		t.Fatal(err)
@@ -292,7 +363,7 @@ func TestLanProxyClosesAtCapacityAndReleasesClientSlots(t *testing.T) {
 		t.Fatal(err)
 	}
 	socket := &lanProxySocket{
-		Listener: raw,
+		Listener: lanTestListener{raw},
 		clients:  make(map[*lanProxyClient]struct{}),
 		slots:    make(chan struct{}, 1),
 		closed:   make(chan struct{}),
@@ -419,4 +490,104 @@ func (p *lanProxyTestOutbound) DialContext(ctx context.Context, _ *C.Metadata) (
 		return nil, err
 	}
 	return outbound.NewConn(conn, p), nil
+}
+
+type lanTestHTTPTunnel struct{ C.Tunnel }
+
+func (lanTestHTTPTunnel) HandleTCPConn(c net.Conn, m *C.Metadata) {
+	defer c.Close()
+	if m.Type == C.HTTPS {
+		_, _ = io.Copy(c, c)
+		return
+	}
+	req, err := http.ReadRequest(bufio.NewReader(c))
+	if err == nil {
+		defer req.Body.Close()
+		if req.Method == http.MethodPost {
+			if body, err := io.ReadAll(req.Body); err != nil || string(body) != "xy" {
+				return
+			}
+		}
+		_, _ = io.WriteString(c, "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok")
+	}
+}
+
+func TestLanProxyKeepAliveIdleReleasesSlotAndPreservesCONNECT(t *testing.T) {
+	raw, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	socket := &lanProxySocket{Listener: lanTestListener{raw}, clients: make(map[*lanProxyClient]struct{}), slots: make(chan struct{}, 3), closed: make(chan struct{})}
+	listener, err := mixed.NewWithConfig(LC.AuthServer{Enable: true, Listen: raw.Addr().String(), AuthStore: auth.Nil}, socket, lanTestHTTPTunnel{}, inbound.WithInName("NETPILOT-LAN"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	open := func() net.Conn {
+		c := dialLanProxyTest(t, raw.Addr().String())
+		t.Cleanup(func() { _ = c.Close() })
+		_ = c.SetDeadline(time.Now().Add(8 * time.Second))
+		return c
+	}
+	connect := func(c net.Conn) {
+		t.Helper()
+		if _, err := io.WriteString(c, "CONNECT upstream.test:80 HTTP/1.1\r\nHost: upstream.test\r\n\r\n"); err != nil {
+			t.Fatal(err)
+		}
+		response, err := http.ReadResponse(bufio.NewReader(c), &http.Request{Method: http.MethodConnect})
+		if err != nil || response.StatusCode != 200 {
+			t.Fatalf("CONNECT: %v, %v", response, err)
+		}
+	}
+	tunnelClient := open()
+	connect(tunnelClient)
+	upload := open()
+	if _, err := io.WriteString(upload, "POST http://upstream.test/ HTTP/1.1\r\nHost: upstream.test\r\nContent-Length: 2\r\nProxy-Connection: keep-alive\r\n\r\nx"); err != nil {
+		t.Fatal(err)
+	}
+	idle := open()
+	start := time.Now()
+	_, err = io.WriteString(idle, "GET http://upstream.test/ HTTP/1.1\r\nHost: upstream.test\r\nProxy-Connection: keep-alive\r\n\r\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	reader := bufio.NewReader(idle)
+	response, err := http.ReadResponse(reader, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, err := io.ReadAll(response.Body)
+	_ = response.Body.Close()
+	if err != nil || string(body) != "ok" || response.Close {
+		t.Fatalf("keep-alive response: %q, %v", body, err)
+	}
+	if len(socket.slots) != cap(socket.slots) {
+		t.Fatal("expected all slots occupied")
+	}
+	// All three slots are occupied. Only the idle keep-alive may time out.
+	connect(open())
+	if time.Since(start) < 4*time.Second {
+		t.Fatal("idle slot released before the advertised keep-alive deadline")
+	}
+	if _, err := reader.ReadByte(); !errors.Is(err, io.EOF) {
+		t.Fatalf("idle socket still open: %v", err)
+	}
+	if _, err := tunnelClient.Write([]byte("x")); err != nil {
+		t.Fatal(err)
+	}
+	var echo [1]byte
+	if _, err := io.ReadFull(tunnelClient, echo[:]); err != nil || echo[0] != 'x' {
+		t.Fatalf("active tunnel lost: %v", err)
+	}
+	if _, err := io.WriteString(upload, "y"); err != nil {
+		t.Fatal(err)
+	}
+	uploaded, err := http.ReadResponse(bufio.NewReader(upload), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer uploaded.Body.Close()
+	if body, err := io.ReadAll(uploaded.Body); err != nil || uploaded.StatusCode != 200 || string(body) != "ok" {
+		t.Fatalf("slow upload lost: status %d, body %q, err %v", uploaded.StatusCode, body, err)
+	}
 }

@@ -90,6 +90,7 @@ func startTunWithObservation(service *appservice.Service, fd int32, stack, gatew
 			}
 			state.mu.Lock()
 			if ownedTun != nil && reflect.TypeOf(ownedTun).Comparable() && state.tun == ownedTun {
+				retireUnderlayLocked()
 				state.tun = nil
 			}
 			state.mu.Unlock()

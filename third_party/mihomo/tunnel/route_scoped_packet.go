@@ -343,6 +343,7 @@ func (e *routeScopedUDPEntry) accepts(packet C.PacketAdapter) bool {
 func (e *routeScopedUDPEntry) run(first C.PacketAdapter, rule C.Rule) {
 	ctx, cancel := context.WithTimeout(e.sender.ctx, C.DefaultUDPTimeout)
 	defer cancel()
+	generation := statistic.UnderlayGeneration()
 	m := e.metadata.Pure()
 	var pin resolver.FakeIPMappingPin
 	transferred := false
@@ -403,20 +404,39 @@ func (e *routeScopedUDPEntry) run(first C.PacketAdapter, rule C.Rule) {
 			e.remove()
 			return
 		}
-		conn.track = func(attempt *routeScopedUDPAttempt) {
+		conn.track = func(attempt *routeScopedUDPAttempt) bool {
 			association := attempt.association
 			metadata := e.metadata.Clone()
+			metadata.UnderlayGeneration = association.metadata.UnderlayGeneration
 			recordObservedRouteSource(metadata, attempt.raw.Chains(), association.actor, association.actor != e.actor)
 			tracker := statistic.NewScopedUDPTracker(attempt.raw, conn, statistic.DefaultManager, metadata, rule)
+			if tracker == nil {
+				return false
+			}
 			attempt.io, attempt.tracker = tracker, tracker
 			e.association.Store(association)
+			return true
 		}
-		conn.track(conn.active)
+		published := conn.track(conn.active)
 		conn.mu.Unlock()
+		if !published {
+			_ = conn.Close()
+			e.remove()
+			e.sender.Close()
+			return
+		}
 		pc = conn
 	} else {
 		recordObservedRouteSource(e.metadata, raw.Chains(), nil, false)
-		pc = statistic.NewUDPTracker(raw, statistic.DefaultManager, e.metadata, rule, 0, 0, true)
+		metadata := e.metadata.Clone()
+		metadata.UnderlayGeneration = generation
+		tracked := statistic.NewUDPTracker(raw, statistic.DefaultManager, metadata, rule, 0, 0, true)
+		if tracked == nil {
+			e.remove()
+			e.sender.Close()
+			return
+		}
+		pc = tracked
 	}
 	logMetadata(e.metadata, rule, raw)
 	e.sender.AddMapping(first.Metadata(), m)
@@ -706,6 +726,7 @@ func listenRouteScopedPacket(ctx context.Context, p *routeScopedProxy, m *C.Meta
 	if !p.touchRoot(ctx, m) {
 		return nil, nil, C.ErrScopedExecutionRevoked
 	}
+	generation := statistic.UnderlayGeneration()
 	started := time.Now()
 	pc, err := p.entry.ListenPacketContext(ctx, m)
 	current := p.leafInvoked.Load() && p.allocationCurrent(ctx, m) && ctx.Err() == nil
@@ -739,6 +760,7 @@ func listenRouteScopedPacket(ctx context.Context, p *routeScopedProxy, m *C.Meta
 	facts.AdapterChain = append([]string(nil), pc.Chains()...)
 	facts.RequestedAddress, facts.PeerIP, facts.PeerPort = peer.Addr().String(), peer.Addr().String(), peer.Port()
 	a := &RouteScopedUDPAssociation{actor: p, metadata: m.Clone(), peer: peer, facts: facts}
+	a.metadata.UnderlayGeneration = generation
 	if observer, ok := p.execution.permit.(routeScopedUDPObserver); ok && a.NativeCurrent() {
 		a.admitted = observer.AdmitRouteScopedUDPAssociation(a)
 	}

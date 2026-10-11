@@ -103,7 +103,15 @@ class NetPilotControlV1BinaryTransport {
 typedef AndroidLanProxyStatus = ({
   bool enabled,
   String? address,
+  String? interfaceName,
   String? reason,
+});
+
+enum AndroidLanProxyFailure { timeout, unavailable }
+
+typedef AndroidLanProxyOutcome = ({
+  AndroidLanProxyStatus? status,
+  AndroidLanProxyFailure? failure,
 });
 
 /// Android-only presentation data that the Control-V1 read models do not
@@ -114,9 +122,16 @@ class NetPilotAndroidInspections {
       'netpilot/android-inspections',
       StandardMessageCodec(),
     ),
-  }) : _channel = channel;
+    BasicMessageChannel<Object?> lanChannel =
+        const BasicMessageChannel<Object?>(
+      'netpilot/android-lan-sharing',
+      StandardMessageCodec(),
+    ),
+  })  : _channel = channel,
+        _lanChannel = lanChannel;
 
   final BasicMessageChannel<Object?> _channel;
+  final BasicMessageChannel<Object?> _lanChannel;
 
   Future<Object?> _inspect(List<Object?> request, Duration timeout) async {
     try {
@@ -149,14 +164,31 @@ class NetPilotAndroidInspections {
     return value is bool ? value : null;
   }
 
-  Future<AndroidLanProxyStatus?> readLanProxyStatus() =>
+  Future<AndroidLanProxyOutcome> readLanProxyStatus() =>
       _lanProxyStatus(const ['lanProxyStatus']);
 
-  Future<AndroidLanProxyStatus?> setLanProxySharing(bool enabled) =>
+  Future<AndroidLanProxyOutcome> setLanProxySharing(bool enabled) =>
       _lanProxyStatus(['setLanProxySharing', enabled]);
 
-  Future<AndroidLanProxyStatus?> _lanProxyStatus(List<Object?> request) async {
-    final value = await _inspect(request, const Duration(seconds: 3));
+  Future<AndroidLanProxyOutcome> _lanProxyStatus(List<Object?> request) async {
+    try {
+      final value =
+          await _lanChannel.send(request).timeout(const Duration(seconds: 3));
+      final status = _decodeLanProxyStatus(value);
+      return (
+        status: status,
+        failure: status == null ? AndroidLanProxyFailure.unavailable : null
+      );
+    } on TimeoutException {
+      return (status: null, failure: AndroidLanProxyFailure.timeout);
+    } on PlatformException {
+      return (status: null, failure: AndroidLanProxyFailure.unavailable);
+    } on MissingPluginException {
+      return (status: null, failure: AndroidLanProxyFailure.unavailable);
+    }
+  }
+
+  AndroidLanProxyStatus? _decodeLanProxyStatus(Object? value) {
     if (value is! Map) return null;
     final enabled = value['enabled'];
     final active = value['active'];
@@ -166,6 +198,7 @@ class NetPilotAndroidInspections {
       return (
         enabled: enabled,
         address: null,
+        interfaceName: null,
         reason: reason is String ? reason : null,
       );
     }
@@ -179,7 +212,13 @@ class NetPilotAndroidInspections {
         port > 65535) {
       return null;
     }
-    return (enabled: true, address: '$ip:$port', reason: null);
+    final name = value['interface'];
+    return (
+      enabled: true,
+      address: '$ip:$port',
+      interfaceName: name is String ? name : null,
+      reason: null
+    );
   }
 
   Future<bool> closeConnection(RuntimeEvidenceOwner owner, String producerEpoch,

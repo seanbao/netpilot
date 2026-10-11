@@ -7,6 +7,7 @@ import (
 	"net"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/metacubex/mihomo/adapter/inbound"
 	N "github.com/metacubex/mihomo/common/net"
@@ -19,8 +20,9 @@ import (
 
 type bodyWrapper struct {
 	io.ReadCloser
-	once     sync.Once
-	onHitEOF func()
+	once      sync.Once
+	onHitEOF  func()
+	onAbandon func()
 }
 
 func (b *bodyWrapper) Read(p []byte) (n int, err error) {
@@ -29,6 +31,12 @@ func (b *bodyWrapper) Read(p []byte) (n int, err error) {
 		b.once.Do(b.onHitEOF)
 	}
 	return n, err
+}
+
+func (b *bodyWrapper) Close() error {
+	err := b.ReadCloser.Close()
+	b.once.Do(b.onAbandon)
+	return err
 }
 
 func HandleConn(c net.Conn, tunnel C.Tunnel, store auth.AuthStore, additions ...inbound.Addition) {
@@ -43,7 +51,6 @@ func HandleConnWithHeaderBudget(c net.Conn, tunnel C.Tunnel, store auth.AuthStor
 	defer client.CloseIdleConnections()
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	peekMutex := sync.Mutex{}
 
 	conn := N.NewBufferedConn(c)
 
@@ -52,7 +59,6 @@ func HandleConnWithHeaderBudget(c net.Conn, tunnel C.Tunnel, store auth.AuthStor
 	lastUser := ""
 
 	for {
-		peekMutex.Lock()
 		var finishHeader func()
 		if beginHeader != nil {
 			finishHeader = beginHeader(conn.Buffered())
@@ -61,7 +67,6 @@ func HandleConnWithHeaderBudget(c net.Conn, tunnel C.Tunnel, store auth.AuthStor
 		if finishHeader != nil {
 			finishHeader()
 		}
-		peekMutex.Unlock()
 		if err != nil {
 			break
 		}
@@ -76,6 +81,7 @@ func HandleConnWithHeaderBudget(c net.Conn, tunnel C.Tunnel, store auth.AuthStor
 		}
 		additions[inUserIdx] = inbound.WithInUser(user)
 
+		var bodyDone, peekDone chan struct{}
 		if trusted {
 			if request.Method == http.MethodConnect {
 				// Manual writing to support CONNECT for http 1.0 (workaround for uplay client)
@@ -116,10 +122,11 @@ func HandleConnWithHeaderBudget(c net.Conn, tunnel C.Tunnel, store auth.AuthStor
 			} else {
 				request = request.WithContext(ctx)
 
+				bodyDone, peekDone = make(chan struct{}), make(chan struct{})
 				startBackgroundRead := func() {
+					close(bodyDone)
 					go func() {
-						peekMutex.Lock()
-						defer peekMutex.Unlock()
+						defer close(peekDone)
 						_, err := conn.Peek(1)
 						if err != nil {
 							cancel()
@@ -129,7 +136,11 @@ func HandleConnWithHeaderBudget(c net.Conn, tunnel C.Tunnel, store auth.AuthStor
 				if request.Body == nil || request.Body == http.NoBody {
 					startBackgroundRead()
 				} else {
-					request.Body = &bodyWrapper{ReadCloser: request.Body, onHitEOF: startBackgroundRead}
+					request.Body = &bodyWrapper{ReadCloser: request.Body, onHitEOF: startBackgroundRead, onAbandon: func() {
+						cancel()
+						close(bodyDone)
+						close(peekDone)
+					}}
 				}
 				resp, err = client.Do(request)
 				if err != nil {
@@ -157,6 +168,25 @@ func HandleConnWithHeaderBudget(c net.Conn, tunnel C.Tunnel, store auth.AuthStor
 		if err != nil || resp.Close {
 			break // close connection
 		}
+		// Only arm the idle deadline after both the request body and response
+		// are finished. It also wakes a disconnect watch already blocked in Peek.
+		if bodyDone != nil {
+			<-bodyDone
+		}
+		if beginHeader != nil {
+			_ = conn.SetReadDeadline(time.Now().Add(4 * time.Second))
+		}
+		if peekDone != nil {
+			<-peekDone
+			if ctx.Err() != nil {
+				break
+			}
+		} else if beginHeader != nil {
+			if _, err := conn.Peek(1); err != nil {
+				break
+			}
+		}
+
 	}
 
 	_ = conn.Close()

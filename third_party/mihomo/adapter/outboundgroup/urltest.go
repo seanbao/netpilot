@@ -133,6 +133,15 @@ func (u *URLTest) fast(touch bool) C.Proxy {
 	return elm
 }
 
+func (u *URLTest) ManualProbeChild(*C.Metadata) C.Proxy {
+	members := u.GetProxies(false)
+	u.selectionMutex.Lock()
+	defer u.selectionMutex.Unlock()
+	return nativeSelectFast(members, u.selected.Load(), u.fastNode, u.tolerance,
+		func(p C.Proxy) bool { return p.AliveForTestUrl(u.testUrl) },
+		func(p C.Proxy) uint16 { return p.LastDelayForTestUrl(u.testUrl) })
+}
+
 // SupportUDP implements C.ProxyAdapter
 func (u *URLTest) SupportUDP() bool {
 	if u.disableUDP {

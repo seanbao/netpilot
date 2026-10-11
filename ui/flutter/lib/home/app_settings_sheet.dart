@@ -9,7 +9,7 @@ import '../platform/desktop/desktop_proxy_tile.dart';
 import '../bridge/models.dart';
 import '../bridge/control_v1_transport.dart'
     show
-        AndroidLanProxyStatus,
+        AndroidLanProxyOutcome,
         NetPilotAndroidInspections,
         writePlatformClipboardText;
 import '../design/connection_controls.dart';
@@ -467,12 +467,13 @@ class _LanProxySharingTile extends StatefulWidget {
   State<_LanProxySharingTile> createState() => _LanProxySharingTileState();
 }
 
-class _LanProxySharingTileState extends State<_LanProxySharingTile> {
-  AndroidLanProxyStatus? _status;
+class _LanProxySharingTileState extends State<_LanProxySharingTile>
+    with WidgetsBindingObserver {
+  AndroidLanProxyOutcome? _outcome;
   NetPilotQrMatrix? _matrix;
   Timer? _poll;
-  bool _enabled = false;
-  bool _ready = false;
+  bool _visible = false;
+  bool _routeCurrent = false;
   bool _reading = false;
   bool _saving = false;
   int _edit = 0;
@@ -480,54 +481,79 @@ class _LanProxySharingTileState extends State<_LanProxySharingTile> {
   @override
   void initState() {
     super.initState();
-    unawaited(_read());
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _routeCurrent = ModalRoute.isCurrentOf(context) ?? true;
+    _syncVisibility(WidgetsBinding.instance.lifecycleState);
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) =>
+      _syncVisibility(state);
+
+  void _syncVisibility(AppLifecycleState? state) {
+    final visible =
+        _routeCurrent && (state == null || state == AppLifecycleState.resumed);
+    if (_visible == visible) return;
+    _visible = visible;
+    _poll?.cancel();
+    if (visible) unawaited(_read());
   }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _poll?.cancel();
     super.dispose();
   }
 
   Future<void> _read() async {
-    if (_reading || _saving) return;
+    if (!_visible || _reading || _saving) return;
     _reading = true;
     final edit = _edit;
     final current = await widget.inspections.readLanProxyStatus();
     _reading = false;
-    if (mounted && edit == _edit && (!_ready || current != _status)) {
-      setState(() => _update(current));
-    }
+    if (!mounted) return;
+    if (edit == _edit) _update(current);
+    if (!_saving) _scheduleRead();
   }
 
   Future<void> _set(bool enabled) async {
     if (_saving) return;
+    _poll?.cancel();
     setState(() {
       _edit++;
       _saving = true;
     });
     final current = await widget.inspections.setLanProxySharing(enabled);
     if (!mounted) return;
+    _saving = false;
+    _update(current);
+    if (current.failure != null) unawaited(_read());
+    _scheduleRead();
+  }
+
+  void _update(AndroidLanProxyOutcome current) {
     setState(() {
-      _saving = false;
-      _update(current);
+      final address = current.status?.address;
+      if (_outcome?.status?.address != address) {
+        _matrix =
+            address == null ? null : NetPilotQrMatrix.encode('http://$address');
+      }
+      _outcome = current;
     });
   }
 
-  void _update(AndroidLanProxyStatus? current) {
-    final address = current?.address;
-    if (_status?.address != address) {
-      _matrix =
-          address == null ? null : NetPilotQrMatrix.encode('http://$address');
-    }
-    _status = current;
-    _ready = true;
-    _enabled = current?.enabled ?? _enabled;
-    if (_enabled) {
-      _poll ??= Timer.periodic(const Duration(seconds: 1), (_) => _read());
-    } else {
-      _poll?.cancel();
-      _poll = null;
+  void _scheduleRead() {
+    _poll?.cancel();
+    if (!_visible) return;
+    final unconfirmed = _outcome?.failure != null;
+    if (unconfirmed || _outcome?.status?.enabled == true) {
+      _poll = Timer(Duration(seconds: unconfirmed ? 2 : 5), _read);
     }
   }
 
@@ -552,15 +578,17 @@ class _LanProxySharingTileState extends State<_LanProxySharingTile> {
   @override
   Widget build(BuildContext context) {
     final zh = context.t.isZh;
-    final address = _saving ? null : _status?.address;
+    final status = _outcome?.status;
+    final unconfirmed = _outcome?.failure != null;
+    final address = _saving ? null : status?.address;
     final matrix = _matrix;
-    final hint = switch (_status?.reason) {
+    final hint = switch (status?.reason) {
       'vpn_disconnected' => zh ? '请先连接 VPN' : 'Connect the VPN first',
       'no_lan_ipv4' =>
         zh ? '请先连接 Wi-Fi 或开启热点' : 'Connect to Wi-Fi or hotspot first',
       'bind_failed' => zh ? '暂时无法启动共享代理' : 'Could not start the proxy',
-      _ when _ready && _status == null =>
-        zh ? '暂时无法确认共享状态' : 'Sharing status unavailable',
+      'link_changed' =>
+        zh ? '网络已更改，共享已关闭' : 'Sharing stopped because the network changed',
       _ => null,
     };
     final copyStyle = OutlinedButton.styleFrom(
@@ -571,16 +599,36 @@ class _LanProxySharingTileState extends State<_LanProxySharingTile> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        SwitchListTile(
-          key: const Key('lan-proxy-sharing'),
-          secondary: const ExperienceIconTile(Icons.lan_outlined),
-          title: Text(zh ? '局域网共享代理' : 'LAN proxy sharing'),
-          subtitle: Text(zh
-              ? '仅限受信任的同一 Wi-Fi 或热点设备使用'
-              : 'Only share on a trusted Wi-Fi or hotspot'),
-          value: _enabled,
-          onChanged: !_ready || _saving ? null : _set,
-        ),
+        if (unconfirmed || _saving || status == null) ...[
+          ListTile(
+            leading: const ExperienceIconTile(Icons.lan_outlined),
+            title: Text(zh ? '局域网共享代理' : 'LAN proxy sharing'),
+            subtitle: Semantics(
+                liveRegion: true,
+                child: Text(unconfirmed
+                    ? (zh ? '状态待确认' : 'Status unconfirmed')
+                    : (zh ? '正在确认状态…' : 'Checking status…'))),
+          ),
+          if (unconfirmed)
+            Align(
+              alignment: AlignmentDirectional.centerEnd,
+              child: OutlinedButton(
+                style: copyStyle,
+                onPressed: _saving ? null : () => _set(false),
+                child: Text(zh ? '关闭共享' : 'Stop sharing'),
+              ),
+            ),
+        ] else
+          SwitchListTile(
+            key: const Key('lan-proxy-sharing'),
+            secondary: const ExperienceIconTile(Icons.lan_outlined),
+            title: Text(zh ? '局域网共享代理' : 'LAN proxy sharing'),
+            subtitle: Text(zh
+                ? '仅限受信任的同一 Wi-Fi 或热点设备使用'
+                : 'Only share on a trusted Wi-Fi or hotspot'),
+            value: status.enabled,
+            onChanged: _set,
+          ),
         if (!_saving && hint != null)
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
@@ -592,6 +640,8 @@ class _LanProxySharingTileState extends State<_LanProxySharingTile> {
             child: Column(
               spacing: 8,
               children: [
+                if (status?.interfaceName case final name?)
+                  Text(zh ? '共享接口 $name' : 'Sharing on $name'),
                 Text('HTTP / SOCKS5: $address',
                     textAlign: TextAlign.center,
                     style: Theme.of(context).textTheme.titleSmall),
@@ -608,6 +658,11 @@ class _LanProxySharingTileState extends State<_LanProxySharingTile> {
                     ),
                   ),
                 ),
+                Text(
+                    zh
+                        ? '在另一台设备的 Wi-Fi 代理设置中填写此地址'
+                        : "Enter this address in the other device's Wi-Fi proxy settings",
+                    textAlign: TextAlign.center),
                 Wrap(
                   alignment: WrapAlignment.center,
                   spacing: 8,

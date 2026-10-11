@@ -1,8 +1,10 @@
 package statistic
 
 import (
+	"errors"
 	"io"
 	"net"
+	"sync"
 	"time"
 
 	"github.com/metacubex/mihomo/common/atomic"
@@ -13,6 +15,35 @@ import (
 
 	"github.com/gofrs/uuid/v5"
 )
+
+var ErrUnderlayChanged = errors.New("underlay changed during dial")
+
+// A cutover and tracker publication are ordered; socket I/O never holds this lock.
+var underlay struct {
+	sync.RWMutex
+	generation atomic.Uint64
+}
+
+func UnderlayGeneration() uint64 { return underlay.generation.Load() }
+
+func AdvanceUnderlayGeneration() uint64 {
+	underlay.Lock()
+	defer underlay.Unlock()
+	return underlay.generation.Add(1)
+}
+
+func publishOnDialUnderlay(manager *Manager, tracker Tracker) bool {
+	generation := tracker.Info().Metadata.UnderlayGeneration
+	if generation != 0 {
+		underlay.RLock()
+		defer underlay.RUnlock()
+		if generation != UnderlayGeneration() {
+			return false
+		}
+	}
+	manager.Join(tracker)
+	return true
+}
 
 type Tracker interface {
 	ID() string
@@ -137,7 +168,10 @@ func NewTCPTracker(conn C.Conn, manager *Manager, metadata *C.Metadata, rule C.R
 	}
 
 	t.transfer = newTransferSampler(t.Start, uploadTotal, downloadTotal)
-	manager.Join(t)
+	if !publishOnDialUnderlay(manager, t) {
+		_ = conn.Close()
+		return nil
+	}
 	return t
 }
 
@@ -237,6 +271,12 @@ func newUDPTracker(conn C.PacketConn, manager *Manager, metadata *C.Metadata, ru
 	}
 
 	ut.transfer = newTransferSampler(ut.Start, uploadTotal, downloadTotal)
-	manager.Join(ut)
+	if !publishOnDialUnderlay(manager, ut) {
+		// A scoped association owns its raw socket and closes it after unlocking.
+		if association == nil {
+			_ = conn.Close()
+		}
+		return nil
+	}
 	return ut
 }

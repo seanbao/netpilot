@@ -251,13 +251,14 @@ void main() {
 
     pending.complete(selectorProbeFixture(measurements: [
       _reading('Quick', -1, error: 'timeout'),
-      _reading('Warm', 64),
+      _reading('Warm', 464),
       _reading('Outside the group', 4),
     ]));
     await tester.pumpAndSettle();
     expect(find.text('Testing…'), findsNothing);
-    expect(find.text('64 ms'), findsOneWidget);
+    expect(find.text('464 ms'), findsOneWidget);
     expect(find.text('119 ms'), findsNothing);
+    expect(find.text('299 ms'), findsNothing);
     expect(find.text('4 ms'), findsNothing);
     expect(
         find.descendant(of: _member('Quick'), matching: find.text('Timeout')),

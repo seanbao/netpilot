@@ -142,6 +142,9 @@ func (r RouteResolution) MatchNativeRule(rule C.Rule) (matched bool, adapter str
 		}
 	}()
 	matched, adapter = rule.Match(ctx.metadata, ctx.helper)
+	if ctx.helper.SkipOwnerRule != nil && ctx.helper.SkipOwnerRule() {
+		return false, "", true
+	}
 	if ctx.helper.OwnerLookupError != nil && ctx.helper.OwnerLookupError() != nil {
 		return false, "", false
 	}

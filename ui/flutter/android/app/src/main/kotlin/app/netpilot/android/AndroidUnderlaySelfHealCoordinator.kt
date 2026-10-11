@@ -1,5 +1,6 @@
 package app.netpilot.android
 
+import java.net.SocketTimeoutException
 import java.util.concurrent.ScheduledThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 
@@ -17,7 +18,8 @@ internal class AndroidUnderlaySelfHealCoordinator(
         val from: AndroidRoutingNetworkTransport,
         val to: AndroidRoutingNetworkTransport,
         val afterPhysicalLoss: Boolean,
-        val settleAtMs: Long,
+        var settleAtMs: Long,
+        var attempts: Int = 0,
         val closeConnections: (() -> Int)?,
     )
 
@@ -57,6 +59,7 @@ internal class AndroidUnderlaySelfHealCoordinator(
         established = Underlay(handle, transport)
         afterPhysicalLoss = false
         if (previous == null || (previous.handle == handle && !recovered)) return
+        if (!isSessionLive()) return
 
         routeReady = false
         cancelScheduledLocked()
@@ -107,8 +110,11 @@ internal class AndroidUnderlaySelfHealCoordinator(
             if (retired || scheduled !== ticket) return
             scheduled = null
             val work = pending ?: return
-            pending = null
-            if (!isSessionLive()) return
+            if (!isSessionLive()) {
+                pending = null
+                return
+            }
+            work.attempts++
             inFlight = true
             work to nowMs().also { lastStartedMs = it }
         }
@@ -120,8 +126,17 @@ internal class AndroidUnderlaySelfHealCoordinator(
             val kind = if (work.afterPhysicalLoss) "recovered" else "switched"
             val transport = "${work.from.name.lowercase()}->${work.to.name.lowercase()}"
             val elapsedMs = (nowMs() - startedAt).coerceAtLeast(0L)
+            val incomplete = result?.getOrNull() == -1 || result?.exceptionOrNull() is SocketTimeoutException
+            val retry = pending === work && incomplete && work.attempts < MAX_ATTEMPTS
+            if (retry) {
+                work.settleAtMs = nowMs() + (COOLDOWN_MS shl (work.attempts - 1))
+            } else if (pending === work) {
+                pending = null
+            }
             val outcome = when {
                 result == null -> "unavailable"
+                retry -> "pending attempt=${work.attempts}"
+                incomplete -> "retry_exhausted"
                 result.isSuccess -> "ok closed=${result.getOrThrow()}"
                 else -> "failed"
             }
@@ -131,6 +146,7 @@ internal class AndroidUnderlaySelfHealCoordinator(
     }
 
     private companion object {
+        const val MAX_ATTEMPTS = 4
         const val SETTLE_MS = 300L
         const val COOLDOWN_MS = 1_500L
     }

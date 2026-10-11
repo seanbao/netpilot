@@ -36,6 +36,19 @@ internal object AndroidInspections {
         val apps = AndroidInstalledAppsProvider.production(context)
         val icons = AndroidLauncherIcons(context)
         val lanProxy by lazy { AndroidLanProxySharing.controller(context) }
+        fun lanRequest(request: List<*>): Map<String, Any?>? = when (request.firstOrNull()) {
+            "lanProxyStatus" -> if (request.size == 1) lanProxy.status().toWire() else null
+            "setLanProxySharing" -> (request.getOrNull(1) as? Boolean)?.takeIf { request.size == 2 }
+                ?.let { lanProxy.setEnabled(it).toWire() }
+            else -> null
+        }
+        // FIFO delivery keeps a reconciliation read or explicit stop behind a timed-out write.
+        val lanChannel = BasicMessageChannel(
+            messenger, "netpilot/android-lan-sharing", StandardMessageCodec.INSTANCE, messenger.makeBackgroundTaskQueue(),
+        )
+        lanChannel.setMessageHandler { message, reply ->
+            reply.reply(runCatching { (message as? List<*>)?.let(::lanRequest) }.getOrNull())
+        }
         val queue = messenger.makeBackgroundTaskQueue(BinaryMessenger.TaskQueueOptions().setIsSerial(false))
         val channel = BasicMessageChannel(messenger, CHANNEL, StandardMessageCodec.INSTANCE, queue)
         channel.setMessageHandler { message, reply ->
@@ -58,19 +71,16 @@ internal object AndroidInspections {
                         val enabled = request[1] as? Boolean ?: return@runCatching null
                         AndroidVpnNotificationSpeedPreference.setEnabled(context, enabled)
                     } else null
-                    "lanProxyStatus" -> if (request.size == 1) {
-                        lanProxy.status().toWire()
-                    } else null
-                    "setLanProxySharing" -> if (request.size == 2) {
-                        val enabled = request[1] as? Boolean ?: return@runCatching null
-                        lanProxy.setEnabled(enabled).toWire()
-                    } else null
+                    "lanProxyStatus", "setLanProxySharing" -> lanRequest(request)
                     else -> null
                 }
             }.getOrNull()
             reply.reply(result)
         }
-        return AutoCloseable { channel.setMessageHandler(null) }
+        return AutoCloseable {
+            lanChannel.setMessageHandler(null)
+            channel.setMessageHandler(null)
+        }
     }
 
     private fun liveConnectionOwner(request: List<*>): AndroidLiveConnectionRequest? {
