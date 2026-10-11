@@ -19,6 +19,7 @@ internal enum class AndroidPhysicalNetworkInvalidationReason {
     SUSPENDED,
     BLOCKED,
     DNS_MISSING,
+    LINK_ADDRESSES_MISSING,
     CALLBACK_UNAVAILABLE,
     REGISTRATION_FAILED,
     STOPPED,
@@ -301,6 +302,13 @@ internal class AndroidPhysicalNetworkReducer<NetworkValue : Any>(
                 current,
                 AndroidPhysicalNetworkInvalidationReason.AWAITING_CAPABILITIES,
             )
+        val linkProperties = current.linkProperties
+        if (linkProperties != null && !linkProperties.ipv4Available && !linkProperties.ipv6Available) {
+            return invalidateCandidateLocked(
+                current,
+                AndroidPhysicalNetworkInvalidationReason.LINK_ADDRESSES_MISSING,
+            )
+        }
         val invalidCapability = when {
             !capabilities.hasInternet -> AndroidPhysicalNetworkInvalidationReason.NO_INTERNET
             capabilities.isVpn -> AndroidPhysicalNetworkInvalidationReason.VPN_TRANSPORT
@@ -318,11 +326,12 @@ internal class AndroidPhysicalNetworkReducer<NetworkValue : Any>(
                 AndroidPhysicalNetworkInvalidationReason.BLOCKED,
             )
         }
-        val linkProperties = current.linkProperties
-            ?: return invalidateCandidateLocked(
+        if (linkProperties == null) {
+            return invalidateCandidateLocked(
                 current,
                 AndroidPhysicalNetworkInvalidationReason.AWAITING_LINK_PROPERTIES,
             )
+        }
         val dnsServers = linkProperties.dnsServers
             .map(String::trim)
             .filter(String::isNotBlank)

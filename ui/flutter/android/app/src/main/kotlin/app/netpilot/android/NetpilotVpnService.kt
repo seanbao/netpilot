@@ -1499,6 +1499,21 @@ class NetpilotVpnService : VpnService() {
                 val binder = AndroidExactSocketRouteBinder.forVpnService(routeGate, this)
                 binder.protectorForOwner(routeOwner)
             },
+            createSelfHeal = {
+                AndroidUnderlaySelfHealCoordinator(
+                    scheduler = AndroidUnderlaySelfHealWorker,
+                    nowMs = SystemClock::uptimeMillis,
+                    captureConnectionClose = {
+                        Mihomo.captureUnderlayConnectionCutoff()?.let { it::closeStaleConnections }
+                    },
+                    isSessionLive = {
+                        activeService === this && durableAdmission.ownerActive &&
+                            !platformOwnershipFence.isRevoked() && durableLifecycle.canPublishSuccess() &&
+                            commandServerCoordinator.active
+                    },
+                    recordEvent = ::recordEvent,
+                )
+            },
         )
     }
     private val physicalUnderlayRuntime: AndroidVpnPhysicalUnderlayRuntime<android.net.Network>
@@ -4224,7 +4239,10 @@ class NetpilotVpnService : VpnService() {
         val revoke = executeAndroidVpnServiceRevoke(
             durableControl = durableAdmission.close(),
             reason = reason,
-            publishPlatformOwnershipRevoked = { platformOwnershipFence.revoke() },
+            publishPlatformOwnershipRevoked = {
+                platformOwnershipFence.revoke()
+                retireUnderlaySelfHeal()
+            },
             fenceIngress = { durableLifecycle.fenceIngress(it) },
             fenceNativeLane = { durableCancellationOwner.establish(it) },
             invalidateRecovery = { invalidateDurableRecoverySession() },
@@ -4398,9 +4416,14 @@ class NetpilotVpnService : VpnService() {
     private fun retireDurableRuntime(reason: String): Boolean {
         invalidateDurableRecoverySession()
         durableAdmission.releaseDurableOwner()
+        retireUnderlaySelfHeal()
         // Fence the process-wide native lane before asynchronous cleanup can be rejected or delayed.
         durableCancellationOwner.establish(reason)
         return durableLifecycle.retire(reason)
+    }
+
+    private fun retireUnderlaySelfHeal() {
+        if (physicalUnderlayRuntimeOwner.isInitialized()) physicalUnderlayRuntime.retireSelfHeal()
     }
 
     private fun retireDurableLedgerAndRecordCleanup(
@@ -4495,6 +4518,7 @@ class NetpilotVpnService : VpnService() {
     private fun fenceDurableOwnershipForReplacement() {
         val admitted = durableAdmission.close()
         invalidateDurableRecoverySession()
+        retireUnderlaySelfHeal()
         durableReplacementRetirementRequired.set(admitted)
         if (admitted) {
             durableLifecycle.fenceIngress(DURABLE_REPLACEMENT_RETIREMENT_REASON)

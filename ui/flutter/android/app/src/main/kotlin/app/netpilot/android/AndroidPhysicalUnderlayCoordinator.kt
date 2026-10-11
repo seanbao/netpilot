@@ -262,6 +262,7 @@ internal class AndroidPhysicalUnderlayCoordinator<Owner : Any, NetworkValue : An
     private val nowMs: () -> Long = System::currentTimeMillis,
     private val monotonicNanos: () -> Long = System::nanoTime,
     private val maxBootstrapWaitMs: Long = DEFAULT_MAX_BOOTSTRAP_WAIT_MS,
+    private val selfHeal: AndroidUnderlaySelfHealCoordinator? = null,
 ) {
     init {
         require(monitorGeneration > 0L) { "physical underlay monitor generation must be positive" }
@@ -632,7 +633,12 @@ internal class AndroidPhysicalUnderlayCoordinator<Owner : Any, NetworkValue : An
      * later adapter no-op as success. Only proven cleanup enters STOPPED; calls after that are no-ops.
      */
     fun stopAndAwait(): Boolean = synchronized(stopLifecycleLock) {
+        retireSelfHeal()
         stopAndAwaitLocked()
+    }
+
+    fun retireSelfHeal() {
+        selfHeal?.retire()
     }
 
     private fun stopAndAwaitLocked(): Boolean {
@@ -827,6 +833,7 @@ internal class AndroidPhysicalUnderlayCoordinator<Owner : Any, NetworkValue : An
             retryScheduler = retryScheduler,
             retryPolicy = retryPolicy,
             nowMs = nowMs,
+            selfHeal = selfHeal,
         )
         stateLock.withLock {
             attachedOwner = owner
@@ -944,6 +951,7 @@ internal class AndroidPhysicalUnderlayCoordinator<Owner : Any, NetworkValue : An
                     ),
                     network = update.network,
                     dnsServers = update.dnsServers,
+                    transport = update.transport,
                 )
                 acceptReadyOnLane(candidate)
             }
@@ -1008,6 +1016,7 @@ internal class AndroidPhysicalUnderlayCoordinator<Owner : Any, NetworkValue : An
         }
         if (currentPhase != AndroidPhysicalUnderlayCoordinatorPhase.ATTACHED) return
 
+        selfHeal?.onRouteInvalidated(update.reason)
         val activeOwner = stateLock.withLock { attachedOwner } ?: return
         val activeTransaction = stateLock.withLock { transaction } ?: return
         val unavailableHandle =
@@ -1047,6 +1056,7 @@ internal class AndroidPhysicalUnderlayCoordinator<Owner : Any, NetworkValue : An
         }
         if (alreadyTerminal) return
 
+        retireSelfHeal()
         routingContextSink?.retire(physicalEpoch, monitorGeneration)
         bootstrapGate.closePermanently()
         val activeTransaction = stateLock.withLock { transaction }
@@ -1113,6 +1123,7 @@ internal class AndroidPhysicalUnderlayCoordinator<Owner : Any, NetworkValue : An
     ) {
         val transactionEvidence = activeTransaction.snapshot()
         val cleanup = transactionEvidence.phase as? AndroidUnderlayPhase.CleanupPending ?: return
+        retireSelfHeal()
         routingContextSink?.retire(physicalEpoch, monitorGeneration)
         val cleanupFailure = AndroidPhysicalUnderlayCoordinatorException(
             "physical route cleanup remains pending: ${cleanup.failure.detail}",

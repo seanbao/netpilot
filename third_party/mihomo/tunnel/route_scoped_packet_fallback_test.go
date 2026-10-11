@@ -437,6 +437,36 @@ func TestRouteScopedUDPShutdownClosesAssociationBetweenTrackers(t *testing.T) {
 	}
 }
 
+func TestCloseTrackedTransportKeepsTheReplacementUDPEgress(t *testing.T) {
+	first, next := newScopedQUICFixtureSocket(), newScopedQUICFixtureSocket()
+	a, b := scopedQUICFixtureAttempt(first, 1), scopedQUICFixtureAttempt(next, 2)
+	c := scopedQUICFixtureConn(t, a, 2, nil)
+	defer c.Close()
+	for _, attempt := range []*routeScopedUDPAttempt{a, b} {
+		tracker := statistic.NewScopedUDPTracker(attempt.raw, c, statistic.DefaultManager, &C.Metadata{}, nil)
+		attempt.io, attempt.tracker = tracker, tracker
+	}
+	if err := a.closeSocket(); err != nil {
+		t.Fatal(err)
+	}
+	c.mu.Lock()
+	c.active = b
+	c.mu.Unlock()
+
+	if closed, err := CloseTrackedTransport(a.tracker); closed || err != nil || statistic.DefaultManager.Get(b.tracker.ID()) != b.tracker {
+		t.Fatalf("old tracker affected its replacement: closed=%t err=%v", closed, err)
+	}
+	select {
+	case <-next.closed:
+		t.Fatal("old tracker closed the replacement socket")
+	default:
+	}
+	if closed, err := CloseTrackedTransport(b.tracker); !closed || err != nil {
+		t.Fatalf("active tracker failed to close its egress: closed=%t err=%v", closed, err)
+	}
+	scopedQUICFixtureTake(t, next.closed)
+}
+
 func TestRouteScopedUDPInitialUnsafeWritesPinOriginalSocket(t *testing.T) {
 	initial := scopedQUICFixtureInitial(t)
 	dcidEnd := 6 + int(initial[5])

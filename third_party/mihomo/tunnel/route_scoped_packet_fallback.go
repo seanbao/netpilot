@@ -547,6 +547,28 @@ func (c *routeScopedUDPPacketConn) WaitReadFrom() ([]byte, func(), net.Addr, err
 	return data, put, addr, nil
 }
 
+// CloseTrackedTransport closes the transport represented by a tracker. A scoped UDP
+// association can replace its egress while a caller still holds the previous tracker.
+func CloseTrackedTransport(tracker statistic.Tracker) (bool, error) {
+	if tracked, ok := tracker.(interface{ Upstream() any }); ok {
+		if scoped, ok := tracked.Upstream().(*routeScopedUDPPacketConn); ok {
+			return scoped.closeTrackedEgress(tracker)
+		}
+	}
+	return true, tracker.Close()
+}
+
+func (c *routeScopedUDPPacketConn) closeTrackedEgress(tracker statistic.Tracker) (bool, error) {
+	c.mu.Lock()
+	active := c.active
+	current := !c.closed && active.tracker == tracker
+	c.mu.Unlock()
+	if !current {
+		return false, nil
+	}
+	return true, active.closeSocket()
+}
+
 func (c *routeScopedUDPPacketConn) Close() (err error) {
 	c.closeOnce.Do(func() {
 		c.mu.Lock()

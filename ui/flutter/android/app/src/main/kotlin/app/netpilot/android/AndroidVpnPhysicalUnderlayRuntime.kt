@@ -90,6 +90,7 @@ internal class AndroidVpnPhysicalUnderlayRuntime<NetworkValue : Any>(
         AndroidAppliedRouteLeaseGate<Any, NetworkValue>,
         Any,
     ) -> (Int) -> Boolean,
+    private val createSelfHeal: () -> AndroidUnderlaySelfHealCoordinator? = { null },
 ) {
     private data class Active<NetworkValue : Any>(
         val physicalEpoch: AndroidVpnPhysicalEpoch,
@@ -185,6 +186,7 @@ internal class AndroidVpnPhysicalUnderlayRuntime<NetworkValue : Any>(
             // Construct every potentially user-supplied adapter before consuming a TUN generation.
             // Once reserved, the Active owner below is published in the same critical section.
             val protectSocket = createSocketProtector(routeGate, routeOwner)
+            val selfHeal = createSelfHeal()
             val reservation = reserveTunGeneration()
             val epoch = AndroidVpnPhysicalEpoch(
                 serviceGeneration = generation,
@@ -198,6 +200,7 @@ internal class AndroidVpnPhysicalUnderlayRuntime<NetworkValue : Any>(
                 routeLeaseGate = routeGate,
                 retryScheduler = retryScheduler,
                 routingContextSink = routingContextSink,
+                selfHeal = selfHeal,
             )
             Active(
                 physicalEpoch = epoch,
@@ -341,6 +344,11 @@ internal class AndroidVpnPhysicalUnderlayRuntime<NetworkValue : Any>(
         val failure = attemptRetirementCleanup(retirement)
         publishRetiredSnapshot(retirement.lease)
         failure?.let { throw it }
+    }
+
+    fun retireSelfHeal() {
+        val coordinator = synchronized(lifecycleLock) { active?.coordinator ?: retiring?.lease?.coordinator }
+        coordinator?.retireSelfHeal()
     }
 
     fun snapshot(): AndroidVpnPhysicalUnderlayRuntimeSnapshot {

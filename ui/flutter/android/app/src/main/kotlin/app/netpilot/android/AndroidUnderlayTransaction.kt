@@ -33,6 +33,7 @@ internal data class AndroidUnderlayCandidate<NetworkValue : Any>(
     val key: AndroidUnderlayKey,
     val network: NetworkValue,
     val dnsServers: List<String>,
+    val transport: AndroidRoutingNetworkTransport = AndroidRoutingNetworkTransport.OTHER,
 )
 
 internal data class AndroidCommittedUnderlay<NetworkValue : Any>(
@@ -327,6 +328,7 @@ internal class AndroidUnderlayTransaction<Owner : Any, NetworkValue : Any>(
     private val retryScheduler: AndroidUnderlayRetryScheduler,
     private val retryPolicy: AndroidUnderlayRetryPolicy = AndroidUnderlayRetryPolicy(),
     private val nowMs: () -> Long = System::currentTimeMillis,
+    private val selfHeal: AndroidUnderlaySelfHealCoordinator? = null,
 ) {
     init {
         require(monitorGeneration > 0L) { "monitor generation must be positive" }
@@ -535,6 +537,7 @@ internal class AndroidUnderlayTransaction<Owner : Any, NetworkValue : Any>(
                         commitRevision = commitRevision,
                     )
                 }
+                selfHeal?.beforeRouteCommit(candidate.key.networkHandle, candidate.transport)
                 val committedLease = leaseGate.publishCommitted(owner, committed)
                 synchronized(stateLock) {
                     activeCommitted = committed
@@ -545,6 +548,7 @@ internal class AndroidUnderlayTransaction<Owner : Any, NetworkValue : Any>(
                     lastFailure = null
                     finishMutationLocked(AndroidUnderlayPhase.Ready(committed))
                 }
+                selfHeal?.onRouteCommitted()
             }
             is EffectOutcome.UnderlayFailedAndRolledBack -> {
                 restorePreviousCommittedRoute(previous)

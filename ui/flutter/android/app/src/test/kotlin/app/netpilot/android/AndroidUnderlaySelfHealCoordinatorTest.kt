@@ -1,0 +1,313 @@
+package app.netpilot.android
+
+import app.netpilot.android.AndroidPhysicalNetworkInvalidationReason as Invalidation
+import app.netpilot.android.AndroidRoutingNetworkTransport as Transport
+import java.net.ConnectException
+import java.net.SocketTimeoutException
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class AndroidUnderlaySelfHealCoordinatorTest {
+    @Test
+    fun initialUnderlayAndSameHandleCapabilityChangesNeverScheduleAFlush() {
+        val fixture = Fixture()
+        fixture.coordinator.onRouteInvalidated(Invalidation.CALLBACK_UNAVAILABLE)
+        fixture.commit(101, Transport.WIFI)
+        fixture.commit(101, Transport.WIFI)
+        fixture.coordinator.onRouteInvalidated(Invalidation.UNVALIDATED)
+        fixture.commit(101, Transport.WIFI)
+        fixture.coordinator.onRouteInvalidated(Invalidation.SUSPENDED)
+        fixture.commit(101, Transport.WIFI)
+        fixture.coordinator.onRouteInvalidated(Invalidation.REPLACED_AWAITING_METADATA)
+        fixture.commit(101, Transport.WIFI)
+        fixture.scheduler.advanceBy(5_000)
+
+        assertEquals(0, fixture.checkpoints)
+        assertTrue(fixture.scheduler.tickets.isEmpty())
+        assertTrue(fixture.events.isEmpty())
+    }
+
+    @Test
+    fun wifiToCellularClosesOnceAfterTheRouteIsPublishedAndSettled() {
+        val fixture = Fixture()
+        fixture.commit(101, Transport.WIFI)
+        fixture.coordinator.beforeRouteCommit(202, Transport.CELLULAR)
+        assertTrue(fixture.scheduler.tickets.isEmpty())
+        fixture.coordinator.onRouteCommitted()
+        fixture.scheduler.advanceBy(299)
+        assertTrue(fixture.closed.isEmpty())
+        fixture.commit(202, Transport.CELLULAR)
+        fixture.scheduler.advanceBy(1)
+        fixture.scheduler.advanceBy(5_000)
+
+        assertEquals(listOf(1), fixture.closed)
+        assertEquals(1, fixture.scheduler.tickets.size)
+        assertEquals(
+            listOf("underlay_self_heal_triggered kind=switched transport=wifi->cellular elapsed_ms=0 result=ok closed=1"),
+            fixture.events,
+        )
+    }
+
+    @Test
+    fun deadZoneHealsOnlyAfterRestorationEvenWhenTheHandleIsReused() {
+        for (reason in listOf(Invalidation.LOST, Invalidation.CALLBACK_UNAVAILABLE, Invalidation.LINK_ADDRESSES_MISSING)) {
+            val fixture = Fixture()
+            fixture.commit(101, Transport.WIFI)
+            fixture.coordinator.onRouteInvalidated(reason)
+            fixture.scheduler.advanceBy(5_000)
+            assertTrue(fixture.scheduler.tickets.isEmpty())
+
+            fixture.commit(101, Transport.WIFI)
+            fixture.scheduler.advanceBy(300)
+
+            assertEquals(listOf(1), fixture.closed)
+            assertTrue(fixture.events.single().contains("kind=recovered transport=wifi->wifi"))
+        }
+    }
+
+    @Test
+    fun rapidFlapUsesOneCutoffFromTheFinalRoute() {
+        val fixture = Fixture()
+        fixture.commit(101, Transport.WIFI)
+        fixture.coordinator.onRouteInvalidated(Invalidation.REPLACED_AWAITING_METADATA)
+        fixture.commit(202, Transport.CELLULAR)
+        fixture.scheduler.advanceBy(275)
+        fixture.coordinator.onRouteInvalidated(Invalidation.REPLACED_AWAITING_METADATA)
+        fixture.commit(303, Transport.WIFI)
+
+        fixture.scheduler.advanceBy(299)
+        assertTrue(fixture.closed.isEmpty())
+        fixture.scheduler.advanceBy(1)
+        fixture.scheduler.advanceBy(5_000)
+
+        assertEquals(listOf(2), fixture.closed)
+        assertTrue(fixture.events.single().contains("kind=switched transport=wifi->wifi"))
+    }
+
+    @Test
+    fun eventsDuringAFlushAndCooldownGetOneTrailingPass() {
+        val fixture = Fixture()
+        fixture.commit(101, Transport.WIFI)
+        fixture.commit(202, Transport.CELLULAR)
+        fixture.closeAction = {
+            fixture.commit(303, Transport.WIFI)
+            fixture.scheduler.advanceBy(500)
+            assertEquals(listOf(1), fixture.closed)
+            fixture.closeAction = {}
+        }
+        fixture.scheduler.advanceBy(300)
+        fixture.commit(404, Transport.CELLULAR)
+        fixture.scheduler.advanceBy(999)
+        assertEquals(listOf(1), fixture.closed)
+
+        fixture.scheduler.advanceBy(1)
+        fixture.scheduler.advanceBy(5_000)
+
+        assertEquals(listOf(1, 3), fixture.closed)
+        assertEquals(listOf(300L, 1_800L), fixture.closeTimes)
+        assertEquals(2, fixture.events.size)
+    }
+
+    @Test
+    fun aCanceledDispatchAndLateCallbacksCannotHealAfterRetirement() {
+        val fixture = Fixture()
+        fixture.commit(101, Transport.WIFI)
+        fixture.commit(202, Transport.CELLULAR)
+        val canceled = fixture.scheduler.tickets.single()
+        fixture.coordinator.retire()
+        fixture.commit(303, Transport.WIFI)
+
+        assertTrue(canceled.canceled)
+        canceled.run()
+        fixture.scheduler.advanceBy(5_000)
+
+        assertEquals(1, fixture.checkpoints)
+        assertTrue(fixture.closed.isEmpty())
+        assertTrue(fixture.events.isEmpty())
+    }
+
+    @Test
+    fun anInFlightCloseCannotPublishAfterRetirement() {
+        val fixture = Fixture()
+        fixture.commit(101, Transport.WIFI)
+        fixture.commit(202, Transport.CELLULAR)
+        fixture.closeAction = {
+            fixture.commit(303, Transport.WIFI)
+            fixture.coordinator.retire()
+        }
+        fixture.scheduler.advanceBy(5_000)
+
+        assertEquals(listOf(1), fixture.closed)
+        assertTrue(fixture.events.isEmpty())
+        assertEquals(1, fixture.scheduler.tickets.size)
+    }
+
+    @Test
+    fun losingTheLiveSessionBeforeDispatchSuppressesTheClose() {
+        val fixture = Fixture()
+        fixture.commit(101, Transport.WIFI)
+        fixture.commit(202, Transport.CELLULAR)
+        fixture.sessionLive = false
+        fixture.scheduler.advanceBy(5_000)
+
+        assertTrue(fixture.closed.isEmpty())
+        assertTrue(fixture.events.isEmpty())
+    }
+
+    @Test
+    fun closeTimeoutAndRefusalAreContainedAndNeverRetriedOnTheirOwn() {
+        for (failure in listOf(SocketTimeoutException("private address"), ConnectException("private address"))) {
+            val fixture = Fixture()
+            fixture.commit(101, Transport.WIFI)
+            fixture.commit(202, Transport.CELLULAR)
+            fixture.closeAction = { throw failure }
+            fixture.scheduler.advanceBy(5_000)
+
+            assertEquals(listOf(1), fixture.closed)
+            assertTrue(fixture.events.single().endsWith("result=failed"))
+            assertTrue(fixture.events.none { "private address" in it })
+
+            fixture.closeAction = {}
+            fixture.commit(303, Transport.WIFI)
+            fixture.scheduler.advanceBy(300)
+            assertEquals(listOf(1, 2), fixture.closed)
+            assertTrue(fixture.events.last().endsWith("result=ok closed=1"))
+        }
+    }
+
+    @Test
+    fun routeTransactionCapturesOnlyAfterVpnAndDnsSucceedIncludingOnRetry() {
+        val scheduler = TestScheduler()
+        val epoch = AndroidVpnPhysicalEpoch(serviceGeneration = 1, tunGeneration = 2)
+        val owner = Any()
+        val gate = AndroidAppliedRouteLeaseGate<Any, String>()
+        val events = mutableListOf<String>()
+        var dnsReady = false
+        val fixture = AndroidUnderlaySelfHealCoordinator(
+            scheduler = scheduler,
+            nowMs = { scheduler.now },
+            captureConnectionClose = {
+                assertNull(gate.currentLease(owner))
+                events += "capture"
+                val close: () -> Int = {
+                    assertEquals(202L, gate.currentLease(owner)?.key?.networkHandle)
+                    events += "close"
+                    1
+                }
+                close
+            },
+            isSessionLive = { true },
+            recordEvent = {},
+        )
+        val effects = object : AndroidUnderlayEffects<String> {
+            override fun setVpnUnderlay(key: AndroidUnderlayKey, network: String): Result<Unit> {
+                events += "vpn:$network"
+                return Result.success(Unit)
+            }
+
+            override fun publishMihomoDns(key: AndroidUnderlayKey, dnsServers: List<String>): Result<Unit> {
+                val handle = key.networkHandle
+                events += "dns:$handle"
+                return if (handle == 202L && !dnsReady) {
+                    Result.failure(IllegalStateException("DNS failure"))
+                } else {
+                    Result.success(Unit)
+                }
+            }
+
+            override fun clearAppliedRoute(physicalEpoch: AndroidVpnPhysicalEpoch) = Result.success(Unit)
+        }
+        val transaction = AndroidUnderlayTransaction(
+            owner = owner,
+            physicalEpoch = epoch,
+            monitorGeneration = 3,
+            effects = effects,
+            leaseGate = gate,
+            serialExecutor = AndroidUnderlaySerialExecutor { it() },
+            retryScheduler = scheduler,
+            retryPolicy = AndroidUnderlayRetryPolicy(initialDelayMs = 100),
+            nowMs = { scheduler.now },
+            selfHeal = fixture,
+        )
+        transaction.observe(AndroidUnderlayCandidate(
+            key = AndroidUnderlayKey(epoch, 3, 1, 101),
+            network = "wifi",
+            dnsServers = listOf("192.0.2.53"),
+            transport = Transport.WIFI,
+        ))
+        transaction.observe(AndroidUnderlayCandidate(
+            key = AndroidUnderlayKey(epoch, 3, 2, 202),
+            network = "cellular",
+            dnsServers = listOf("192.0.2.54"),
+            transport = Transport.CELLULAR,
+        ))
+        assertEquals(listOf("vpn:wifi", "dns:101", "vpn:cellular", "dns:202", "vpn:wifi", "dns:101"), events)
+        dnsReady = true
+        scheduler.advanceBy(100)
+        assertEquals(listOf("vpn:cellular", "dns:202", "capture"), events.takeLast(3))
+        scheduler.advanceBy(300)
+        assertEquals("close", events.last())
+    }
+
+    private class Fixture {
+        val scheduler = TestScheduler()
+        val closed = mutableListOf<Int>()
+        val closeTimes = mutableListOf<Long>()
+        val events = mutableListOf<String>()
+        var checkpoints = 0
+        var closeAction: () -> Unit = {}
+        var sessionLive = true
+        val coordinator = AndroidUnderlaySelfHealCoordinator(
+            scheduler = scheduler,
+            nowMs = { scheduler.now },
+            captureConnectionClose = {
+                val checkpoint = ++checkpoints
+                val close: () -> Int = {
+                    closed += checkpoint
+                    closeTimes += scheduler.now
+                    closeAction()
+                    1
+                }
+                close
+            },
+            isSessionLive = { sessionLive },
+            recordEvent = events::add,
+        )
+
+        fun commit(handle: Long, transport: Transport) {
+            coordinator.beforeRouteCommit(handle, transport)
+            coordinator.onRouteCommitted()
+        }
+    }
+
+    private class TestScheduler : AndroidUnderlayRetryScheduler {
+        class Ticket(val at: Long, val run: () -> Unit) {
+            var canceled = false
+            var dispatched = false
+        }
+
+        val tickets = mutableListOf<Ticket>()
+        var now = 0L
+            private set
+
+        override fun schedule(delayMs: Long, action: () -> Unit): AndroidUnderlayRetryCancellation {
+            val ticket = Ticket(now + delayMs, action)
+            tickets += ticket
+            return AndroidUnderlayRetryCancellation { ticket.canceled = true }
+        }
+
+        fun advanceBy(deltaMs: Long) {
+            val target = now + deltaMs
+            while (true) {
+                val next = tickets.filter { !it.canceled && !it.dispatched && it.at <= target }
+                    .minByOrNull { it.at } ?: break
+                now = maxOf(now, next.at)
+                next.dispatched = true
+                next.run()
+            }
+            now = maxOf(now, target)
+        }
+    }
+}

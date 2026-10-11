@@ -152,6 +152,28 @@ class AndroidPhysicalNetworkRegistrationModelTest {
     }
 
     @Test
+    fun lossOfAllLinkAddressesIsDistinctFromLosingOneAddressFamily() {
+        val reducer = AndroidPhysicalNetworkReducer<String>(
+            ownerGeneration = 12L,
+            callbackEvidence = AndroidPhysicalNetworkEvidence.BEST_MATCHING_CALLBACK,
+        )
+        val dualStack = AndroidPhysicalNetworkLinkProperties(
+            interfaceName = "wlan0",
+            interfaceIndex = -1,
+            dnsServers = listOf("192.0.2.53"),
+            ipv6Available = true,
+        )
+        reducer.onAvailable("wifi", 101L)
+        reducer.onCapabilitiesChanged(101L, usable())
+        assertTrue(reducer.onLinkPropertiesChanged(101L, dualStack) is AndroidPhysicalNetworkReady)
+        assertTrue(reducer.onLinkPropertiesChanged(101L, dualStack.copy(ipv4Available = false)) is AndroidPhysicalNetworkReady)
+
+        val offline = reducer.onLinkPropertiesChanged(101L, dualStack.copy(ipv4Available = false, ipv6Available = false))
+        assertEquals(AndroidPhysicalNetworkInvalidationReason.LINK_ADDRESSES_MISSING, (offline as AndroidPhysicalNetworkInvalidated).reason)
+        assertTrue(reducer.onLinkPropertiesChanged(101L, dualStack) is AndroidPhysicalNetworkReady)
+    }
+
+    @Test
     fun listenerRunsOutsideReducerStateLock() {
         val reducer = AndroidPhysicalNetworkReducer<String>(
             ownerGeneration = 13L,
