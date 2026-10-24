@@ -481,42 +481,50 @@ class _AppVpnScopePageState extends State<AppVpnScopePage> {
                                     SliverPadding(
                                         padding: NetPilotLayout.pagePadding
                                             .copyWith(bottom: 0),
-                                        sliver: SliverList.list(children: [
-                                          Text(
-                                            text('选择哪些应用进入 VPN。VPN 内按当前配置选路。',
-                                                'Choose which apps use the VPN. Routing follows the active profile.'),
-                                            style: Theme.of(context)
-                                                .textTheme
-                                                .bodyMedium,
-                                          ),
-                                          if (errorFeedback != null &&
-                                              !settledErrorAtAction) ...[
-                                            const SizedBox(height: 16),
-                                            errorFeedback,
-                                          ],
-                                          if (_baseline != null &&
-                                              !openedForApp)
-                                            ...scopeModes,
-                                          if (showAppList) ...[
-                                            ExperienceSectionHeading(
-                                                text('应用名单', 'Applications')),
-                                            _appListControls(
-                                              context,
-                                              hasAppKinds: hasAppKinds,
-                                              total: totalApps,
-                                              visible: visible.length,
-                                              packagesToAdd: packagesToAdd,
-                                            ),
-                                            if (openedForApp && visible.isEmpty)
-                                              Padding(
-                                                padding:
-                                                    const EdgeInsets.symmetric(
-                                                        vertical: 8),
-                                                child: Text(text('当前应用名单中没有匹配项',
-                                                    'No matching app in the current list')),
+                                        sliver: SliverToBoxAdapter(
+                                          child: Column(
+                                            crossAxisAlignment:
+                                                CrossAxisAlignment.stretch,
+                                            children: [
+                                              Text(
+                                                text(
+                                                    '选择哪些应用进入 VPN。VPN 内按当前配置选路。',
+                                                    'Choose which apps use the VPN. Routing follows the active profile.'),
+                                                style: Theme.of(context)
+                                                    .textTheme
+                                                    .bodyMedium,
                                               ),
-                                          ],
-                                        ])),
+                                              if (errorFeedback != null &&
+                                                  !settledErrorAtAction) ...[
+                                                const SizedBox(height: 16),
+                                                errorFeedback,
+                                              ],
+                                              if (_baseline != null &&
+                                                  !openedForApp)
+                                                ...scopeModes,
+                                              if (showAppList) ...[
+                                                ExperienceSectionHeading(text(
+                                                    '应用名单', 'Applications')),
+                                                _appListControls(
+                                                  context,
+                                                  hasAppKinds: hasAppKinds,
+                                                  total: totalApps,
+                                                  visible: visible.length,
+                                                  packagesToAdd: packagesToAdd,
+                                                ),
+                                                if (openedForApp &&
+                                                    visible.isEmpty)
+                                                  Padding(
+                                                    padding: const EdgeInsets
+                                                        .symmetric(vertical: 8),
+                                                    child: Text(text(
+                                                        '当前应用名单中没有匹配项',
+                                                        'No matching app in the current list')),
+                                                  ),
+                                              ],
+                                            ],
+                                          ),
+                                        )),
                                     if (showAppList)
                                       SliverPadding(
                                         padding: NetPilotLayout.pagePadding
@@ -601,8 +609,13 @@ class _AppVpnScopePageState extends State<AppVpnScopePage> {
                                       SliverPadding(
                                         padding: NetPilotLayout.pagePadding
                                             .copyWith(top: 0),
-                                        sliver: SliverList.list(
-                                            children: scopeModes),
+                                        sliver: SliverToBoxAdapter(
+                                          child: Column(
+                                            crossAxisAlignment:
+                                                CrossAxisAlignment.stretch,
+                                            children: scopeModes,
+                                          ),
+                                        ),
                                       ),
                                   ],
                                 )),
@@ -728,11 +741,12 @@ class _AppVpnScopePageState extends State<AppVpnScopePage> {
           if (visible != total && _mode != 'all')
             Text(text('显示 $visible 个应用', '$visible apps shown'),
                 style: theme.textTheme.bodySmall),
-          if (_mode == 'exclude') _quickBypassPresets(),
-          if (hasAppKinds)
-            Wrap(
-              spacing: 6,
-              children: [
+          Wrap(
+            spacing: 6,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              if (_mode == 'exclude') ..._quickBypassPresets(),
+              if (hasAppKinds)
                 for (final (kind, label) in [
                   (null, text('全部', 'All apps')),
                   (false, text('用户应用', 'User apps')),
@@ -746,13 +760,7 @@ class _AppVpnScopePageState extends State<AppVpnScopePage> {
                         : (_) => setState(() => _systemApps = kind),
                     materialTapTargetSize: MaterialTapTargetSize.padded,
                   ),
-              ],
-            ),
-          if (_mode != 'all')
-            Wrap(
-              spacing: 6,
-              crossAxisAlignment: WrapCrossAlignment.center,
-              children: [
+              if (_mode != 'all') ...[
                 FilterChip(
                   key: const Key('app-scope-selected-first'),
                   label: Text(text('已选置顶', 'Selected first')),
@@ -782,7 +790,8 @@ class _AppVpnScopePageState extends State<AppVpnScopePage> {
                     child: Text(text('全选当前筛选', 'Select matching')),
                   ),
               ],
-            ),
+            ],
+          ),
           if (exceedsLimit || selected >= limit)
             Text(
               exceedsLimit
@@ -804,7 +813,7 @@ class _AppVpnScopePageState extends State<AppVpnScopePage> {
     );
   }
 
-  Widget _quickBypassPresets() {
+  List<Widget> _quickBypassPresets() {
     final chips = <Widget>[];
     for (final preset in _bypassPresets) {
       final matches =
@@ -826,7 +835,7 @@ class _AppVpnScopePageState extends State<AppVpnScopePage> {
             : () => _selectMatching(additions),
       ));
     }
-    return Wrap(spacing: 8, runSpacing: 4, children: chips);
+    return chips;
   }
 
   Widget _scopeModes(BuildContext context) {
@@ -878,6 +887,7 @@ class _AppVpnScopePageState extends State<AppVpnScopePage> {
                     key: ValueKey('app-scope-mode-$mode'),
                     dense: true,
                     minTileHeight: NetPilotLayout.minimumTouchTarget,
+                    minVerticalPadding: NetPilotSpacing.xs,
                     tileColor: _mode == mode ? colors.primaryContainer : null,
                     leading: ExperienceIconTile(icon,
                         tone: _mode == mode
@@ -903,19 +913,31 @@ class _AppVpnScopePageState extends State<AppVpnScopePage> {
             ),
           ),
       ];
-      return horizontal
-          ? IntrinsicHeight(
-              child: Row(
-                spacing: gap,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [for (final tile in tiles) Expanded(child: tile)],
-              ),
-            )
-          : Column(
-              spacing: gap,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: tiles,
-            );
+      if (!horizontal) {
+        return Column(
+          spacing: gap,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: tiles,
+        );
+      }
+      // Measure each tile at its column width, including the leading icon,
+      // before stretching the cards to the height of the tallest wrapped text.
+      return Table(
+        defaultVerticalAlignment: TableCellVerticalAlignment.intrinsicHeight,
+        columnWidths: const {
+          1: FixedColumnWidth(gap),
+          3: FixedColumnWidth(gap)
+        },
+        children: [
+          TableRow(children: [
+            tiles[0],
+            const SizedBox.shrink(),
+            tiles[1],
+            const SizedBox.shrink(),
+            tiles[2],
+          ]),
+        ],
+      );
     });
   }
 

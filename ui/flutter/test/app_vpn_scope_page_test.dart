@@ -1,8 +1,14 @@
+import 'dart:io';
+import 'dart:typed_data';
+
 import 'package:fixnum/fixnum.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
+import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:netpilot/app/netpilot_theme.dart';
 import 'package:netpilot/app_strings.dart';
+import 'package:netpilot/app_scope/app_launcher_icon.dart';
 import 'package:netpilot/app_scope/app_vpn_scope_page.dart';
 import 'package:netpilot/bridge/control_v1_errors.dart';
 import 'package:netpilot/bridge/daily_use_models.dart';
@@ -15,6 +21,7 @@ import 'package:netpilot/home/home_connection_controls.dart';
 import 'package:netpilot/fixtures/sample_config.dart';
 import 'support/control_v1_test_support.dart';
 import 'support/controller_owner.dart';
+import 'support/product_test_fonts.dart';
 
 class _Client implements DailyUseClientPort {
   AppVpnScopeView scope = AppVpnScopeView(
@@ -78,10 +85,12 @@ Widget _app(_Client client,
     double scale = 1,
     bool nested = false,
     HomeController? controller,
+    AppLauncherIconLoader? loadAppIcon,
     Future<void> Function(RuntimeMutationCommit)? onSaved}) {
   Widget scopePage() => AppVpnScopePage(
       client: client,
       profileId: 'profile-a',
+      loadAppIcon: loadAppIcon,
       onSaved: onSaved,
       connectionControlsBuilder: controller == null
           ? null
@@ -97,6 +106,8 @@ Widget _app(_Client client,
       onLanguageChanged: (_) {},
       child: MaterialApp(
         theme: NetPilotTheme.data(),
+        supportedLocales: const [Locale('en'), Locale('zh')],
+        localizationsDelegates: GlobalMaterialLocalizations.delegates,
         builder: (context, child) => MediaQuery(
             data: MediaQuery.of(context).copyWith(
                 textScaler: TextScaler.linear(scale), disableAnimations: true),
@@ -943,6 +954,160 @@ void main() {
       expect(find.byKey(const Key('app-scope-confirm')), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
+  }
+
+  group('scope card layout and app scrolling', () {
+    late Uint8List iconBytes;
+    setUpAll(() async {
+      await loadProductTestFonts();
+      iconBytes =
+          await File('android/app/src/main/res/mipmap-mdpi/ic_launcher.png')
+              .readAsBytes();
+    });
+    for (final size in const [
+      Size(850, 600),
+      Size(760, 540),
+      Size(360, 640),
+      Size(760, 900),
+      Size(1070, 900),
+    ]) {
+      for (final scale in [1.0, 1.2, 1.3]) {
+        for (final language in AppLanguage.values) {
+          testWidgets('$size at $scale in ${language.name}', (tester) async {
+            tester.view.devicePixelRatio = 1;
+            tester.view.physicalSize = size;
+            addTearDown(tester.view.reset);
+            tester.platformDispatcher.localeTestValue = Locale(language.code);
+            addTearDown(tester.platformDispatcher.clearLocaleTestValue);
+            final client = _Client()
+              ..scope = AppVpnScopeView(mode: 'exclude', packages: const [])
+              ..apps = [
+                const InstalledAppView(packageName: 'com.icbc', label: 'Bank'),
+                const InstalledAppView(
+                    packageName: 'com.tencent.mm', label: 'Chat'),
+                for (var i = 0; i < 100; i++)
+                  InstalledAppView(
+                      packageName: 'org.app$i',
+                      label: 'App $i',
+                      isSystem: i.isOdd),
+              ];
+            final loadedIcons = <String>{};
+            MockBridge.reset();
+            final controller = HomeController(bridge: testNetPilotBridge());
+            await controller.start();
+            await tester.pumpWidget(_app(client,
+                language: language,
+                scale: scale,
+                controller: controller, loadAppIcon: (package, {uid}) async {
+              loadedIcons.add(package);
+              return iconBytes;
+            }));
+            await tester.pumpAndSettle();
+
+            Rect? previous;
+            for (final mode in ['all', 'include', 'exclude']) {
+              final card = find.byKey(ValueKey('app-scope-mode-$mode'));
+              final bounds = tester.getRect(card);
+              expect(bounds.height, greaterThanOrEqualTo(48));
+              if (previous != null) {
+                if (size.width >= 760) {
+                  expect(bounds.top, previous.top);
+                  expect(bounds.bottom, previous.bottom);
+                  expect(bounds.left, greaterThan(previous.right));
+                } else {
+                  expect(bounds.top, greaterThan(previous.bottom));
+                }
+              }
+              previous = bounds;
+              final labels =
+                  find.descendant(of: card, matching: find.byType(Text));
+              expect(labels, findsNWidgets(2));
+              expect(tester.getRect(labels.first).bottom,
+                  lessThanOrEqualTo(tester.getRect(labels.last).top));
+              for (final label in labels.evaluate()) {
+                _expectTextFitsCard(
+                    label.renderObject! as RenderParagraph, bounds);
+              }
+              if (mode == 'exclude' && size == const Size(850, 600)) {
+                final paragraph =
+                    tester.renderObject<RenderParagraph>(labels.last);
+                final description = paragraph.text.toPlainText();
+                expect(
+                    description,
+                    language == AppLanguage.zh
+                        ? '名单内的应用使用系统网络，其余纳入 VPN。'
+                        : 'Listed applications use the system network; all others use the VPN.');
+                final lines = paragraph.getBoxesForSelection(TextSelection(
+                    baseOffset: 0, extentOffset: description.length));
+                expect(lines.last.top, greaterThan(lines.first.top + 8));
+              }
+            }
+
+            final scroll = find.byKey(const Key('app-scope-scroll'));
+            final viewport = tester.getRect(scroll);
+            final save = find.byKey(const Key('app-scope-save'));
+            final docked = tester.getRect(save);
+            expect(docked.top, greaterThanOrEqualTo(viewport.bottom));
+            expect(docked.bottom, lessThanOrEqualTo(size.height));
+            if (size == const Size(850, 600) && language == AppLanguage.zh) {
+              final firstRow = tester
+                  .getRect(find.byKey(const ValueKey('app-scope-com.icbc')));
+              expect(viewport.intersect(firstRow), firstRow);
+            }
+            if (size.height <= 600) {
+              await tester.dragFrom(
+                  Offset(viewport.center.dx, viewport.bottom - 12),
+                  Offset(0, 24 - viewport.height));
+              await tester.pumpAndSettle();
+              expect(find.byType(CheckboxListTile).hitTestable(),
+                  findsAtLeastNWidgets(3));
+            }
+            final row = find.byKey(const ValueKey('app-scope-org.app18'));
+            await _reveal(tester, row);
+            expect(find.byKey(const Key('app-scope-search')).hitTestable(),
+                findsNothing);
+            expect(row.hitTestable(), findsOneWidget);
+            final fullyVisibleRows =
+                find.byType(CheckboxListTile).evaluate().where((element) {
+              final box = element.renderObject! as RenderBox;
+              final bounds = box.localToGlobal(Offset.zero) & box.size;
+              return viewport.intersect(bounds) == bounds;
+            });
+            expect(fullyVisibleRows.length, greaterThanOrEqualTo(4));
+            expect(loadedIcons, contains('org.app18'));
+            expect(loadedIcons, isNot(contains('org.app99')));
+            final icon = find.descendant(of: row, matching: find.byType(Image));
+            expect(tester.widget<Image>(icon).image, MemoryImage(iconBytes));
+            await tester.tap(row);
+            await tester.pumpAndSettle();
+            expect(tester.widget<CheckboxListTile>(row).value, isTrue);
+            expect(tester.getRect(save), docked);
+            expect(save.hitTestable(), findsOneWidget);
+            expect(tester.widget<FilledButton>(save).onPressed, isNotNull);
+            expect(tester.takeException(), isNull);
+          });
+        }
+      }
+    }
+  });
+}
+
+void _expectTextFitsCard(RenderParagraph paragraph, Rect card) {
+  final text = paragraph.text.toPlainText();
+  expect(paragraph.didExceedMaxLines, isFalse, reason: text);
+  expect(
+      paragraph.size.height,
+      greaterThanOrEqualTo(
+          paragraph.getMaxIntrinsicHeight(paragraph.size.width)),
+      reason: text);
+  final boxes = paragraph.getBoxesForSelection(
+      TextSelection(baseOffset: 0, extentOffset: text.length));
+  expect(boxes, isNotEmpty, reason: text);
+  final origin = paragraph.localToGlobal(Offset.zero);
+  final inset = card.deflate(6);
+  for (final box in boxes) {
+    final glyphs = box.toRect().shift(origin);
+    expect(inset.intersect(glyphs), glyphs, reason: text);
   }
 }
 
