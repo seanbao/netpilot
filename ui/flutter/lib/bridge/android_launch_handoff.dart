@@ -6,6 +6,16 @@ import 'subscription_url_prefill.dart';
 
 enum AndroidShortcutDestination { profiles, activity, access }
 
+typedef AndroidLaunchDelivery = ({int handoffId, AndroidLaunchHandoff handoff});
+
+AndroidLaunchDelivery? decodeAndroidLaunchDelivery(Object? event) {
+  if (event case {'handoffId': final int id} when id > 0) {
+    final handoff = AndroidLaunchHandoff.decode(event);
+    if (handoff != null) return (handoffId: id, handoff: handoff);
+  }
+  return null;
+}
+
 enum AndroidLaunchError {
   invalidSubscription,
   invalidFile,

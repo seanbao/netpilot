@@ -16,6 +16,10 @@ import java.util.concurrent.Semaphore
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 
+internal enum class AndroidConnectionCloseResult(val wireValue: String) {
+    Closed("closed"), AlreadyClosed("already_closed"), Failed("failed"),
+}
+
 /** Closes one tracker on the authenticated, session-local controller. */
 internal class MihomoConnectionsSnapshotClient(
     private val clashPort: Int,
@@ -24,9 +28,9 @@ internal class MihomoConnectionsSnapshotClient(
         it.openConnection(Proxy.NO_PROXY) as HttpURLConnection
     },
 ) {
-    fun closeConnection(connectionId: String): Boolean {
+    fun closeConnection(connectionId: String): AndroidConnectionCloseResult {
         if (clashPort !in 1..65535 || !secret.matches(controllerSecret) || !trackerId.matches(connectionId)) {
-            return false
+            return AndroidConnectionCloseResult.Failed
         }
         val segment = URLEncoder.encode(connectionId, Charsets.UTF_8.name())
         var connection: HttpURLConnection? = null
@@ -37,9 +41,13 @@ internal class MihomoConnectionsSnapshotClient(
             connection.connectTimeout = 1_000
             connection.readTimeout = 1_000
             connection.setRequestProperty("Authorization", "Bearer $controllerSecret")
-            connection.responseCode == HttpURLConnection.HTTP_NO_CONTENT
+            when (connection.responseCode) {
+                HttpURLConnection.HTTP_NO_CONTENT -> AndroidConnectionCloseResult.Closed
+                HttpURLConnection.HTTP_NOT_FOUND -> AndroidConnectionCloseResult.AlreadyClosed
+                else -> AndroidConnectionCloseResult.Failed
+            }
         } catch (_: IOException) {
-            false
+            AndroidConnectionCloseResult.Failed
         } finally {
             connection?.disconnect()
         }
@@ -358,6 +366,9 @@ private fun parseMihomoConnections(
                     routeChangeReason = metadata.optString("routeChangeReason"),
                     routeGrantSHA256 = metadata.optString("routeGrantSha256"),
                     appOwner = appOwner,
+                    ownerQuery = if (!closed && appOwner == null && metadata.optString("type") == "Tun") {
+                        tunOwnerQuery(metadata, destinationPort)
+                    } else null,
                     network = metadata.optString("network").trim().lowercase(),
                     transferWindows = transfer.windows,
                     transferWindowIssue = transfer.issueCode,
@@ -375,6 +386,71 @@ private fun parseMihomoConnections(
 
 private val TRANSFER_TRIAL_IDENTITY_PATTERN = Regex("sha256:[0-9a-f]{64}")
 private val androidPackageName = Regex("[A-Za-z][A-Za-z0-9_]*(\\.[A-Za-z][A-Za-z0-9_]*)+")
+
+private fun tunOwnerQuery(metadata: JSONObject, destinationPort: Int): AndroidConnectionOwnerQuery? {
+    val protocol = when (metadata.optString("network")) {
+        "tcp" -> 6
+        "udp" -> 17
+        else -> return null
+    }
+    val sourcePort = metadata.optString("sourcePort").toIntOrNull() ?: return null
+    if (sourcePort !in 1..65535 || destinationPort !in 1..65535) return null
+    val source = metadata.optString("sourceIP")
+    // Captured at TUN ingress. destinationIP can be rewritten or cleared by Fake-IP/DNS.
+    val destination = metadata.optString("routeTargetOriginalIP")
+    fun usable(ip: String) = ip.isNotEmpty() && ip != "::" && ip != "0.0.0.0" && '%' !in ip
+    if (!usable(source) || !usable(destination)) return null
+    return AndroidConnectionOwnerQuery(protocol, source, sourcePort, destination, destinationPort)
+}
+
+/** One session's foreground reads. Keep only tracker IDs between inspections. */
+internal class MihomoLiveConnectionInspection(private val profileID: String, trackerLimit: Int) {
+    private val inspectedIds = object : LinkedHashMap<String, String>(32, 0.75f, true) {
+        override fun removeEldestEntry(eldest: Map.Entry<String, String>) = size > trackerLimit
+    }
+
+    fun trackerId(observationId: String): String? = synchronized(inspectedIds) { inspectedIds[observationId] }
+
+    fun readOwners(
+        snapshots: List<RuntimeConnectionSnapshot>,
+        resolve: ((AndroidConnectionOwnerQuery) -> AndroidConnectionOwnerResolution)?,
+    ): Map<String, AndroidLiveConnectionOwner> {
+        val active = snapshots.filterNot { it.closed }
+            .associateBy { RuntimeConnectionEventMapper.observationID(profileID, it) }
+        // A displayed tracker can end before the tap. Keep its scoped ID so the controller
+        // can confirm 404 even after the monitor has settled its terminal observation.
+        synchronized(inspectedIds) {
+            for ((observationId, snapshot) in active) inspectedIds[observationId] = snapshot.id
+        }
+
+        val lookedUp = mutableMapOf<AndroidConnectionOwnerQuery, AndroidLiveConnectionOwner?>()
+        fun lookup(query: AndroidConnectionOwnerQuery): AndroidLiveConnectionOwner? {
+            if (query in lookedUp) return lookedUp[query]
+            if (resolve == null || lookedUp.size >= MAX_OWNER_LOOKUPS) return null
+            val owner = try {
+                val result = resolve(query)
+                val name = result.packageNames.singleOrNull()
+                    ?.takeIf { it.length <= 255 && androidPackageName.matches(it) }
+                AndroidLiveConnectionOwner(result.uid, name)
+            } catch (_: Exception) {
+                null
+            }
+            lookedUp[query] = owner
+            return owner
+        }
+        return buildMap {
+            // The monitor moves each updated tracker to the end. Prioritize recent activity.
+            for ((id, snapshot) in active.entries.toList().asReversed()) {
+                val owner = snapshot.appOwner ?: snapshot.ownerQuery?.let(::lookup) ?: continue
+                put(id, owner)
+            }
+        }
+    }
+
+    private companion object {
+        const val MAX_OWNER_LOOKUPS = 32
+    }
+}
 
 private fun JSONArray?.toStringList(): List<String> {
     if (this == null) return emptyList()

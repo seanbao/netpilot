@@ -1,5 +1,7 @@
 import 'models/runtime_models.dart';
 
+enum LiveConnectionCloseResult { closed, alreadyClosed, failed }
+
 typedef LiveThroughputSample = ({int upBytesPerSec, int downBytesPerSec});
 
 typedef AndroidConnectionOwnerView = ({

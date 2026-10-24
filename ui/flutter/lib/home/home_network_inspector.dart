@@ -662,6 +662,12 @@ class HomeLineDetails extends StatelessWidget {
                               Text(package,
                                   style:
                                       Theme.of(context).textTheme.labelSmall),
+                            if (package == null)
+                              Text(
+                                  text('无法确定唯一应用',
+                                      'App could not be identified'),
+                                  style:
+                                      Theme.of(context).textTheme.labelSmall),
                           ],
                         ),
                       ),

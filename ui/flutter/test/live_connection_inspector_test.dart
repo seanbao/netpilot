@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:netpilot/app/netpilot_theme.dart';
 import 'package:netpilot/app_scope/app_vpn_scope_page.dart';
 import 'package:netpilot/app_strings.dart';
+import 'package:netpilot/bridge/control_v1_transport.dart';
 import 'package:netpilot/bridge/daily_use_models.dart';
 import 'package:netpilot/bridge/live_connection_telemetry.dart';
 import 'package:netpilot/bridge/models.dart';
@@ -112,67 +113,98 @@ final _sheet = find.byType(BottomSheet);
 void main() {
   setUpAll(loadProductTestFonts);
 
-  testWidgets(
-      'closing an Android connection refreshes and removes just that live row',
-      (tester) async {
-    tester.view.devicePixelRatio = 1;
-    tester.view.physicalSize = const Size(360, 790);
-    addTearDown(tester.view.reset);
-    disableMotion(tester);
-    final owner = trafficOwner('7');
-    final snapshot = _snapshot(owner);
-    final closed = <(RuntimeEvidenceOwner, String, String)>[];
-    final icons = <(String, int?)>[];
-    var reads = 0;
-    await tester.pumpWidget(_panel(
-        AppLanguage.en,
-        1.3,
-        Scaffold(
-            body: ListView(
-          children: [
-            HomeTrafficOverview(
-              owner: owner,
-              minimumStateVersion: targetFixtureVersion,
-              liveWorkspace: true,
-              read: (_) async {
-                reads++;
-                return snapshot;
-              },
-              readLiveConnectionTelemetry: (_) async =>
-                  AndroidLiveConnectionTelemetry(
-                      producerEpoch: _producer,
-                      capturedMs: 1,
-                      owners: const {'activity-0': _browser}),
-              loadAppIcon: (package, {uid}) async {
-                icons.add((package, uid));
-                return null;
-              },
-              closeConnection: (owner, epoch, id) async {
-                closed.add((owner, epoch, id));
-                return true;
-              },
-            )
-          ],
-        ))));
-    await tester.pumpAndSettle();
-    final row = _row('download.example:443');
-    await tester.ensureVisible(row);
-    await tester.tap(row);
-    await tester.pumpAndSettle();
-    final close = find.byKey(const Key('network-line-close-connection'));
-    expect(tester.getSize(close).height, greaterThanOrEqualTo(48));
-    expect(icons, contains((_browser.packageName, _browser.uid)));
-    final beforeClose = reads;
-    await tester.tap(close);
-    await tester.pumpAndSettle();
-    expect(closed, [(owner, _producer, 'activity-0')]);
-    expect(reads, greaterThan(beforeClose));
-    expect(row, findsNothing);
-    expect(_row('stream.example:443'), findsOneWidget);
-    expect(find.byType(BottomSheet), findsNothing);
-    expect(tester.takeException(), isNull);
-    await tester.pumpWidget(const SizedBox.shrink());
-  });
+  for (final terminal in ['closed', 'already_closed']) {
+    testWidgets(
+        'a failed Android close keeps its row and retries until $terminal',
+        (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(360, 790);
+      addTearDown(tester.view.reset);
+      disableMotion(tester);
+      final owner = trafficOwner('7');
+      final snapshot = _snapshot(owner);
+      const channel = BasicMessageChannel<Object?>(
+          'netpilot/android-inspections', StandardMessageCodec());
+      final messenger = tester.binding.defaultBinaryMessenger;
+      final requests = <Object?>[];
+      messenger.setMockDecodedMessageHandler(channel, (request) async {
+        requests.add(request);
+        return requests.length == 1 ? 'failed' : terminal;
+      });
+      addTearDown(() => messenger.setMockDecodedMessageHandler(channel, null));
+      final icons = <(String, int?)>[];
+      var reads = 0;
+      await tester.pumpWidget(_panel(
+          AppLanguage.en,
+          1.3,
+          Scaffold(
+              body: ListView(
+            children: [
+              HomeTrafficOverview(
+                owner: owner,
+                minimumStateVersion: targetFixtureVersion,
+                liveWorkspace: true,
+                read: (_) async {
+                  reads++;
+                  return snapshot;
+                },
+                readLiveConnectionTelemetry: (_) async =>
+                    AndroidLiveConnectionTelemetry(
+                        producerEpoch: _producer,
+                        capturedMs: 1,
+                        owners: const {'activity-0': _browser}),
+                loadAppIcon: (package, {uid}) async {
+                  icons.add((package, uid));
+                  return null;
+                },
+                closeConnection:
+                    const NetPilotAndroidInspections().closeConnection,
+              )
+            ],
+          ))));
+      await tester.pumpAndSettle();
+      final row = _row('download.example:443');
+      await tester.ensureVisible(row);
+      await tester.tap(row);
+      await tester.pumpAndSettle();
+      final close = find.byKey(const Key('network-line-close-connection'));
+      expect(tester.getSize(close).height, greaterThanOrEqualTo(48));
+      expect(icons, contains((_browser.packageName, _browser.uid)));
+      final beforeClose = reads;
+      await tester.tap(close);
+      await tester.pumpAndSettle();
+      final request = [
+        'closeConnection',
+        owner.profileId,
+        owner.session.opaqueId,
+        owner.session.generation,
+        owner.session.revision,
+        owner.artifact.configSha256,
+        _producer,
+        'activity-0'
+      ];
+      expect(requests, [request]);
+      expect(find.text('Could not close connection'), findsOneWidget);
+      expect(find.text('Connection closed'), findsNothing);
+      expect(find.text('Connection already ended'), findsNothing);
+      expect(close, findsOneWidget);
+      expect(row, findsOneWidget);
+      await tester.tap(close);
+      await tester.pumpAndSettle();
+      expect(requests, [request, request]);
+      expect(
+          find.text(terminal == 'closed'
+              ? 'Connection closed'
+              : 'Connection already ended'),
+          findsOneWidget);
+      expect(reads, greaterThan(beforeClose));
+      expect(row, findsNothing);
+      expect(_row('stream.example:443'), findsOneWidget);
+      expect(find.byType(BottomSheet), findsNothing);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+  }
 
   test('Android payload accepts bounded owner data and real rates', () {
     final id = 'connection-${'a' * 64}';
@@ -200,6 +232,28 @@ void main() {
         AndroidLiveConnectionTelemetry.decode({...payload, 'hasTraffic': false})
             ?.throughput,
         isNull);
+  });
+
+  testWidgets('a shared UID shows no unique app and offers no app scope action',
+      (tester) async {
+    final owner = trafficOwner('7');
+    final line =
+        HomeNetworkScene.build(owner: owner, snapshot: _snapshot(owner))
+            .connections
+            .first;
+    await tester.pumpWidget(_panel(
+        AppLanguage.en,
+        1.3,
+        Scaffold(
+          body: HomeLineDetails(
+            line: line,
+            appOwner: const (uid: 10424, packageName: null, label: null),
+            onManageAppScope: (_) => fail('shared UID has no app scope'),
+          ),
+        )));
+    expect(find.text('UID 10424'), findsOneWidget);
+    expect(find.text('App could not be identified'), findsOneWidget);
+    expect(find.byKey(_manageKey), findsNothing);
   });
 
   for (final language in AppLanguage.values) {

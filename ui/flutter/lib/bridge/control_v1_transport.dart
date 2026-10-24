@@ -44,12 +44,22 @@ const netPilotControlV1Channel = 'netpilot/control.v1';
 const netPilotTunnelAuthorityEventsChannel =
     'netpilot/tunnel-authority-events.v1';
 
-Stream<AndroidLaunchHandoff> androidLaunchHandoffs() =>
+Stream<AndroidLaunchDelivery> androidLaunchHandoffs() =>
     const EventChannel('netpilot/android-launch-handoffs.v1')
         .receiveBroadcastStream()
-        .map(AndroidLaunchHandoff.decode)
+        .map(decodeAndroidLaunchDelivery)
         .where((event) => event != null)
-        .cast<AndroidLaunchHandoff>();
+        .cast<AndroidLaunchDelivery>();
+
+Future<void> acknowledgeAndroidLaunchHandoff(int handoffId) async {
+  const channel = BasicMessageChannel<Object?>(
+      'netpilot/android-launch-handoff-ack.v1', StandardMessageCodec());
+  try {
+    await channel.send(handoffId);
+  } on PlatformException {
+    // A detached Activity keeps the pending ID for the next listener.
+  }
+}
 
 Future<AndroidSubscriptionHandoff?> scanAndroidSubscriptionQr(
     String language) async {
@@ -221,15 +231,20 @@ class NetPilotAndroidInspections {
     );
   }
 
-  Future<bool> closeConnection(RuntimeEvidenceOwner owner, String producerEpoch,
-          String observationId) async =>
-      await _inspect([
-        'closeConnection',
-        ..._connectionOwner(owner),
-        producerEpoch,
-        observationId,
-      ], const Duration(seconds: 4)) ==
-      true;
+  Future<LiveConnectionCloseResult> closeConnection(RuntimeEvidenceOwner owner,
+      String producerEpoch, String observationId) async {
+    final result = await _inspect([
+      'closeConnection',
+      ..._connectionOwner(owner),
+      producerEpoch,
+      observationId,
+    ], const Duration(seconds: 4));
+    return switch (result) {
+      'closed' => LiveConnectionCloseResult.closed,
+      'already_closed' => LiveConnectionCloseResult.alreadyClosed,
+      _ => LiveConnectionCloseResult.failed,
+    };
+  }
 
   List<Object> _connectionOwner(RuntimeEvidenceOwner owner) => [
         owner.profileId,

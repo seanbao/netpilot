@@ -24,7 +24,7 @@ class MihomoConnectionsSnapshotClientTest {
         val client = MihomoConnectionsSnapshotClient(8765, CLOSE_SECRET) { url ->
             CloseResponse(url, HttpURLConnection.HTTP_NO_CONTENT).also { connection = it }
         }
-        assertTrue(client.closeConnection(TRACKER_ID))
+        assertEquals(AndroidConnectionCloseResult.Closed, client.closeConnection(TRACKER_ID))
         assertEquals("http://127.0.0.1:8765/connections/$TRACKER_ID", connection.url.toExternalForm())
         assertEquals("DELETE", connection.requestMethod)
         assertEquals("Bearer $CLOSE_SECRET", connection.getRequestProperty("Authorization"))
@@ -40,20 +40,23 @@ class MihomoConnectionsSnapshotClientTest {
         val client = MihomoConnectionsSnapshotClient(8765, CLOSE_SECRET, untouched)
         for (id in listOf("", "$TRACKER_ID/", "..", "%2e%2e", "$TRACKER_ID?extra=true", "$TRACKER_ID\n",
             "connection-" + "a".repeat(64), "a".repeat(1024))) {
-            assertFalse(client.closeConnection(id))
+            assertEquals(AndroidConnectionCloseResult.Failed, client.closeConnection(id))
         }
-        assertFalse(MihomoConnectionsSnapshotClient(0, CLOSE_SECRET, untouched).closeConnection(TRACKER_ID))
-        assertFalse(MihomoConnectionsSnapshotClient(8765, "", untouched).closeConnection(TRACKER_ID))
+        assertEquals(AndroidConnectionCloseResult.Failed,
+            MihomoConnectionsSnapshotClient(0, CLOSE_SECRET, untouched).closeConnection(TRACKER_ID))
+        assertEquals(AndroidConnectionCloseResult.Failed,
+            MihomoConnectionsSnapshotClient(8765, "", untouched).closeConnection(TRACKER_ID))
     }
 
     @Test
-    fun `non-success redirects and I O failures do not acknowledge a close`() {
+    fun `missing tracker is already closed while server errors redirects and I O failures never confirm closure`() {
         for (status in listOf(200, 302, 401, 404, 500, -1)) {
             lateinit var connection: CloseResponse
             val client = MihomoConnectionsSnapshotClient(8765, CLOSE_SECRET) { url ->
                 CloseResponse(url, status).also { connection = it }
             }
-            assertFalse(client.closeConnection(TRACKER_ID))
+            val expected = if (status == 404) AndroidConnectionCloseResult.AlreadyClosed else AndroidConnectionCloseResult.Failed
+            assertEquals(expected, client.closeConnection(TRACKER_ID))
             assertTrue(connection.disconnected)
         }
     }
@@ -203,6 +206,85 @@ class MihomoConnectionsSnapshotClientTest {
         metadata.put("uid", 10423)
         metadata.put("type", "Socks5")
         assertEquals(null, snapshot().appOwner)
+    }
+
+    private fun ownerRow(id: String, port: Int, network: String = "tcp", type: String = "Tun") =
+        JSONObject().put("id", id).put("rule", "DomainSuffix").put("rulePayload", "example.org").put(
+            "metadata", JSONObject().put("type", type).put("network", network)
+                .put("sourceIP", "10.0.0.2").put("sourcePort", port.toString())
+                .put("routeTargetOriginalIP", "198.18.0.1").put("destinationPort", "443")
+                .put("host", "www.example.org").put("destinationIP", "203.0.113.7")
+                .put("uid", 9999).put("process", "org.unverified.app"),
+        )
+
+    private fun ownerSnapshots(rows: List<JSONObject>) = parseMihomoConnections(
+        JSONObject().put("connections", JSONArray(rows)).toString(), 100L,
+    )
+
+    @Test
+    fun `ordinary domain and match rules resolve active TUN owners on inspection using the original tuple`() {
+        val rows = ownerSnapshots(listOf(
+            ownerRow("browser", 42000),
+            ownerRow("shared", 42001, network = "udp").put("rule", "Match"),
+            ownerRow("lan", 42002, type = "HTTP"),
+            ownerRow("socks", 42003, type = "Socks5"),
+            ownerRow("ended", 42004).put("closedAt", "2026-01-01T00:00:01Z"),
+            ownerRow("missing-ingress", 42005).also { it.getJSONObject("metadata").remove("routeTargetOriginalIP") },
+        ))
+        val queries = mutableListOf<AndroidConnectionOwnerQuery>()
+        val provider = object : AndroidConnectionOwnerProvider {
+            override fun lookupUid(query: AndroidConnectionOwnerQuery): Int {
+                queries += query
+                return if (query.ipProtocol == 6) 10423 else 10424
+            }
+            override fun packageNamesForUid(uid: Int) = if (uid == 10423) listOf("org.browser.app")
+                else listOf("org.shared.one", "org.shared.two")
+        }
+        assertTrue(rows.all { it.appOwner == null })
+        val owners = MihomoLiveConnectionInspection("ordinary", 512).readOwners(rows) { query ->
+            AndroidConnectionOwnerResolver.resolve(query, 35, provider = provider)
+        }
+        assertEquals(setOf(
+            AndroidConnectionOwnerQuery(6, "10.0.0.2", 42000, "198.18.0.1", 443),
+            AndroidConnectionOwnerQuery(17, "10.0.0.2", 42001, "198.18.0.1", 443),
+        ), queries.toSet())
+        assertEquals(2, queries.size)
+        assertEquals(mapOf(
+            RuntimeConnectionEventMapper.observationID("ordinary", rows[0]) to AndroidLiveConnectionOwner(10423, "org.browser.app"),
+            RuntimeConnectionEventMapper.observationID("ordinary", rows[1]) to AndroidLiveConnectionOwner(10424, null),
+        ), owners)
+    }
+
+    @Test
+    fun `inspection caps distinct lookups including misses and reuses both successful and failed tuples`() {
+        val rows = ownerSnapshots((1..40).map { ownerRow("flow-$it", 42000 + it) } + listOf(
+            ownerRow("duplicate-hit", 42040), ownerRow("duplicate-miss", 42039),
+            ownerRow("verified", 42080).put("androidOwnerVerified", true),
+        ))
+        val lookups = mutableListOf<Int>()
+        val owners = MihomoLiveConnectionInspection("ordinary", 512).readOwners(rows) { query ->
+            lookups += query.sourcePort
+            if (query.sourcePort == 42039) error("owner unavailable")
+            AndroidConnectionOwnerResolution(10423, listOf("org.browser.app"))
+        }
+        assertEquals(32, lookups.size)
+        assertEquals((42009..42040).toSet(), lookups.toSet())
+        assertEquals(AndroidLiveConnectionOwner(9999, "org.unverified.app"),
+            owners[RuntimeConnectionEventMapper.observationID("ordinary", rows.last())])
+        assertEquals(33, owners.size) // 31 unique successes, one duplicate, one native owner.
+    }
+
+    @Test
+    fun `recently displayed tracker still reaches the close endpoint after it leaves the monitor`() {
+        val inspection = MihomoLiveConnectionInspection("ordinary", trackerLimit = 1)
+        val row = ownerSnapshots(listOf(ownerRow(TRACKER_ID, 42001))).single()
+        val observationId = RuntimeConnectionEventMapper.observationID("ordinary", row)
+        inspection.readOwners(listOf(row), null)
+        inspection.readOwners(emptyList(), null)
+        assertEquals(TRACKER_ID, inspection.trackerId(observationId))
+        assertEquals(null, inspection.trackerId("unknown"))
+        inspection.readOwners(listOf(row.copy(id = "new-tracker")), null)
+        assertEquals(null, inspection.trackerId(observationId))
     }
 
     @Test

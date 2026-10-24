@@ -63,7 +63,7 @@ internal object AndroidInspections {
                     } else null
                     "probeSelectorGroup" -> probeSelectorGroup(request)
                     "liveConnectionTelemetry" -> liveConnectionTelemetry(context, request)
-                    "closeConnection" -> closeConnection(request)
+                    "closeConnection" -> closeConnection(request).wireValue
                     "notificationLiveSpeed" -> if (request.size == 1) {
                         AndroidVpnNotificationSpeedPreference.enabled(context)
                     } else null
@@ -92,22 +92,23 @@ internal object AndroidInspections {
         return AndroidLiveConnectionRequest(profile, AndroidTunnelSessionRef(session, generation), revision, artifact)
     }
 
-    private fun closeConnection(request: List<*>): Boolean {
-        if (request.size != 8) return false
-        val owner = liveConnectionOwner(request) ?: return false
-        val epoch = (request[6] as? String)?.takeIf(producerEpochPattern::matches) ?: return false
-        val observationId = (request[7] as? String)?.takeIf(observationIdPattern::matches) ?: return false
-        if (!closing.compareAndSet(false, true)) return false
+    private fun closeConnection(request: List<*>): AndroidConnectionCloseResult {
+        val failed = AndroidConnectionCloseResult.Failed
+        if (request.size != 8) return failed
+        val owner = liveConnectionOwner(request) ?: return failed
+        val epoch = (request[6] as? String)?.takeIf(producerEpochPattern::matches) ?: return failed
+        val observationId = (request[7] as? String)?.takeIf(observationIdPattern::matches) ?: return failed
+        if (!closing.compareAndSet(false, true)) return failed
         try {
             val access = AndroidPathProbeRuntimeAuthority.access()
-            val artifact = access.artifactOwner ?: return false
+            val artifact = access.artifactOwner ?: return failed
             if (access.vpnStatus != "running" || access.defaultProfileID != owner.profileID ||
                 artifact.sessionCursor.ref != owner.session || artifact.sessionCursor.revision != owner.revision ||
                 artifact.artifact.configSHA256 != owner.artifactSHA256
-            ) return false
+            ) return failed
             val secret = AndroidMihomoControllerSecrets.secretFor(owner.session)
             // Resolve the scoped Core observation to the current monitor's active tracker in memory.
-            val id = AndroidVpnProcessController.resolveLiveConnectionId(owner, epoch, observationId) ?: return false
+            val id = AndroidVpnProcessController.resolveLiveConnectionId(owner, epoch, observationId) ?: return failed
             return MihomoConnectionsSnapshotClient(access.clashPort, secret).closeConnection(id)
         } finally {
             closing.set(false)

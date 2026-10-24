@@ -8,21 +8,36 @@ import android.os.CancellationSignal
 import android.os.Handler
 import android.os.Looper
 import android.provider.OpenableColumns
+import io.flutter.plugin.common.BasicMessageChannel
 import io.flutter.plugin.common.BinaryMessenger
 import io.flutter.plugin.common.EventChannel
+import io.flutter.plugin.common.StandardMessageCodec
 import java.io.InputStream
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 
 /** In-memory UI events. Every inbox and EventSink access is on the main looper. */
-internal class AndroidLaunchHandoffChannel : EventChannel.StreamHandler, AutoCloseable {
+internal class AndroidLaunchHandoffChannel(
+    val inbox: AndroidLaunchHandoffInbox,
+) : EventChannel.StreamHandler, AutoCloseable {
     private val handler = Handler(Looper.getMainLooper())
-    private val inbox = AndroidLaunchHandoffInbox()
     private var channel: EventChannel? = null
-    private var sink: EventChannel.EventSink? = null
+    private var receipts: BasicMessageChannel<Any>? = null
 
     fun register(messenger: BinaryMessenger) {
         detach()
+        val acknowledgement = BasicMessageChannel(
+            messenger, "netpilot/android-launch-handoff-ack.v1", StandardMessageCodec.INSTANCE,
+        )
+        receipts = acknowledgement
+        acknowledgement.setMessageHandler { message, reply ->
+            val id = when (message) {
+                is Long -> message
+                is Int -> message.toLong()
+                else -> null
+            }
+            reply.reply(receipts === acknowledgement && id != null && inbox.acknowledge(id))
+        }
         channel = EventChannel(messenger, "netpilot/android-launch-handoffs.v1").also {
             it.setStreamHandler(this)
         }
@@ -36,17 +51,17 @@ internal class AndroidLaunchHandoffChannel : EventChannel.StreamHandler, AutoClo
         val request = inbox.begin()
         val shortcut = AndroidLaunchHandoff.Shortcut.fromAction(intent.action)
         if (shortcut != null) {
-            complete(request, shortcut)
+            inbox.complete(request, shortcut)
             return
         }
         val data = intent.data
         if (intent.action == Intent.ACTION_VIEW && AndroidLaunchHandoffParser.isInstallScheme(data?.scheme)) {
-            complete(request, AndroidLaunchHandoffParser.subscription(data.toString()))
+            inbox.complete(request, AndroidLaunchHandoffParser.subscription(data.toString()))
             return
         }
         val source = yamlSource(intent)
         if (source == null) {
-            complete(request, AndroidLaunchHandoff.Error.INVALID_FILE)
+            inbox.complete(request, AndroidLaunchHandoff.Error.INVALID_FILE)
             return
         }
         readFile(request, resolver, source)
@@ -116,11 +131,11 @@ internal class AndroidLaunchHandoffChannel : EventChannel.StreamHandler, AutoClo
                 } finally {
                     runCatching { activeInput.getAndSet(null)?.close() }
                 }
-                if (settled.compareAndSet(false, true)) handler.post { complete(request, result) }
+                if (settled.compareAndSet(false, true)) handler.post { inbox.complete(request, result) }
             },
             commitTimeout = {
                 if (settled.compareAndSet(false, true)) {
-                    handler.post { complete(request, AndroidLaunchHandoff.Error.FILE_UNREADABLE) }
+                    handler.post { inbox.complete(request, AndroidLaunchHandoff.Error.FILE_UNREADABLE) }
                 }
             },
             onTimeout = {
@@ -128,33 +143,23 @@ internal class AndroidLaunchHandoffChannel : EventChannel.StreamHandler, AutoClo
                 runCatching { activeInput.getAndSet(null)?.close() }
             },
         )
-        if (!started) complete(request, AndroidLaunchHandoff.Error.FILE_UNREADABLE)
-    }
-
-    private fun complete(request: Long, handoff: AndroidLaunchHandoff) {
-        inbox.complete(request, handoff)
-        deliverPending()
-    }
-
-    private fun deliverPending() {
-        val listener = sink ?: return
-        val handoff = inbox.take() ?: return
-        listener.success(handoff.eventPayload())
+        if (!started) inbox.complete(request, AndroidLaunchHandoff.Error.FILE_UNREADABLE)
     }
 
     override fun onListen(arguments: Any?, events: EventChannel.EventSink?) {
-        sink = events
-        deliverPending()
+        inbox.listen(events?.let { it::success })
     }
 
     override fun onCancel(arguments: Any?) {
-        sink = null
+        inbox.listen(null)
     }
 
     fun detach() {
+        receipts?.setMessageHandler(null)
+        receipts = null
         channel?.setStreamHandler(null)
         channel = null
-        sink = null
+        inbox.listen(null)
     }
 
     override fun close() {

@@ -39,7 +39,7 @@ class NetPilotApp extends StatefulWidget {
   final TargetPlatform? desktopPlatform;
   final bool enableDevelopmentSampleProfile;
   final bool enableUiHeartbeat;
-  final Stream<AndroidLaunchHandoff>? androidLaunchHandoffs;
+  final Stream<AndroidLaunchDelivery>? androidLaunchHandoffs;
 
   @override
   State<NetPilotApp> createState() => _NetPilotAppState();

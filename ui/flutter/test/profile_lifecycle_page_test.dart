@@ -274,17 +274,80 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets(
+      'recreation before startup replays YAML and the presented preview is acknowledged once',
+      (tester) async {
+    MockBridge.reset();
+    final receipts = <int>[];
+    _mockAndroidLaunches(cold: {
+      'kind': 'yaml',
+      'name': 'shared.yml',
+      'content': sampleConfig,
+    }, onReceipt: receipts.add);
+    final oldHost = _DelayedStartupHandoffHost();
+    final oldBridge = testNetPilotBridge(controlV1Client: oldHost);
+    await tester.pumpWidget(NetPilotApp(
+        bridge: oldBridge, androidLaunchHandoffs: androidLaunchHandoffs()));
+    await _frame(tester);
+    final preview = find.byType(ImportProfilePreviewDialog);
+    expect(oldHost.readStarted, isTrue);
+    expect(preview, findsNothing);
+    expect(receipts, isEmpty);
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    oldHost.release.complete();
+    await _frame(tester);
+    expect(receipts, isEmpty);
+    final bridge = testNetPilotBridge();
+    Future<void> recreate() async {
+      await tester.pumpWidget(NetPilotApp(
+          bridge: bridge, androidLaunchHandoffs: androidLaunchHandoffs()));
+      await tester.pumpAndSettle();
+    }
+
+    await recreate();
+    expect(
+        tester.widget<ImportProfilePreviewDialog>(preview).profile.sourceName,
+        'shared.yml');
+    expect(receipts, [1]);
+    expect((await bridge.listProfiles()).profiles, isEmpty);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await recreate();
+    expect(preview, findsNothing);
+    expect(receipts, [1]);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+      'rejected Android handoff is acknowledged after showing the error',
+      (tester) async {
+    MockBridge.reset();
+    final receipts = <int>[];
+    _mockAndroidLaunches(
+        cold: {'kind': 'error', 'code': 'fileTooLarge'},
+        onReceipt: receipts.add);
+    await tester.pumpWidget(NetPilotApp(
+        bridge: testNetPilotBridge(),
+        androidLaunchHandoffs: androidLaunchHandoffs()));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('1 MiB'), findsOneWidget);
+    expect(receipts, [1]);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('a warm YAML handoff replaces a cold import still being staged',
       (tester) async {
     MockBridge.reset();
     final host = _DelayedHandoffHost();
     final bridge = testNetPilotBridge(controlV1Client: host);
     const cold = {'kind': 'yaml', 'name': 'cold.yml', 'content': sampleConfig};
-    final send = _mockAndroidLaunches(cold: cold);
+    final receipts = <int>[];
+    final send = _mockAndroidLaunches(cold: cold, onReceipt: receipts.add);
     await tester.pumpWidget(NetPilotApp(
         bridge: bridge, androidLaunchHandoffs: androidLaunchHandoffs()));
     await _frame(tester);
     expect(host.stageCalls, 1);
+    expect(receipts, isEmpty);
 
     await send({...cold, 'name': 'warm.yml'});
     await tester.pump();
@@ -296,6 +359,7 @@ void main() {
     expect(tester.widget<ImportProfilePreviewDialog>(preview).profile.sourceName,
         'warm.yml');
     expect(host.stageCalls, 2);
+    expect(receipts, [2]);
     expect((await bridge.listProfiles()).profiles, isEmpty);
     expect(tester.takeException(), isNull);
   });
@@ -2436,21 +2500,53 @@ class _DelayedHandoffHost extends MockNetPilotControlV1Client {
   }
 }
 
+class _DelayedStartupHandoffHost extends MockNetPilotControlV1Client {
+  _DelayedStartupHandoffHost() : super(hostBinding: testControlV1HostBinding());
+
+  final release = Completer<void>();
+  bool readStarted = false;
+
+  @override
+  Future<ProfileListView> listProfiles(
+      {CoreStateVersionView? minimumStateVersion}) async {
+    readStarted = true;
+    await release.future;
+    return super.listProfiles(minimumStateVersion: minimumStateVersion);
+  }
+}
+
 Future<void> Function(Map<String, Object?>) _mockAndroidLaunches({
   Map<String, Object?>? cold,
+  void Function(int)? onReceipt,
 }) {
   const channelName = 'netpilot/android-launch-handoffs.v1';
   const channel = MethodChannel(channelName);
-  final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
-  Future<void> send(Map<String, Object?> event) =>
-      messenger.handlePlatformMessage(
-          channelName, const StandardMethodCodec().encodeSuccessEnvelope(event), null);
+  const receipts = BasicMessageChannel<Object?>(
+      'netpilot/android-launch-handoff-ack.v1', StandardMessageCodec());
+  final messenger =
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+  var nextId = 0;
+  Map<String, Object?>? pending =
+      cold == null ? null : {...cold, 'handoffId': ++nextId};
+  Future<void> deliver(Map<String, Object?> event) =>
+      messenger.handlePlatformMessage(channelName,
+          const StandardMethodCodec().encodeSuccessEnvelope(event), null);
   messenger.setMockMethodCallHandler(channel, (call) async {
-    if (call.method == 'listen' && cold != null) await send(cold);
+    if (call.method == 'listen' && pending != null) await deliver(pending!);
     return null;
   });
+  messenger.setMockDecodedMessageHandler(receipts, (id) async {
+    onReceipt?.call(id as int);
+    if (pending?['handoffId'] != id) return false;
+    pending = null;
+    return true;
+  });
   addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
-  return send;
+  addTearDown(() => messenger.setMockDecodedMessageHandler(receipts, null));
+  return (event) async {
+    pending = {...event, 'handoffId': ++nextId};
+    await deliver(pending!);
+  };
 }
 
 class _Harness {

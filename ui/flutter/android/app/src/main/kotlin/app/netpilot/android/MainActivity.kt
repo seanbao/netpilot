@@ -9,17 +9,21 @@ import io.flutter.embedding.engine.FlutterEngine
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
+private const val LAUNCH_HANDOFF_KEY = "netpilot.launchHandoffInbox"
+
 class MainActivity : FlutterActivity() {
     private val composition by lazy { AndroidMainActivityComposition.create(this) }
-    private val launchHandoffs by lazy {
-        lastNonConfigurationInstance as? AndroidLaunchHandoffChannel ?: AndroidLaunchHandoffChannel()
-    }
+    private lateinit var launchHandoffs: AndroidLaunchHandoffChannel
     private val firstFlutterUi = CountDownLatch(1)
     private var vpnPermissionGeneration: Long? = null
     private var activityRequestLifecycle: AndroidActivityRequestLifecycleAdapter? = null
     private var qrScanner: AndroidQrScanChannel? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        val inbox = lastNonConfigurationInstance as? AndroidLaunchHandoffInbox
+            ?: AndroidLaunchHandoffInbox.restore(savedInstanceState?.getString(LAUNCH_HANDOFF_KEY))
+            ?: AndroidLaunchHandoffInbox()
+        launchHandoffs = AndroidLaunchHandoffChannel(inbox)
         val launchIntent = intent?.takeIf(launchHandoffs::handles)
         if (launchIntent != null) {
             // Only the handoff parser sees incoming configuration data.
@@ -108,10 +112,15 @@ class MainActivity : FlutterActivity() {
         firstFlutterUi.await(timeoutMs, TimeUnit.MILLISECONDS)
 
     @Deprecated("Used to retain unconsumed launch handoffs across Activity recreation.")
-    override fun onRetainNonConfigurationInstance(): Any = launchHandoffs
+    override fun onRetainNonConfigurationInstance(): Any = launchHandoffs.inbox
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putString(LAUNCH_HANDOFF_KEY, launchHandoffs.inbox.restorationKey)
+    }
 
     override fun onDestroy() {
-        if (isChangingConfigurations) launchHandoffs.detach() else launchHandoffs.close()
+        if (isFinishing) launchHandoffs.close() else launchHandoffs.detach()
         qrScanner?.close()
         qrScanner = null
         composition.beginDestroy()

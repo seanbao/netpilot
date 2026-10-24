@@ -75,6 +75,7 @@ internal class RuntimeConnectionMonitor(
     private val selectorControl: AndroidMihomoSelectorControl = AndroidMihomoSelectorControl(),
     initialOverriddenSelectorGroups: Set<String> = emptySet(),
     private val onNotificationSpeedTick: (Boolean) -> Unit = {},
+    private val resolveConnectionOwner: ((AndroidConnectionOwnerQuery) -> AndroidConnectionOwnerResolution)? = null,
 ) : RuntimeConnectionSnapshotHandler, AndroidRuntimeMonitorHandle {
     init {
         require(observationOwnerEpoch.isEmpty() || appliedSourceReceipt != null && AndroidPrestackObservationContext.validEpoch(observationOwnerEpoch))
@@ -143,6 +144,7 @@ internal class RuntimeConnectionMonitor(
     @Volatile
     private var lastReportError = ""
     private val connectionSnapshotLock = Any()
+    private val liveInspection = MihomoLiveConnectionInspection(profileID, MAX_TRACKED_CONNECTIONS)
     private val unsettledConnectionSnapshots = linkedMapOf<RuntimeConnectionEventKey, RuntimeConnectionSnapshot>()
     private val eventBuffer =
         RuntimeEventCoalescingBuffer<RuntimeConnectionEventKey, RuntimeConnectionSnapshot>(
@@ -881,11 +883,7 @@ internal class RuntimeConnectionMonitor(
         val snapshots = synchronized(connectionSnapshotLock) {
             unsettledConnectionSnapshots.values.toList()
         }
-        val owners = snapshots.mapNotNull { snapshot ->
-            val owner = snapshot.appOwner ?: return@mapNotNull null
-            if (snapshot.closed) return@mapNotNull null
-            RuntimeConnectionEventMapper.observationID(profileID, snapshot) to owner
-        }.toMap()
+        val owners = liveInspection.readOwners(snapshots, resolveConnectionOwner)
         return AndroidLiveConnectionTelemetry(
             producerEpoch = "$connectionProducerID:1",
             capturedMs = SystemClock.elapsedRealtime(),
@@ -898,6 +896,7 @@ internal class RuntimeConnectionMonitor(
 
     override fun resolveLiveConnectionId(producerEpoch: String, observationId: String): String? {
         if (!active || producerEpoch != "$connectionProducerID:1") return null
+        liveInspection.trackerId(observationId)?.let { return it }
         return synchronized(connectionSnapshotLock) {
             unsettledConnectionSnapshots.values.firstOrNull {
                 !it.closed && RuntimeConnectionEventMapper.observationID(profileID, it) == observationId

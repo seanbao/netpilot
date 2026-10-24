@@ -8,6 +8,8 @@ import java.net.URLDecoder
 import java.nio.ByteBuffer
 import java.nio.charset.CharacterCodingException
 import java.util.Locale
+import java.util.UUID
+import java.util.concurrent.atomic.AtomicLong
 
 internal sealed interface AndroidQrScanResult {
     enum class Hint(val message: Int) : AndroidQrScanResult {
@@ -172,28 +174,53 @@ internal object AndroidLaunchHandoffParser {
 internal class AndroidLaunchYamlTooLargeException :
     IllegalArgumentException("YAML profile exceeds the 1 MiB limit")
 
-/** One pending presentation, drained exactly once. A newer OS action supersedes a pending read. */
+/** Retained across configuration changes. Only the matching receipt may release a delivery. */
 internal class AndroidLaunchHandoffInbox {
+    val restorationKey: String = UUID.randomUUID().toString()
     private var generation = 0L
     private var awaiting = false
-    private var pending: AndroidLaunchHandoff? = null
+    private var pending: Map<String, Any?>? = null
+    private var listener: ((Map<String, Any?>) -> Unit)? = null
+
+    fun listen(listener: ((Map<String, Any?>) -> Unit)?) {
+        this.listener = listener
+        if (listener != null) pending?.let(listener)
+    }
 
     fun begin(): Long {
-        pending = null
+        current?.clear()
+        current = this
         awaiting = true
-        return ++generation
+        generation = nextId.incrementAndGet()
+        return generation
     }
 
     fun complete(request: Long, handoff: AndroidLaunchHandoff) {
         if (request != generation || !awaiting) return
         awaiting = false
-        pending = handoff
+        val event = handoff.eventPayload() + ("handoffId" to request)
+        pending = event
+        listener?.invoke(event)
     }
 
-    fun take(): AndroidLaunchHandoff? = pending.also { pending = null }
+    fun acknowledge(handoffId: Long): Boolean {
+        if (handoffId != generation || pending == null) return false
+        clear()
+        return true
+    }
 
     fun clear() {
         awaiting = false
         pending = null
+        if (current === this) current = null
+    }
+
+    companion object {
+        private val nextId = AtomicLong()
+        // Android can destroy a stopped Activity without retaining its non-configuration
+        // instance. Keep at most the latest pending read or delivery in this process.
+        private var current: AndroidLaunchHandoffInbox? = null
+
+        fun restore(key: String?): AndroidLaunchHandoffInbox? = current?.takeIf { it.restorationKey == key }
     }
 }

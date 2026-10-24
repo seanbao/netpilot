@@ -1765,6 +1765,11 @@ class NetpilotVpnService : VpnService() {
         } ?: return@Runnable
         offerNotificationLiveSpeed(request, AndroidVpnNotificationSpeed.Idle)
     }
+    private val ownerProvider by lazy { AndroidSystemConnectionOwnerProvider(applicationContext) }
+
+    private fun resolveConnectionOwner(query: AndroidConnectionOwnerQuery): AndroidConnectionOwnerResolution =
+        AndroidConnectionOwnerResolver.resolve(query, Build.VERSION.SDK_INT, provider = ownerProvider)
+
     private val commandServerCoordinator = AndroidCommandServerCoordinator(
         setupRuntime = { NetpilotRuntime.setup(applicationContext) },
         // Keep the lazy receiver behind invocation. A bound member reference would evaluate
@@ -1772,14 +1777,13 @@ class NetpilotVpnService : VpnService() {
         startNetworkMonitor = { physicalUnderlayRuntime.start() },
         stopNetworkMonitor = { physicalUnderlayRuntime.stop() },
         createServer = {
-            val ownerProvider by lazy { AndroidSystemConnectionOwnerProvider(applicationContext) }
             AndroidMihomoEngineRuntimeHandle(
                 platformOwner = this,
                 attachPlatform = { token ->
                     AndroidMihomoPlatformBridge.attach(
                         token,
                         { fd -> physicalUnderlayRuntime.protectSocket(fd) },
-                        { query -> AndroidConnectionOwnerResolver.resolve(query, Build.VERSION.SDK_INT, provider = ownerProvider) },
+                        ::resolveConnectionOwner,
                     )
                 },
                 detachPlatform = AndroidMihomoPlatformBridge::detach,
@@ -1858,6 +1862,7 @@ class NetpilotVpnService : VpnService() {
                 initialSelectorControlRevision = request.selectorControlState.revision,
                 initialOverriddenSelectorGroups = request.selectorControlState.overriddenGroups,
                 onNotificationSpeedTick = { hasActive -> sampleNotificationLiveSpeed(request, hasActive) },
+                resolveConnectionOwner = ::resolveConnectionOwner,
             )
         },
         onConnectionFailed = ::handleRuntimeMonitorDisconnected,

@@ -8,6 +8,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class AndroidLaunchHandoffParserTest {
@@ -73,18 +74,54 @@ class AndroidLaunchHandoffParserTest {
     }
 
     @Test
-    fun `inbox delivers once across listener reattachment and allows another explicit action`() {
+    fun `retained inbox replays YAML across recreation until receipt then never delivers it again`() {
         val inbox = AndroidLaunchHandoffInbox()
-        val event = AndroidLaunchHandoffParser.subscription(installLink("netpilot", "https://example.com"))
+        val event = AndroidLaunchHandoff.YamlFile("shared.yml", "rules: []")
         val first = inbox.begin()
-        assertNull(inbox.take())
+        val original = mutableListOf<Map<String, Any?>>()
+        val recreated = mutableListOf<Map<String, Any?>>()
+        inbox.listen(original::add)
         inbox.complete(first, event)
-        assertSame(event, inbox.take())
-        assertNull(inbox.take())
+        inbox.listen(null)
+        assertNull(AndroidLaunchHandoffInbox.restore(null))
+        assertNull(AndroidLaunchHandoffInbox.restore("another-activity"))
+        val restored = checkNotNull(AndroidLaunchHandoffInbox.restore(inbox.restorationKey))
+        restored.listen(recreated::add)
+        assertEquals(listOf(event.eventPayload() + ("handoffId" to first)), original)
+        assertEquals(original, recreated)
+        assertTrue(restored.acknowledge(first))
+        assertNull(AndroidLaunchHandoffInbox.restore(inbox.restorationKey))
+        inbox.listen(null)
+        inbox.listen(recreated::add)
         inbox.complete(first, event)
-        assertNull(inbox.take())
-        inbox.complete(inbox.begin(), event)
-        assertSame(event, inbox.take())
+        assertFalse(inbox.acknowledge(first))
+        assertEquals(1, recreated.size)
+        val next = inbox.begin()
+        assertTrue(next > first)
+        inbox.complete(next, event)
+        assertFalse(inbox.acknowledge(first))
+        assertTrue(inbox.acknowledge(next))
+        assertEquals(listOf(first, next), recreated.map { it["handoffId"] })
+    }
+
+    @Test
+    fun `restored Activity receives an in-flight file read and a newer launch retires its restoration key`() {
+        val original = AndroidLaunchHandoffInbox()
+        val first = original.begin()
+        val restored = checkNotNull(AndroidLaunchHandoffInbox.restore(original.restorationKey))
+        val events = mutableListOf<Map<String, Any?>>()
+        restored.listen(events::add)
+        val file = AndroidLaunchHandoff.YamlFile("restored.yml", "rules: []")
+        original.complete(first, file)
+        assertEquals(listOf(file.eventPayload() + ("handoffId" to first)), events)
+
+        val nextInbox = AndroidLaunchHandoffInbox()
+        val nextId = nextInbox.begin()
+        assertTrue(nextId > first)
+        assertNull(AndroidLaunchHandoffInbox.restore(original.restorationKey))
+        assertFalse(original.acknowledge(first))
+        assertSame(nextInbox, AndroidLaunchHandoffInbox.restore(nextInbox.restorationKey))
+        nextInbox.clear()
     }
 
     @Test
@@ -94,11 +131,15 @@ class AndroidLaunchHandoffParserTest {
         val shortcut = inbox.begin()
         inbox.complete(shortcut, AndroidLaunchHandoff.Shortcut.ACTIVITY)
         inbox.complete(pendingRead, AndroidLaunchHandoff.Error.FILE_UNREADABLE)
-        assertSame(AndroidLaunchHandoff.Shortcut.ACTIVITY, inbox.take())
+        val events = mutableListOf<Map<String, Any?>>()
+        inbox.listen(events::add)
+        assertEquals(listOf(AndroidLaunchHandoff.Shortcut.ACTIVITY.eventPayload() + ("handoffId" to shortcut)), events)
         val destroyed = inbox.begin()
+        assertFalse(inbox.acknowledge(shortcut))
         inbox.clear()
         inbox.complete(destroyed, AndroidLaunchHandoff.Error.FILE_UNREADABLE)
-        assertNull(inbox.take())
+        inbox.listen(events::add)
+        assertEquals(1, events.size)
     }
 
     @Test

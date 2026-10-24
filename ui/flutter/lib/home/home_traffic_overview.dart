@@ -102,8 +102,8 @@ class HomeTrafficOverview extends StatefulWidget {
   final Future<AndroidLiveConnectionTelemetry?> Function(RuntimeEvidenceOwner)?
       readLiveConnectionTelemetry;
   final AppLauncherIconLoader? loadAppIcon;
-  final Future<bool> Function(RuntimeEvidenceOwner, String epoch, String id)?
-      closeConnection;
+  final Future<LiveConnectionCloseResult> Function(
+      RuntimeEvidenceOwner, String epoch, String id)? closeConnection;
   final ClearTargetMemory? onClearTargetMemory;
   final ValueChanged<String>? onManageAppScope;
   final ValueChanged<TargetIdentityView>? onCheck;
@@ -739,8 +739,15 @@ class _HomeTrafficOverviewState extends State<HomeTrafficOverview>
             _liveTelemetry?.producerEpoch != scoped.producerEpoch) {
           return false;
         }
-        final closed = await close(owner, scoped.producerEpoch, observation.id);
-        if (!context.mounted || !sameSceneOwner()) return false;
+        final result = await close(owner, scoped.producerEpoch, observation.id);
+        if (!context.mounted ||
+            !sameSceneOwner() ||
+            !_hasFreshSnapshot ||
+            _liveTelemetry?.producerEpoch != scoped.producerEpoch) {
+          return false;
+        }
+        final closed = result == LiveConnectionCloseResult.closed ||
+            result == LiveConnectionCloseResult.alreadyClosed;
         if (closed) {
           setState(() {
             if (_closedObservationIds.length >= 512) {
@@ -752,8 +759,10 @@ class _HomeTrafficOverviewState extends State<HomeTrafficOverview>
           if (_browsingConnections) _connectionChanges.value++;
           ScaffoldMessenger.maybeOf(context)
             ?..hideCurrentSnackBar()
-            ..showSnackBar(
-                SnackBar(content: Text(text('连接已断开', 'Connection closed'))));
+            ..showSnackBar(SnackBar(
+                content: Text(result == LiveConnectionCloseResult.alreadyClosed
+                    ? text('连接已结束', 'Connection already ended')
+                    : text('连接已断开', 'Connection closed'))));
         }
         _restart();
         return closed;

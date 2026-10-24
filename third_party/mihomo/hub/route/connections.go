@@ -71,9 +71,16 @@ func getConnections(w http.ResponseWriter, r *http.Request) {
 }
 
 func closeConnection(w http.ResponseWriter, r *http.Request) {
-	id := chi.URLParam(r, "id")
-	if c := statistic.DefaultManager.Get(id); c != nil {
-		_ = c.Close()
+	c := statistic.DefaultManager.Get(chi.URLParam(r, "id"))
+	if c == nil {
+		render.Status(r, http.StatusNotFound)
+		render.JSON(w, r, ErrNotFound)
+		return
+	}
+	if err := c.Close(); err != nil {
+		render.Status(r, http.StatusInternalServerError)
+		render.JSON(w, r, newError("Could not close connection"))
+		return
 	}
 	render.NoContent(w, r)
 }

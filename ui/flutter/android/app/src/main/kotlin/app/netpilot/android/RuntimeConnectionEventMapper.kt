@@ -51,6 +51,8 @@ internal data class RuntimeConnectionSnapshot(
     val routeChangeReason: String = "",
     val routeGrantSHA256: String = "",
     val appOwner: AndroidLiveConnectionOwner? = null,
+    // Android inspection only. Never included in Core observation payloads.
+    val ownerQuery: AndroidConnectionOwnerQuery? = null,
 )
 
 internal data class RuntimeMetricSampleMapping(
