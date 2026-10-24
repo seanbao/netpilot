@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:fixnum/fixnum.dart';
 import '../app/netpilot_theme.dart';
 import '../app_strings.dart';
+import '../home/routing_policy_presentation.dart';
 import '../bridge/control_v1_enhancement_grants.dart';
 import '../bridge/control_v1_errors.dart';
 import '../bridge/gen/netpilot/v1/common.pb.dart' as common;
@@ -253,6 +254,10 @@ class EnhancementGrantsPage extends StatefulWidget {
       this.initialTarget,
       this.targetOnly = false,
       this.showPresetsFirst = false,
+      this.currentPolicyName,
+      this.currentPolicyId,
+      this.onOpenRoutingPolicy,
+      this.onOpenAppScope,
       this.restoreGrantSha256,
       this.ordinaryTraffic = false,
       this.onOrdinarySetupFinished,
@@ -272,6 +277,8 @@ class EnhancementGrantsPage extends StatefulWidget {
   final VoidCallback? onOrdinarySetupFinished;
   final bool targetOnly;
   final bool showPresetsFirst;
+  final String? currentPolicyName, currentPolicyId;
+  final VoidCallback? onOpenRoutingPolicy, onOpenAppScope;
   final String? restoreGrantSha256;
   final DailyRuleHint? suggestedRule;
   final Future<void> Function()? openAdvanced;
@@ -1850,6 +1857,13 @@ class _EnhancementGrantsPageState extends State<EnhancementGrantsPage> {
                                                       widget.operations,
                                                   connectionControlsBuilder: widget
                                                       .connectionControlsBuilder),
+                                            _rankingContext(
+                                                crossesOrRaces:
+                                                    review.permissions.hedge ||
+                                                        review.permissions
+                                                            .directToProxy ||
+                                                        review.permissions
+                                                            .proxyToDirect),
                                             _GrantReviewSummary(review: review),
                                             if (review.scope.hasTarget()) ...[
                                               Text(s(
@@ -2812,6 +2826,19 @@ class _EnhancementGrantsPageState extends State<EnhancementGrantsPage> {
     );
   }
 
+  Widget _rankingContext(
+      {required bool crossesOrRaces, bool canNavigate = true}) {
+    final name = widget.currentPolicyName?.trim();
+    if (name == null || name.isEmpty) return const SizedBox.shrink();
+    return _GrantRankingContext(
+      name: name,
+      mismatch:
+          crossesOrRaces && isConservativeRoutingPolicy(widget.currentPolicyId),
+      onOpen:
+          canNavigate && !_busy && _current ? widget.onOpenRoutingPolicy : null,
+    );
+  }
+
   Widget _permissionDetails({required bool enabled}) {
     String s(String zh, String en) => context.t.isZh ? zh : en;
     final draftOtherGroups = _draftOtherGroups.toList()..sort();
@@ -3181,6 +3208,11 @@ class _EnhancementGrantsPageState extends State<EnhancementGrantsPage> {
             ])),
       ],
       Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        _rankingContext(
+            crossesOrRaces: _selectedPreset == _GrantPreset.fastest ||
+                _hedge ||
+                _directToProxy ||
+                _proxyToDirect),
         _GrantPresetBar(
           key: const Key('grant-preset-bar'),
           selected: _selectedPreset,

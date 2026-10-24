@@ -34,6 +34,43 @@ bool _canReviewRule(pb.EnhancementGrantRuleChoice rule) =>
     (rule.originalAdapter != 'DIRECT' ||
         !rule.adapterIsGroup && rule.adapterKind.toLowerCase() == 'direct');
 
+class _GrantRankingContext extends StatelessWidget {
+  const _GrantRankingContext(
+      {required this.name, required this.mismatch, required this.onOpen});
+  final String name;
+  final bool mismatch;
+  final VoidCallback? onOpen;
+
+  @override
+  Widget build(BuildContext context) {
+    final zh = context.t.isZh;
+    return ExperienceInfoStrip(
+        child: Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(zh
+            ? '当前全局排序偏好：「$name」· 授权仅决定允许换线的范围与边界'
+            : 'Current ranking preference: “$name” · Permissions only control scope and boundaries'),
+        if (mismatch)
+          Wrap(
+              spacing: 4,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                Text(
+                    zh
+                        ? '当前排序偏好偏保守，如需更快吞吐/低延迟可前往调整'
+                        : 'This preference is conservative. Adjust it for higher throughput or lower latency.',
+                    style: Theme.of(context).textTheme.bodySmall),
+                if (onOpen != null)
+                  TextButton(
+                      onPressed: onOpen,
+                      child: Text(zh ? '调整排序偏好' : 'Adjust ranking preference')),
+              ]),
+      ],
+    ));
+  }
+}
+
 class _GrantPresetBar extends StatelessWidget {
   const _GrantPresetBar({
     super.key,
@@ -76,20 +113,20 @@ class _GrantPresetBar extends StatelessWidget {
         _GrantPreset.safe,
         const Key('grant-preset-safe'),
         Icons.shield_outlined,
-        s('稳妥优选', 'Safe in-group'),
+        s('仅组内优选', 'Original group only'),
         hasScope && !hasOriginalGroup
             ? s('此范围使用固定出口，没有原策略组可供优选。',
                 'This scope has a fixed exit and no original proxy group.')
-            : s('仅在原策略组内优选，保持直连与代理的边界。',
-                'Stay in the original group and keep DIRECT and proxy separate.'),
+            : s('仅在原策略组内择优，不跨直连与代理边界。',
+                'Rank only within the original proxy group. Keep DIRECT and proxy separate.'),
       ),
       (
         _GrantPreset.fastest,
         const Key('grant-preset-boost'),
         Icons.bolt_rounded,
         fastestAvailable
-            ? s('极速下载（推荐）', 'Fastest download (Recommended)')
-            : s('极速下载', 'Fastest download'),
+            ? s('跨界竞速（推荐）', 'Cross-boundary + race (Recommended)')
+            : s('跨界竞速', 'Cross-boundary + race'),
         [comparison, if (race.isNotEmpty) race].join(s('', ' ')),
       ),
       (

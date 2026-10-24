@@ -93,6 +93,7 @@ class ConfigPage extends StatelessWidget {
     this.onRestoreBackup,
     this.onOpenRouting,
     this.onOpenRules,
+    this.onOpenAppScope,
     this.policyPresets,
     this.authorizationSummary,
     this.onViewNodeConnections,
@@ -140,6 +141,7 @@ class ConfigPage extends StatelessWidget {
   final VoidCallback? onRestoreBackup;
   final VoidCallback? onOpenRouting;
   final VoidCallback? onOpenRules;
+  final VoidCallback? onOpenAppScope;
   final Widget? policyPresets;
   final Widget? authorizationSummary;
   final ValueChanged<NodeView>? onViewNodeConnections;
@@ -383,6 +385,7 @@ class ConfigPage extends StatelessWidget {
                 ),
               if (onOpenRouting != null ||
                   onOpenRules != null ||
+                  onOpenAppScope != null ||
                   onOpenLocalDrafts != null)
                 Padding(
                   padding: const EdgeInsets.only(bottom: NetPilotSpacing.xs),
@@ -409,6 +412,18 @@ class ConfigPage extends StatelessWidget {
                             icon: const Icon(Icons.rule_outlined, size: 16),
                             label: Text(t.rulesWorkspaceTitle),
                           ),
+                        ),
+                      if (onOpenAppScope != null && !t.isDesktop)
+                        TextButton.icon(
+                          key: const Key('config-app-scope'),
+                          style: shortcutStyle,
+                          onPressed: busy ||
+                                  editorSnapshot.hasUnsavedChanges ||
+                                  profile == null
+                              ? null
+                              : onOpenAppScope,
+                          icon: const Icon(Icons.apps_outlined, size: 16),
+                          label: Text(t.appScopeTitle),
                         ),
                       if (onOpenLocalDrafts != null)
                         TextButton.icon(

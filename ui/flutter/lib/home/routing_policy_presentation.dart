@@ -52,6 +52,9 @@ RoutingPolicyPresentation routingPolicyPresentation(
   };
 }
 
+bool isConservativeRoutingPolicy(String? id) =>
+    const {'stable-v1', 'direct-first-v1', 'proxy-first-v1'}.contains(id);
+
 String routingPolicyName(
   AppStrings t,
   RoutingPolicyPresentation presentation,

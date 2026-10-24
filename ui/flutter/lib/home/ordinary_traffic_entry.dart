@@ -6,6 +6,7 @@ import '../bridge/control_v1_enhancement_target_cache.dart';
 import '../bridge/gen/netpilot/v1/control.pb.dart' as pb;
 import '../design/experience_components.dart';
 import '../rules/ordinary_traffic_scope.dart';
+import '../rules/routing_grant_status.dart';
 import '../bridge/target_evidence_models.dart';
 import 'fastest_route_insights_card.dart';
 
@@ -139,6 +140,7 @@ class _OrdinaryTrafficEntryState extends State<OrdinaryTrafficEntry> {
           old.network,
           old.connected,
           old.paused,
+          old.safetyFences,
           old.onInspectTarget != null,
         ) !=
         (
@@ -151,6 +153,7 @@ class _OrdinaryTrafficEntryState extends State<OrdinaryTrafficEntry> {
           widget.network,
           widget.connected,
           widget.paused,
+          widget.safetyFences,
           widget.onInspectTarget != null,
         )) {
       _restart();
@@ -165,7 +168,7 @@ class _OrdinaryTrafficEntryState extends State<OrdinaryTrafficEntry> {
     adoption = null;
     insights = const [];
     refresh?.cancel();
-    if (visible) unawaited(_read());
+    if (visible && !widget.safetyFences) unawaited(_read());
   }
 
   Future<void> _read() async {
@@ -254,31 +257,27 @@ class _OrdinaryTrafficEntryState extends State<OrdinaryTrafficEntry> {
 
   @override
   Widget build(BuildContext context) {
+    if (widget.safetyFences && RoutingGrantStatus.maybeOf(context) == null) {
+      return RoutingGrantReader(
+        client: widget.client,
+        profileId: widget.profileId,
+        configurationRevision: widget.configurationRevision,
+        child: Builder(builder: _buildEntry),
+      );
+    }
+    return _buildEntry(context);
+  }
+
+  Widget _buildEntry(BuildContext context) {
     final zh = context.appLanguage == AppLanguage.zh;
     String t(String cn, String en) => zh ? cn : en;
     final d = desired;
     if (widget.safetyFences) {
-      final now = DateTime.now().millisecondsSinceEpoch;
-      final active = d?.slots
-          .where((slot) {
-            final record = slot.record;
-            return slot.desiredState == 'active' &&
-                record.origin == 'explicit_review_confirm' &&
-                record.source.profileId == d.profileId &&
-                record.source.configurationRevision ==
-                    d.configurationRevision &&
-                (record.expiresAtUnixMs.toInt() == 0 ||
-                    record.expiresAtUnixMs.toInt() > now);
-          })
-          .map((slot) => slot.record)
-          .toList();
+      final active = RoutingGrantStatus.maybeOf(context)?.active;
       final within = active
           ?.where((record) => record.permissions.withinOriginalGroup)
           .length;
-      final across = active?.any((record) =>
-          record.permissions.otherGroups.isNotEmpty &&
-          record.scope.hasRule() &&
-          record.scope.rule.originalAdapter != 'DIRECT');
+      final across = active?.any(permitsOtherGroups);
       final crossover = active?.any((record) =>
           record.permissions.directToProxy || record.permissions.proxyToDirect);
       String flag(bool? enabled) => enabled == null

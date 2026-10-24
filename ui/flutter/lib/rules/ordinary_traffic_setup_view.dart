@@ -41,7 +41,7 @@ extension _OrdinaryTrafficSetup on _EnhancementGrantsPageState {
                 ExperienceMessage(
                   icon: Icons.check_circle_outline,
                   tone: ExperienceTone.positive,
-                  title: zh ? '换线许可已保存' : 'Rerouting permission saved',
+                  title: zh ? '换线授权已保存' : 'Rerouting permission saved',
                   body: _scopedUDPActive
                       ? zh
                           ? '符合所选规则的新 TCP 连接和符合条件的新 UDP/QUIC 会话可尝试备用线路。'
@@ -49,6 +49,36 @@ extension _OrdinaryTrafficSetup on _EnhancementGrantsPageState {
                       : zh
                           ? '符合所选规则的新 TCP 连接可尝试备用线路。实际换线会显示在线路图。'
                           : 'New TCP connections matching the selected rules may try backup paths. The map shows when a connection switches.',
+                  details: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        if (widget.currentPolicyName?.trim() case final name?
+                            when name.isNotEmpty)
+                          Wrap(
+                              spacing: 6,
+                              crossAxisAlignment: WrapCrossAlignment.center,
+                              children: [
+                                Text(zh
+                                    ? '✓ 排序偏好：$name'
+                                    : '✓ Ranking preference: $name'),
+                                if (widget.onOpenRoutingPolicy != null)
+                                  TextButton(
+                                      key: const Key(
+                                          'ordinary-guide-open-policy'),
+                                      onPressed: _busy || _pending
+                                          ? null
+                                          : widget.onOpenRoutingPolicy,
+                                      child: Text(zh ? '调整' : 'Adjust')),
+                              ]),
+                        if (widget.onOpenAppScope != null)
+                          TextButton.icon(
+                              key: const Key('ordinary-guide-open-app-scope'),
+                              onPressed: _busy || _pending
+                                  ? null
+                                  : widget.onOpenAppScope,
+                              icon: const Icon(Icons.apps_outlined, size: 16),
+                              label: Text(t.appScopeTitle)),
+                      ]),
                 ),
               ],
             ),
@@ -199,6 +229,8 @@ extension _OrdinaryTrafficSetup on _EnhancementGrantsPageState {
                           'This permission covers new TCP connections reaching the default rule. Specific exits, local traffic and blocks follow the original priorities.'),
             ),
             const SizedBox(height: 16),
+            _rankingContext(
+                crossesOrRaces: _hedge || _proxyToDirect || _directToProxy),
             if (_pending)
               TargetOperationPendingCard(
                   coordinator: widget.operations,

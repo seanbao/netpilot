@@ -25,6 +25,9 @@ import '../config/config_widgets.dart';
 import '../diagnostics/diagnostics_page.dart';
 import '../diagnostics/runtime_session_scope.dart';
 import '../rules/rules_page.dart';
+import '../rules/smart_routing_status_banner.dart';
+import '../rules/routing_grant_status.dart';
+import 'routing_policy_presentation.dart';
 import '../rules/local_drafts_page.dart';
 import '../rules/enhancement_grants_page.dart';
 import '../rules/runtime_config_panel.dart';
@@ -395,96 +398,6 @@ class HomePagePresenter {
               )));
     }
 
-    Future<void> openEnhancementGrants(
-        {TargetIdentityView? target,
-        bool ordinary = false,
-        bool showPresetsFirst = false,
-        bool targetOnly = false,
-        bool requireLiveScope = false,
-        String? restoreGrantSha256,
-        VoidCallback? onOrdinarySetupFinished,
-        DailyRuleHint? hint}) async {
-      final client = controller.enhancementGrants;
-      final needsLiveScope = requireLiveScope || restoreGrantSha256 != null;
-      if (!context.mounted ||
-          client == null ||
-          profile == null ||
-          controller.targetOperations == null ||
-          ((needsLiveScope || onOrdinarySetupFinished != null) &&
-              !currentLiveScope())) {
-        return;
-      }
-      final ownerProfile = profile;
-      await Navigator.of(context).push<void>(MaterialPageRoute(
-          builder: (_) => EnhancementGrantsPage(
-                client: client,
-                operations: controller.targetOperations!,
-                initialTarget: target,
-                targetOnly: targetOnly,
-                restoreGrantSha256: restoreGrantSha256,
-                ordinaryTraffic: ordinary,
-                showPresetsFirst: showPresetsFirst,
-                onOrdinarySetupFinished: onOrdinarySetupFinished,
-                suggestedRule: hint,
-                openAdvanced: ordinary || targetOnly
-                    ? () => openEnhancementGrants(
-                        requireLiveScope: requireLiveScope)
-                    : null,
-                authority: controller,
-                authorityToken: () {
-                  final current = controller.state;
-                  return EnhancementGrantAuthorityToken.fromSnapshot(
-                      profileId: current.workspace.profile?.id,
-                      profileContentSha256:
-                          current.workspace.profile?.contentSha256,
-                      config: current.workspace.runtimeConfig,
-                      tunnel: current.tunnelStatus,
-                      authorityReady: current.tunnelAuthorityReady,
-                      stopInProgress: current.tunnelStopInProgress);
-                },
-                profileId: ownerProfile.id,
-                profileName: ownerProfile.sourceName,
-                loadSource: () =>
-                    controller.enhancementGrantSource(ownerProfile.id),
-                isCurrent: () =>
-                    (!needsLiveScope || currentLiveScope()) &&
-                    controller.state.workspace.profile?.id == ownerProfile.id &&
-                    controller.state.workspace.profile?.contentSha256 ==
-                        ownerProfile.contentSha256,
-                connectionControlsBuilder: (context,
-                        {required localOperationInProgress,
-                        required compact}) =>
-                    HomeConnectionControls(
-                        controller: controller,
-                        localOperationInProgress: localOperationInProgress,
-                        compact: compact),
-              )));
-    }
-
-    final openTargetPermission = profile == null ||
-            controller.enhancementGrants == null ||
-            targetOperations == null
-        ? null
-        : (TargetIdentityView target) =>
-            openEnhancementGrants(target: target, targetOnly: true);
-    final adjustObserved = liveOwner == null ? null : openTargetPermission;
-    final restoreObserved = liveOwner == null ||
-            controller.enhancementGrants == null ||
-            targetOperations == null
-        ? null
-        : (HomeNetworkConnection line) {
-            final grant = line.observation.routeDecision?.grantSha256;
-            if (line.observation.routeSource != RuntimeRouteSource.netpilot ||
-                grant == null ||
-                grant.isEmpty ||
-                !currentLiveScope()) {
-              return;
-            }
-            openEnhancementGrants(
-                    target: line.target, restoreGrantSha256: grant)
-                .ignore();
-          };
-
     Widget targetConnectionControls(BuildContext context,
             {required bool localOperationInProgress, required bool compact}) =>
         HomeConnectionControls(
@@ -517,6 +430,140 @@ class HomePagePresenter {
         ),
       ));
     }
+
+    final hasAppScope =
+        controller.dailyUseClient != null && !context.t.isDesktop;
+    final setupAppScope = hasAppScope &&
+            !interactionsBlocked &&
+            !state.profileEditor.hasUnsavedChanges
+        ? openAppScope
+        : null;
+    void openSmartRouting() => controller.selectRoute(HomeRoute.advancedPolicy);
+
+    Future<void> openEnhancementGrants(
+        {TargetIdentityView? target,
+        bool ordinary = false,
+        bool showPresetsFirst = false,
+        bool targetOnly = false,
+        bool requireLiveScope = false,
+        String? restoreGrantSha256,
+        VoidCallback? onOrdinarySetupFinished,
+        DailyRuleHint? hint}) async {
+      final client = controller.enhancementGrants;
+      final needsLiveScope = requireLiveScope || restoreGrantSha256 != null;
+      if (!context.mounted ||
+          client == null ||
+          profile == null ||
+          controller.targetOperations == null ||
+          ((needsLiveScope || onOrdinarySetupFinished != null) &&
+              !currentLiveScope())) {
+        return;
+      }
+      final ownerProfile = profile;
+      await Navigator.of(context).push<void>(MaterialPageRoute(
+          builder: (grantContext) => ListenableBuilder(
+                listenable: controller.presentationChanges,
+                builder: (context, _) {
+                  final latest = controller.state;
+                  final currentConfig = latest.workspace.runtimeConfig;
+                  final policy = routingPolicyPresentation(currentConfig);
+                  final sameProfile =
+                      latest.workspace.profile?.id == ownerProfile.id &&
+                          latest.workspace.profile?.contentSha256 ==
+                              ownerProfile.contentSha256;
+                  return EnhancementGrantsPage(
+                    currentPolicyName: sameProfile &&
+                            (policy.kind ==
+                                    RoutingPolicyPresentationKind.builtIn ||
+                                policy.kind ==
+                                    RoutingPolicyPresentationKind.custom)
+                        ? routingPolicyName(context.t, policy)
+                        : null,
+                    currentPolicyId: sameProfile ? policy.builtInId : null,
+                    onOpenRoutingPolicy: sameProfile
+                        ? () {
+                            Navigator.of(grantContext)
+                                .popUntil((route) => route.isFirst);
+                            openSmartRouting();
+                          }
+                        : null,
+                    onOpenAppScope: sameProfile &&
+                            hasAppScope &&
+                            !latest.operation.busy &&
+                            !latest.tunnelMutationBlocked &&
+                            !latest.profileEditor.hasUnsavedChanges
+                        ? openAppScope
+                        : null,
+                    client: client,
+                    operations: controller.targetOperations!,
+                    initialTarget: target,
+                    targetOnly: targetOnly,
+                    restoreGrantSha256: restoreGrantSha256,
+                    ordinaryTraffic: ordinary,
+                    showPresetsFirst: showPresetsFirst,
+                    onOrdinarySetupFinished: onOrdinarySetupFinished,
+                    suggestedRule: hint,
+                    openAdvanced: ordinary || targetOnly
+                        ? () => openEnhancementGrants(
+                            requireLiveScope: requireLiveScope)
+                        : null,
+                    authority: controller,
+                    authorityToken: () {
+                      final current = controller.state;
+                      return EnhancementGrantAuthorityToken.fromSnapshot(
+                          profileId: current.workspace.profile?.id,
+                          profileContentSha256:
+                              current.workspace.profile?.contentSha256,
+                          config: current.workspace.runtimeConfig,
+                          tunnel: current.tunnelStatus,
+                          authorityReady: current.tunnelAuthorityReady,
+                          stopInProgress: current.tunnelStopInProgress);
+                    },
+                    profileId: ownerProfile.id,
+                    profileName: ownerProfile.sourceName,
+                    loadSource: () =>
+                        controller.enhancementGrantSource(ownerProfile.id),
+                    isCurrent: () =>
+                        (!needsLiveScope || currentLiveScope()) &&
+                        controller.state.workspace.profile?.id ==
+                            ownerProfile.id &&
+                        controller.state.workspace.profile?.contentSha256 ==
+                            ownerProfile.contentSha256,
+                    connectionControlsBuilder: (context,
+                            {required localOperationInProgress,
+                            required compact}) =>
+                        HomeConnectionControls(
+                            controller: controller,
+                            localOperationInProgress: localOperationInProgress,
+                            compact: compact),
+                  );
+                },
+              )));
+    }
+
+    final openTargetPermission = profile == null ||
+            controller.enhancementGrants == null ||
+            targetOperations == null
+        ? null
+        : (TargetIdentityView target) =>
+            openEnhancementGrants(target: target, targetOnly: true);
+    final adjustObserved = liveOwner == null ? null : openTargetPermission;
+    final restoreObserved = liveOwner == null ||
+            controller.enhancementGrants == null ||
+            targetOperations == null
+        ? null
+        : (HomeNetworkConnection line) {
+            final grant = line.observation.routeDecision?.grantSha256;
+            if (line.observation.routeSource != RuntimeRouteSource.netpilot ||
+                grant == null ||
+                grant.isEmpty ||
+                !currentLiveScope()) {
+              return;
+            }
+            openEnhancementGrants(
+                    target: line.target, restoreGrantSha256: grant)
+                .ignore();
+          };
 
     Future<String?> resolveOwnerPackage(
         OrdinaryTargetObservationView event) async {
@@ -925,7 +972,8 @@ class HomePagePresenter {
         onRetryProfileHydration: () => controller.retryProfileHydration(),
         runtimeRefreshInProgress: state.runtimeRefreshInProgress,
         onRefreshPolicy: () => controller.refreshRuntimeData(force: true),
-        onOpenPolicy: () => controller.selectRoute(HomeRoute.advancedPolicy),
+        onOpenPolicy: openSmartRouting,
+        onOpenIntroducedProfileAppScope: setupAppScope,
         onReviewRoutingMigration: () => controller.migrateAdaptiveRoutingPolicy(
           confirmPreview: dialogs.confirmAdaptiveRoutingMigration,
         ),
@@ -944,9 +992,26 @@ class HomePagePresenter {
       ));
     }
 
-    Widget? routingAuthorization() => profile == null ||
-            controller.enhancementGrants == null ||
-            controller.targetOperations == null
+    void selectPolicy(BuiltInPolicyResolutionView policy) =>
+        controller.reviewAndSelectBuiltInPolicy(policy,
+            confirmSelection: () =>
+                dialogs.confirmBuiltInPolicySelection(policy));
+    final openGrants = profile != null &&
+            controller.enhancementGrants != null &&
+            controller.targetOperations != null
+        ? () => openEnhancementGrants(showPresetsFirst: true)
+        : null;
+    final routingPaused = !state.smartRouting ||
+        workspace.runtimeConfig?.routingPolicy?.dynamicRulesEnabled == false ||
+        workspace.runtimeConfig?.adaptiveRoutingPolicy?.optimizationEnabled ==
+            false;
+    final routingConnected = !state.tunnelStatusUnconfirmed &&
+        !state.tunnelStopInProgress &&
+        state.tunnelStatus.lifecycle.state ==
+            TunnelLifecycleStateView.running &&
+        state.tunnelStatus.lifecycle.profileId == profile?.id;
+
+    Widget? routingAuthorization() => profile == null || openGrants == null
         ? null
         : OrdinaryTrafficEntry(
             safetyFences: true,
@@ -954,13 +1019,9 @@ class HomePagePresenter {
             profileId: profile.id,
             configurationRevision:
                 workspace.runtimeConfig?.configurationRevision ?? '',
-            connected: state.tunnelStatus.lifecycle.state ==
-                    TunnelLifecycleStateView.running &&
-                state.tunnelStatus.lifecycle.profileId == profile.id,
-            paused: !state.smartRouting ||
-                workspace.runtimeConfig?.routingPolicy?.dynamicRulesEnabled ==
-                    false,
-            onOpen: () => openEnhancementGrants(showPresetsFirst: true),
+            connected: routingConnected,
+            paused: routingPaused,
+            onOpen: openGrants,
           );
 
     final advancedChild = switch (route) {
@@ -975,13 +1036,9 @@ class HomePagePresenter {
                       state.profileEditor.hasUnsavedChanges,
                   loading: state.policyCatalogLoading,
                   onLoad: controller.refreshBuiltInPolicyCatalog,
-                  onSelect: (policy) => controller.reviewAndSelectBuiltInPolicy(
-                    policy,
-                    confirmSelection: () =>
-                        dialogs.confirmBuiltInPolicySelection(policy),
-                  ),
-                  onOpen: () =>
-                      controller.selectRoute(HomeRoute.advancedPolicy),
+                  onSelect: selectPolicy,
+                  onOpen: openSmartRouting,
+                  onOpenGrants: openGrants,
                 ),
           authorizationSummary: routingAuthorization(),
           onViewNodeConnections: liveOwner == null || liveVersion == null
@@ -1005,7 +1062,8 @@ class HomePagePresenter {
                                           localOperationInProgress,
                                       compact: compact)))));
                 },
-          onOpenRouting: () => controller.selectRoute(HomeRoute.advancedPolicy),
+          onOpenRouting: openSmartRouting,
+          onOpenAppScope: hasAppScope ? openAppScope : null,
           onOpenRules: () => controller.selectRoute(HomeRoute.advancedRules),
           profileMaintenanceClient: controller.dailyUseClient,
           onReviewSubscriptionUpdate: (update) =>
@@ -1087,7 +1145,24 @@ class HomePagePresenter {
         ),
       HomeRoute.advancedPolicy || HomeRoute.advancedRules => RulesPage(
           authorizationSummary:
-              route == HomeRoute.advancedRules ? routingAuthorization() : null,
+              route == HomeRoute.advancedPolicy ? routingAuthorization() : null,
+          onOpenSmartRouting: openSmartRouting,
+          routingStatus: workspace.runtimeConfig == null
+              ? null
+              : SmartRoutingStatusBanner(
+                  config: workspace.runtimeConfig!,
+                  profileName: profile?.sourceName ?? '',
+                  paused: routingPaused,
+                  connected: routingConnected,
+                  execution:
+                      state.tunnelStatus.runtime.monitor?.scopedEnhancement,
+                  busy: interactionsBlocked ||
+                      state.profileEditor.hasUnsavedChanges,
+                  catalog: state.builtInPolicyCatalog,
+                  onSelect: selectPolicy,
+                  onOpenGrants: openGrants,
+                  onOpenCustom: openCustomPolicy,
+                ),
           onOpenEnhancementLearning:
               controller.enhancementTargetCache == null ||
                       controller.targetOperations == null ||
@@ -1117,83 +1192,49 @@ class HomePagePresenter {
                                           localOperationInProgress,
                                       compact: compact))));
                     },
-          onOpenEnhancementGrants: controller.enhancementGrants == null
-              ? null
-              : openEnhancementGrants,
+          onOpenEnhancementGrants:
+              openGrants == null ? null : openEnhancementGrants,
           onOpenCustomPolicy: openCustomPolicy,
           policyOverviewBuilder: customPolicyOwner != null
               ? null
-              : (context) {
-                  final zh = context.appLanguage == AppLanguage.zh;
-                  return Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(profile?.sourceName ?? '',
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
-                          style: Theme.of(context).textTheme.bodyMedium),
-                      const SizedBox(height: 16),
-                      Text(context.t.isDesktop
-                          ? (zh
-                              ? '在此管理代理策略。换线许可在「规则与授权」中设置。'
-                              : 'Manage proxy strategy here. Set rerouting permissions under Rules & permissions.')
-                          : zh
-                              ? '这里管理策略和应用分流。换线许可在「规则与授权」中设置。'
-                              : 'Manage strategy and app scope here. Set rerouting permissions under Rules & permissions.'),
-                      const SizedBox(height: 12),
-                      Card(
-                        margin: EdgeInsets.zero,
-                        child: RoutingPolicyControl(
-                          profile: profile!,
-                          config: workspace.runtimeConfig,
-                          catalog: state.builtInPolicyCatalog,
-                          loading: state.policyCatalogLoading,
-                          error: state.policyCatalogError,
-                          smartRouting: state.smartRouting,
-                          busy: interactionsBlocked,
-                          refreshing: state.runtimeRefreshInProgress,
-                          tunnelStatus: state.tunnelStatus,
-                          onSelect: (policy) =>
-                              controller.reviewAndSelectBuiltInPolicy(
-                            policy,
-                            confirmSelection: () =>
-                                dialogs.confirmBuiltInPolicySelection(policy),
-                          ),
-                          onRefreshCatalog:
-                              controller.refreshBuiltInPolicyCatalog,
-                          onRefresh: () => controller.refreshRuntimeData(
-                              force: true, full: true),
-                          onOpenPolicy: openCustomPolicy,
-                          onReviewMigration: () =>
-                              controller.migrateAdaptiveRoutingPolicy(
-                            confirmPreview:
-                                dialogs.confirmAdaptiveRoutingMigration,
-                          ),
-                        ),
+              : (context) => Card(
+                    margin: EdgeInsets.zero,
+                    child: RoutingPolicyControl(
+                      profile: profile!,
+                      config: workspace.runtimeConfig,
+                      catalog: state.builtInPolicyCatalog,
+                      loading: state.policyCatalogLoading,
+                      error: state.policyCatalogError,
+                      smartRouting: state.smartRouting,
+                      busy: interactionsBlocked,
+                      refreshing: state.runtimeRefreshInProgress,
+                      tunnelStatus: state.tunnelStatus,
+                      onSelect: selectPolicy,
+                      onRefreshCatalog: controller.refreshBuiltInPolicyCatalog,
+                      onRefresh: () => controller.refreshRuntimeData(
+                          force: true, full: true),
+                      onOpenPolicy: openCustomPolicy,
+                      onReviewMigration: () =>
+                          controller.migrateAdaptiveRoutingPolicy(
+                        confirmPreview: dialogs.confirmAdaptiveRoutingMigration,
                       ),
-                      if (controller.dailyUseClient != null &&
-                          !context.t.isDesktop) ...[
-                        const SizedBox(height: 16),
-                        Card(
-                          margin: EdgeInsets.zero,
-                          child: ListTile(
-                            key: const Key('routing-app-scope'),
-                            leading: const Icon(Icons.apps_outlined),
-                            title: Text(zh ? '应用分流' : 'Applications using VPN'),
-                            subtitle: Text(zh
-                                ? '选择纳入或绕过 VPN 的应用'
-                                : 'Choose which applications use or bypass the VPN'),
-                            trailing: const Icon(Icons.chevron_right),
-                            onTap: interactionsBlocked ||
-                                    state.profileEditor.hasUnsavedChanges
-                                ? null
-                                : openAppScope,
-                          ),
-                        ),
-                      ],
-                    ],
-                  );
-                },
+                    ),
+                  ),
+          appScopeEntry: hasAppScope
+              ? Card(
+                  margin: EdgeInsets.zero,
+                  child: ListTile(
+                    key: const Key('routing-app-scope'),
+                    dense: true,
+                    leading: const Icon(Icons.apps_outlined),
+                    title: Text(context.t.isZh
+                        ? '应用分流（VPN 入口）'
+                        : 'App VPN scope (VPN entry)'),
+                    trailing: const Icon(Icons.chevron_right),
+                    onTap: setupAppScope,
+                  ),
+                )
+              : null,
           persistentRepairs: controller.persistentRepairs,
           targetOperations: controller.targetOperations,
           connectionControlsBuilder: (context,
@@ -1405,7 +1446,19 @@ class HomePagePresenter {
       );
     }
 
-    if (!route.isSecondary) return advancedChild;
+    final client = controller.enhancementGrants;
+    final child = (route == HomeRoute.advancedProfiles ||
+                route == HomeRoute.advancedPolicy) &&
+            profile != null &&
+            client != null
+        ? RoutingGrantReader(
+            key: ValueKey((profile.id, profile.contentSha256)),
+            client: client,
+            profileId: profile.id,
+            configurationRevision: liveRevision ?? '',
+            child: advancedChild)
+        : advancedChild;
+    if (!route.isSecondary) return child;
     return AdvancedWorkspace(
       route: route,
       profile: profile,
@@ -1418,7 +1471,7 @@ class HomePagePresenter {
       failureResolutionInProgress: state.tunnelFailureResolutionInProgress,
       onStartTunnel: () => startTunnel(stacked ? state.route : route),
       onRunSecondaryTunnelAction: runTunnelSecondaryAction,
-      child: advancedChild,
+      child: child,
     );
   }
 }

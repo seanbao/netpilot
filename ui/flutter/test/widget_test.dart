@@ -25,6 +25,11 @@ import 'package:netpilot/design/experience_navigation.dart';
 import 'package:netpilot/home/simple_home_page.dart';
 import 'package:netpilot/main.dart';
 
+import 'package:netpilot/bridge/gen/netpilot/v1/control.pb.dart' as pb;
+import 'package:netpilot/rules/enhancement_grants_page.dart';
+
+import 'enhancement_grants_page_test.dart' as grant_fixture;
+import 'support/enhancement_cache_fixtures.dart' show CacheIntentStore;
 import 'support/control_v1_test_support.dart';
 import 'support/tunnel_status_fixtures.dart';
 
@@ -577,7 +582,7 @@ void main() {
     await openHome(tester);
     expect(ribbonPolicy, findsNothing);
     await openAdvancedSection(tester, advancedPolicySemanticsIdentifier);
-    expect(find.text('选路与分流'), findsOneWidget);
+    expect(find.text('智能选路'), findsOneWidget);
     expect(
         find.descendant(
           of: find
@@ -621,6 +626,102 @@ void main() {
       ),
       findsOneWidget,
     );
+  });
+
+  testWidgets(
+      'Smart routing uses confirmed scopes and reviews a suggested ranking change',
+      (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(1070, 760);
+    addTearDown(tester.view.reset);
+    final host = _HubPolicyClient();
+    final bridge = testNetPilotBridge(controlV1Client: host);
+    await tester.pumpWidget(NetPilotApp(bridge: bridge));
+    await tester.pumpAndSettle();
+    await pickProfileFile(tester);
+    final id = (await bridge.listProfiles()).activeProfileId;
+    Future<String?> currentPolicy() async =>
+        (await bridge.runtimeConfig(id)).routingPolicy?.builtIn?.id;
+    final sourceHash =
+        (await bridge.listProfiles()).profiles.single.contentSha256;
+    Future<void> tap(Finder action) async {
+      await tester.ensureVisible(action);
+      await tester.pumpAndSettle();
+      await tester.tap(action);
+      await tester.pumpAndSettle();
+    }
+
+    final grantsPage = find.byType(EnhancementGrantsPage);
+    await tap(find.bySemanticsIdentifier(simpleHomeStartSemanticsIdentifier));
+    await openAdvancedSection(tester, advancedProfilesSemanticsIdentifier);
+    final zeroHint = find.byKey(const Key('config-policy-zero-grant-cta'));
+    await revealConfig(tester, zeroHint);
+    await tap(zeroHint);
+    expect(tester.widget<EnhancementGrantsPage>(grantsPage).showPresetsFirst,
+        isTrue);
+    expect(tester.widget<EnhancementGrantsPage>(grantsPage).currentPolicyName,
+        '智能均衡');
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    await openAdvancedRules(tester);
+    expect(find.text('安全边界'), findsNothing);
+    expect(
+        find.byKey(const Key('original-rule-enhancement-entry')), findsNothing);
+    await tap(find.byKey(const Key('rules-open-smart-routing')));
+    expect(find.byKey(const Key('original-rule-enhancement-entry')),
+        findsOneWidget);
+    expect(find.byKey(const Key('rules-enhancement-learning')), findsOneWidget);
+    final authorize = find.byKey(const Key('smart-routing-authorize-cta'));
+    expect(authorize, findsOneWidget);
+    await tap(
+        find.bySemanticsIdentifier(simpleHomePolicyPickerSemanticsIdentifier));
+    await tap(find.byKey(const ValueKey('simple-policy-stable-v1')));
+    await tap(find.widgetWithText(FilledButton, '使用此策略'));
+    expect(await currentPolicy(), 'stable-v1');
+    expect(host.enhancementGrants.sends, 0);
+    await tap(authorize);
+    expect(tester.widget<EnhancementGrantsPage>(grantsPage).showPresetsFirst,
+        isTrue);
+    // Core independently reports a confirmed scope when the workspace becomes visible again.
+    host.enhancementGrants.saved = true;
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(find.text('智能选路生效中 · 已授权 1 条范围 · 按「稳定优先」排序'), findsOneWidget);
+    expect(find.text('握手竞速'), findsOneWidget);
+    expect(find.byKey(const Key('smart-routing-mismatch')), findsOneWidget);
+    final switchRanking =
+        find.byKey(const Key('smart-routing-mismatch-policy'));
+    tester.platformDispatcher.textScaleFactorTestValue = 1.3;
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    for (final size in const [
+      Size(360, 640),
+      Size(393, 873),
+      Size(844, 390),
+      Size(1070, 760),
+      Size(2248, 2480),
+      Size(2364, 1672)
+    ]) {
+      tester.view.physicalSize = size;
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(switchRanking);
+      expect(switchRanking.hitTestable(), findsOneWidget, reason: '$size');
+      expect(tester.takeException(), isNull, reason: '$size');
+    }
+    expect(await currentPolicy(), 'stable-v1');
+    await tap(switchRanking);
+    expect(find.byType(AlertDialog), findsOneWidget);
+    expect(await currentPolicy(), 'stable-v1');
+    await tap(find.widgetWithText(TextButton, '取消'));
+    expect(await currentPolicy(), 'stable-v1');
+    await tap(switchRanking);
+    await tap(find.widgetWithText(FilledButton, '使用此策略'));
+    expect(await currentPolicy(), 'low-latency-v1');
+    expect(find.byKey(const Key('smart-routing-mismatch')), findsNothing);
+    expect(authorize, findsNothing);
+    expect(host.enhancementGrants.sends, 0);
+    expect((await bridge.listProfiles()).profiles.single.contentSha256,
+        sourceHash);
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('NetPilot switches between Chinese and English', (
@@ -1213,8 +1314,7 @@ void main() {
         if (language == AppLanguage.en) await switchToEnglish(tester);
         final t = AppStrings(language);
         await openAdvancedSection(tester, advancedPolicySemanticsIdentifier);
-        expect(
-            find.text(language == AppLanguage.zh ? '选路与分流' : 'Routing & apps'),
+        expect(find.text(language == AppLanguage.zh ? '智能选路' : 'Smart routing'),
             findsOneWidget);
         expect(find.byType(SwitchListTile), findsNothing);
         final open = find.byKey(const Key('routing-custom-open'));
@@ -4837,6 +4937,42 @@ final class _ProfileFileReadFailureClient extends MockNetPilotControlV1Client {
         origin: common.ErrorOrigin.ERROR_ORIGIN_PLATFORM_HOST,
         activityRequestBrokerCode: 'PROFILE_FILE_READ_FAILED',
       );
+}
+
+final class _HubPolicyClient extends _WidgetRoutingPolicyClient {
+  final _grants = _HubGrants();
+  final _intents = CacheIntentStore();
+
+  @override
+  _HubGrants get enhancementGrants => _grants;
+  @override
+  CacheIntentStore get targetOperationIntentClient => _intents;
+
+  @override
+  Future<RuntimeConfigView> getRuntimeConfig(String profileId,
+          {required int observationLimit,
+          required int metricSampleLimit,
+          required int changeHistoryLimit}) async =>
+      (await super.getRuntimeConfig(profileId,
+              observationLimit: observationLimit,
+              metricSampleLimit: metricSampleLimit,
+              changeHistoryLimit: changeHistoryLimit))
+          .copyWith(configurationRevision: grant_fixture.h());
+}
+
+final class _HubGrants extends grant_fixture.Grants {
+  @override
+  Future<pb.ReadEnhancementGrantsResponse> read(String profileId) async {
+    final response = await super.read(profileId);
+    for (final slot in response.slots) {
+      slot.record
+        ..origin = 'explicit_review_confirm'
+        ..source.profileId = profileId
+        ..source.configurationRevision = response.configurationRevision
+        ..permissions.hedge = true;
+    }
+    return response;
+  }
 }
 
 final class _WidgetRoutingPolicyClient extends MockNetPilotControlV1Client {

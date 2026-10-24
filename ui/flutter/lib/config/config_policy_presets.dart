@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../app_strings.dart';
 import '../bridge/models.dart';
 import '../design/experience_components.dart';
+import '../rules/routing_grant_status.dart';
 
 class ConfigPolicyPresets extends StatefulWidget {
   const ConfigPolicyPresets({
@@ -14,12 +15,14 @@ class ConfigPolicyPresets extends StatefulWidget {
     required this.onLoad,
     required this.onSelect,
     required this.onOpen,
+    this.onOpenGrants,
   });
 
   final BuiltInPolicyCatalogView? catalog;
   final BuiltInPolicyRefView? current;
   final bool busy, loading;
   final VoidCallback onLoad, onOpen;
+  final VoidCallback? onOpenGrants;
   final ValueChanged<BuiltInPolicyResolutionView> onSelect;
 
   @override
@@ -44,8 +47,19 @@ class _ConfigPolicyPresetsState extends State<ConfigPolicyPresets> {
     final t = context.t;
     final policies = widget.catalog?.policies.take(4).toList() ?? [];
     final theme = Theme.of(context);
+    final linkStyle = TextButton.styleFrom(
+      visualDensity: VisualDensity.standard,
+      tapTargetSize: MaterialTapTargetSize.padded,
+      foregroundColor: const Color(0xff1456f0),
+      minimumSize: const Size(48, 28),
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+      textStyle: theme.textTheme.labelSmall?.copyWith(
+        fontWeight: FontWeight.w700,
+      ),
+    );
     Widget tile(BuiltInPolicyResolutionView policy) {
-      final selected = policy.ref == widget.current;
+      final selected = policy.ref.id == widget.current?.id &&
+          policy.ref.version == widget.current?.version;
       final description = t.policyDescription(policy.ref.id);
       final brief = policy.ref.id == 'stable-v1'
           ? (t.isZh ? '减少频繁切换' : 'Fewer path changes')
@@ -111,8 +125,7 @@ class _ConfigPolicyPresetsState extends State<ConfigPolicyPresets> {
                                 child: Text(t.policyName(policy.ref.id),
                                     maxLines: 1,
                                     overflow: TextOverflow.ellipsis,
-                                    style:
-                                        theme.textTheme.labelLarge?.copyWith(
+                                    style: theme.textTheme.labelLarge?.copyWith(
                                       fontSize: 12.5,
                                       fontWeight: FontWeight.w700,
                                       color: selected
@@ -140,8 +153,6 @@ class _ConfigPolicyPresetsState extends State<ConfigPolicyPresets> {
                           if (brief.isNotEmpty) ...[
                             const SizedBox(height: 3),
                             Text(brief,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
                                 style: theme.textTheme.labelSmall?.copyWith(
                                     fontSize: 10.5,
                                     color: const Color(0xff64748b))),
@@ -170,18 +181,8 @@ class _ConfigPolicyPresetsState extends State<ConfigPolicyPresets> {
                 compact: true,
                 trailing: TextButton(
                   onPressed: widget.busy ? null : widget.onOpen,
-                  style: TextButton.styleFrom(
-                    visualDensity: VisualDensity.standard,
-                    tapTargetSize: MaterialTapTargetSize.padded,
-                    foregroundColor: const Color(0xff1456f0),
-                    minimumSize: const Size(48, 28),
-                    padding:
-                        const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                    textStyle: theme.textTheme.labelSmall?.copyWith(
-                      fontWeight: FontWeight.w700,
-                    ),
-                  ),
-                  child: Text(t.isZh ? '详细' : 'Details'),
+                  style: linkStyle,
+                  child: Text(t.routingWorkspaceTitle),
                 ),
               ),
               const SizedBox(height: 2),
@@ -228,6 +229,22 @@ class _ConfigPolicyPresetsState extends State<ConfigPolicyPresets> {
                     ],
                   );
                 }),
+              if (widget.onOpenGrants != null &&
+                  RoutingGrantStatus.maybeOf(context)?.active?.isEmpty == true)
+                Row(children: [
+                  Expanded(
+                      child: Text(
+                          t.isZh
+                              ? '尚未授权换线范围，授权后生效'
+                              : 'No rerouting scope authorized yet · Applies after approval',
+                          style: theme.textTheme.bodySmall)),
+                  const SizedBox(width: 4),
+                  TextButton(
+                      key: const Key('config-policy-zero-grant-cta'),
+                      style: linkStyle,
+                      onPressed: widget.busy ? null : widget.onOpenGrants,
+                      child: Text(t.isZh ? '去授权' : 'Authorize')),
+                ]),
             ]),
       ),
     );

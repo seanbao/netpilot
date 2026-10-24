@@ -7,6 +7,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:netpilot/app/netpilot_theme.dart';
 import 'package:netpilot/app_operation_state.dart';
 import 'package:netpilot/app_route.dart';
+import 'package:netpilot/app_scope/app_vpn_scope_page.dart';
 import 'package:netpilot/app_strings.dart';
 import 'package:netpilot/bridge/daily_use_models.dart';
 import 'package:netpilot/bridge/desktop_control_v1_transport.dart';
@@ -33,7 +34,14 @@ import 'support/tunnel_status_fixtures.dart';
 
 // Give every platform the same port so the test exercises the UI's platform
 // check. The app-scope tile only reads from the port after it is opened.
-class _DailyUse extends Fake implements DailyUseClientPort {}
+class _DailyUse extends Fake implements DailyUseClientPort {
+  @override
+  Future<AppVpnScopeView> appVpnScope(String profileId) async =>
+      AppVpnScopeView(mode: 'all', packages: const []);
+  @override
+  Future<List<InstalledAppView>> installedApps() async =>
+      const [InstalledAppView(packageName: 'test.reader', label: 'Reader')];
+}
 
 class _HostWithDailyUse extends MockNetPilotControlV1Client {
   _HostWithDailyUse() : super(hostBinding: testControlV1HostBinding());
@@ -343,15 +351,57 @@ void main() {
       await tester.pump();
       expect(find.byType(DesktopProxyTile),
           desktop ? findsOneWidget : findsNothing);
+      controller.selectRoute(HomeRoute.advancedProfiles);
+      await tester.pumpAndSettle();
+      final shortcuts = tester
+          .widgetList<TextButton>(find.descendant(
+              of: find
+                  .ancestor(
+                      of: find
+                          .bySemanticsIdentifier('netpilot.advanced.policy'),
+                      matching: find.byType(Wrap))
+                  .first,
+              matching: find.byType(TextButton)))
+          .map((button) => tester
+              .widget<Text>(find
+                  .descendant(
+                      of: find.byWidget(button), matching: find.byType(Text))
+                  .first)
+              .data);
+      expect(shortcuts, [
+        'Smart routing',
+        'Rule overrides',
+        if (!desktop) 'App VPN scope',
+        'Local drafts'
+      ]);
+      expect(find.byKey(const Key('config-app-scope')),
+          desktop ? findsNothing : findsOneWidget);
+      if (!desktop) {
+        final appScope = find.byKey(const Key('config-app-scope'));
+        final original = controller.contentController.text;
+        controller.contentController.text = '$original\n# draft';
+        await tester.pump();
+        expect(tester.widget<TextButton>(appScope).onPressed, isNull);
+        controller.contentController.text = original;
+        await tester.pump();
+        expect(tester.widget<TextButton>(appScope).onPressed, isNotNull);
+        await tester.ensureVisible(appScope);
+        await tester.tap(appScope);
+        await tester.pumpAndSettle();
+        expect(
+            tester
+                .widget<AppVpnScopePage>(find.byType(AppVpnScopePage))
+                .profileId,
+            saved.profileId);
+        await tester.binding.handlePopRoute();
+        await tester.pumpAndSettle();
+      }
       controller.selectRoute(HomeRoute.advancedPolicy);
       await tester.pump();
       expect(find.text('desktop.yaml'), findsWidgets);
       expect(find.byKey(const Key('routing-app-scope')),
           desktop ? findsNothing : findsOneWidget);
-      expect(find.textContaining('app scope here'),
-          desktop ? findsNothing : findsOneWidget);
-      expect(find.textContaining('Manage proxy strategy here'),
-          desktop ? findsOneWidget : findsNothing);
+      expect(find.textContaining('Ranks candidates only'), findsOneWidget);
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox.shrink());
     });

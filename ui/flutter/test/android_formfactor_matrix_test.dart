@@ -568,8 +568,8 @@ Future<void> _permissions(_Screen m) async {
   await m.show(page(false));
   final scroll = find.byType(Scrollable).first;
   for (final (id, title) in [
-    ('safe', m.s('稳妥优选', 'Safe in-group')),
-    ('boost', m.s('极速下载（推荐）', 'Fastest download (Recommended)')),
+    ('safe', m.s('仅组内优选', 'Original group only')),
+    ('boost', m.s('跨界竞速（推荐）', 'Cross-boundary + race (Recommended)')),
     ('custom', m.s('自定义边界', 'Custom boundaries')),
   ]) {
     final card = _key('grant-preset-$id');

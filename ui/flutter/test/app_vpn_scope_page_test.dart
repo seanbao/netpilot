@@ -159,47 +159,37 @@ void main() {
     });
   }
 
-  for (final nearLimit in [false, true]) {
-    testWidgets(
-        'exclude presets use installed matches and respect the cap $nearLimit',
-        (tester) async {
-      tester.view.devicePixelRatio = 1;
-      tester.view.physicalSize = const Size(360, 800);
-      addTearDown(tester.view.reset);
-      final client = _Client()
-        ..scope = AppVpnScopeView(
-            mode: 'exclude',
-            packages: [
-              if (nearLimit)
-                for (var i = 0; i < 511; i++) 'org.old.app$i'
-            ],
-            configurationRevision: 'revision-a')
-        ..apps = const [
-          InstalledAppView(
-              packageName: 'com.eg.android.AlipayGphone', label: 'Alipay'),
-          InstalledAppView(packageName: 'com.icbc', label: 'Mobile Banking'),
-          InstalledAppView(
-              packageName: 'com.icbc.lookalike', label: 'Other app'),
-          InstalledAppView(
-              packageName: 'tv.danmaku.bili.lookalike', label: 'Other video'),
-        ];
-      await tester.pumpWidget(_app(client, scale: 1.3));
-      await tester.pumpAndSettle();
-      final preset = find.widgetWithText(ActionChip, 'Banking & Pay (2)');
-      await _reveal(tester, preset);
-      expect(find.textContaining('Domestic Media & Social'), findsNothing);
-      expect(tester.widget<ActionChip>(preset).onPressed == null, nearLimit);
-      expect(tester.getSize(preset).height, greaterThanOrEqualTo(48));
-      if (!nearLimit) {
-        await tester.tap(preset);
-        await tester.pumpAndSettle();
-        expect(find.text('2 selected / 4 apps'), findsOneWidget);
-        expect(tester.widget<ActionChip>(preset).onPressed, isNull);
-      }
-      expect(client.calls, isEmpty);
-      expect(tester.takeException(), isNull);
-    });
-  }
+  testWidgets(
+      'exclude mode stays vendor-neutral without hardcoded third-party presets',
+      (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(360, 800);
+    addTearDown(tester.view.reset);
+    final client = _Client()
+      ..scope = AppVpnScopeView(
+          mode: 'exclude',
+          packages: const [],
+          configurationRevision: 'revision-a')
+      ..apps = const [
+        InstalledAppView(packageName: 'org.example.alpha', label: 'Alpha'),
+        InstalledAppView(packageName: 'org.example.beta', label: 'Beta'),
+        InstalledAppView(packageName: 'com.other.gamma', label: 'Gamma'),
+      ];
+    await tester.pumpWidget(_app(client, scale: 1.3));
+    await tester.pumpAndSettle();
+    expect(find.byType(ActionChip), findsNothing);
+    final search = find.byKey(const Key('app-scope-search'));
+    await _reveal(tester, search);
+    await tester.enterText(search, 'org.example');
+    await tester.pumpAndSettle();
+    final selectMatching = find.byKey(const Key('app-scope-select-matching'));
+    await _reveal(tester, selectMatching);
+    await tester.tap(selectMatching);
+    await tester.pumpAndSettle();
+    expect(find.text('2 selected / 3 apps'), findsOneWidget);
+    expect(client.calls, isEmpty);
+    expect(tester.takeException(), isNull);
+  });
 
   testWidgets('app rows are lazy and disambiguate labels only where needed',
       (tester) async {

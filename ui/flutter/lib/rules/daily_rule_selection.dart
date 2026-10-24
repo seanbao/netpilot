@@ -633,6 +633,9 @@ class _DailyRuleSelectionState extends State<_DailyRuleSelection> {
       ],
     ]);
     final footer = SliverList.list(children: [
+      // Each daily rule explicitly permits crossing between DIRECT and a proxy.
+      owner._rankingContext(
+          crossesOrRaces: selected.isNotEmpty, canNavigate: !writing),
       const SizedBox(height: 12),
       Text(
         msg('直连时，网站可能看到当前网络的公网 IP。经代理连接时，代理能看到连接目标。',

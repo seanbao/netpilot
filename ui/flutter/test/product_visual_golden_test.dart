@@ -22,6 +22,7 @@ import 'package:netpilot/home/home_status_explanation.dart';
 import 'package:netpilot/home/ordinary_traffic_entry.dart';
 import 'package:netpilot/help/netpilot_help_center.dart';
 import 'package:netpilot/rules/routing_intervention_panel.dart';
+import 'package:netpilot/rules/routing_grant_status.dart';
 
 import 'support/product_test_fonts.dart';
 
@@ -101,49 +102,70 @@ void main() {
         ),
     ];
     final picked = <BuiltInPolicyResolutionView>[];
-    await tester.pumpWidget(_productSurface(
-      Padding(
-        padding: const EdgeInsets.all(10),
-        child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Expanded(
-            flex: 4,
-            child: ConfigPolicyPresets(
-              catalog: BuiltInPolicyCatalogView(
-                profileId: _runningVisualProfile.id,
-                profileContentSha256: _runningVisualProfile.contentSha256,
-                policies: policies,
-                stateVersion: _runningVisualRuntime.stateVersion,
-                catalogSha256: '',
-              ),
-              current: policies.first.ref,
-              busy: false,
-              loading: false,
-              onLoad: () {},
-              onSelect: picked.add,
-              onOpen: () {},
-            ),
-          ),
-          const SizedBox(width: 8),
-          Expanded(
-            flex: 8,
-            child: OrdinaryTrafficEntry(
-              safetyFences: true,
-              client: _EmptyVisualGrants(),
+    final grants = _EmptyVisualGrants();
+    Widget surface(double scale) => _productSurface(
+          RoutingGrantReader(
+              client: grants,
               profileId: _runningVisualProfile.id,
               configurationRevision: 'fixture-revision',
-              connected: true,
-              onOpen: () async {},
-            ),
-          ),
-        ]),
-      ),
-      language: AppLanguage.zh,
-    ));
+              child: Padding(
+                padding: const EdgeInsets.all(10),
+                child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Expanded(
+                        flex: 4,
+                        child: ConfigPolicyPresets(
+                          catalog: BuiltInPolicyCatalogView(
+                            profileId: _runningVisualProfile.id,
+                            profileContentSha256:
+                                _runningVisualProfile.contentSha256,
+                            policies: policies,
+                            stateVersion: _runningVisualRuntime.stateVersion,
+                            catalogSha256: '',
+                          ),
+                          current: policies.first.ref,
+                          busy: false,
+                          loading: false,
+                          onLoad: () {},
+                          onSelect: picked.add,
+                          onOpen: () {},
+                          onOpenGrants: () {},
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        flex: 8,
+                        child: OrdinaryTrafficEntry(
+                          safetyFences: true,
+                          client: grants,
+                          profileId: _runningVisualProfile.id,
+                          configurationRevision: 'fixture-revision',
+                          connected: true,
+                          onOpen: () async {},
+                        ),
+                      ),
+                    ]),
+              )),
+          language: AppLanguage.zh,
+          textScale: scale,
+        );
+    await tester.pumpWidget(surface(1));
     await tester.pumpAndSettle();
     expect(find.text('安全边界'), findsOneWidget);
     expect(tester.takeException(), isNull);
     await expectLater(find.byKey(const Key('product-preview')),
         matchesGoldenFile('goldens/aerogrid_policy_wide.png'));
+    await tester.pumpWidget(surface(1.3));
+    await tester.pumpAndSettle();
+    for (final label in ['智能选路', '组内候选优选', '智能均衡', '稳定优先', '尚未授权换线范围，授权后生效']) {
+      final text = tester.renderObject<RenderParagraph>(find.text(label));
+      expect(text.didExceedMaxLines, isFalse, reason: label);
+    }
+    expect(find.byKey(const Key('config-policy-zero-grant-cta')).hitTestable(),
+        findsOneWidget);
+    expect(tester.takeException(), isNull);
+    await _preview(tester, 'smart-routing-policy-1.3x');
     await tester.tap(find.text('稳定优先'));
     expect(picked.single.ref, policies[1].ref);
   });

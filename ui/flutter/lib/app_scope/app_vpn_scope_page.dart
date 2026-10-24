@@ -10,45 +10,6 @@ import '../bridge/control_v1_errors.dart';
 import '../bridge/daily_use_models.dart';
 import 'app_launcher_icon.dart';
 
-const _bypassPresets = [
-  (
-    zh: '金融支付',
-    en: 'Banking & Pay',
-    packages: {
-      'com.eg.android.AlipayGphone',
-      'com.unionpay',
-      'cmb.pb',
-      'com.chinamworld.main',
-      'com.chinamworld.bocmbci',
-      'com.icbc',
-      'com.android.bankabc',
-      'com.bankcomm.Bankcomm',
-      'com.citic.mobilebank',
-      'cn.com.cmbc.newmbank',
-      'com.pingan.bank',
-    },
-  ),
-  (
-    zh: '国内影音社交',
-    en: 'Domestic Media & Social',
-    packages: {
-      'com.tencent.mm',
-      'com.tencent.mobileqq',
-      'com.sina.weibo',
-      'com.xingin.xhs',
-      'com.ss.android.ugc.aweme',
-      'com.smile.gifmaker',
-      'tv.danmaku.bili',
-      'com.tencent.qqlive',
-      'com.qiyi.video',
-      'com.youku.phone',
-      'com.hunantv.imgo.activity',
-      'com.netease.cloudmusic',
-      'com.tencent.qqmusic',
-    },
-  ),
-];
-
 /// Edits one captured profile. Running updates use the Host's durable artifact
 /// replacement path; the form never issues a separate implicit VPN Start.
 class AppVpnScopePage extends StatefulWidget {
@@ -751,7 +712,6 @@ class _AppVpnScopePageState extends State<AppVpnScopePage> {
             spacing: 6,
             crossAxisAlignment: WrapCrossAlignment.center,
             children: [
-              if (_mode == 'exclude') ..._quickBypassPresets(),
               if (hasAppKinds)
                 for (final (kind, label) in [
                   (null, text('全部', 'All apps')),
@@ -817,31 +777,6 @@ class _AppVpnScopePageState extends State<AppVpnScopePage> {
         ],
       ),
     );
-  }
-
-  List<Widget> _quickBypassPresets() {
-    final chips = <Widget>[];
-    for (final preset in _bypassPresets) {
-      final matches =
-          _installedPackages.where(preset.packages.contains).toSet();
-      if (matches.isEmpty) continue;
-      final additions = matches.difference(_selected);
-      chips.add(ActionChip(
-        avatar: Icon(
-            additions.isEmpty ? Icons.check_rounded : Icons.add_rounded,
-            size: 18),
-        label: Text('${text(preset.zh, preset.en)} (${matches.length})'),
-        materialTapTargetSize: MaterialTapTargetSize.padded,
-        visualDensity: VisualDensity.standard,
-        onPressed: _editingBlocked ||
-                additions.isEmpty ||
-                _selected.length + additions.length >
-                    AppVpnScopeView.maxPackages
-            ? null
-            : () => _selectMatching(additions),
-      ));
-    }
-    return chips;
   }
 
   Widget _scopeModes(BuildContext context) {

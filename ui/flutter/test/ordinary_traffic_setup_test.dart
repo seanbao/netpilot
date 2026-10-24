@@ -334,29 +334,50 @@ void main() {
     await t.pumpWidget(const SizedBox());
   });
 
-  testWidgets('setup shows the map action after the grant is saved', (t) async {
-    final host = _GuidedMatchHost([rule(0, kind: 'Match')]);
-    var finished = 0;
-    await show(t, host,
-        ordinaryTraffic: true, onOrdinarySetupFinished: () => finished++);
-    expect(find.byKey(const Key('ordinary-guide-finish')), findsNothing);
-    expect(host.sends, 0);
-    await t.tap(find.byKey(const Key('daily-rule-0')));
-    await t.pumpAndSettle();
-    final save = find.byKey(const Key('daily-save'));
-    await t.ensureVisible(save);
-    await t.tap(save);
-    await t.pumpAndSettle();
-    expect(host.sends, 1);
-    expect(finished, 1);
-    expect(find.text('换线许可已保存'), findsOneWidget);
-    expect(find.textContaining('符合所选规则的新 TCP 连接'), findsOneWidget);
-    expect(find.textContaining('实际换线会显示在线路图'), findsOneWidget);
-    await t.tap(find.byKey(const Key('ordinary-guide-finish')));
-    await t.pumpAndSettle();
-    expect(finished, 1);
-    await t.pumpWidget(const SizedBox());
-  });
+  for (final size in [const Size(360, 640), const Size(1070, 760)]) {
+    testWidgets('saved guide links to ranking, apps and the map at $size',
+        (t) async {
+      final host = _GuidedMatchHost([rule(0, kind: 'Match')]);
+      var finished = 0, policies = 0, apps = 0;
+      await show(t, host,
+          ordinaryTraffic: true,
+          onOrdinarySetupFinished: () => finished++,
+          viewport: size,
+          textScale: 1.3,
+          currentPolicyName: '稳定优先',
+          onOpenRoutingPolicy: () => policies++,
+          onOpenAppScope: () => apps++);
+      expect(find.byKey(const Key('ordinary-guide-finish')), findsNothing);
+      expect(host.sends, 0);
+      await t.ensureVisible(find.byKey(const Key('daily-rule-0')));
+      await t.tap(find.byKey(const Key('daily-rule-0')));
+      await t.pumpAndSettle();
+      final save = find.byKey(const Key('daily-save'));
+      await t.ensureVisible(save);
+      await t.tap(save);
+      await t.pumpAndSettle();
+      expect(host.sends, 1);
+      expect(finished, 1);
+      expect(find.text('换线授权已保存'), findsOneWidget);
+      expect(find.text('✓ 排序偏好：稳定优先'), findsOneWidget);
+      for (final key in [
+        'ordinary-guide-open-policy',
+        'ordinary-guide-open-app-scope'
+      ]) {
+        final action = find.byKey(Key(key));
+        await t.ensureVisible(action);
+        await t.tap(action);
+      }
+      expect((policies, apps, host.sends), (1, 1, 1));
+      expect(t.takeException(), isNull);
+      expect(find.textContaining('符合所选规则的新 TCP 连接'), findsOneWidget);
+      expect(find.textContaining('实际换线会显示在线路图'), findsOneWidget);
+      await t.tap(find.byKey(const Key('ordinary-guide-finish')));
+      await t.pumpAndSettle();
+      expect(finished, 1);
+      await t.pumpWidget(const SizedBox());
+    });
+  }
 
   testWidgets('guided default keeps the chosen backup after a long pause',
       (t) async {

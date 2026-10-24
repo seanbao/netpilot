@@ -169,8 +169,10 @@ class AppStrings {
   String get languageSetting => isZh ? '语言' : 'Language';
   String get switchLanguage => isZh ? 'Switch to English' : '切换到中文';
   String get settings => isZh ? '设置' : 'Settings';
-  String get routingWorkspaceTitle => isZh ? '选路与分流' : 'Routing & apps';
-  String get rulesWorkspaceTitle => isZh ? '规则与授权' : 'Rules & permissions';
+  String get routingWorkspaceTitle => isZh ? '智能选路' : 'Smart routing';
+  String get rulesWorkspaceTitle => isZh ? '覆盖规则' : 'Rule overrides';
+  String get appScopeTitle => isZh ? '应用分流' : 'App VPN scope';
+  String get rankingPreference => isZh ? '排序偏好' : 'Ranking preference';
   String get reroutingPermissionsTitle =>
       isZh ? '换线授权' : 'Rerouting permissions';
   String get savedReroutingPermission => isZh
@@ -250,8 +252,8 @@ class AppStrings {
       ? '区分策略参数、规则和增强授权'
       : 'Distinguish strategy parameters, rules, and enhancement permissions';
   String get helpStrategies => isZh
-      ? '原配置默认决定选路。策略只在明确获准的范围内调整偏好和失败回退，不会因选择预设就获得增强权限。参数和应用范围在“配置 → 选路与分流”管理；规则和增强授权在“配置 → 规则与授权”管理。高级参数单独修改后保存为自定义策略。TCP 只在发送业务数据前有限尝试备用路径；UDP 只选一条路径建立会话，不复制或重放报文。'
-      : 'The original profile controls routing by default. Strategies adjust preferences and fallback only within explicitly permitted scope; choosing a preset does not grant enhancement permission. Manage parameters and app scope in Setup → Routing & apps, and permissions in Setup → Rules & permissions. Editing advanced parameters saves a custom strategy. TCP may try a backup only before application data is sent. UDP selects one path and does not duplicate or replay datagrams.';
+      ? '原配置默认决定选路。策略只在明确获准的范围内调整偏好和失败回退，不会因选择预设就获得增强权限。在“配置 → 智能选路”管理换线授权、安全边界和授权范围内的排序偏好。“覆盖规则”管理先于 YAML 匹配的静态规则、持久修复和规则草稿。高级参数单独修改后保存为自定义策略。TCP 只在发送业务数据前有限尝试备用路径；UDP 只选一条路径建立会话，不复制或重放报文。'
+      : 'The original profile controls routing by default. Strategies adjust preferences and fallback only within explicitly permitted scope; choosing a preset does not grant enhancement permission. Manage rerouting scopes, boundaries and ranking preferences in Setup → Smart routing. Rule overrides manages static rules matched before YAML, persistent repairs and rule drafts. Editing advanced parameters saves a custom strategy. TCP may try a backup only before application data is sent. UDP selects one path and does not duplicate or replay datagrams.';
   String get helpFixedRule => isZh
       ? '固定规则命中后只允许指定路径，适合必须直连或必须走某个出口的目标。该路径不可用时不会自动越界。'
       : 'A fixed rule allows only one specified path. Use it when a target must be direct or use a particular outbound; failure does not permit an out-of-scope path.';
@@ -528,8 +530,8 @@ class AppStrings {
   String get currentStrategy => isZh ? '当前策略' : 'Current strategy';
   String get chooseStrategy => isZh ? '选择策略' : 'Choose a strategy';
   String get chooseStrategyHint => isZh
-      ? '预设调整获准范围内的选择偏好，不授予改路权限。高级参数从“配置 → 选路与分流”进入。'
-      : 'Presets adjust preferences within permitted scope and do not grant rerouting permission. Advanced parameters are in Setup → Routing & apps.';
+      ? '预设调整获准范围内的选择偏好，不授予改路权限。换线授权、安全边界和高级参数都在“配置 → 智能选路”管理。'
+      : 'Presets adjust preferences within permitted scope and do not grant rerouting permission. Manage rerouting permissions, boundaries and advanced parameters in Setup → Smart routing.';
   String get builtInStrategy => isZh ? '内置策略' : 'Built-in policy';
   String get customStrategy => isZh ? '自定义策略' : 'Custom policy';
   String get customStrategyDescription =>

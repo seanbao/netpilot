@@ -141,6 +141,8 @@ Future<EnhancementGrantsPage> _permissions(
     profileId: _profile.id,
     profileName: _profile.sourceName,
     ordinaryTraffic: ordinary,
+    currentPolicyId: 'smart-balanced-v1',
+    currentPolicyName: '智能均衡',
     restoreGrantSha256: restore ? grant_fixture.h() : null,
     isCurrent: _current,
     nowMs: () => _readAt,

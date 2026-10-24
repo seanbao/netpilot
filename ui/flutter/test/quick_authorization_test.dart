@@ -171,8 +171,11 @@ void main() {
             }
           }
 
-          expect(find.text(zh ? '稳妥优选' : 'Safe in-group'), findsOneWidget);
-          expect(find.text(zh ? '极速下载（推荐）' : 'Fastest download (Recommended)'),
+          expect(
+              find.text(zh ? '仅组内优选' : 'Original group only'), findsOneWidget);
+          expect(
+              find.text(
+                  zh ? '跨界竞速（推荐）' : 'Cross-boundary + race (Recommended)'),
               findsOneWidget);
           expect(find.text(zh ? '自定义边界' : 'Custom boundaries'), findsOneWidget);
           expect(_key('grant-within'), findsNothing);
@@ -420,8 +423,8 @@ void main() {
     await _tap(t, find.text('Actual rules'));
     await _tap(t, find.byType(RadioListTile<int>).first);
     expect(find.textContaining('No eligible proxy group'), findsOneWidget);
-    expect(find.text('Fastest download'), findsOneWidget);
-    expect(find.text('Fastest download (Recommended)'), findsNothing);
+    expect(find.text('Cross-boundary + race'), findsOneWidget);
+    expect(find.text('Cross-boundary + race (Recommended)'), findsNothing);
     final fastest = _key('grant-preset-boost');
     expect(t.widget<Semantics>(fastest).properties.enabled, isFalse);
     await _tap(t, fastest);
@@ -463,6 +466,35 @@ void main() {
         contains('racing is off'));
     expect(client.previews, 2);
     expect(client.sends, 0);
+  });
+
+  testWidgets(
+      'grant preset advice leaves ranking and permissions under explicit control',
+      (t) async {
+    final client = _ScenarioClient();
+    var opens = 0;
+    await editor.show(t, client,
+        viewport: const Size(360, 640),
+        textScale: 1.3,
+        currentPolicyId: 'stable-v1',
+        currentPolicyName: '稳定优先',
+        onOpenRoutingPolicy: () => opens++);
+    final contextLine = find.text('当前全局排序偏好：「稳定优先」· 授权仅决定允许换线的范围与边界');
+    await t.scrollUntilVisible(contextLine, 150,
+        scrollable: find.byType(Scrollable).first);
+    await _tap(t, _key('grant-preset-safe'));
+    expect(find.text('调整排序偏好'), findsNothing);
+    await _tap(t, _key('grant-preset-boost'));
+    expect(client.previews, 0);
+    expect(opens, 0);
+    await _tap(t, find.text('调整排序偏好'));
+    expect(opens, 1);
+    await _tap(t, _key('grant-quick-preview-fastest'));
+    expect(client.lastPreview!.permissions.hedge, isTrue);
+    expect(find.text('调整排序偏好').last, findsOneWidget);
+    await _tap(t, _key('grant-confirm'));
+    expect((client.sends, opens), (1, 1));
+    expect(t.takeException(), isNull);
   });
 
   testWidgets('each Config boundary and Review open the scenario editor',

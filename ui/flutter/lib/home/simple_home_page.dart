@@ -87,6 +87,9 @@ class SimpleHomePage extends StatelessWidget {
     this.introduceProfile = false,
     this.introducedProfileRoutingAvailable = false,
     this.onConfigureIntroducedProfileRouting,
+    this.currentPolicyLabel,
+    this.onOpenIntroducedProfileAppScope,
+    this.introducedProfileAppScopeSummary,
     this.onDismissProfileIntroduction,
     this.onOpenQuickSettingsGuide,
     this.onAcknowledgeQuickSettingsHint,
@@ -134,6 +137,8 @@ class SimpleHomePage extends StatelessWidget {
   final bool introduceProfile;
   final bool introducedProfileRoutingAvailable;
   final VoidCallback? onConfigureIntroducedProfileRouting;
+  final String? currentPolicyLabel, introducedProfileAppScopeSummary;
+  final VoidCallback? onOpenIntroducedProfileAppScope;
   final VoidCallback? onDismissProfileIntroduction;
   final VoidCallback? onOpenQuickSettingsGuide;
   final VoidCallback? onAcknowledgeQuickSettingsHint;
@@ -259,6 +264,9 @@ class SimpleHomePage extends StatelessWidget {
         onConfigureIntroducedProfileRouting != null;
     Widget? introduction;
     if (setupInProgress) {
+      final policyLabel = currentPolicyLabel ??
+          routingPolicyName(t, routingPolicyPresentation(runtimeConfig));
+      final appScope = t.isDesktop ? null : onOpenIntroducedProfileAppScope;
       if (!connectedForSetup) {
         final vpnPrompt = t.isZh
             ? '若弹出系统的 VPN 连接请求，请同意。'
@@ -314,6 +322,17 @@ class SimpleHomePage extends StatelessWidget {
           title:
               t.isZh ? '第 1 步 · 连接这份配置' : 'Step 1 · Connect with this profile',
           body: t.isZh ? '配置已保存。$instruction' : 'Profile saved. $instruction',
+          details: runtimeConfig != null &&
+                  action.canStart &&
+                  !healthNeedsAction &&
+                  !statusReadUnconfirmed
+              ? _BeforeConnectSettings(
+                  policyLabel: policyLabel,
+                  onPolicy: onOpenPolicy,
+                  onAppScope: appScope,
+                  appScopeSummary: introducedProfileAppScopeSummary,
+                  guideIncludesRouting: guideIncludesRouting)
+              : null,
           action: onDismissProfileIntroduction == null
               ? null
               : TextButton(
@@ -347,6 +366,21 @@ class SimpleHomePage extends StatelessWidget {
           body: onDismissProfileIntroduction == null
               ? instruction
               : '$instruction ${t.reopenAutomaticRerouting}',
+          details: runtimeConfig == null
+              ? null
+              : Wrap(spacing: 6, runSpacing: 2, children: [
+                  ActionChip(
+                      key: const Key('home-import-step2-policy'),
+                      label: Text(t.isZh
+                          ? '排序偏好：$policyLabel'
+                          : 'Ranking: $policyLabel'),
+                      onPressed: busy ? null : onOpenPolicy),
+                  if (appScope != null)
+                    ActionChip(
+                        key: const Key('home-import-step2-app-scope'),
+                        label: Text(t.appScopeTitle),
+                        onPressed: busy ? null : appScope),
+                ]),
           action: Wrap(
             spacing: 8,
             runSpacing: 4,
@@ -581,6 +615,8 @@ class SimpleHomePage extends StatelessWidget {
                   ),
                 Expanded(
                   child: HomeRoutingGuideScope(
+                    key: ValueKey(
+                        (profile?.id, setupInProgress && !connectedForSetup)),
                     visible: showIntroductionAboveWorkspace &&
                         connectedForSetup &&
                         guideIncludesRouting,
@@ -773,17 +809,86 @@ class SimpleHomePage extends StatelessWidget {
   }
 }
 
+class _BeforeConnectSettings extends StatelessWidget {
+  const _BeforeConnectSettings(
+      {required this.policyLabel,
+      required this.onPolicy,
+      required this.onAppScope,
+      required this.appScopeSummary,
+      required this.guideIncludesRouting});
+  final String policyLabel;
+  final String? appScopeSummary;
+  final VoidCallback onPolicy;
+  final VoidCallback? onAppScope;
+  final bool guideIncludesRouting;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = context.t;
+    final theme = Theme.of(context);
+    Widget row(Key key, String label, String action, VoidCallback open) =>
+        InkWell(
+            key: key,
+            onTap: open,
+            child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                child: Row(children: [
+                  Expanded(
+                      child: Text(label,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: theme.textTheme.bodySmall)),
+                  const SizedBox(width: 6),
+                  Text(action,
+                      style: theme.textTheme.labelMedium
+                          ?.copyWith(color: theme.colorScheme.primary)),
+                  const Icon(Icons.chevron_right, size: 16),
+                ])));
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      Text(t.isZh ? '连接前可先配好' : 'Before you connect',
+          style: theme.textTheme.labelMedium),
+      const SizedBox(height: 2),
+      Material(
+          color: theme.colorScheme.surfaceContainerLow,
+          borderRadius: BorderRadius.circular(8),
+          clipBehavior: Clip.antiAlias,
+          child: Column(children: [
+            row(
+                const Key('home-import-setup-policy'),
+                '${t.rankingPreference} · $policyLabel',
+                t.isZh ? '更改' : 'Change',
+                onPolicy),
+            if (onAppScope != null)
+              row(
+                  const Key('home-import-setup-app-scope'),
+                  '${t.appScopeTitle} · ${appScopeSummary ?? (t.isZh ? '选择走 VPN 或绕过的应用' : 'Choose apps to use or bypass the VPN')}',
+                  t.isZh ? '设置' : 'Set up',
+                  onAppScope!),
+          ])),
+      if (guideIncludesRouting)
+        Padding(
+            padding: const EdgeInsets.only(top: 4),
+            child: Text(
+                t.isZh
+                    ? '连上 VPN 后，第 2 步将继续引导选择允许自动换线的规则。'
+                    : 'After connecting, Step 2 guides you through choosing rules allowed to reroute.',
+                style: theme.textTheme.bodySmall)),
+    ]);
+  }
+}
+
 class _HomeSetupStep extends StatelessWidget {
   const _HomeSetupStep({
     super.key,
     required this.title,
     required this.body,
     this.action,
+    this.details,
   });
 
   final String title;
   final String body;
-  final Widget? action;
+  final Widget? action, details;
 
   @override
   Widget build(BuildContext context) {
@@ -796,6 +901,7 @@ class _HomeSetupStep extends StatelessWidget {
         title: title,
         body: body,
         action: action,
+        details: details,
       );
     }
     final theme = Theme.of(context);
@@ -814,10 +920,15 @@ class _HomeSetupStep extends StatelessWidget {
             color: theme.colorScheme.onSurfaceVariant,
           ),
         ),
+        if (details != null) ...[const SizedBox(height: 4), details!],
       ],
     );
     final control = action;
-    return Padding(
+    return Container(
+      decoration: BoxDecoration(
+        color: theme.colorScheme.surface,
+        borderRadius: BorderRadius.circular(NetPilotRadii.control),
+      ),
       padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
       child: control == null
           ? copy

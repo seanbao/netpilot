@@ -426,7 +426,7 @@ void main() {
     await tester.tap(find.byTooltip('关闭设置'));
     await tester.pumpAndSettle();
     await tester.pumpWidget(buildShell(HomeRoute.advancedPolicy));
-    expect(find.text('Routing & apps'), findsOneWidget);
+    expect(find.text('Smart routing'), findsOneWidget);
     expect(find.text('Connect'), findsOneWidget);
     expect(find.text('Setup'), findsOneWidget);
 
@@ -484,7 +484,7 @@ void main() {
         onPointerCancel: () {},
       ),
     ));
-    expect(find.text('规则与授权'), findsOneWidget);
+    expect(find.text('覆盖规则'), findsOneWidget);
     await tester.tap(find.bySemanticsIdentifier(homeBackSemanticsIdentifier));
     expect(backs, 1);
   });

@@ -4,6 +4,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:netpilot/activity/access_path_map.dart';
 import 'package:netpilot/app/netpilot_theme.dart';
+import 'package:netpilot/app_operation_state.dart';
+import 'package:netpilot/app_route.dart';
 import 'package:netpilot/app_strings.dart';
 import 'package:netpilot/bridge/mock_bridge.dart';
 import 'package:netpilot/bridge/models.dart';
@@ -16,6 +18,7 @@ import 'package:netpilot/home/home_dialogs.dart';
 import 'package:netpilot/home/home_page_presenter.dart';
 import 'package:netpilot/home/home_selector_group_sheet.dart';
 import 'package:netpilot/home/home_selector_selection_result.dart';
+import 'package:netpilot/home/home_shell.dart';
 import 'package:netpilot/home/home_traffic_overview.dart';
 import 'package:netpilot/home/simple_home_page.dart';
 
@@ -1312,81 +1315,144 @@ void main() {
     });
   }
 
-  testWidgets('connected routing guide owns the CTA until dismissed',
-      (tester) async {
-    tester.view.devicePixelRatio = 1;
-    tester.view.physicalSize = const Size(393, 873);
-    addTearDown(tester.view.reset);
-    disableMotion(tester);
-    final owner = trafficOwner('7');
-    final profile = _impactProfile(owner);
-    final snapshot = _impactSnapshot(owner, includeReroutes: false);
-    var showGuide = true;
-    var opens = 0;
-    void noop() {}
+  for (final size in [
+    const Size(360, 640),
+    const Size(393, 873),
+    const Size(844, 390),
+    const Size(1070, 760),
+    const Size(2248, 2480),
+    const Size(2364, 1672)
+  ]) {
+    for (final scale in [1.0, 1.3]) {
+      for (final language in AppLanguage.values) {
+        testWidgets(
+            'import guide keeps settings, rule choice and topology reachable in ${language.name} at $size, ${scale}x',
+            (tester) async {
+          tester.view.devicePixelRatio = 1;
+          tester.view.physicalSize = size;
+          tester.platformDispatcher.textScaleFactorTestValue = scale;
+          addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+          addTearDown(tester.view.reset);
+          disableMotion(tester);
+          final owner = trafficOwner('7');
+          final profile = _impactProfile(owner);
+          final snapshot = _impactSnapshot(owner, includeReroutes: false);
+          var showGuide = true;
+          var opens = 0, policies = 0, apps = 0, rules = 0;
+          var connected = false;
+          late VoidCallback connect;
+          void noop() {}
 
-    await tester.pumpWidget(AppStringsScope(
-      language: AppLanguage.zh,
-      onLanguageChanged: (_) {},
-      child: MaterialApp(
-        theme: NetPilotTheme.data(),
-        home: StatefulBuilder(builder: (context, setState) {
-          return SimpleHomePage(
-            profile: profile,
-            profiles: const [],
-            runtimeConfig: snapshot,
-            tunnelStatus: _impactTunnel(profile),
-            notificationPermission: null,
-            busy: false,
-            stopInProgress: false,
-            failureResolutionInProgress: false,
-            onImport: noop,
-            onSelectProfile: (_) {},
-            onOpenPolicy: noop,
-            onOpenProfiles: noop,
-            onOpenDiagnostics: noop,
-            onStart: noop,
-            onStop: noop,
-            onOpenSystemSettings: noop,
-            connectionInHeader: true,
-            networkWorkspaceActive: true,
-            introduceProfile: showGuide,
-            introducedProfileRoutingAvailable: true,
-            onConfigureIntroducedProfileRouting: noop,
-            onDismissProfileIntroduction: () =>
-                setState(() => showGuide = false),
-            trafficOverview: HomeTrafficOverview(
-              owner: owner,
-              profile: profile,
-              liveWorkspace: true,
-              minimumStateVersion: targetFixtureVersion,
-              read: (_) async => snapshot,
-              onConfigureAdaptiveRouting: () => opens++,
+          await tester.pumpWidget(AppStringsScope(
+            language: language,
+            onLanguageChanged: (_) {},
+            child: MaterialApp(
+              theme: NetPilotTheme.data(),
+              home: StatefulBuilder(builder: (context, setState) {
+                connect = () => setState(() => connected = true);
+                return HomeShell(
+                    route: HomeRoute.home,
+                    operation: const UiOperationState.idle(),
+                    onRouteSelected: (_) {},
+                    page: SimpleHomePage(
+                      profile: profile,
+                      profiles: const [],
+                      runtimeConfig: snapshot,
+                      tunnelStatus: connected
+                          ? _impactTunnel(profile)
+                          : TunnelStatusView.stopped(),
+                      notificationPermission: null,
+                      busy: false,
+                      stopInProgress: false,
+                      failureResolutionInProgress: false,
+                      onImport: noop,
+                      onSelectProfile: (_) {},
+                      currentPolicyLabel:
+                          language == AppLanguage.zh ? '智能均衡' : 'Smart balance',
+                      onOpenPolicy: () => policies++,
+                      onOpenIntroducedProfileAppScope: () => apps++,
+                      onOpenProfiles: noop,
+                      onOpenDiagnostics: noop,
+                      onStart: noop,
+                      onStop: noop,
+                      onOpenSystemSettings: noop,
+                      connectionInHeader: true,
+                      networkWorkspaceActive: true,
+                      introduceProfile: showGuide,
+                      introducedProfileRoutingAvailable: true,
+                      onConfigureIntroducedProfileRouting: () => rules++,
+                      onDismissProfileIntroduction: () =>
+                          setState(() => showGuide = false),
+                      trafficOverview: HomeTrafficOverview(
+                        owner: owner,
+                        profile: profile,
+                        liveWorkspace: true,
+                        minimumStateVersion: targetFixtureVersion,
+                        read: (_) async => snapshot,
+                        onConfigureAdaptiveRouting: () => opens++,
+                      ),
+                    ));
+              }),
             ),
-          );
-        }),
-      ),
-    ));
-    await tester.pumpAndSettle();
-    final guide = find.byKey(const Key('home-first-connection-next-step'));
-    final adaptive = find.byKey(const Key('live-connections-enable-adaptive'));
-    final workspace = tester.state(find.byType(HomeTrafficOverview));
-    expect(guide.hitTestable(), findsOneWidget);
-    expect(find.text('选择规则').hitTestable(), findsOneWidget);
-    expect(adaptive, findsNothing);
-    expect(find.text('查看拓扑'), findsOneWidget);
-    expect(find.byKey(_impactAction), findsNothing);
+          ));
+          await tester.pumpAndSettle();
+          for (final id in [
+            'home-import-setup-policy',
+            'home-import-setup-app-scope'
+          ]) {
+            final entry = find.byKey(Key(id));
+            expect(entry.hitTestable(), findsOneWidget);
+            await tester.ensureVisible(entry);
+            await tester.tap(entry);
+          }
+          expect((policies, apps, rules), (1, 1, 0));
+          expect(find.byKey(const Key('home-import-configure-routing')),
+              findsNothing);
+          connect();
+          await tester.pumpAndSettle();
+          final guide =
+              find.byKey(const Key('home-first-connection-next-step'));
+          final adaptive =
+              find.byKey(const Key('live-connections-enable-adaptive'));
+          final workspace = tester.state(find.byType(HomeTrafficOverview));
+          expect(guide.hitTestable(), findsOneWidget);
+          expect(
+              find
+                  .text(language == AppLanguage.zh ? '选择规则' : 'Choose rules')
+                  .hitTestable(),
+              findsOneWidget);
+          expect(adaptive, findsNothing);
+          expect(
+              find
+                  .text(language == AppLanguage.zh ? '查看拓扑' : 'View topology')
+                  .hitTestable(),
+              findsOneWidget);
+          for (final id in [
+            'home-import-step2-policy',
+            'home-import-step2-app-scope',
+            'home-import-configure-routing'
+          ]) {
+            final entry = find.byKey(Key(id));
+            expect(entry.hitTestable(), findsOneWidget);
+            await tester.tap(entry);
+          }
+          expect((policies, apps, rules), (2, 2, 1));
+          expect(find.byKey(_impactAction), findsNothing);
 
-    await tester.tap(find.text('暂按原配置'));
-    await tester.pumpAndSettle();
-    expect(guide, findsNothing);
-    expect(tester.state(find.byType(HomeTrafficOverview)), same(workspace));
-    expect(adaptive.hitTestable(), findsOneWidget);
-    await tester.tap(adaptive);
-    expect(opens, 1);
-    expect(find.byKey(_impactAction), findsNothing);
-    expect(tester.takeException(), isNull);
-  });
+          await tester.tap(find.text(AppStrings(language).keepYamlForNow));
+          await tester.pumpAndSettle();
+          expect(guide, findsNothing);
+          expect(
+              tester.state(find.byType(HomeTrafficOverview)), same(workspace));
+          expect(adaptive.hitTestable(), findsOneWidget);
+          await tester.tap(adaptive);
+          expect(opens, 1);
+          expect(find.byKey(_impactAction), findsNothing);
+          expect(tester.takeException(), isNull);
+        });
+      }
+    }
+  }
 
   for (final size in [
     const Size(360, 640),
