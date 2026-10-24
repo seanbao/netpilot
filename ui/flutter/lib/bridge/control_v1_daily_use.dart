@@ -26,15 +26,29 @@ typedef DailyUseExecute = Future<control.ExecuteResponse> Function(
 /// One operation family uses the existing negotiated, bounded transport and
 /// durable mutation recovery.
 class ControlV1DailyUseClient
-    implements DailyUseClientPort, ProfileSubscriptionCheckClientPort {
+    implements
+        DailyUseClientPort,
+        ProfileSubscriptionCheckClientPort,
+        SubscriptionQuotaClientPort {
   ControlV1DailyUseClient(this._execute,
       {int Function()? nowMs,
+      this.readSubscriptionQuota,
+      this.clearSubscriptionQuota,
       Future<Map<String, bool>> Function()? readInstalledAppKinds,
       Future<bool> Function(common.Operation)? supportsOperation})
       : _supportsOperation = supportsOperation,
         _readInstalledAppKinds = readInstalledAppKinds,
         _nowMs = nowMs ?? (() => DateTime.now().millisecondsSinceEpoch);
   final DailyUseExecute _execute;
+  final Future<void> Function(String, String)? clearSubscriptionQuota;
+
+  @override
+  Future<void> clearQuota(String profile, String source) async {
+    await clearSubscriptionQuota?.call(profile, source);
+  }
+
+  final Future<SubscriptionQuotaView?> Function(String, String)?
+      readSubscriptionQuota;
   final int Function() _nowMs;
   final Future<bool> Function(common.Operation)? _supportsOperation;
   final Future<Map<String, bool>> Function()? _readInstalledAppKinds;
@@ -79,6 +93,10 @@ class ControlV1DailyUseClient
                     displayUrl: result.subscription.displayUrl,
                     urlSha256: result.subscription.urlSha256,
                     sourceId: result.subscription.sourceId,
+                    quota: result.subscription.sourceId.isEmpty
+                        ? null
+                        : await readSubscriptionQuota?.call(
+                            profileId, result.subscription.sourceId),
                     trustedLanHttps: result.subscription.trustedLanHttps,
                     lastAppliedAt:
                         result.subscription.lastAppliedUnixSeconds.toInt()));

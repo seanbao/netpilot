@@ -45,6 +45,7 @@
     <string name="widget_action_disconnect_description">断开 NetPilot VPN</string>
     <string name="widget_action_open_description">打开 NetPilot</string>
     <string name="widget_body_description">NetPilot。%1$s。</string>
+    <string name="widget_profile_description">%1$s。打开配置列表。</string>
     <string name="widget_body_wide_description">NetPilot。%1$s。%2$s。</string>
     <string name="vpn_android_always_on_stop">请在 Android VPN 设置中关闭「始终开启 VPN」，然后断开 VPN。</string>
     <string name="subscription_update_channel">订阅更新</string>

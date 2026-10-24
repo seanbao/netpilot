@@ -1741,6 +1741,10 @@ class _EnhancementGrantsPageState extends State<EnhancementGrantsPage> {
     try {
       await showModalBottomSheet<void>(
           context: context,
+          sheetAnimationStyle:
+              ExperienceMotion.inspection(context) == Duration.zero
+                  ? AnimationStyle.noAnimation
+                  : null,
           isScrollControlled: true,
           useSafeArea: true,
           showDragHandle: false,

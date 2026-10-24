@@ -148,7 +148,8 @@ class _ProfileLifecyclePageState extends State<ProfileLifecyclePage>
 
   Widget _profileMutationHint() => ExperienceInfoStrip(
         child: Text(widget.recoveringStartup
-            ? _t('正在确认配置和待处理操作…', 'Checking the profile and pending operations…')
+            ? _t(
+                '正在确认配置和待处理操作…', 'Checking the profile and pending operations…')
             : _t('VPN 断开后可修改配置。',
                 'Changes are available once the VPN is confirmed disconnected.')),
       );
@@ -813,6 +814,8 @@ class _ProfileLifecyclePageState extends State<ProfileLifecyclePage>
         command.subscriptionUrlSha256.isNotEmpty &&
         preview.warnings.length == 1 &&
         preview.warnings.single == 'subscription_content_unchanged') {
+      await _load();
+      if (!mounted || !reviewOwnerIsCurrent()) return;
       setState(() => _message = _t('订阅内容与当前配置相同。',
           'The subscription matches the current configuration.'));
       return;
@@ -916,7 +919,14 @@ class _ProfileLifecyclePageState extends State<ProfileLifecyclePage>
                         }))
               ],
             ]));
-    if (!accepted || !mounted) return;
+    if (!accepted || !mounted) {
+      if (mounted &&
+          reviewOwnerIsCurrent() &&
+          command.expectedSubscriptionSourceId.isNotEmpty) {
+        await _load();
+      }
+      return;
+    }
     if (!reviewOwnerIsCurrent()) {
       _selectionChanged();
       return;
@@ -1138,7 +1148,16 @@ class _ProfileLifecyclePageState extends State<ProfileLifecyclePage>
         builder: (_) => _SubscriptionUrlDialog(
             initialUrl: source?.url ?? '',
             initialTrustedLanHttps: source?.trustedLanHttps ?? false));
-    if (choice == null || !mounted) return;
+    if (!mounted) return;
+    if (choice == null) {
+      final client = widget.client;
+      if (source != null && client is SubscriptionQuotaClientPort) {
+        await (client as SubscriptionQuotaClientPort)
+            .clearQuota(state.profileId, source.sourceId);
+        if (mounted && epoch == _ownerEpoch) await _load();
+      }
+      return;
+    }
     if (epoch != _ownerEpoch) {
       _selectionChanged();
       return;
@@ -1614,6 +1633,44 @@ class _ProfileLifecyclePageState extends State<ProfileLifecyclePage>
     ];
   }
 
+  Widget _quotaReadout(SubscriptionQuotaView quota) {
+    String gb(int bytes) => (bytes / 1000000000).toStringAsFixed(2);
+    final captured = quota.captured.toLocal();
+    final checked = TimeOfDay.fromDateTime(captured);
+    final time = MaterialLocalizations.of(context)
+        .formatTimeOfDay(checked, alwaysUse24HourFormat: true);
+    final age = DateTime.now().difference(captured);
+    return Padding(
+      key: const Key('subscription-session-quota'),
+      padding: const EdgeInsets.only(bottom: 12),
+      child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          spacing: 4,
+          children: [
+            if ((quota.remaining, quota.total) case (final left?, final total?)
+                when total > 0) ...[
+              Text(_t('剩余 ${gb(left)} GB / 总计 ${gb(total)} GB',
+                  '${gb(left)} GB left / ${gb(total)} GB total')),
+              ClipRRect(
+                  borderRadius: BorderRadius.circular(4),
+                  child: LinearProgressIndicator(
+                    value: left / total,
+                    minHeight: 4,
+                    color: NetPilotTheme.brand,
+                    backgroundColor: NetPilotTheme.hairline,
+                  )),
+            ],
+            if (quota.expires?.toLocal() case final date?)
+              Text(_t('到期日 ${date.year}年${date.month}月${date.day}日',
+                  'Expires ${MaterialLocalizations.of(context).formatCompactDate(date)}')),
+            Text(
+                _t(!age.isNegative && age.inMinutes == 0 ? '刚才检查' : '检查于 $time',
+                    'Checked $time'),
+                style: Theme.of(context).textTheme.labelSmall),
+          ]),
+    );
+  }
+
   List<Widget> _subscriptionContent(ProfileLifecycleView? state, bool blocked) {
     final checks = _currentSubscriptionChecks;
     final settings = checks?.lastConfirmed;
@@ -1656,6 +1713,8 @@ class _ProfileLifecyclePageState extends State<ProfileLifecyclePage>
                       'Check the HTTPS source manually, then review changes before applying. A failed check preserves this configuration.'),
           action:
               Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            if (state.subscription?.quota case final quota?)
+              _quotaReadout(quota),
             if (state.subscription != null &&
                 state.subscription!.lastAppliedAt > 0) ...[
               Text(

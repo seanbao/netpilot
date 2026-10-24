@@ -406,7 +406,9 @@ void main() {
         matching: find.byKey(const Key('home-selector-switch:Gateway')));
     await tap(gateway);
     expect(reads, 2);
-    expect(find.byType(LinearProgressIndicator).hitTestable(), findsOneWidget);
+    await tester.pump(const Duration(milliseconds: 150));
+    expect(find.descendant(of: modal, matching: find.text('正在刷新')),
+        findsOneWidget);
     expect(find.text('23 ms'), findsOneWidget);
     expect(find.text('51 ms'), findsOneWidget);
     expect(find.text('81 ms'), findsOneWidget);

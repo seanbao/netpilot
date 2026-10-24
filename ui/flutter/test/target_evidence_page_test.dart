@@ -43,8 +43,120 @@ import 'support/controller_owner.dart';
 import 'support/product_test_fonts.dart';
 import 'support/target_evidence_fixtures.dart';
 import 'target_operation_coordinator_test.dart' show VerificationClient;
+import 'ordinary_target_observation_page_test.dart'
+    show ordinaryDetails, ordinaryEvent;
 
 void main() {
+  for (final language in AppLanguage.values) {
+    for (final scale in [1.0, 1.2, 1.3]) {
+      testWidgets(
+          'diagnosis selects one explicit action at $scale in ${language.name}',
+          (tester) async {
+        tester.view.devicePixelRatio = 1;
+        tester.view.physicalSize = const Size(360, 800);
+        addTearDown(tester.view.reset);
+        const now = 1788830090000;
+        final zh = language == AppLanguage.zh;
+        final checks = VerificationClient();
+        final opened = <String>[];
+        final card = find.byKey(const Key('target-diagnosis'));
+        for (final scenario in ['owner', 'unverified', 'verified', 'empty']) {
+          final client = TargetEvidenceFixtureClient();
+          client.firstDetails = switch (scenario) {
+            'owner' || 'unverified' => ordinaryDetails([
+                ordinaryEvent(
+                  observedMs: now - 5,
+                  uid: scenario == 'owner' ? 10042 : null,
+                  outcome: 'deadline',
+                  failure: 'timeout',
+                  actual: 'Exit A',
+                )
+              ], now),
+            'verified' =>
+              targetFixturePage(details: true, scopeStatus: 'current', items: [
+                TargetEvidenceItemView(
+                    target: targetFixtureSummary(targetFixtureIdentity),
+                    detail: targetFixtureDetail(level: 'http'))
+              ]),
+            _ => targetFixturePage(details: true, items: []),
+          };
+          await tester.pumpWidget(AppStringsScope(
+              language: language,
+              onLanguageChanged: (_) {},
+              child: MaterialApp(
+                  home: MediaQuery(
+                      data: MediaQueryData(
+                          textScaler: TextScaler.linear(scale),
+                          disableAnimations: true),
+                      child: TargetDetailsPage(
+                        key: ValueKey(scenario),
+                        troubleshooting: true,
+                        nowUnixMs: now,
+                        target: targetFixtureIdentity,
+                        profile: client.profile,
+                        client: client,
+                        verificationClient: checks,
+                        targetOperations: client.targetOperations,
+                        connectionControlsBuilder: (_,
+                                {required localOperationInProgress,
+                                required compact}) =>
+                            const SizedBox.shrink(),
+                        onOpenDiagnostics: () {},
+                        onChanged: (_) {},
+                        isCurrentOwner: () => true,
+                        resolveOwnerPackage: (event) async =>
+                            event.uid == 10042 ? 'org.example.app' : null,
+                        onOpenAppScope: opened.add,
+                        onOpenEnhancementGrant: (_) => opened.add('routing'),
+                      )))));
+          await tester.pumpAndSettle();
+          if (scenario == 'empty') {
+            expect(card, findsNothing);
+            continue;
+          }
+          await tester.ensureVisible(card);
+          final action = find.descendant(
+              of: card, matching: find.bySubtype<FilledButton>());
+          expect(action, findsOneWidget);
+          expect(tester.getSize(action).height, greaterThanOrEqualTo(48));
+          final label = switch (scenario) {
+            'owner' => zh ? '检查此应用的 VPN 范围' : 'Check this app’s VPN scope',
+            'unverified' => zh ? '按当前规则复查' : 'Check under current rules',
+            _ => zh ? '查看自动换线' : 'Review automatic rerouting',
+          };
+          expect(find.descendant(of: action, matching: find.text(label)),
+              findsOneWidget);
+          expect(
+              find.descendant(
+                  of: card,
+                  matching: find.textContaining(
+                      zh ? '无实测速率' : 'No measured transfer rate')),
+              findsOneWidget);
+          if (scenario != 'verified') {
+            expect(
+                find.descendant(
+                    of: card,
+                    matching: find.textContaining(zh ? '超时' : 'timed out')),
+                findsOneWidget);
+            expect(
+                find.descendant(
+                    of: card, matching: find.textContaining('Exit A')),
+                findsOneWidget);
+          } else {
+            expect(
+                find.descendant(
+                    of: card, matching: find.textContaining('12 ms')),
+                findsOneWidget);
+          }
+          if (scenario != 'unverified') await tester.tap(action);
+          expect(checks.begins, 0);
+          expect(tester.takeException(), isNull);
+        }
+        expect(opened, ['org.example.app', 'routing']);
+      });
+    }
+  }
+
   setUpAll(loadProductTestFonts);
   for (final size in [
     const Size(360, 640),

@@ -58,7 +58,10 @@ internal class AndroidProfileSubscriptionFetcher(
     )
     private val admission = Semaphore(1)
 
-    fun fetch(request: FetchProfileSubscriptionRequest): FetchProfileSubscriptionResponse {
+    fun fetch(
+        request: FetchProfileSubscriptionRequest,
+        quotaSession: AndroidSubscriptionQuotaSession? = null,
+    ): FetchProfileSubscriptionResponse {
         val trustedLan = request.trustedLanHttps
         val original = subscriptionUri(request.url, trustedLan)
         require(subscriptionSHA256(request.url.toByteArray(Charsets.UTF_8)) == request.expectedUrlSha256) {
@@ -70,16 +73,17 @@ internal class AndroidProfileSubscriptionFetcher(
         val phase = AtomicReference(AndroidSubscriptionDownloadPhase.PHYSICAL_NETWORK)
         val deadline = monotonicMs() + deadlineMs
         val future = try {
-            worker.submit<FetchProfileSubscriptionResponse> {
-                download(original, request.expectedUrlSha256, trustedLan, deadline, cancelled, delivery, phase)
+            worker.submit<Pair<FetchProfileSubscriptionResponse, AndroidSubscriptionQuota?>> {
+                download(original, request.expectedUrlSha256, trustedLan, deadline, cancelled, delivery, phase, quotaSession != null)
             }
         } catch (_: Exception) {
             admission.release()
             throw IllegalStateException("a subscription download is already in progress")
         }
         try {
-            val response = future.get(deadlineMs, TimeUnit.MILLISECONDS)
+            val (response, quota) = future.get(deadlineMs, TimeUnit.MILLISECONDS)
             delivery.claim()
+            quotaSession?.stage(response, quota)
             return response
         } catch (failure: Exception) {
             val safeFailure = AndroidSubscriptionDownloadException.from(phase.get(), failure)
@@ -97,7 +101,7 @@ internal class AndroidProfileSubscriptionFetcher(
         } finally { admission.release() }
     }
 
-    private fun download(original: URI, sourceHash: String, trustedLan: Boolean, deadline: Long, cancelled: AtomicBoolean, delivery: SubscriptionLeaseDelivery, phase: AtomicReference<AndroidSubscriptionDownloadPhase>): FetchProfileSubscriptionResponse {
+    private fun download(original: URI, sourceHash: String, trustedLan: Boolean, deadline: Long, cancelled: AtomicBoolean, delivery: SubscriptionLeaseDelivery, phase: AtomicReference<AndroidSubscriptionDownloadPhase>, captureQuota: Boolean): Pair<FetchProfileSubscriptionResponse, AndroidSubscriptionQuota?> {
         fun remaining(): Int {
             val remaining = deadline - monotonicMs()
             check(!cancelled.get() && !Thread.currentThread().isInterrupted && remaining > 0) { "subscription deadline elapsed" }
@@ -200,8 +204,11 @@ internal class AndroidProfileSubscriptionFetcher(
                     remaining()
                     val result = FetchProfileSubscriptionResponse.newBuilder()
                         .setLease(requireNotNull(uploaded).contentLease).setSourceUrlSha256(sourceHash).build()
+                    val quota = if (captureQuota) AndroidSubscriptionQuota.parse(
+                        response.headers.values("Subscription-Userinfo").singleOrNull(), System.currentTimeMillis(),
+                    ) else null
                     published = true
-                    return result
+                    return result to quota
                 } finally { response.close() }
             }
             error("subscription redirect limit reached")

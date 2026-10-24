@@ -518,6 +518,29 @@ class HomePagePresenter {
       ));
     }
 
+    Future<String?> resolveOwnerPackage(
+        OrdinaryTargetObservationView event) async {
+      final uid = event.uid;
+      if (!currentLiveScope() ||
+          liveOwner == null ||
+          uid == null ||
+          event.profileId != profile?.id ||
+          event.profileContentSha256 != profile?.contentSha256 ||
+          event.configurationRevision != liveRevision ||
+          event.artifactSha256 != liveOwner.artifact.configSha256 ||
+          event.validUntilUnixMs <= DateTime.now().millisecondsSinceEpoch) {
+        return null;
+      }
+      return controller.androidInspections?.packageForUid(uid);
+    }
+
+    final manageOwnerScope = controller.dailyUseClient != null &&
+            liveOwner != null &&
+            !interactionsBlocked &&
+            !state.profileEditor.hasUnsavedChanges
+        ? (String package) => openAppScope(initialSearchQuery: package)
+        : null;
+
     final openTarget = targetEvidenceClient == null || liveOwner == null
         ? null
         : (TargetIdentityView target) {
@@ -532,6 +555,8 @@ class HomePagePresenter {
                       profile: profile,
                       target: target,
                       prioritizeRoutingHistory: true,
+                      resolveOwnerPackage: resolveOwnerPackage,
+                      onOpenAppScope: manageOwnerScope,
                       reviewedConfigurationRevision: liveRevision ?? '',
                       authority: controller,
                       isCurrentOwner: currentLiveScope,
@@ -632,6 +657,8 @@ class HomePagePresenter {
           initialFocusedTarget:
               state.route == HomeRoute.activity ? focusedTarget : null,
           preferRecentProblems: preferRecentProblems,
+          resolveOwnerPackage: resolveOwnerPackage,
+          onOpenAppScope: manageOwnerScope,
           spatialByDefault: spatialByDefault,
           onSpatialChanged: onSpatialChanged,
           tunnelStatus: state.tunnelAuthorityReady ? state.tunnelStatus : null,

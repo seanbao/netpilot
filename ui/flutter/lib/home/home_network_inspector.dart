@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import '../app_scope/app_launcher_icon.dart';
 
 import '../activity/access_path_map.dart';
+import '../activity/target_diagnosis.dart';
 import '../activity/target_evidence_presentation.dart';
 import '../activity/target_recent_result.dart';
 import '../app/netpilot_theme.dart';
@@ -626,6 +627,33 @@ class HomeLineDetails extends StatelessWidget {
       action();
     }
 
+    final flow = line.observation;
+    final sample = line.transfer;
+    final check = onCheck != null && canVerifyObservedTarget(target)
+        ? () => open(() => onCheck!(target))
+        : null;
+    final scope = package != null && onManageAppScope != null
+        ? () => open(() => onManageAppScope!(package))
+        : null;
+    final outcome = switch (flow.reason.trim().toLowerCase()) {
+      'timeout' ||
+      'deadline exceeded' =>
+        text('本次尝试超时。', 'This attempt timed out.'),
+      'connection refused' => text('连接被拒绝。', 'The connection was refused.'),
+      'closed without downstream traffic' =>
+        text('连接已结束，未收到下行数据。', 'The connection closed without receiving data.'),
+      'pre-connect candidate failed before winner' => text(
+          '这条候选线路未能建立连接，其他线路可能已连通。',
+          'This candidate failed to connect. Another path may have connected.'),
+      _ when flow.uploadBytes > 0 && flow.downloadBytes > 0 =>
+        text('这条连接已收发数据。', 'This connection sent and received data.'),
+      _ => text('已记录连接，尚无法确认访问结果。',
+          'A connection was observed. Its outcome is unknown.'),
+    };
+    final canInvestigate = scope != null ||
+        check != null ||
+        onAdjustRouting != null ||
+        onOpen != null;
     final style = OutlinedButton.styleFrom(
         minimumSize: const Size(48, 48), visualDensity: VisualDensity.standard);
     return ScaffoldMessenger(
@@ -675,19 +703,29 @@ class HomeLineDetails extends StatelessWidget {
                         ),
                       ),
                     const SizedBox(height: 8),
+                    TargetDiagnosisCard(
+                      outcome: outcome,
+                      exitPath: homeNetworkPath(context, line),
+                      throughput: sample == null
+                          ? null
+                          : '↑ ${homeNetworkTransferRate(sample.averageUploadBytesPerSecond)} · ↓ ${homeNetworkTransferRate(sample.averageDownloadBytesPerSecond)}',
+                      checkScope: scope,
+                      scopeKey: const Key('network-line-app-scope'),
+                      checkRules: check,
+                      checkKey: const Key('network-line-check'),
+                      reviewRouting: onAdjustRouting == null
+                          ? null
+                          : () => open(() => onAdjustRouting!(target)),
+                      openRecords: onOpen == null
+                          ? null
+                          : () => open(() => onOpen!(target)),
+                      copyTarget: () => _copy(context, endpoint),
+                    ),
+                    const SizedBox(height: 8),
                     Wrap(spacing: 8, runSpacing: 4, children: [
                       if (onCloseConnection case final close?)
                         _CloseConnectionButton(
                             onClose: close, inPane: inPane, haptics: haptics),
-                      if (package != null && onManageAppScope != null)
-                        OutlinedButton.icon(
-                          key: const Key('network-line-app-scope'),
-                          onPressed: () =>
-                              open(() => onManageAppScope!(package)),
-                          style: style,
-                          icon: const Icon(Icons.apps_outlined),
-                          label: Text(text('管理此应用分流', 'Manage app VPN scope')),
-                        ),
                       if (onAdjustRouting != null)
                         OutlinedButton.icon(
                           key: const Key('network-line-adjust-routing'),
@@ -697,20 +735,19 @@ class HomeLineDetails extends StatelessWidget {
                           label:
                               Text(text('为此目标设置路线', 'Route this destination')),
                         ),
-                      OutlinedButton.icon(
-                        key: const Key('network-line-copy'),
-                        onPressed: () => _copy(context, endpoint),
-                        style: style,
-                        icon: const Icon(Icons.copy_rounded),
-                        label: Text(text('复制目标', 'Copy destination')),
-                      ),
-                      if (onCheck != null && canVerifyObservedTarget(target))
-                        FilledButton.icon(
+                      if (canInvestigate)
+                        OutlinedButton.icon(
+                          key: const Key('network-line-copy'),
+                          onPressed: () => _copy(context, endpoint),
+                          style: style,
+                          icon: const Icon(Icons.copy_rounded),
+                          label: Text(text('复制目标', 'Copy destination')),
+                        ),
+                      if (scope != null && check != null)
+                        OutlinedButton.icon(
                           key: const Key('network-line-check'),
-                          onPressed: () => open(() => onCheck!(target)),
-                          style: FilledButton.styleFrom(
-                              minimumSize: const Size(48, 48),
-                              visualDensity: VisualDensity.standard),
+                          onPressed: check,
+                          style: style,
                           icon: const Icon(Icons.fact_check_outlined),
                           label: Text(
                               text('按当前规则检查', 'Check under current rules')),
@@ -736,12 +773,16 @@ class HomeLineDetails extends StatelessWidget {
                         ),
                     ]),
                     const SizedBox(height: 12),
-                    _LineRouteCard(
-                        line: line,
-                        rerouted: rerouted,
-                        rule: line.observation.rule.trim()),
-                    const SizedBox(height: 16),
-                    _TrafficReadings(line: line),
+                    Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          _LineRouteCard(
+                              line: line,
+                              rerouted: rerouted,
+                              rule: line.observation.rule.trim()),
+                          const SizedBox(height: 16),
+                          _TrafficReadings(line: line),
+                        ]),
                     const SizedBox(height: 10),
                     Text(
                         text('这条线路没有延迟测量记录',

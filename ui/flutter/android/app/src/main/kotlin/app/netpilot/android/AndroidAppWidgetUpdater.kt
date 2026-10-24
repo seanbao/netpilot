@@ -3,6 +3,7 @@ package app.netpilot.android
 import android.app.PendingIntent
 import android.appwidget.AppWidgetManager
 import android.content.Context
+import android.content.Intent
 import android.os.Build
 import android.util.SizeF
 import android.widget.RemoteViews
@@ -121,13 +122,17 @@ internal object AndroidAppWidgetUpdater {
         val detail = presentation.profileName ?: context.getString(presentation.hint)
         return RemoteViews(context.packageName, resource).apply {
             setTextViewText(R.id.netpilot_widget_status, status)
-            if (wide) setTextViewText(R.id.netpilot_widget_detail, detail)
-            val description = if (wide) {
-                context.getString(R.string.widget_body_wide_description, status, detail)
-            } else {
-                context.getString(R.string.widget_body_description, status)
+            if (wide) {
+                setTextViewText(R.id.netpilot_widget_detail, detail)
+                setContentDescription(R.id.netpilot_widget_detail, if (presentation.profileName == null) detail
+                    else context.getString(R.string.widget_profile_description, detail))
+                bindProfileLabel(presentation, open, { activity, shortcut ->
+                    PendingIntent.getActivity(context, 0, Intent(context, activity).setAction(shortcut),
+                        PendingIntent.FLAG_IMMUTABLE)
+                }, ::setOnClickPendingIntent)
+                setOnClickPendingIntent(android.R.id.background, open)
             }
-            setContentDescription(R.id.netpilot_widget_body, description)
+            setContentDescription(R.id.netpilot_widget_body, context.getString(R.string.widget_body_description, status))
             setOnClickPendingIntent(R.id.netpilot_widget_body, open)
             setTextViewText(R.id.netpilot_widget_action, context.getString(presentation.action.label))
             setContentDescription(
@@ -137,6 +142,17 @@ internal object AndroidAppWidgetUpdater {
             setBoolean(R.id.netpilot_widget_action, "setEnabled", presentation.actionEnabled)
             setOnClickPendingIntent(R.id.netpilot_widget_action, action)
         }
+    }
+
+    internal fun <T> bindProfileLabel(
+        presentation: AndroidAppWidgetPresentation,
+        open: T,
+        activityIntent: (Class<AndroidShortcutActivity>, String) -> T,
+        bind: (Int, T) -> Unit,
+    ) {
+        val tap = if (presentation.profileName == null) open else activityIntent(
+            AndroidShortcutActivity::class.java, AndroidLaunchHandoff.Shortcut.PROFILES.action)
+        bind(R.id.netpilot_widget_detail, tap)
     }
 
     private const val COMPACT_WIDTH_DP = 140f

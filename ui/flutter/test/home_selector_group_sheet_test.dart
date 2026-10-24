@@ -121,6 +121,21 @@ Future<void> _show(
 }
 
 void main() {
+  testWidgets('selector retains members while a slow local refresh is pending',
+      (tester) async {
+    final gate = Completer<LiveSelectorGroupsView?>();
+    await _show(tester, readLiveSelectors: ({required force}) => gate.future);
+    await tester.pump(const Duration(milliseconds: 150));
+    expect(find.text('Refreshing'), findsOneWidget);
+    expect(_member('Slow'), findsOneWidget);
+    expect(find.byKey(const Key('experience-load-skeleton')), findsNothing);
+    expect(tester.hasRunningAnimations, isFalse);
+    gate.complete(null);
+    await tester.pumpAndSettle();
+    expect(find.text('Refreshing'), findsNothing);
+    expect(_member('Slow'), findsOneWidget);
+  });
+
   final time = DateTime.utc(2026, 12, 3);
   SelectorProbeScope scope(
       {String profile = 'profile-home',

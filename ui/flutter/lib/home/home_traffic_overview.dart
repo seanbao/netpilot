@@ -1255,6 +1255,14 @@ class _HomeTrafficOverviewState extends State<HomeTrafficOverview>
       );
       AccessPathMap graph({Widget? closeButton}) => AccessPathMap(
             liveSession: true,
+            packetSamples: {
+              if (_hasFreshSnapshot)
+                for (final entry in targets.entries)
+                  if (entry.value.transfer?.packetSampleAt(
+                          DateTime.now().millisecondsSinceEpoch)
+                      case final sample?)
+                    entry.key: (entry.value.id, sample),
+            },
             startInOverview: true,
             closeButton: closeButton,
             trafficTotals: (

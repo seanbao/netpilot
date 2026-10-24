@@ -873,6 +873,8 @@ class NetPilotControlV1Client
   late final DailyUseClientPort? dailyUse = ControlV1DailyUseClient(_execute,
       nowMs: _nowMs,
       readInstalledAppKinds: androidInspections?.installedAppKinds,
+      readSubscriptionQuota: androidInspections?.readSubscriptionQuota,
+      clearSubscriptionQuota: androidInspections?.clearSubscriptionQuota,
       supportsOperation: (operation) async =>
           (await _ensureNegotiated()).capabilities[operation]?.enabled == true);
 

@@ -24,6 +24,8 @@ import '../design/spatial_interaction.dart';
 import 'target_evidence_presentation.dart';
 import 'target_transfer_panel.dart';
 import 'target_recent_result.dart';
+import 'target_diagnosis.dart';
+import '../diagnostics/value_formatters.dart' show formatThroughputBps;
 import 'target_operation_coordinator.dart';
 import 'target_operation_pending_card.dart';
 import 'enhancement_target_cache_page.dart';
@@ -51,6 +53,9 @@ class TargetDetailsPage extends StatefulWidget {
       this.loadTemporaryAuthoritySource,
       this.reviewedConfigurationRevision = '',
       this.prioritizeRoutingHistory = false,
+      this.troubleshooting = false,
+      this.resolveOwnerPackage,
+      this.onOpenAppScope,
       this.embedded = false,
       this.sharedScopePage,
       this.nowUnixMs});
@@ -72,6 +77,10 @@ class TargetDetailsPage extends StatefulWidget {
   final TemporaryTargetAuthoritySource? loadTemporaryAuthoritySource;
   final String reviewedConfigurationRevision;
   final bool prioritizeRoutingHistory;
+  final bool troubleshooting;
+  final Future<String?> Function(OrdinaryTargetObservationView)?
+      resolveOwnerPackage;
+  final ValueChanged<String>? onOpenAppScope;
   final bool embedded;
 
   /// Snapshot whose scope notice is already visible in the adjacent list.
@@ -95,6 +104,7 @@ class _TargetDetailsPageState extends State<TargetDetailsPage> {
       _confirming = false;
   bool _managementOpen = false, _needsReview = false;
   String? _error;
+  ({String attempt, String package})? _appOwner;
   TargetClearResultView? _cleared;
   ({TargetClearCommandView command, NetPilotMutationHandle handle})?
       get _pending {
@@ -267,6 +277,7 @@ class _TargetDetailsPageState extends State<TargetDetailsPage> {
         widget.client == client &&
         _scopedClient == scopedClient;
     setState(() {
+      _appOwner = null;
       if (refreshDailyMatch) _explicitMatchRefreshGeneration = generation;
       _loading = true;
       _loadingMore = false;
@@ -297,6 +308,26 @@ class _TargetDetailsPageState extends State<TargetDetailsPage> {
             ..addAll(page.items);
           _needsReview = false;
         });
+        final lookup = widget.resolveOwnerPackage;
+        if (lookup != null && widget.onOpenAppScope != null) {
+          final events = page.items
+              .map((item) => item.ordinaryEvent ?? item.detail?.rawEvent)
+              .whereType<TargetRawEventView>()
+              .toList()
+            ..sort((a, b) => (_ordinaryObservedUnixMs(b) ?? 0)
+                .compareTo(_ordinaryObservedUnixMs(a) ?? 0));
+          final event = events.firstOrNull;
+          final meta = event?.ordinaryObservation;
+          if (event != null && meta != null && meta.uid != null) {
+            try {
+              final package = await lookup(meta);
+              if (package != null && current()) {
+                setState(() =>
+                    _appOwner = (attempt: event.attemptId, package: package));
+              }
+            } catch (_) {/* Android attribution is optional. */}
+          }
+        }
       } catch (_) {
         if (current()) setState(() => _error = 'read');
       } finally {
@@ -807,6 +838,164 @@ class _TargetDetailsPageState extends State<TargetDetailsPage> {
     }
   }
 
+  Widget? _diagnosis(
+      List<TargetRawEventView> visits,
+      TargetRecentResultView? recent,
+      TargetRecentPresentation presentation,
+      pb.RuntimeEnhancementTargetCacheEntry? scoped) {
+    if (!_ownerCurrent || ((_loading || _error != null) && scoped == null)) {
+      return null;
+    }
+    final now = widget.nowUnixMs ?? DateTime.now().millisecondsSinceEpoch;
+    final event = visits.firstOrNull;
+    final eventMs = event == null ? 0 : _ordinaryObservedUnixMs(event) ?? 0;
+    final datagrams = [...?scoped?.datagramAttempts]
+      ..sort((a, b) => b.observedAtUnixMs.compareTo(a.observedAtUnixMs));
+    final latestDatagram = datagrams.firstOrNull;
+    final datagramMs = latestDatagram?.observedAtUnixMs.toInt() ?? 0;
+    final useDatagram = datagramMs > eventMs;
+    final ambiguous = useDatagram
+        ? datagrams.skip(1).any(
+            (row) => row.observedAtUnixMs == latestDatagram!.observedAtUnixMs)
+        : event != null &&
+            visits.skip(1).any((row) =>
+                _ordinaryObservedUnixMs(row) == eventMs &&
+                row.attemptId != event.attemptId);
+    final visit = ambiguous || useDatagram ? null : event;
+    final datagram = useDatagram && !ambiguous ? latestDatagram : null;
+    final probeRows = _items
+        .map((item) => item.detail)
+        .whereType<TargetEvidenceDetailView>()
+        .where((row) =>
+            row.verificationId.isNotEmpty &&
+            row.observation?.source == 'active_probe')
+        .toList()
+      ..sort((a, b) => b.observation!.observedAtUnixMs
+          .compareTo(a.observation!.observedAtUnixMs));
+    final probe = probeRows.firstOrNull;
+    final measured = probe?.observation;
+    final rates = [
+      for (final item in _items)
+        for (final path
+            in item.transfer?.paths ?? <TargetTransferPathSummaryView>[])
+          if (path.sampleCount > 0)
+            (
+              at: path.lastObservedUnixMs,
+              lo: path.lowerBytesPerSecond,
+              hi: path.upperBytesPerSecond
+            ),
+      if (scoped != null)
+        for (final path in scoped.transfer.paths)
+          if (path.sampleCount > 0)
+            (
+              at: path.lastObservedUnixMs.toInt(),
+              lo: path.lowerBytesPerSecond.toInt(),
+              hi: path.upperBytesPerSecond.toInt()
+            ),
+    ]..sort((a, b) => b.at.compareTo(a.at));
+    if (event == null &&
+        recent == null &&
+        measured == null &&
+        rates.isEmpty &&
+        scoped == null) {
+      return null;
+    }
+    final rate = rates.firstOrNull;
+    final rateLabel = rate == null
+        ? null
+        : '${formatThroughputBps(rate.lo * 8)}–${formatThroughputBps(rate.hi * 8)}';
+    final scope = _appOwner;
+    final knownOwner = visit != null &&
+        scope != null &&
+        scope.attempt == visit.attemptId &&
+        (visit.ordinaryObservation?.validUntilUnixMs ?? 0) > now &&
+        widget.onOpenAppScope != null;
+    final visitResult = switch (visit) {
+      _ when ambiguous => text('同一时间有多次访问，无法确定单次结果。',
+          'Several visits share the same time. The outcome is unclear.'),
+      _ when datagram?.stage == 'quic_initial_timeout' =>
+        text('QUIC 初包回应超时。', 'The QUIC Initial reply timed out.'),
+      _ when datagram?.stage == 'adapter_error' =>
+        text('UDP 代理通道建立失败。', 'UDP proxy setup failed.'),
+      _ when datagram?.stage == 'matched_bidirectional' =>
+        text('收到了目标的 UDP 回复。', 'The target replied over UDP.'),
+      TargetRawEventView(:final errorClass)
+          when {'timeout', 'dns_timeout'}.contains(errorClass) =>
+        text('访问超时。', 'The visit timed out.'),
+      TargetRawEventView(dialOutcome: 'deadline') =>
+        text('连接尝试超时。', 'The connection attempt timed out.'),
+      TargetRawEventView(dialOutcome: 'failed') =>
+        text('连接尝试失败。', 'The connection attempt failed.'),
+      TargetRawEventView(dialOutcome: 'cancelled') =>
+        text('连接尝试已取消。', 'The connection attempt was cancelled.'),
+      TargetRawEventView(
+        ordinaryObservation: OrdinaryTargetObservationView(
+          matchedDatagram: true
+        )
+      ) =>
+        text('收到了目标的 UDP 回复。', 'The target replied over UDP.'),
+      TargetRawEventView(dialOutcome: 'returned_connection') => text(
+          '适配器已返回连接，应用访问结果未知。',
+          'The adapter returned a connection. The app outcome is unknown.'),
+      _ => null,
+    };
+    final visitMs = useDatagram ? datagramMs : eventMs;
+    final hasCurrentCheck = _page?.currentNetworkVerified == true &&
+        now >= _page!.snapshotUnixMs &&
+        (measured != null &&
+                measured.observedAtUnixMs >= visitMs &&
+                measured.validUntilUnixMs > now &&
+                measured.outcome != 'cancelled' ||
+            recent?.source == 'active_probe' &&
+                recent!.observedAtUnixMs >= visitMs &&
+                recent.validUntilUnixMs > now &&
+                recent.sameTimeCount == 1 &&
+                recent.outcome != 'cancelled');
+    final checkResult = recent != null
+        ? recent.sameTimeCount == 1 &&
+                recent.outcome == 'failure' &&
+                recent.source == 'active_probe' &&
+                recent.failureCode.contains('timeout')
+            ? text('上次探测超时。', 'The last probe timed out.')
+            : presentation.label
+        : measured == null
+            ? null
+            : measured.failureCode.contains('timeout')
+                ? text('上次探测超时。', 'The last probe timed out.')
+                : measured.outcome == 'success'
+                    ? text('上次路径探测通过。', 'The last path check passed.')
+                    : measured.outcome == 'failure'
+                        ? text('上次路径探测失败。', 'The last path check failed.')
+                        : null;
+    return TargetDiagnosisCard(
+      outcome: [
+        if (visitResult != null) visitResult,
+        if (checkResult != null) checkResult,
+        if (visitResult == null && checkResult == null)
+          text('有连接记录，访问结果待确认。',
+              'Records are available. Reachability is unconfirmed.')
+      ].join(' '),
+      exitPath: datagram?.adapterChain.join(' → ') ?? visit?.actualAdapter,
+      latencyMs: measured != null && measured.latencyMs > 0
+          ? measured.latencyMs
+          : null,
+      throughput: rateLabel,
+      verified: hasCurrentCheck,
+      enabled: _canOpenAction,
+      checkScope:
+          knownOwner ? () => widget.onOpenAppScope!(scope.package) : null,
+      checkRules: widget.verificationClient != null &&
+              widget.targetOperations != null &&
+              canVerifyObservedTarget(widget.target)
+          ? _verify
+          : null,
+      reviewRouting: widget.onOpenEnhancementGrant == null || !hasCurrentCheck
+          ? null
+          : () => widget.onOpenEnhancementGrant!(widget.target),
+      openRecords: widget.onOpenDiagnostics,
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final page = _page;
@@ -928,6 +1117,8 @@ class _TargetDetailsPageState extends State<TargetDetailsPage> {
           !_loading &&
           _error == null,
     );
+    final diagnosis = _diagnosis(visitEvents,
+        newerScoped ? null : ordinaryRecent, previewResult, scopedVisit);
     final (resultLabel, resultTone) = switch (previewResult.category) {
       TargetResultCategory.checkPassed => (
           text('已观察', 'Observed'),
@@ -944,29 +1135,31 @@ class _TargetDetailsPageState extends State<TargetDetailsPage> {
     };
     final canCheck =
         widget.verificationClient != null && widget.targetOperations != null;
-    final checkButton = canCheck
-        ? SpatialPress(
-            enabled: _canOpenAction,
-            baseColor: Theme.of(context).colorScheme.primaryContainer,
-            child: FilledButton.icon(
-              key: const Key('target-details-verify'),
-              onPressed: _canOpenAction ? _verify : null,
-              icon: const Icon(Icons.fact_check_outlined, size: 16),
-              label: Text(text('检查访问', 'Check access')),
-              style: FilledButton.styleFrom(
-                visualDensity: VisualDensity.standard,
-                tapTargetSize: MaterialTapTargetSize.padded,
-                minimumSize: const Size(48, 34),
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
-                textStyle: Theme.of(context)
-                    .textTheme
-                    .labelMedium
-                    ?.copyWith(fontWeight: FontWeight.w700),
-              ),
-            ),
-          )
-        : null;
+    final diagnosisFirst = widget.troubleshooting;
+    final checkButton =
+        canCheck && !(widget.troubleshooting && diagnosis != null)
+            ? SpatialPress(
+                enabled: _canOpenAction,
+                baseColor: Theme.of(context).colorScheme.primaryContainer,
+                child: FilledButton.icon(
+                  key: const Key('target-details-verify'),
+                  onPressed: _canOpenAction ? _verify : null,
+                  icon: const Icon(Icons.fact_check_outlined, size: 16),
+                  label: Text(text('检查访问', 'Check access')),
+                  style: FilledButton.styleFrom(
+                    visualDensity: VisualDensity.standard,
+                    tapTargetSize: MaterialTapTargetSize.padded,
+                    minimumSize: const Size(48, 34),
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
+                    textStyle: Theme.of(context)
+                        .textTheme
+                        .labelMedium
+                        ?.copyWith(fontWeight: FontWeight.w700),
+                  ),
+                ),
+              )
+            : null;
     final refreshButton = IconButton(
         key: const Key('target-details-refresh'),
         tooltip: text('重新读取记录', 'Reload records'),
@@ -1078,6 +1271,7 @@ class _TargetDetailsPageState extends State<TargetDetailsPage> {
                               connectionControlsBuilder:
                                   widget.connectionControlsBuilder),
                         detailHeader,
+                        if (diagnosisFirst && diagnosis != null) diagnosis,
                         const SizedBox(height: 8),
                         if (!_ownerCurrent)
                           ExperienceMessage(
@@ -1327,6 +1521,10 @@ class _TargetDetailsPageState extends State<TargetDetailsPage> {
                                   'Automatic routing clues could not be updated. Loaded connection records remain available; reload before drawing a conclusion.')),
                         if (!prioritizeScopedHistory && scopedHistory != null)
                           scopedHistory,
+                        if (!diagnosisFirst &&
+                            page == null &&
+                            diagnosis != null)
+                          diagnosis,
                         if (page != null) ...[
                           if (!_sharesScopeNotice(page)) ...[
                             const SizedBox(height: 16),
@@ -1378,6 +1576,8 @@ class _TargetDetailsPageState extends State<TargetDetailsPage> {
                               title: Text(
                                   text('连接观察与依据', 'Connection observations')),
                               children: [
+                                if (!diagnosisFirst && diagnosis != null)
+                                  diagnosis,
                                 Text(
                                     text(
                                         '已加载 ${_items.length} / ${page.totalRetainedItems} 行保留证据',

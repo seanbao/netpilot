@@ -153,6 +153,27 @@ wire.RuntimeObservation _wireTransfer({
 }
 
 void main() {
+  test('only the latest owned transfer window can supply a fresh packet', () {
+    int? sample(wire.RuntimeObservation raw, int nowMs) {
+      final row = controlV1RuntimeObservationView(raw);
+      return HomeNetworkScene.build(snapshot: _snapshot([row]), owner: _owner)
+          .connections
+          .single
+          .transfer
+          ?.packetSampleAt(nowMs);
+    }
+
+    final raw = _wireTransfer();
+    expect(sample(raw, 1004000), 1004 * _second);
+    expect(sample(raw, 1016001), isNull);
+    expect(sample(raw, 1003999), isNull);
+    expect(sample(_wireTransfer(wrongTransferOwner: true), 1004000), isNull);
+    final window = raw.transfer.windows.last;
+    window.uploadEndBytes = window.uploadStartBytes;
+    window.downloadEndBytes = window.downloadStartBytes;
+    expect(sample(raw, 1004000), isNull);
+  });
+
   test('connection keys are stable and preserve producer and exact row ID', () {
     const unusual = '1:"]\\京';
     final rows = [

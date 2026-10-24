@@ -20,6 +20,9 @@ Future<void> showProfileSourceSheet(
   final controls = ConnectionControlsScope.maybeOf(context);
   final action = await showModalBottomSheet<VoidCallback>(
     context: context,
+    sheetAnimationStyle: ExperienceMotion.inspection(context) == Duration.zero
+        ? AnimationStyle.noAnimation
+        : null,
     showDragHandle: false,
     useSafeArea: true,
     backgroundColor: NetPilotTheme.canvas,

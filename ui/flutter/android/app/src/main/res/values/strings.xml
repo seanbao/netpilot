@@ -45,6 +45,7 @@
     <string name="widget_action_disconnect_description">Disconnect NetPilot VPN</string>
     <string name="widget_action_open_description">Open NetPilot</string>
     <string name="widget_body_description">NetPilot. %1$s.</string>
+    <string name="widget_profile_description">%1$s. Open profiles.</string>
     <string name="widget_body_wide_description">NetPilot. %1$s. %2$s.</string>
     <string name="vpn_android_always_on_stop">Turn off Always-on VPN in Android VPN settings before disconnecting.</string>
     <string name="subscription_update_channel">Subscription updates</string>

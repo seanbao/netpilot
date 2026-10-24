@@ -58,13 +58,16 @@ void main() {
 
   testWidgets('circuit retains its backdrop and plays only topology bursts',
       (tester) async {
-    AccessCircuitPath path(String destination, {bool active = true}) => (
+    AccessCircuitPath path(String destination,
+            {bool active = true, int? sample = 1}) =>
+        (
           destination: destination,
           compactDestination: destination,
           relay: 'Exit A',
           relayDetail: 'Recent',
           color: NetPilotTheme.brand,
           active: active,
+          packet: active && sample != null ? (destination, sample) : null,
           direct: false,
           problematic: false,
           rerouted: false,
@@ -93,6 +96,29 @@ void main() {
         );
     final backdrop = _paintLayer('_CircuitPainter');
     final comet = _paintLayer('_CircuitCometPainter');
+    final idle = path('idle.example', sample: null);
+    await tester.pumpWidget(app([idle]));
+    expect(comet, findsNothing);
+    expect(tester.hasRunningAnimations, isFalse);
+    await tester.tap(find.text('idle.example'));
+    await tester.pump();
+    expect(comet, findsOneWidget);
+    await tester.pump(const Duration(milliseconds: 1349));
+    expect(comet, findsOneWidget);
+    await tester.pump(const Duration(milliseconds: 1));
+    await tester.pump(const Duration(microseconds: 1));
+    expect(comet, findsNothing);
+    expect(tester.binding.hasScheduledFrame, isFalse);
+    await tester.pumpWidget(app([path('idle.example', sample: 2)]));
+    expect(comet, findsOneWidget);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    await tester.pump();
+    expect(comet, findsNothing);
+    await tester.pumpWidget(app([path('idle.example', sample: 3)]));
+    expect(tester.hasRunningAnimations, isFalse);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pump();
+    expect(tester.hasRunningAnimations, isFalse);
     final paths = [path('one.example'), path('two.example')];
     await tester.pumpWidget(app(paths));
     expect(comet, findsOneWidget);
@@ -152,6 +178,11 @@ void main() {
     await tester.pumpAndSettle();
     expect(comet, findsNothing);
     expect(tester.hasRunningAnimations, isFalse);
+    await tester.pumpWidget(app([path('idle.example', sample: 4)]));
+    await tester.tap(find.text('idle.example'));
+    await tester.pumpAndSettle();
+    expect(comet, findsNothing);
+    expect(tester.binding.hasScheduledFrame, isFalse);
   });
 
   testWidgets('shared exits animate only confirmed rerouted groups and lines',
@@ -180,6 +211,10 @@ void main() {
               body: AccessPathMap(
                 liveSession: true,
                 startInOverview: true,
+                packetSamples: {
+                  for (final id in destinations.skip(3).take(3))
+                    id: (id.value, 1)
+                },
                 routeVisuals: {
                   for (final destination in destinations)
                     destination: (

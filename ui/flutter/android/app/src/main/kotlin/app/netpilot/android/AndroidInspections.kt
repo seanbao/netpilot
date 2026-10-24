@@ -57,10 +57,22 @@ internal object AndroidInspections {
                 val request = message as? List<*> ?: return@runCatching null
                 when (request.firstOrNull()) {
                     "installedAppKinds" -> if (request.size == 1) apps.installedAppKinds() else null
+                    "packageForUid" -> if (request.size == 2) {
+                        val uid = request[1] as? Int ?: return@runCatching null
+                        if (uid > 0) context.packageManager.getPackagesForUid(uid)?.singleOrNull() else null
+                    } else null
                     "installedAppIcon" -> if (request.size == 3) {
                         val name = request[1] as? String ?: return@runCatching null
                         val uid = request[2]?.let { it as? Int ?: return@runCatching null }
                         icons.load(name, uid)
+                    } else null
+                    "subscriptionQuota", "clearSubscriptionQuota" -> if (request.size == 3) {
+                        val profile = request[1] as? String ?: return@runCatching null
+                        val source = request[2] as? String ?: return@runCatching null
+                        if (request.first() == "clearSubscriptionQuota") {
+                            AndroidSubscriptionQuotaSession.process.clear(profile, source)
+                            null
+                        } else AndroidSubscriptionQuotaSession.process.read(profile, source)?.wire()
                     } else null
                     "probeSelectorGroup" -> probeSelectorGroup(request)
                     "selectorProbeNetwork" -> if (request.size == 1) selectorProbeNetwork() else null

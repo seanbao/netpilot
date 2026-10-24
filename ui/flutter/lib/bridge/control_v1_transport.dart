@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/services.dart';
 
 import 'android_launch_handoff.dart';
+import 'daily_use_models.dart' show SubscriptionQuotaView;
 import 'control_v1_adapters.dart' show controlV1LiveSelectorGroups;
 import 'gen/netpilot/v1/control.pb.dart' show ReadLiveSelectorGroupsResponse;
 import 'live_connection_telemetry.dart';
@@ -154,6 +155,47 @@ class NetPilotAndroidInspections {
     } on PlatformException {
       return null;
     }
+  }
+
+  Future<void> clearSubscriptionQuota(String profile, String source) async {
+    await _inspect(['clearSubscriptionQuota', profile, source],
+        const Duration(seconds: 2));
+  }
+
+  Future<SubscriptionQuotaView?> readSubscriptionQuota(
+      String profile, String source) async {
+    final value = await _inspect(
+        ['subscriptionQuota', profile, source], const Duration(seconds: 2));
+    if (value is! Map || value['capturedMs'] is! int) return null;
+    final captured = value['capturedMs'] as int;
+    final remaining = value['remaining'];
+    final total = value['total'];
+    final expire = value['expire'];
+    final hasQuota = remaining is int &&
+        total is int &&
+        total > 0 &&
+        remaining >= 0 &&
+        remaining <= total;
+    final expires = expire is int && expire > 0 && expire <= 8640000000000
+        ? DateTime.fromMillisecondsSinceEpoch(expire * 1000)
+        : null;
+    if ((!hasQuota && expires == null) ||
+        captured <= 0 ||
+        captured > 8640000000000000) {
+      return null;
+    }
+    return (
+      remaining: hasQuota ? remaining : null,
+      total: hasQuota ? total : null,
+      expires: expires,
+      captured: DateTime.fromMillisecondsSinceEpoch(captured)
+    );
+  }
+
+  Future<String?> packageForUid(int uid) async {
+    final value =
+        await _inspect(['packageForUid', uid], const Duration(seconds: 2));
+    return value is String && value.isNotEmpty ? value : null;
   }
 
   Future<Uint8List?> loadInstalledAppIcon(String packageName,

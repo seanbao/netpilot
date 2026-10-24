@@ -274,6 +274,7 @@ internal class AndroidCoreControlV1RuntimeOperations(
         }
         return when (response.responseCase) {
             ResponseEnvelope.ResponseCase.EXECUTE -> validateResult(forwarded, operation, response.execute).also { result ->
+                AndroidSubscriptionQuotaSession.process.observe(forwarded, result)
                 val receipt = if (result.hasQueryMutation()) result.queryMutation.receipt else null
                 if (operation in PROFILE_CATALOG_MUTATIONS ||
                     (receipt?.state == MutationState.MUTATION_STATE_COMMITTED &&

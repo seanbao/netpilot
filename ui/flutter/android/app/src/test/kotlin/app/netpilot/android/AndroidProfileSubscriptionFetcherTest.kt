@@ -1,8 +1,15 @@
 package app.netpilot.android
 
+import app.netpilot.contract.v1.ExecuteRequest
+import app.netpilot.contract.v1.ExecuteResponse
 import app.netpilot.contract.v1.FetchProfileSubscriptionRequest
+import app.netpilot.contract.v1.FetchProfileSubscriptionResponse
+import app.netpilot.contract.v1.PreviewProfileUpdateRequest
+import app.netpilot.contract.v1.PreviewProfileUpdateResponse
 import app.netpilot.contract.v1.ProfileContentDescriptor
 import app.netpilot.contract.v1.ProfileContentLease
+import app.netpilot.contract.v1.ProfileUpdateCommand
+import app.netpilot.contract.v1.RequestEnvelope
 import java.io.File
 import java.net.ConnectException
 import java.net.ProtocolException
@@ -46,6 +53,42 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class AndroidProfileSubscriptionFetcherTest {
+    @Test fun `only a manual delivered final 200 supplies quota for its own reviewed source`() {
+        val session = AndroidSubscriptionQuotaSession()
+        val url = "https://example.com/feed"
+        val request = request(url)
+        var sends = 0
+        val transport = object : AndroidSubscriptionNetwork {
+            override fun resolve(host: String) = listOf(InetAddress.getByName("8.8.8.8"))
+            override fun execute(request: Request, checkedAddresses: List<InetAddress>, timeoutMs: Int): Response {
+                sends++
+                val redirect = request.url.encodedPath == "/feed"
+                val response = if (redirect) Connection(302, byteArrayOf(), "/final")
+                    else Connection(200, "proxies: []".toByteArray())
+                return response.response(request).newBuilder().header("sUbScRiPtIoN-uSeRiNfO",
+                    if (redirect) "expire=999" else "expire=12345").build()
+            }
+        }
+        fun review(result: FetchProfileSubscriptionResponse) {
+            val command = ProfileUpdateCommand.newBuilder().setProfileId("p")
+                .setExpectedSubscriptionSourceId("source").setSubscriptionUrlSha256(result.sourceUrlSha256)
+            session.observe(RequestEnvelope.newBuilder().setProfileContentLease(result.lease)
+                .setExecute(ExecuteRequest.newBuilder().setPreviewProfileUpdate(
+                    PreviewProfileUpdateRequest.newBuilder().setCommand(command))).build(),
+                ExecuteResponse.newBuilder().setPreviewProfileUpdate(
+                    PreviewProfileUpdateResponse.newBuilder().addWarnings("subscription_content_unchanged")).build())
+        }
+        AndroidProfileSubscriptionFetcher(Files.createTempDirectory("quota-fetch").toFile(), { transport }, Upload()).use { fetcher ->
+            review(fetcher.fetch(request))
+            assertNull(session.read("p", "source"))
+            review(fetcher.fetch(request, session))
+            val checked = requireNotNull(session.read("p", "source"))
+            assertEquals(12345L, checked.expire)
+            assertTrue(checked.capturedMs > 0)
+            assertEquals(4, sends)
+        }
+    }
+
     @Test fun `download pins public endpoint preserves TLS host and stages exact bounded bytes`() {
         val body = "proxies: []\n# exact\n".toByteArray()
         val connection = Connection(200, body)

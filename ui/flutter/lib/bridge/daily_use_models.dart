@@ -19,6 +19,17 @@ class ProfileRevisionView {
   final int ruleCount;
 }
 
+typedef SubscriptionQuotaView = ({
+  int? remaining,
+  int? total,
+  DateTime? expires,
+  DateTime captured,
+});
+
+abstract interface class SubscriptionQuotaClientPort {
+  Future<void> clearQuota(String profile, String source);
+}
+
 class ProfileSubscriptionView {
   const ProfileSubscriptionView(
       {required this.url,
@@ -26,6 +37,7 @@ class ProfileSubscriptionView {
       required this.urlSha256,
       required this.lastAppliedAt,
       this.sourceId = '',
+      this.quota,
       this.trustedLanHttps = false});
   final String url;
   final String displayUrl;
@@ -33,6 +45,7 @@ class ProfileSubscriptionView {
   final int lastAppliedAt;
   final String sourceId;
   final bool trustedLanHttps;
+  final SubscriptionQuotaView? quota;
 }
 
 enum SubscriptionCheckStatusView {

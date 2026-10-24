@@ -62,12 +62,23 @@ final class HomeNetworkTransfer {
     required this.peakDownloadBytesPerSecond,
     required this.averageUploadBytesPerSecond,
     required this.peakUploadBytesPerSecond,
+    required this.latestWindow,
     required this.windowCount,
     required this.recentDownloadRateDropped,
   });
 
   final double averageDownloadBytesPerSecond, peakDownloadBytesPerSecond;
   final double averageUploadBytesPerSecond, peakUploadBytesPerSecond;
+  final RuntimeTransferWindowView latestWindow;
+
+  int? packetSampleAt(int nowMs) {
+    final window = latestWindow;
+    final ageMs = nowMs - window.observedUnixNs ~/ 1000000;
+    final moved = window.uploadEndBytes > window.uploadStartBytes ||
+        window.downloadEndBytes > window.downloadStartBytes;
+    return moved && ageMs >= 0 && ageMs <= 12000 ? window.observedUnixNs : null;
+  }
+
   final int windowCount;
   final bool recentDownloadRateDropped;
 }
@@ -285,6 +296,7 @@ HomeNetworkTransfer? _transferRates(
         (windows.last.uploadEndBytes - windows.first.uploadStartBytes) /
             elapsed,
     peakUploadBytesPerSecond: peakUpload,
+    latestWindow: windows.last,
     windowCount: windows.length,
     recentDownloadRateDropped: _showsDownloadDrop(observation, windows),
   );

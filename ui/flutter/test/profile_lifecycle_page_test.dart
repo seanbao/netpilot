@@ -52,6 +52,65 @@ void main() {
   setUpAll(loadProductTestFonts);
 
   for (final language in AppLanguage.values) {
+    for (final scale in [1.0, 1.2, 1.3]) {
+      testWidgets(
+          'manual quota and expiry fit at $scale in ${language.name} without downloading',
+          (tester) async {
+        tester.view.devicePixelRatio = 1;
+        tester.view.physicalSize = const Size(360, 800);
+        addTearDown(tester.view.reset);
+        final h = _Harness(language: language);
+        final expires = DateTime(2030, 5, 10);
+        final captured = DateTime.now();
+        final zh = language == AppLanguage.zh;
+        h.client.quota = (
+          remaining: 0,
+          total: 2000000000,
+          expires: expires,
+          captured: captured
+        );
+        await h.mount(tester, scale: scale);
+        final card = find.byKey(const Key('subscription-session-quota'));
+        await h.reveal(tester, card);
+        expect(
+            find.descendant(
+                of: card,
+                matching: find.text(zh
+                    ? '剩余 0.00 GB / 总计 2.00 GB'
+                    : '0.00 GB left / 2.00 GB total')),
+            findsOneWidget);
+        final bar = find.descendant(
+            of: card, matching: find.byType(LinearProgressIndicator));
+        expect(tester.widget<LinearProgressIndicator>(bar).value, 0);
+        expect(
+            find.descendant(
+                of: card,
+                matching: find.textContaining(zh ? '刚才检查' : 'Checked ')),
+            findsOneWidget);
+        expect(h.client.downloads, isEmpty);
+        expect(tester.takeException(), isNull);
+        await tester.pumpWidget(const SizedBox.shrink());
+        h.client.quota = (
+          remaining: null,
+          total: null,
+          expires: expires,
+          captured: captured
+        );
+        await h.mount(tester, scale: scale);
+        await h.reveal(tester, card);
+        expect(
+            find.descendant(
+                of: card,
+                matching: find.textContaining(zh ? '到期日' : 'Expires')),
+            findsOneWidget);
+        expect(bar, findsNothing);
+        expect(h.client.downloads, isEmpty);
+        expect(tester.takeException(), isNull);
+      });
+    }
+  }
+
+  for (final language in AppLanguage.values) {
     testWidgets('QR scan only prefills the subscription at 1.3x $language',
         (tester) async {
       tester.view.devicePixelRatio = 1;
@@ -2961,6 +3020,7 @@ class _Client implements DailyUseClientPort {
   List<ProfileRevisionView> revisions = const [];
   ProfileUpdateSettingsSummaryView? currentSettings;
   ProfileUpdateSettingsSummaryView? candidateSettings;
+  SubscriptionQuotaView? quota;
   bool overlayRulesChanged = false;
   bool appScopeSelectionChanged = false;
   int previewRuleCount = 1;
@@ -2976,6 +3036,8 @@ class _Client implements DailyUseClientPort {
             url: 'https://example.com/$id',
             displayUrl: 'example.com',
             urlSha256: 'url-$id',
+            sourceId: quota == null ? '' : 'source-$id',
+            quota: quota,
             lastAppliedAt: 0));
   }
 

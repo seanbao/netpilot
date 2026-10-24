@@ -714,20 +714,13 @@ class _SelectorGroupSheetState extends State<HomeSelectorMemberPicker> {
                               if (source.member != null) source.member!
                             ].join(' · ')),
                           ),
-                        if (_reading && members.isNotEmpty)
-                          Padding(
-                            padding: const EdgeInsets.only(bottom: 8),
-                            child: LinearProgressIndicator(
-                              minHeight: 2,
-                              value: ExperienceMotion.inspection(context) ==
-                                      Duration.zero
-                                  ? .35
-                                  : null,
-                              semanticsLabel:
-                                  text('正在读取实时节点', 'Reading live members'),
-                            ),
-                          ),
-                        if (scopeAvailable && members.isEmpty)
+                        if (_reading)
+                          ExperienceLoadFeedback(
+                              refreshing: members.isNotEmpty,
+                              label: members.isNotEmpty
+                                  ? text('正在刷新', 'Refreshing')
+                                  : text('正在读取实时节点', 'Reading live members')),
+                        if (scopeAvailable && members.isEmpty && !_reading)
                           Padding(
                             padding: const EdgeInsets.only(bottom: 8),
                             child: Row(
@@ -742,11 +735,8 @@ class _SelectorGroupSheetState extends State<HomeSelectorMemberPicker> {
                                       ? text(
                                           '该策略组依赖订阅集或动态筛选，连接 VPN 后可查看并切换实时节点。',
                                           'This group resolves nodes dynamically; connect VPN to inspect and switch live members.')
-                                      : _reading
-                                          ? text('正在读取实时节点…',
-                                              'Reading live members…')
-                                          : text('暂时无法读取实时节点。',
-                                              'Live members are temporarily unavailable.'),
+                                      : text('暂时无法读取实时节点。',
+                                          'Live members are temporarily unavailable.'),
                                   style: style.bodySmall?.copyWith(
                                       color: NetPilotTheme.graphMuted),
                                 )),
@@ -877,17 +867,11 @@ class _SelectorGroupSheetState extends State<HomeSelectorMemberPicker> {
                             ),
                           ),
                         if (_probing)
-                          Padding(
-                            padding: const EdgeInsets.only(bottom: 8),
-                            child: LinearProgressIndicator(
-                              minHeight: 2,
-                              value: ExperienceMotion.inspection(context) ==
-                                      Duration.zero
-                                  ? .35
-                                  : null,
-                              semanticsLabel: text('正在测速', 'Testing speed'),
-                            ),
-                          ),
+                          ExperienceLoadFeedback(
+                              refreshing: hasReadings,
+                              label: hasReadings
+                                  ? text('正在刷新', 'Refreshing')
+                                  : text('正在测速', 'Testing speed')),
                         if (canProbe && _probeFailed)
                           Semantics(
                             liveRegion: true,

@@ -410,8 +410,9 @@ void main() {
       await tester.pumpAndSettle();
       final manage = find.byKey(_manageKey);
       expect(
-          find.text(
-              language == AppLanguage.zh ? '管理此应用分流' : 'Manage app VPN scope'),
+          find.text(language == AppLanguage.zh
+              ? '检查此应用的 VPN 范围'
+              : 'Check this app’s VPN scope'),
           findsOneWidget);
       expect(tester.getSize(manage).height, greaterThanOrEqualTo(48));
       expect(find.byKey(_routeKey), findsNothing);
@@ -475,6 +476,11 @@ void main() {
         ))));
     await tester.tap(find.text('Inspect'));
     await tester.pumpAndSettle();
+    expect(
+        find.descendant(
+            of: find.byKey(const Key('target-diagnosis')),
+            matching: find.byKey(_copyKey)),
+        findsOneWidget);
     await tester.tap(find.byKey(_copyKey));
     await tester.pumpAndSettle();
     expect(

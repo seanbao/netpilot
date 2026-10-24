@@ -1,0 +1,116 @@
+import 'package:flutter/material.dart';
+
+import '../design/experience_components.dart';
+import 'target_evidence_presentation.dart';
+
+/// Evidence is already scoped by the caller. Every suggested action is navigation.
+class TargetDiagnosisCard extends StatelessWidget {
+  const TargetDiagnosisCard({
+    super.key,
+    required this.outcome,
+    this.exitPath,
+    this.throughput,
+    this.latencyMs,
+    this.verified = false,
+    this.checkScope,
+    this.checkRules,
+    this.reviewRouting,
+    this.openRecords,
+    this.copyTarget,
+    this.enabled = true,
+    this.scopeKey,
+    this.checkKey,
+  });
+
+  final String outcome;
+  final String? exitPath, throughput;
+  final int? latencyMs;
+  final bool verified, enabled;
+  final VoidCallback? checkScope,
+      checkRules,
+      reviewRouting,
+      openRecords,
+      copyTarget;
+  final Key? scopeKey, checkKey;
+
+  @override
+  Widget build(BuildContext context) {
+    String text(String zh, String en) => targetText(context, zh, en);
+    final (action, label, icon, key) =
+        switch ((checkScope, verified, checkRules, reviewRouting)) {
+      (final scope?, _, _, _) => (
+          scope,
+          text('检查此应用的 VPN 范围', 'Check this app’s VPN scope'),
+          Icons.apps_outlined,
+          scopeKey
+        ),
+      (_, false, final check?, _) => (
+          check,
+          text('按当前规则复查', 'Check under current rules'),
+          Icons.fact_check_outlined,
+          checkKey
+        ),
+      (_, _, _, final routing?) => (
+          routing,
+          text('查看自动换线', 'Review automatic rerouting'),
+          Icons.alt_route,
+          null
+        ),
+      (_, _, final check?, _) => (
+          check,
+          text('按当前规则复查', 'Check under current rules'),
+          Icons.fact_check_outlined,
+          checkKey
+        ),
+      _ when openRecords != null => (
+          openRecords,
+          text('查看诊断记录', 'View diagnostic records'),
+          Icons.manage_search,
+          null
+        ),
+      _ => (
+          copyTarget,
+          text('复制目标', 'Copy destination'),
+          Icons.copy_rounded,
+          const Key('network-line-copy')
+        ),
+    };
+    final path = exitPath;
+    final latency = latencyMs;
+    final rate = throughput;
+    return ExperienceSection(
+      key: const Key('target-diagnosis'),
+      padding: const EdgeInsets.all(12),
+      child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          spacing: 6,
+          children: [
+            Text(text('诊断结论与建议下一步', 'Diagnosis & next step'),
+                style: Theme.of(context).textTheme.titleSmall),
+            Text(outcome),
+            Text(path == null || path.isEmpty
+                ? text('未记录实际出口', 'Actual exit unknown')
+                : text('实际出口 · $path', 'Actual exit · $path')),
+            Text(
+                [
+                  latency == null
+                      ? text('无探测延迟数据', 'No probe latency')
+                      : text('探测延迟 $latency ms', 'Probe latency $latency ms'),
+                  rate == null
+                      ? text('无实测速率', 'No measured transfer rate')
+                      : text('连接实测速率 $rate', 'Measured transfer rate $rate')
+                ].join(' · '),
+                style: Theme.of(context).textTheme.bodySmall),
+            if (action != null)
+              FilledButton.icon(
+                  key: key,
+                  onPressed: enabled ? action : null,
+                  style: FilledButton.styleFrom(
+                      minimumSize: const Size(48, 48),
+                      visualDensity: VisualDensity.standard),
+                  icon: Icon(icon, size: 18),
+                  label: Text(label)),
+          ]),
+    );
+  }
+}

@@ -94,7 +94,8 @@ class _AppVpnScopePageState extends State<AppVpnScopePage> {
   int _readGeneration = 0;
   ({AppVpnScopeView selection, NetPilotMutationHandle handle})? _pendingSave;
 
-  bool get _editingBlocked => _saving || _pendingSave != null;
+  bool get _editingBlocked =>
+      (_loading && _baseline != null) || _saving || _pendingSave != null;
   bool get _dirty {
     final baseline = _baseline;
     return baseline != null &&
@@ -464,13 +465,12 @@ class _AppVpnScopePageState extends State<AppVpnScopePage> {
                   child: ConstrainedBox(
                     constraints: const BoxConstraints(
                         maxWidth: NetPilotLayout.maximumContentWidth),
-                    child: _loading
-                        ? Center(
-                            child: ExperienceMotion.transition(context) ==
-                                    Duration.zero
-                                ? Text(text(
-                                    '正在读取应用范围…', 'Loading application scope…'))
-                                : const CircularProgressIndicator())
+                    child: _loading && _baseline == null
+                        ? Padding(
+                            padding: NetPilotLayout.pagePadding,
+                            child: ExperienceLoadFeedback(
+                                label: text(
+                                    '正在读取应用范围', 'Loading application scope')))
                         : Column(
                             crossAxisAlignment: CrossAxisAlignment.stretch,
                             children: [
@@ -495,6 +495,11 @@ class _AppVpnScopePageState extends State<AppVpnScopePage> {
                                                     .textTheme
                                                     .bodyMedium,
                                               ),
+                                              if (_loading)
+                                                ExperienceLoadFeedback(
+                                                    label: text(
+                                                        '正在刷新', 'Refreshing'),
+                                                    refreshing: true),
                                               if (errorFeedback != null &&
                                                   !settledErrorAtAction) ...[
                                                 const SizedBox(height: 16),

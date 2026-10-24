@@ -12,6 +12,18 @@ import java.util.concurrent.Executor
 
 class AndroidAppWidgetControlTest {
     @Test
+    fun `wide profile label routes through the launcher profiles shortcut and hints open Home`() {
+        for (view in listOf(present(on()), present(off()), AndroidAppWidgetPresentation())) {
+            val bound = mutableMapOf<Int, String>()
+            AndroidAppWidgetUpdater.bindProfileLabel(view, "home", { activity, action ->
+                assertEquals(AndroidShortcutActivity::class.java, activity)
+                AndroidLaunchHandoff.Shortcut.fromAction(action)!!.event().getValue("destination")
+            }) { viewId, destination -> bound[viewId] = destination }
+            assertEquals(mapOf(R.id.netpilot_widget_detail to if (view.profileName == null) "home" else "profiles"), bound)
+        }
+    }
+
+    @Test
     fun `running and disconnected ready show the active label and opposite actions`() {
         val connected = present(on())
         assertEquals(R.string.quick_settings_tile_state_on, connected.status)

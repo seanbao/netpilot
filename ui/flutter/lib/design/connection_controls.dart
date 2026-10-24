@@ -481,13 +481,15 @@ class ConnectionControlBar extends StatelessWidget {
                               const SizedBox(width: 8),
                             ],
                             Expanded(
-                                child: Text(
+                                child: ExperienceValueTransition(
+                                    child: Text(
                               statusLabel,
+                              key: ValueKey(statusLabel),
                               maxLines: tightDock ? 2 : null,
                               overflow:
                                   tightDock ? TextOverflow.ellipsis : null,
                               style: statusStyle,
-                            )),
+                            ))),
                           ]),
                         );
                         final buttonPadding = tightDock ? 5.0 : 12.0;

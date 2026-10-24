@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';
 
@@ -35,6 +36,7 @@ class _Client implements DailyUseClientPort {
   Object? resumeError;
   Object? scopeReadError;
   Object? appListReadError;
+  Completer<void>? readGate;
   List<InstalledAppView> apps = const [
     InstalledAppView(packageName: 'org.browser.app', label: 'Browser'),
   ];
@@ -47,6 +49,7 @@ class _Client implements DailyUseClientPort {
 
   @override
   Future<List<InstalledAppView>> installedApps() async {
+    if (readGate case final gate?) await gate.future;
     if (appListReadError case final error?) throw error;
     return apps;
   }
@@ -129,6 +132,33 @@ Widget _app(_Client client,
 }
 
 void main() {
+  for (final fast in [true, false]) {
+    testWidgets(
+        'application inventory $fast respects the 150ms loading threshold',
+        (tester) async {
+      final gate = Completer<void>();
+      final client = _Client()..readGate = gate;
+      await tester.pumpWidget(_app(client));
+      final skeleton = find.byKey(const Key('experience-load-skeleton'));
+      await tester.pump(const Duration(milliseconds: 149));
+      expect(skeleton, findsNothing);
+      if (fast) gate.complete();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 1));
+      if (fast) {
+        expect(skeleton, findsNothing);
+      } else {
+        expect(tester.getSize(skeleton).height, 56);
+        expect(tester.hasRunningAnimations, isFalse);
+        expect(tester.binding.hasScheduledFrame, isFalse);
+        gate.complete();
+      }
+      await tester.pumpAndSettle();
+      expect(skeleton, findsNothing);
+      expect(find.text('Browser'), findsOneWidget);
+    });
+  }
+
   for (final nearLimit in [false, true]) {
     testWidgets(
         'exclude presets use installed matches and respect the cap $nearLimit',
@@ -488,7 +518,15 @@ void main() {
     expect(find.textContaining('Settings were saved, but refresh failed'),
         findsOneWidget);
     client.scopeReadError = null;
+    final reload = Completer<void>();
+    client.readGate = reload;
     await tester.tap(find.text('Reload configuration'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 150));
+    expect(find.text('Refreshing'), findsOneWidget);
+    expect(find.byKey(const Key('experience-load-skeleton')), findsNothing);
+    expect(tester.widget<CheckboxListTile>(browser).value, isTrue);
+    reload.complete();
     await tester.pumpAndSettle();
     expect(find.byKey(const Key('app-scope-error')), findsNothing);
     expect(

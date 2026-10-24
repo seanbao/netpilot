@@ -95,6 +95,7 @@ class AccessPathMap extends StatefulWidget {
       this.onOpenDevice,
       this.relayConnectionCounts = const {},
       this.routeVisuals = const {},
+      this.packetSamples = const {},
       this.liveSession = false,
       this.startInOverview = false,
       this.observationNotice,
@@ -122,6 +123,7 @@ class AccessPathMap extends StatefulWidget {
   final VoidCallback? onOpenDevice;
   final Map<String, int> relayConnectionCounts;
   final Map<TargetIdentityView, AccessPathRouteVisual> routeVisuals;
+  final Map<TargetIdentityView, (String, int)> packetSamples;
   final bool liveSession;
   final bool startInOverview;
   final String? observationNotice;
@@ -139,6 +141,7 @@ class _AccessPathMapState extends State<AccessPathMap>
       ValueKey<String>('netpilot-home-map-selection');
   double _horizontalTravel = 0;
   int _index = 0;
+  (TargetIdentityView, int)? _selectedPacket;
   late bool _hasTargetSelection;
   TargetIdentityView? _requestedTarget;
   bool _restoredSelection = false;
@@ -268,6 +271,10 @@ class _AccessPathMapState extends State<AccessPathMap>
     if (index < 0 || index >= widget.targets.length) return;
     final target = widget.targets[index].identity;
     if (!_canSelectTarget(target)) return;
+    if (ExperienceMotion.inspection(context) != Duration.zero) {
+      setState(
+          () => _selectedPacket = (target, (_selectedPacket?.$2 ?? 0) + 1));
+    }
     if (index == _index &&
         _hasTargetSelection &&
         !_deviceSelected &&
@@ -283,6 +290,17 @@ class _AccessPathMapState extends State<AccessPathMap>
       _selectedRelay = null;
     });
     _saveSelection();
+  }
+
+  (String, int)? _branchSample(_MapBranch branch) {
+    (String, int)? newest;
+    for (final i in branch.indices) {
+      final sample = widget.packetSamples[widget.targets[i].identity];
+      if (sample != null && (newest == null || sample.$2 > newest.$2)) {
+        newest = sample;
+      }
+    }
+    return newest;
   }
 
   void _selectRelay(String id) {
@@ -868,11 +886,9 @@ class _AccessPathMapState extends State<AccessPathMap>
           );
         }));
     final headerDuration = ExperienceMotion.inspection(context);
-    final animateReroutes = headerDuration != Duration.zero &&
+    final allowPackets = headerDuration != Duration.zero &&
         TickerMode.valuesOf(context).enabled &&
-        ModalRoute.isCurrentOf(context) != false &&
-        visible.any((target) =>
-            target.result.routeSource == RuntimeRouteSource.netpilot);
+        ModalRoute.isCurrentOf(context) != false;
     final animatedHeader = headerDuration == Duration.zero
         ? header
         : AnimatedSize(
@@ -1343,14 +1359,22 @@ class _AccessPathMapState extends State<AccessPathMap>
                                     ),
                                   )),
                                 ),
-                                if (animateReroutes)
+                                if (allowPackets)
                                   Positioned.fill(
-                                    child: _RerouteMotion(branches: [
-                                      for (final (i, target) in visible.indexed)
-                                        if (target.result.routeSource ==
-                                            RuntimeRouteSource.netpilot)
-                                          lines[i],
-                                    ]),
+                                    child: _RerouteMotion(
+                                      selected: _selectedPacket,
+                                      paths: {
+                                        for (final (i, target)
+                                            in visible.indexed)
+                                          target.identity: lines[i]
+                                      },
+                                      samples: {
+                                        for (final (i, branch) in slice.indexed)
+                                          if (_branchSample(branch)
+                                              case final sample?)
+                                            visible[i].identity: sample,
+                                      },
+                                    ),
                                   ),
                                 for (final (i, end) in ends.indexed)
                                   Positioned(
@@ -2593,42 +2617,96 @@ class _PathKey extends StatelessWidget {
 }
 
 class _RerouteMotion extends StatefulWidget {
-  const _RerouteMotion({required this.branches});
+  const _RerouteMotion(
+      {required this.paths, required this.samples, required this.selected});
 
-  final List<_FlowLine> branches;
+  final Map<TargetIdentityView, _FlowLine> paths;
+  final Map<TargetIdentityView, (String, int)> samples;
+  final (TargetIdentityView, int)? selected;
 
   @override
   State<_RerouteMotion> createState() => _RerouteMotionState();
 }
 
 class _RerouteMotionState extends State<_RerouteMotion>
-    with SingleTickerProviderStateMixin {
+    with SingleTickerProviderStateMixin, WidgetsBindingObserver {
   late final AnimationController _progress;
+  Set<TargetIdentityView> _playing = {};
+  bool _foreground = true;
 
   @override
   void initState() {
     super.initState();
+    final binding = WidgetsBinding.instance;
+    binding.addObserver(this);
+    _foreground = binding.lifecycleState == null ||
+        binding.lifecycleState == AppLifecycleState.resumed;
     _progress = AnimationController(
-        vsync: this, duration: const Duration(milliseconds: 1700))
-      ..forward();
+        vsync: this, duration: const Duration(milliseconds: 1350))
+      ..addStatusListener((status) {
+        if (status == AnimationStatus.completed) setState(_playing.clear);
+      });
+    _update(null);
+  }
+
+  void _update(_RerouteMotion? previous) {
+    final tapped = widget.selected;
+    final fresh = {
+      for (final entry in widget.samples.entries)
+        if (previous?.samples[entry.key] != entry.value) entry.key,
+    };
+    if (previous != null &&
+        tapped != null &&
+        tapped != previous.selected &&
+        widget.paths.containsKey(tapped.$1)) {
+      _playing = {tapped.$1};
+    } else if (fresh.isNotEmpty) {
+      _playing = fresh;
+    } else {
+      _playing = _playing.intersection(widget.paths.keys.toSet());
+      _playing.removeWhere((id) =>
+          previous?.samples.containsKey(id) == true &&
+          !widget.samples.containsKey(id));
+      if (_playing.isEmpty) _progress.stop();
+      return;
+    }
+    if (_foreground) _progress.forward(from: 0);
+  }
+
+  @override
+  void didUpdateWidget(_RerouteMotion oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    _update(oldWidget);
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    _foreground = state == AppLifecycleState.resumed;
+    if (!_foreground && _progress.isAnimating) setState(_progress.stop);
   }
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _progress.dispose();
     super.dispose();
   }
 
   @override
-  Widget build(BuildContext context) => IgnorePointer(
-        child: RepaintBoundary(
-          key: const Key('access-map-reroute-motion'),
-          child: CustomPaint(
-            painter: _RerouteMotionPainter(_progress, widget.branches),
-            willChange: true,
+  Widget build(BuildContext context) => !_progress.isAnimating
+      ? const SizedBox.expand()
+      : IgnorePointer(
+          child: RepaintBoundary(
+            key: const Key('access-map-reroute-motion'),
+            child: CustomPaint(
+              painter: _RerouteMotionPainter(_progress, [
+                for (final id in _playing)
+                  if (widget.paths[id] case final path?) path
+              ]),
+              willChange: true,
+            ),
           ),
-        ),
-      );
+        );
 }
 
 class _RerouteMotionPainter extends CustomPainter {
@@ -2643,6 +2721,7 @@ class _RerouteMotionPainter extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
+    if (progress.value >= 1) return;
     final wake = Paint()
       ..style = PaintingStyle.stroke
       ..strokeCap = StrokeCap.round
@@ -2651,7 +2730,8 @@ class _RerouteMotionPainter extends CustomPainter {
     final rim = Paint();
     final light = Paint();
     for (final (index, branch) in metrics.indexed) {
-      final phase = (progress.value + .19 * index) % 1;
+      final phase = progress.value * 1.12 - .06 * (index % 3);
+      if (phase <= 0 || phase >= 1) continue;
       final headOffset = branch.length * (.08 + .84 * phase);
       final point = branch.getTangentForOffset(headOffset)?.position;
       if (point == null) continue;
@@ -2854,6 +2934,7 @@ typedef AccessCircuitPath = ({
   String relayDetail,
   Color color,
   bool active,
+  (String, int)? packet,
   bool direct,
   bool problematic,
   bool rerouted,
@@ -2869,7 +2950,7 @@ typedef AccessCircuitTopology = ({
 });
 
 /// A compact circuit over the same observed paths as the detailed map.
-class AccessPathCircuit extends StatelessWidget {
+class AccessPathCircuit extends StatefulWidget {
   const AccessPathCircuit({
     super.key,
     required this.paths,
@@ -2893,7 +2974,17 @@ class AccessPathCircuit extends StatelessWidget {
   final Set<AccessCircuitTopology>? motionTopology;
 
   @override
+  State<AccessPathCircuit> createState() => _AccessPathCircuitState();
+}
+
+typedef _CircuitEdge = (String?, String?);
+
+class _AccessPathCircuitState extends State<AccessPathCircuit> {
+  final _motion = GlobalKey<_CircuitMotionLayerState>();
+
+  @override
   Widget build(BuildContext context) {
+    final paths = widget.paths;
     final theme = Theme.of(context);
     final relays = <String, AccessCircuitPath>{};
     for (final path in paths) {
@@ -2905,7 +2996,7 @@ class AccessPathCircuit extends StatelessWidget {
       }
     }
     return Container(
-      height: height,
+      height: widget.height,
       decoration: BoxDecoration(
         color: const Color(0xfff8fafd),
         border: Border.all(color: const Color(0xffe7ecf4)),
@@ -2953,6 +3044,7 @@ class AccessPathCircuit extends StatelessWidget {
         final active = paths.any((path) => path.active);
         final links = <_CircuitLink>[
           (
+            edge: (null, null),
             start: device.centerRight,
             end: engine.centerLeft,
             color: NetPilotTheme.brand,
@@ -2962,6 +3054,7 @@ class AccessPathCircuit extends StatelessWidget {
           ),
           for (final path in relays.values)
             (
+              edge: (path.relay, null),
               start: engine.centerRight,
               end: relayRects[path.relay]!.centerLeft,
               color: path.color,
@@ -2971,6 +3064,7 @@ class AccessPathCircuit extends StatelessWidget {
             ),
           for (final (i, path) in paths.indexed)
             (
+              edge: (path.relay, path.destination),
               start: relayRects[path.relay]!.centerRight,
               end: endpoints[i].centerLeft,
               color: path.color,
@@ -3103,9 +3197,14 @@ class AccessPathCircuit extends StatelessWidget {
           ),
           Positioned.fill(
             child: _CircuitMotionLayer(
-              key: _CircuitMotionKey(
-                motionScope,
-                motionTopology ??
+              key: _motion,
+              packets: {
+                for (final path in paths)
+                  (path.relay, path.destination): path.packet
+              },
+              scope: _CircuitMotionKey(
+                widget.motionScope,
+                widget.motionTopology ??
                     {
                       for (final path in paths)
                         (
@@ -3117,9 +3216,35 @@ class AccessPathCircuit extends StatelessWidget {
                     },
               ),
               links: links,
-              animate: motion != Duration.zero,
+              animate: motion != Duration.zero &&
+                  TickerMode.valuesOf(context).enabled,
             ),
           ),
+          Positioned.fill(
+              child: GestureDetector(
+            excludeFromSemantics: true,
+            behavior: HitTestBehavior.opaque,
+            onTapUp: (tap) {
+              _CircuitEdge? nearest;
+              var distance = 24.0;
+              for (final link in links) {
+                final metric = _circuitLinkPath(link.start, link.end)
+                    .computeMetrics()
+                    .firstOrNull;
+                if (metric == null) continue;
+                for (var offset = 0.0; offset <= metric.length; offset += 3) {
+                  final point = metric.getTangentForOffset(offset)?.position;
+                  if (point == null) continue;
+                  final d = (tap.localPosition - point).distance;
+                  if (d < distance) {
+                    nearest = link.edge;
+                    distance = d;
+                  }
+                }
+              }
+              if (nearest != null) _motion.currentState?.select(nearest);
+            },
+          )),
           for (final (index, title) in columns.indexed)
             Positioned(
               top: 5,
@@ -3133,16 +3258,16 @@ class AccessPathCircuit extends StatelessWidget {
                       letterSpacing: 0.3,
                       color: NetPilotTheme.graphMuted)),
             ),
-          chip(device, deviceLabel,
-              detail: deviceDetail,
+          chip(device, widget.deviceLabel,
+              detail: widget.deviceDetail,
               wrap: true,
               border: const Color(0xffcbd5e1),
               borderWidth: 1.3,
               detailInk: NetPilotTheme.brand,
               radius: 9,
-              onTap: onDevice),
-          chip(engine, engineLabel,
-              detail: engineDetail,
+              onTap: widget.onDevice),
+          chip(engine, widget.engineLabel,
+              detail: widget.engineDetail,
               wrap: true,
               surface: NetPilotTheme.engineNavy,
               surfaceGradient: const LinearGradient(
@@ -3200,7 +3325,12 @@ class AccessPathCircuit extends StatelessWidget {
                       ]
                     : null,
                 radius: 8,
-                onTap: path.onRelay),
+                onTap: path.onRelay == null
+                    ? null
+                    : () {
+                        _motion.currentState?.select((path.relay, null));
+                        path.onRelay!();
+                      }),
           for (final (i, path) in paths.indexed)
             chip(endpoints[i],
                 compact ? path.compactDestination : path.destination,
@@ -3217,8 +3347,10 @@ class AccessPathCircuit extends StatelessWidget {
                         : NetPilotTheme.ink,
                 monoLabel: true,
                 radius: 6,
-                tooltip: path.destination,
-                onTap: path.onDestination),
+                tooltip: path.destination, onTap: () {
+              _motion.currentState?.select((path.relay, path.destination));
+              path.onDestination();
+            }),
         ]);
       }),
     );
@@ -3226,6 +3358,7 @@ class AccessPathCircuit extends StatelessWidget {
 }
 
 typedef _CircuitLink = ({
+  _CircuitEdge edge,
   Offset start,
   Offset end,
   Color color,
@@ -3325,7 +3458,7 @@ Path _circuitLinkPath(Offset start, Offset end) {
     ..cubicTo(start.dx + bend, start.dy, end.dx - bend, end.dy, end.dx, end.dy);
 }
 
-class _CircuitMotionKey extends LocalKey {
+class _CircuitMotionKey {
   const _CircuitMotionKey(this.scope, this.topology);
 
   final Object? scope;
@@ -3345,10 +3478,14 @@ class _CircuitMotionLayer extends StatefulWidget {
   const _CircuitMotionLayer({
     required super.key,
     required this.links,
+    required this.packets,
+    required this.scope,
     required this.animate,
   });
 
   final List<_CircuitLink> links;
+  final Map<_CircuitEdge, (String, int)?> packets;
+  final _CircuitMotionKey scope;
   final bool animate;
 
   @override
@@ -3356,47 +3493,91 @@ class _CircuitMotionLayer extends StatefulWidget {
 }
 
 class _CircuitMotionLayerState extends State<_CircuitMotionLayer>
-    with SingleTickerProviderStateMixin {
-  AnimationController? _controller;
-  Animation<double>? _progress;
+    with SingleTickerProviderStateMixin, WidgetsBindingObserver {
+  late final AnimationController _controller;
+  late final Animation<double> _progress;
+  Set<_CircuitEdge> _edges = {};
+  bool _foreground = true;
 
   @override
   void initState() {
     super.initState();
-    if (widget.animate && widget.links.any((link) => link.active)) {
-      final controller = AnimationController(
-        vsync: this,
-        duration: const Duration(milliseconds: 1350),
-      );
-      _controller = controller;
-      _progress = controller.drive(CurveTween(curve: Curves.easeInOutCubic));
-      controller.forward();
+    final binding = WidgetsBinding.instance;
+    binding.addObserver(this);
+    _foreground = binding.lifecycleState == null ||
+        binding.lifecycleState == AppLifecycleState.resumed;
+    _controller = AnimationController(
+        vsync: this, duration: const Duration(milliseconds: 1350))
+      ..addStatusListener((status) {
+        if (status == AnimationStatus.completed) setState(_edges.clear);
+      });
+    _progress = _controller.drive(CurveTween(curve: Curves.easeInOutCubic));
+    _updatePackets(null);
+  }
+
+  void _play(Set<_CircuitEdge> edges) {
+    _edges = edges;
+    if (edges.isEmpty || !_foreground || !widget.animate) {
+      _controller.stop();
+    } else {
+      _controller.forward(from: 0);
+    }
+  }
+
+  void select(_CircuitEdge edge) {
+    if (widget.animate && _foreground) setState(() => _play({edge}));
+  }
+
+  void _updatePackets(_CircuitMotionLayer? old) {
+    final fresh = <_CircuitEdge>{};
+    final eligible = <_CircuitEdge>{};
+    for (final entry in widget.packets.entries) {
+      if (entry.value == null) continue;
+      final route = {(null, null), (entry.key.$1, null), entry.key};
+      eligible.addAll(route);
+      if (old == null ||
+          old.scope != widget.scope ||
+          old.packets.containsKey(entry.key) &&
+              old.packets[entry.key] != entry.value) {
+        fresh.addAll(route);
+      }
+    }
+    if (fresh.isNotEmpty || old?.scope != widget.scope || !widget.animate) {
+      _play(fresh);
+    } else if (old != null && !mapEquals(old.packets, widget.packets)) {
+      _edges = _edges.intersection(eligible);
+      if (_edges.isEmpty) _controller.stop();
     }
   }
 
   @override
   void didUpdateWidget(_CircuitMotionLayer oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (!widget.animate && oldWidget.animate) _controller?.value = 1;
+    _updatePackets(oldWidget);
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    _foreground = state == AppLifecycleState.resumed;
+    if (!_foreground && _controller.isAnimating) setState(() => _play({}));
   }
 
   @override
   void dispose() {
-    _controller?.dispose();
+    WidgetsBinding.instance.removeObserver(this);
+    _controller.dispose();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
-    if (!widget.animate ||
-        _controller?.isAnimating != true ||
-        !widget.links.any((link) => link.active)) {
+    if (!widget.animate || !_controller.isAnimating) {
       return const SizedBox.expand();
     }
     return IgnorePointer(
       child: RepaintBoundary(
         child: CustomPaint(
-          painter: _CircuitCometPainter(widget.links, _progress!),
+          painter: _CircuitCometPainter(widget.links, _edges, _progress),
           willChange: true,
         ),
       ),
@@ -3407,10 +3588,11 @@ class _CircuitMotionLayerState extends State<_CircuitMotionLayer>
 typedef _CircuitComet = ({Offset start, Offset end, Color color, int stagger});
 
 class _CircuitCometPainter extends CustomPainter {
-  _CircuitCometPainter(List<_CircuitLink> links, this.progress)
+  _CircuitCometPainter(
+      List<_CircuitLink> links, Set<_CircuitEdge> edges, this.progress)
       : comets = [
           for (final (index, link) in links.indexed)
-            if (link.active)
+            if (edges.contains(link.edge))
               (
                 start: link.start,
                 end: link.end,
@@ -3439,20 +3621,18 @@ class _CircuitCometPainter extends CustomPainter {
       ..strokeWidth = 3.2;
     final glow = Paint();
     for (final (comet, metric) in _trails) {
-      for (final wave in const [0.0, 0.42]) {
-        final phase = value * 1.45 - wave - comet.stagger * .06;
-        if (phase <= .02 || phase >= .98) continue;
-        final head = metric.length * phase;
-        final tail = math.max(0.0, head - 24);
-        final alpha = math.min(1.0, math.min(phase, 1 - phase) * 5.0);
-        canvas.drawPath(metric.extractPath(tail, head),
-            arc..color = comet.color.withValues(alpha: .72 * alpha));
-        if (metric.getTangentForOffset(head)?.position case final point?) {
-          canvas.drawCircle(point, 5,
-              glow..color = comet.color.withValues(alpha: .28 * alpha));
-          canvas.drawCircle(
-              point, 2.5, glow..color = Colors.white.withValues(alpha: alpha));
-        }
+      final phase = value * 1.12 - comet.stagger * .06;
+      if (phase <= .02 || phase >= .98) continue;
+      final head = metric.length * phase;
+      final tail = math.max(0.0, head - 24);
+      final alpha = math.min(1.0, math.min(phase, 1 - phase) * 5.0);
+      canvas.drawPath(metric.extractPath(tail, head),
+          arc..color = comet.color.withValues(alpha: .72 * alpha));
+      if (metric.getTangentForOffset(head)?.position case final point?) {
+        canvas.drawCircle(
+            point, 5, glow..color = comet.color.withValues(alpha: .28 * alpha));
+        canvas.drawCircle(
+            point, 2.5, glow..color = Colors.white.withValues(alpha: alpha));
       }
     }
   }

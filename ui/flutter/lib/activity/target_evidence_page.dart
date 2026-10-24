@@ -39,6 +39,8 @@ class TargetEvidencePage extends StatefulWidget {
       required this.connectionControlsBuilder,
       this.onOpenDnsDiagnostics,
       this.onOpenDetailDiagnostics,
+      this.resolveOwnerPackage,
+      this.onOpenAppScope,
       this.authority,
       this.targetOperations,
       this.onOpenEnhancementGrant,
@@ -65,6 +67,9 @@ class TargetEvidencePage extends StatefulWidget {
   final ProfileView? profile;
   final VoidCallback onOpenDiagnostics, onOpenConfiguration;
   final VoidCallback? onOpenDnsDiagnostics, onOpenDetailDiagnostics;
+  final Future<String?> Function(OrdinaryTargetObservationView)?
+      resolveOwnerPackage;
+  final ValueChanged<String>? onOpenAppScope;
   final ConnectionControlsBuilder connectionControlsBuilder;
   final Listenable? authority;
   final TargetOperationCoordinator? targetOperations;
@@ -561,6 +566,9 @@ class _TargetEvidencePageState extends State<TargetEvidencePage> {
       target: target,
       embedded: embedded,
       sharedScopePage: sharedScopePage,
+      troubleshooting: widget.preferRecentProblems,
+      resolveOwnerPackage: widget.resolveOwnerPackage,
+      onOpenAppScope: widget.onOpenAppScope,
       reviewedConfigurationRevision: revision,
       connectionControlsBuilder: widget.connectionControlsBuilder,
       authority: widget.authority,

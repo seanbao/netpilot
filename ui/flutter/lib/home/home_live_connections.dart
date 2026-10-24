@@ -391,6 +391,7 @@ class _HomeLiveConnectionsState extends State<HomeLiveConnections> {
       final distinct = projection.distinct;
       final slim = posture == NetPilotPosture.slab || scaled;
       final current = widget.observationNotice == null;
+      final nowMs = DateTime.now().millisecondsSinceEpoch;
       final telemetry = current ? widget.telemetry : null;
       final learned = telemetry == null
           ? null
@@ -599,6 +600,12 @@ class _HomeLiveConnectionsState extends State<HomeLiveConnections> {
                                   : text('最近记录', 'Recent'),
                               color: _color(line),
                               active: current && line.observation.active,
+                              packet: switch (current
+                                  ? line.transfer?.packetSampleAt(nowMs)
+                                  : null) {
+                                final sample? => (line.id, sample),
+                                null => null,
+                              },
                               direct: line.direct,
                               problematic: _attention(line),
                               rerouted: _rerouted(line),

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../app/netpilot_theme.dart';
@@ -214,6 +216,9 @@ abstract final class ExperienceMotion {
   static const curve = Curves.easeOutCubic;
   static const springCurve = Curves.easeOutBack;
 
+  static Duration valueChange(BuildContext context) =>
+      _duration(context, const Duration(milliseconds: 120));
+
   static Duration transition(BuildContext context) =>
       _duration(context, const Duration(milliseconds: 170));
 
@@ -225,6 +230,123 @@ abstract final class ExperienceMotion {
               MediaQuery.accessibleNavigationOf(context)
           ? Duration.zero
           : duration;
+}
+
+/// The surrounding readout owns semantics. Keep the resting child's original layout.
+class ExperienceValueTransition extends StatefulWidget {
+  const ExperienceValueTransition({super.key, required this.child});
+  final Text child;
+
+  @override
+  State<ExperienceValueTransition> createState() =>
+      _ExperienceValueTransitionState();
+}
+
+class _ExperienceValueTransitionState extends State<ExperienceValueTransition>
+    with WidgetsBindingObserver {
+  late bool _foreground;
+
+  @override
+  void initState() {
+    super.initState();
+    final binding = WidgetsBinding.instance;
+    _foreground = binding.lifecycleState == null ||
+        binding.lifecycleState == AppLifecycleState.resumed;
+    binding.addObserver(this);
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    final foreground = state == AppLifecycleState.resumed;
+    if (_foreground != foreground) setState(() => _foreground = foreground);
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final duration = ExperienceMotion.valueChange(context);
+    if (!_foreground ||
+        duration == Duration.zero ||
+        !TickerMode.valuesOf(context).enabled) {
+      return widget.child;
+    }
+    return AnimatedSwitcher(
+      duration: duration,
+      switchInCurve: ExperienceMotion.curve,
+      layoutBuilder: (current, previous) => previous.isEmpty
+          ? current ?? const SizedBox.shrink()
+          : Stack(
+              alignment: AlignmentDirectional.centerStart,
+              fit: StackFit.passthrough,
+              children: [...previous, if (current != null) current]),
+      child: widget.child,
+    );
+  }
+}
+
+/// Mounted only during a local read. Short reads never paint a placeholder.
+class ExperienceLoadFeedback extends StatefulWidget {
+  const ExperienceLoadFeedback(
+      {super.key, required this.label, this.refreshing = false});
+  final String label;
+  final bool refreshing;
+
+  @override
+  State<ExperienceLoadFeedback> createState() => _ExperienceLoadFeedbackState();
+}
+
+class _ExperienceLoadFeedbackState extends State<ExperienceLoadFeedback> {
+  late final Timer _delay;
+  bool _visible = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _delay = Timer(const Duration(milliseconds: 150),
+        () => setState(() => _visible = true));
+  }
+
+  @override
+  void dispose() {
+    _delay.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (!_visible) return const SizedBox.shrink();
+    return Align(
+        alignment: AlignmentDirectional.centerStart,
+        child: widget.refreshing
+            ? ExperienceStatusPill(
+                label: widget.label, tone: ExperienceTone.neutral)
+            : Semantics(
+                label: widget.label,
+                liveRegion: true,
+                child: SizedBox(
+                  key: const Key('experience-load-skeleton'),
+                  height: 56,
+                  width: 200,
+                  child: Column(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      spacing: 7,
+                      children: [
+                        for (final width in [176.0, 112.0])
+                          Container(
+                              width: width,
+                              height: 8,
+                              decoration: BoxDecoration(
+                                  color: NetPilotTheme.hairline,
+                                  borderRadius: BorderRadius.circular(4))),
+                      ]),
+                )));
+  }
 }
 
 /// Subtle physical scale response on pointer contact without intercepting gestures.

@@ -7,6 +7,7 @@ import '../app/netpilot_theme.dart';
 import '../app_strings.dart';
 import '../bridge/live_connection_telemetry.dart';
 import '../diagnostics/value_formatters.dart';
+import '../design/experience_components.dart';
 
 /// Updated only by successful foreground reads of the current native session.
 final class ThroughputHistory
@@ -65,10 +66,18 @@ class ThroughputSparkline extends StatelessWidget {
                 children: [
                   Text(title,
                       style: style?.copyWith(fontWeight: FontWeight.w700)),
-                  Text('↑ $up',
-                      style: style?.copyWith(color: NetPilotTheme.healthy)),
-                  Text('↓ $down',
-                      style: style?.copyWith(color: NetPilotTheme.brand)),
+                  ExperienceValueTransition(
+                      child: Text('↑ $up',
+                          key: ValueKey(up),
+                          style: style?.copyWith(fontFeatures: const [
+                            FontFeature.tabularFigures()
+                          ], color: NetPilotTheme.healthy))),
+                  ExperienceValueTransition(
+                      child: Text('↓ $down',
+                          key: ValueKey(down),
+                          style: style?.copyWith(fontFeatures: const [
+                            FontFeature.tabularFigures()
+                          ], color: NetPilotTheme.brand))),
                 ],
               ),
               RepaintBoundary(

@@ -26,7 +26,7 @@ void main() {
   });
 
   for (final language in AppLanguage.values) {
-    for (final scale in [1.2, 1.3]) {
+    for (final scale in [1.0, 1.2, 1.3]) {
       testWidgets(
           'sparkline samples, semantics and repaint at ${language.name} $scale',
           (tester) async {
@@ -85,4 +85,52 @@ void main() {
       });
     }
   }
+
+  testWidgets('live digits settle in 120 ms with one current accessible value',
+      (tester) async {
+    const low = (upBytesPerSec: 125, downBytesPerSec: 250);
+    const high = (upBytesPerSec: 250, downBytesPerSec: 500);
+    Future<void> show(LiveThroughputSample latest, {bool reduce = false}) =>
+        tester.pumpWidget(AppStringsScope(
+            language: AppLanguage.en,
+            onLanguageChanged: (_) {},
+            child: MaterialApp(
+                home: Scaffold(
+                    body: MediaQuery(
+                        data: MediaQueryData(disableAnimations: reduce),
+                        child: ThroughputSparkline(samples: [low, latest]))))));
+    final switches = find.descendant(
+        of: find.byType(ThroughputSparkline),
+        matching: find.byType(AnimatedSwitcher));
+    final label = find.bySemanticsLabel('Live throughput');
+    await show(low);
+    await tester.pumpAndSettle();
+    expect(tester.hasRunningAnimations, isFalse);
+    await show(high);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 60));
+    expect(tester.widgetList<AnimatedSwitcher>(switches).map((w) => w.duration),
+        everyElement(const Duration(milliseconds: 120)));
+    expect(switches, findsNWidgets(2));
+    expect(find.text('↑ 1.0 Kbps'), findsOneWidget);
+    expect(find.text('↑ 2.0 Kbps'), findsOneWidget);
+    expect(label, findsOneWidget);
+    expect(
+        tester.getSemantics(label).value, 'Upload 2.0 Kbps, download 4.0 Kbps');
+    await tester.pump(const Duration(milliseconds: 60));
+    await tester.pump(const Duration(microseconds: 1));
+    expect(find.text('↑ 1.0 Kbps'), findsNothing);
+    expect(tester.binding.hasScheduledFrame, isFalse);
+    await show(low, reduce: true);
+    expect(switches, findsNothing);
+    expect(tester.hasRunningAnimations, isFalse);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    addTearDown(() => tester.binding
+        .handleAppLifecycleStateChanged(AppLifecycleState.resumed));
+    await show(high);
+    expect(switches, findsNothing);
+    expect(tester.hasRunningAnimations, isFalse);
+    expect(
+        tester.getSemantics(label).value, 'Upload 2.0 Kbps, download 4.0 Kbps');
+  });
 }

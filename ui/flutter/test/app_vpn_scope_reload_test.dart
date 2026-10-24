@@ -99,7 +99,10 @@ void main() {
       }
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 100));
-      expect(find.byType(CircularProgressIndicator), findsOneWidget);
+      final skeleton = find.byKey(const Key('experience-load-skeleton'));
+      expect(skeleton, findsNothing);
+      await tester.pump(const Duration(milliseconds: 50));
+      expect(skeleton, findsOneWidget);
       expect(find.byKey(const Key('app-scope-error')), findsNothing);
       expect(find.byKey(const Key('app-scope-save')), findsNothing);
       client.reads.last.complete(AppVpnScopeView(
@@ -107,7 +110,7 @@ void main() {
           packages: const ['org.browser.app'],
           configurationRevision: 'new-revision'));
       await tester.pumpAndSettle();
-      expect(find.byType(CircularProgressIndicator), findsNothing);
+      expect(skeleton, findsNothing);
       expect(find.byKey(const Key('app-scope-error')), findsNothing);
       expect(find.byKey(const Key('app-scope-save')), findsOneWidget);
       expect(client.writes, 0);

@@ -27,7 +27,7 @@ internal class AndroidTypedControlV1DailyUseOperations(
             ExecuteRequest.OperationCase.READ_RULE_DRAFT -> readRuleDraft = drafts.read(request.readRuleDraft)
             ExecuteRequest.OperationCase.WRITE_RULE_DRAFT -> writeRuleDraft = drafts.write(request.writeRuleDraft)
             ExecuteRequest.OperationCase.DELETE_RULE_DRAFT -> deleteRuleDraft = drafts.delete(request.deleteRuleDraft)
-            ExecuteRequest.OperationCase.FETCH_PROFILE_SUBSCRIPTION -> fetchProfileSubscription = subscriptions.fetch(request.fetchProfileSubscription)
+            ExecuteRequest.OperationCase.FETCH_PROFILE_SUBSCRIPTION -> fetchProfileSubscription = subscriptions.fetch(request.fetchProfileSubscription, AndroidSubscriptionQuotaSession.process)
             ExecuteRequest.OperationCase.PROFILE_SUBSCRIPTION_CHECK_SETTINGS ->
                 profileSubscriptionCheckSettings = subscriptionChecks.settings(request.profileSubscriptionCheckSettings)
             else -> error("unsupported daily-use Host operation")
