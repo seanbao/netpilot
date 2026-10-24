@@ -30,6 +30,7 @@ class HomeViewState {
     required this.runtimeRefreshInProgress,
     required this.lifecycleState,
     required this.tunnelAuthorityState,
+    this.recoveringStartup = false,
     this.tunnelStartInProgress = false,
     this.canCancelLocalTunnelStart = false,
     required this.tunnelStopInProgress,
@@ -59,6 +60,7 @@ class HomeViewState {
   final bool runtimeRefreshInProgress;
   final String lifecycleState;
   final TunnelAuthoritySyncState tunnelAuthorityState;
+  final bool recoveringStartup;
   final bool tunnelStartInProgress;
   final bool canCancelLocalTunnelStart;
   final bool tunnelStopInProgress;
@@ -76,7 +78,7 @@ class HomeViewState {
   CompiledProfilePreview get compiledPreview => workspace.compiledPreview;
   bool get tunnelAuthorityReady =>
       tunnelAuthorityState == TunnelAuthoritySyncState.ready;
-  bool get tunnelMutationBlocked => !tunnelAuthorityReady;
+  bool get tunnelMutationBlocked => recoveringStartup || !tunnelAuthorityReady;
   TunnelStatusReadWarning? get tunnelReadWarning => operation.tunnelReadWarning;
   bool get tunnelStatusUnconfirmed =>
       !tunnelAuthorityReady || tunnelReadWarning != null;

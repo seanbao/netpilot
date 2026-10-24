@@ -38,6 +38,7 @@ class _GrantPresetBar extends StatelessWidget {
   const _GrantPresetBar({
     super.key,
     required this.selected,
+    required this.focusNodes,
     required this.enabled,
     required this.hasScope,
     required this.hasOriginalGroup,
@@ -49,6 +50,7 @@ class _GrantPresetBar extends StatelessWidget {
   });
 
   final _GrantPreset? selected;
+  final Map<_GrantPreset, FocusNode> focusNodes;
   final bool enabled, hasScope, hasOriginalGroup, directOrigin, allowsRace;
   final bool fastestAvailable;
   final String? backup;
@@ -121,6 +123,7 @@ class _GrantPresetBar extends StatelessWidget {
                 enabled: canSelect,
                 selected: active,
                 child: InkWell(
+                  focusNode: focusNodes[preset],
                   onTap: canSelect ? () => onSelect(preset) : null,
                   child: Padding(
                     padding: const EdgeInsets.all(10),

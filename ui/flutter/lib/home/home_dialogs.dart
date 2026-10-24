@@ -49,17 +49,24 @@ class HomeDialogs {
               child: builder(context)));
 
   Future<ProfileImportDecision?> confirmProfileImport(
-    ProfileImportPreviewResult preview,
-  ) {
+    ProfileImportPreviewResult preview, {
+    Listenable? authority,
+    bool Function()? canConfirm,
+  }) {
+    Widget dialog() => ImportProfilePreviewDialog(
+          profile: preview.profile,
+          canConfirm: canConfirm?.call() ?? true,
+          exactDuplicateProfiles: preview.exactContentMatches,
+          androidConnectionOwnerRulesAvailable:
+              androidConnectionOwnerRulesAvailable?.call() ?? false,
+        );
     return _showDialog<ProfileImportDecision>(
       context: context,
       scrollableContent: true,
-      builder: (_) => ImportProfilePreviewDialog(
-        profile: preview.profile,
-        exactDuplicateProfiles: preview.exactContentMatches,
-        androidConnectionOwnerRulesAvailable:
-            androidConnectionOwnerRulesAvailable?.call() ?? false,
-      ),
+      builder: (_) => authority == null
+          ? dialog()
+          : ListenableBuilder(
+              listenable: authority, builder: (_, __) => dialog()),
     );
   }
 

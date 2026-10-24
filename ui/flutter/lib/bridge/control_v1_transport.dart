@@ -278,8 +278,18 @@ class NetPilotAndroidInspections {
     return AndroidLiveConnectionTelemetry.decode(response);
   }
 
-  Future<({LiveSelectorGroupsView selectors, Map<String, int?> delays})?>
-      probeSelectorGroup({
+  Future<String?> readSelectorProbeNetwork() async {
+    final value = await _inspect(
+        const ['selectorProbeNetwork'], const Duration(seconds: 2));
+    return value is String && value.isNotEmpty ? value : null;
+  }
+
+  Future<
+      ({
+        LiveSelectorGroupsView selectors,
+        Map<String, int?> delays,
+        String? network
+      })?> probeSelectorGroup({
     required RuntimeEvidenceOwner owner,
     required String groupName,
     required String ownerEpoch,
@@ -319,7 +329,12 @@ class NetPilotAndroidInspections {
           group.effectiveMembers.every(delays.containsKey) &&
           delays.values
               .every((delay) => delay == null || delay is int && delay >= 0)) {
-        return (selectors: selectors, delays: Map<String, int?>.from(delays));
+        final network = response['network'];
+        return (
+          selectors: selectors,
+          delays: Map<String, int?>.from(delays),
+          network: network is String && network.isNotEmpty ? network : null
+        );
       }
     }
     return null;

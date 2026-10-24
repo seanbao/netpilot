@@ -261,6 +261,7 @@ class EnhancementGrantsPage extends StatefulWidget {
       this.authority,
       this.authorityToken,
       this.connectionControlsBuilder,
+      this.haptics = const NetPilotHaptics(),
       this.nowMs,
       super.key})
       : assert(!ordinaryTraffic || initialTarget == null),
@@ -287,6 +288,7 @@ class EnhancementGrantsPage extends StatefulWidget {
   /// Reads controller memory only. A null token means authority is unknown.
   final EnhancementGrantAuthorityToken? Function()? authorityToken;
   final ConnectionControlsBuilder? connectionControlsBuilder;
+  final NetPilotHaptics haptics;
   final int Function()? nowMs;
   @override
   State<EnhancementGrantsPage> createState() => _EnhancementGrantsPageState();
@@ -297,6 +299,9 @@ class _EnhancementGrantsPageState extends State<EnhancementGrantsPage> {
   final _savedPermissionsKey = GlobalKey();
   final _permissionDetailsKey = GlobalKey();
   final _firstPermissionFocus = FocusNode();
+  final _presetFocus = {
+    for (final preset in _GrantPreset.values) preset: FocusNode()
+  };
   bool _editingBoundaries = false;
   bool _showGroupChoices = false;
   pb.ReadEnhancementGrantsResponse? _desired;
@@ -310,6 +315,7 @@ class _EnhancementGrantsPageState extends State<EnhancementGrantsPage> {
   _GrantActivity? _activity;
   bool get _busy => _activity != null;
   common.MutationRef? _submittedGrant;
+  common.MutationRef? _lastSaveFeedback;
   bool _within = false, _proxyToDirect = false, _directToProxy = false;
   bool _activeProbe = false, _hedge = false;
   String? _error;
@@ -533,6 +539,9 @@ class _EnhancementGrantsPageState extends State<EnhancementGrantsPage> {
     _deadlineTimer?.cancel();
     _editorScrollController.dispose();
     _firstPermissionFocus.dispose();
+    for (final focus in _presetFocus.values) {
+      focus.dispose();
+    }
     widget.operations.removeListener(_operationChanged);
     widget.authority?.removeListener(_authorityChanged);
     super.dispose();
@@ -1293,7 +1302,7 @@ class _EnhancementGrantsPageState extends State<EnhancementGrantsPage> {
       _hedge = intent.hedge;
     });
     _scheduleDeadline();
-    if (preview) unawaited(_preview());
+    if (preview) unawaited(_preview(fromPreset: preset));
   }
 
   void _selectScope(
@@ -1428,7 +1437,7 @@ class _EnhancementGrantsPageState extends State<EnhancementGrantsPage> {
       snapshot.binding != null &&
       snapshot.binding == _knownSelectedBinding(draft);
 
-  Future<void> _preview() async {
+  Future<void> _preview({_GrantPreset? fromPreset}) async {
     if (_busy ||
         !_sourceCurrent ||
         !_mayRead ||
@@ -1714,6 +1723,13 @@ class _EnhancementGrantsPageState extends State<EnhancementGrantsPage> {
     }
     if (snapshotToShow != null && !widget.ordinaryTraffic) {
       await _showReview(snapshotToShow);
+      if (mounted &&
+          fromPreset != null &&
+          _selectedPreset == fromPreset &&
+          !_outcomeSucceeded &&
+          ModalRoute.isCurrentOf(context) == true) {
+        _presetFocus[fromPreset]!.requestFocus();
+      }
     }
   }
 
@@ -2056,6 +2072,7 @@ class _EnhancementGrantsPageState extends State<EnhancementGrantsPage> {
     final rejected =
         receipt.state == common.MutationState.MUTATION_STATE_REJECTED_TERMINAL;
     final revoking = intent.isEnhancementGrantRevoke;
+    if (committed && !revoking) _confirmSaveHaptic(receipt.ref);
     String s(String zh, String en) => context.t.isZh ? zh : en;
     final String message;
     if (committed) {
@@ -2092,6 +2109,12 @@ class _EnhancementGrantsPageState extends State<EnhancementGrantsPage> {
     }
   }
 
+  void _confirmSaveHaptic(common.MutationRef ref) {
+    if (_lastSaveFeedback == ref) return;
+    _lastSaveFeedback = ref;
+    unawaited(widget.haptics.mediumImpact());
+  }
+
   String _operationFailureMessage(TargetOperationIntentSnapshotView? reviewed,
       {pb.EnhancementGrantReview? displayedReview}) {
     final zh = context.appLanguage == AppLanguage.zh;
@@ -2107,6 +2130,7 @@ class _EnhancementGrantsPageState extends State<EnhancementGrantsPage> {
         : null;
     if (intent != null &&
         state == common.MutationState.MUTATION_STATE_COMMITTED) {
+      if (intent.isEnhancementGrantConfirm) _confirmSaveHaptic(receipt!.ref);
       final action = intent.isEnhancementGrantRevoke
           ? (zh ? '授权已撤销' : 'Permission was revoked')
           : (zh ? '授权已保存' : 'Permission was saved');
@@ -2328,9 +2352,6 @@ class _EnhancementGrantsPageState extends State<EnhancementGrantsPage> {
             _deadlineElapsed)) {
       _invalidateSnapshot();
       return;
-    }
-    if (command.hasConfirmEnhancementGrant() && !widget.ordinaryTraffic) {
-      unawaited(const NetPilotHaptics().mediumImpact());
     }
     final ownerEpoch = _ownerEpoch;
     final review = _review;
@@ -3159,6 +3180,7 @@ class _EnhancementGrantsPageState extends State<EnhancementGrantsPage> {
         _GrantPresetBar(
           key: const Key('grant-preset-bar'),
           selected: _selectedPreset,
+          focusNodes: _presetFocus,
           enabled: enabled,
           hasScope: _hasScope && _sourceCurrent && !_snapshotStale,
           hasOriginalGroup: _hasOriginalGroup,

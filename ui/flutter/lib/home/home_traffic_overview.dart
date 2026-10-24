@@ -23,6 +23,7 @@ import 'fastest_route_insights_card.dart';
 import 'home_network_inspector.dart';
 import 'home_network_scene.dart';
 import 'home_selector_group_sheet.dart';
+import 'home_selector_probe_history.dart';
 import 'home_selector_selection_result.dart';
 import 'throughput_sparkline.dart';
 
@@ -64,6 +65,8 @@ class HomeTrafficOverview extends StatefulWidget {
       this.probeInProgress = false,
       this.onProbePaths,
       this.onProbeGroup,
+      this.recentSelectorProbes,
+      this.selectorProbeChanges,
       this.onConfigureAdaptiveRouting,
       this.onOpen,
       this.onOpenWorkspaceTarget,
@@ -97,6 +100,9 @@ class HomeTrafficOverview extends StatefulWidget {
   final VoidCallback? onProbePaths;
   final Future<HomeSelectorProbeResult?> Function(String groupName)?
       onProbeGroup;
+  final SelectorProbeBatches? Function(String, LiveSelectorGroupsView?)?
+      recentSelectorProbes;
+  final Listenable? selectorProbeChanges;
   final VoidCallback? onConfigureAdaptiveRouting;
   final ValueChanged<TargetIdentityView>? onOpen;
   final ValueChanged<TargetIdentityView>? onOpenWorkspaceTarget;
@@ -857,7 +863,8 @@ class _HomeTrafficOverviewState extends State<HomeTrafficOverview>
         onBack: onBack,
         group: group,
         overrides: _selectorOverrides,
-        selectionChanges: _selectorChanges,
+        selectionChanges:
+            Listenable.merge([_selectorChanges, widget.selectorProbeChanges]),
         currentSelection: () {
           final current = sameSceneOwner();
           final live = current ? _liveSelectors : null;
@@ -883,6 +890,13 @@ class _HomeTrafficOverviewState extends State<HomeTrafficOverview>
                 return _readLiveSelectors(force: force);
               },
         probeSession: currentProbe(),
+        recentProbes: widget.recentSelectorProbes == null
+            ? null
+            : () => sameSceneOwner() &&
+                    _foreground &&
+                    _liveSelectionCurrent(group.name)
+                ? widget.recentSelectorProbes?.call(group.name, _liveSelectors)
+                : null,
         onProbeGroup: widget.onProbeGroup == null
             ? null
             : () async {
@@ -1084,10 +1098,11 @@ class _HomeTrafficOverviewState extends State<HomeTrafficOverview>
           initialSelection: initialLine,
           itemIdentity: (line) => line.id,
           detailPane: live
-              ? (_, line, inPane) => HomeLineDetails(
+              ? (_, line, inPane, onBack) => HomeLineDetails(
                     key: ValueKey(line.id),
                     line: line,
                     inPane: inPane,
+                    onBack: onBack,
                     appOwner: appOwner(line),
                     loadAppIcon: widget.loadAppIcon,
                     onCloseConnection: closeAction(line),
@@ -1405,7 +1420,8 @@ class _HomeTrafficOverviewState extends State<HomeTrafficOverview>
     Widget? Function(T)? badge,
     T? initialSelection,
     Object Function(T)? itemIdentity,
-    Widget Function(BuildContext, T, bool inPane)? detailPane,
+    Widget Function(BuildContext, T, bool inPane, VoidCallback? onBack)?
+        detailPane,
     Widget? Function(T, VoidCallback)? supplementary,
     Widget Function(T, VoidCallback)? memberPicker,
     Listenable? changes,
@@ -1571,7 +1587,8 @@ class _HomeNetworkChoices<T> extends StatefulWidget {
   final Widget? Function(T)? badge;
   final T? initialSelection;
   final Object Function(T)? itemIdentity;
-  final Widget Function(BuildContext, T, bool inPane)? detailPane;
+  final Widget Function(BuildContext, T, bool inPane, VoidCallback? onBack)?
+      detailPane;
   final Widget? Function(T, VoidCallback)? supplementary;
   final Widget Function(T, VoidCallback)? memberPicker;
   final String? unavailable;
@@ -1584,11 +1601,14 @@ class _HomeNetworkChoices<T> extends StatefulWidget {
 class _HomeNetworkChoicesState<T> extends State<_HomeNetworkChoices<T>> {
   final _search = TextEditingController();
   final _searchField = GlobalKey();
+  final _listKey = GlobalKey();
+  final _scroll = ScrollController();
   final _inventoryFocus = FocusScopeNode();
   FocusNode? _returnFocus;
   Widget? _picker;
   (List<T>, String, AppLanguage, int?)? _filterKey;
   late List<T> _filtered;
+  late bool _detailOpened = widget.initialSelection != null;
   late Object? _selectedIdentity =
       switch (widget.initialSelection ?? widget.items.firstOrNull) {
     final initial? => _identity(initial),
@@ -1615,6 +1635,7 @@ class _HomeNetworkChoicesState<T> extends State<_HomeNetworkChoices<T>> {
                 _identity(item) == _selectedIdentity &&
                 _matches(item, query)))) {
       _selectedIdentity = null;
+      _detailOpened = false;
     }
   }
 
@@ -1628,7 +1649,10 @@ class _HomeNetworkChoicesState<T> extends State<_HomeNetworkChoices<T>> {
   }
 
   void _backToInventory() {
-    setState(() => _picker = null);
+    setState(() {
+      _picker = null;
+      _detailOpened = false;
+    });
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || _picker != null) return;
       final focus = _returnFocus;
@@ -1642,6 +1666,7 @@ class _HomeNetworkChoicesState<T> extends State<_HomeNetworkChoices<T>> {
 
   @override
   void dispose() {
+    _scroll.dispose();
     _inventoryFocus.dispose();
     _search.dispose();
     super.dispose();
@@ -1669,22 +1694,22 @@ class _HomeNetworkChoicesState<T> extends State<_HomeNetworkChoices<T>> {
     final selection = matches
         .where((item) => _identity(item) == _selectedIdentity)
         .firstOrNull;
-    if (!split &&
-        pane != null &&
-        widget.initialSelection != null &&
-        selection != null) {
-      return SafeArea(
-        top: false,
-        child: SizedBox(
-          height: MediaQuery.sizeOf(context).height * .72,
-          child: pane(context, selection, false),
-        ),
-      );
-    }
+    final detail = !split && _detailOpened && pane != null && selection != null
+        ? SafeArea(
+            top: false,
+            child: SizedBox(
+              height: MediaQuery.sizeOf(context).height * .72,
+              child: pane(context, selection, false, _backToInventory),
+            ),
+          )
+        : null;
     void select(T item) {
       FocusScope.of(context).unfocus();
-      if (split) {
-        setState(() => _selectedIdentity = _identity(item));
+      if (pane != null) {
+        setState(() {
+          _selectedIdentity = _identity(item);
+          _detailOpened = true;
+        });
       } else {
         Navigator.of(context).pop(item);
       }
@@ -1733,11 +1758,13 @@ class _HomeNetworkChoicesState<T> extends State<_HomeNetworkChoices<T>> {
             final fixedSearch = box.maxHeight >=
                 180 * MediaQuery.textScalerOf(context).scale(1);
             final list = Column(
+                key: _listKey,
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   if (fixedSearch) ...[if (!split) header, search],
                   Expanded(
                     child: CustomScrollView(
+                      controller: _scroll,
                       keyboardDismissBehavior:
                           ScrollViewKeyboardDismissBehavior.onDrag,
                       slivers: [
@@ -1848,7 +1875,7 @@ class _HomeNetworkChoicesState<T> extends State<_HomeNetworkChoices<T>> {
                                   child: Text(zh
                                       ? '该连接已结束或不在当前筛选中'
                                       : 'This connection ended or is outside the current filter'))
-                              : pane(context, selection, true)),
+                              : pane(context, selection, true, null)),
                     ],
                   ),
                 ),
@@ -1858,25 +1885,32 @@ class _HomeNetworkChoicesState<T> extends State<_HomeNetworkChoices<T>> {
         ),
       ),
     );
+    final secondary = _picker ?? detail;
+    final keyboardVisible = MediaQuery.viewInsetsOf(context).bottom > 0;
     return PopScope<T>(
-      canPop: _picker == null,
+      canPop: !keyboardVisible && secondary == null,
       onPopInvokedWithResult: (popped, _) {
-        if (!popped && _picker != null) _backToInventory();
+        if (popped) return;
+        if (keyboardVisible) {
+          FocusManager.instance.primaryFocus?.unfocus();
+        } else if (secondary != null) {
+          _backToInventory();
+        }
       },
       child: ExperienceViewTransition(
-          position: _picker == null ? 0 : 1,
+          position: secondary == null ? 0 : 1,
           child: Stack(alignment: Alignment.topCenter, children: [
             Offstage(
-              offstage: _picker != null,
+              offstage: secondary != null,
               child: FocusScope(
                   node: _inventoryFocus,
-                  canRequestFocus: _picker == null,
-                  descendantsAreFocusable: _picker == null,
-                  descendantsAreTraversable: _picker == null,
+                  canRequestFocus: secondary == null,
+                  descendantsAreFocusable: secondary == null,
+                  descendantsAreTraversable: secondary == null,
                   child:
-                      TickerMode(enabled: _picker == null, child: inventory)),
+                      TickerMode(enabled: secondary == null, child: inventory)),
             ),
-            if (_picker case final picker?) picker,
+            if (secondary != null) secondary,
           ])),
     );
   }

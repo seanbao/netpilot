@@ -138,6 +138,62 @@ extension HomeRuntimeActions on HomeController {
     );
   }
 
+  SelectorProbeScope? _selectorProbeScope(
+      String ownerEpoch, BigInt proxyRevision, String? network) {
+    final profile = _workspace.profile;
+    final config = _workspace.runtimeConfig;
+    if (!isActive ||
+        profile == null ||
+        config == null ||
+        config.profileId != profile.id ||
+        network == null ||
+        state.tunnelStatusUnconfirmed ||
+        _tunnelStopInProgress) {
+      return null;
+    }
+    final owner = currentRuntimeEvidenceOwner(
+        profileId: profile.id, tunnelStatus: _tunnelStatus);
+    final source = _tunnelStatus.runtime.monitor?.routeAuthoritySource;
+    if (owner == null || source != null && source.ownerEpoch != ownerEpoch) {
+      return null;
+    }
+    return (
+      owner: owner,
+      profileEpoch: _profileSwitchEpoch,
+      profileHash: profile.contentSha256,
+      configurationRevision: config.configurationRevision,
+      controlRevision: config.selectorOverrides.controlRevision,
+      ownerEpoch: ownerEpoch,
+      proxyRevision: proxyRevision,
+      network: network,
+      routeNetwork:
+          _tunnelStatus.runtime.monitor?.adaptiveRoutePlan?.networkContextId,
+      url: probeUrlController.text.trim(),
+      expected: config.runtimePolicy.probeExpected,
+      timeoutMs: config.runtimePolicy.probeTimeoutMs
+    );
+  }
+
+  SelectorProbeBatches? recentSelectorProbes(
+      String name, LiveSelectorGroupsView? live) {
+    if (live == null || !live.tunnelRunning) return null;
+    final group = live.groups[name];
+    if (group == null) return null;
+    final scope = _selectorProbeScope(
+        live.ownerEpoch, live.proxyRevision, _selectorProbes.scope?.network);
+    return _selectorProbes.lookup(scope, group);
+  }
+
+  void _invalidateSelectorProbeContext() {
+    final scope = _selectorProbes.scope;
+    if (scope != null &&
+        _selectorProbeScope(
+                scope.ownerEpoch, scope.proxyRevision, scope.network) !=
+            scope) {
+      _selectorProbes.reconcile(null, const {});
+    }
+  }
+
   Future<LiveSelectorGroupsView?> readLiveSelectorGroups() async {
     final profile = _workspace.profile;
     final profileEpoch = _profileSwitchEpoch;
@@ -152,7 +208,13 @@ extension HomeRuntimeActions on HomeController {
         profileId: profile.id, tunnelStatus: _tunnelStatus);
     final expected = owner();
     final lifecycle = _tunnelStatus.lifecycle.state;
-    final reply = await _bridge.readLiveSelectorGroups(profileId: profile.id);
+    final cached = _selectorProbes.scope;
+    final (reply, network) = await (
+      _bridge.readLiveSelectorGroups(profileId: profile.id),
+      cached == null
+          ? Future<String?>.value()
+          : _bridge.androidInspections!.readSelectorProbeNetwork(),
+    ).wait;
     if (!isActive ||
         profileEpoch != _profileSwitchEpoch ||
         _workspace.profile?.id != profile.id ||
@@ -163,16 +225,23 @@ extension HomeRuntimeActions on HomeController {
         expected != owner()) {
       return null;
     }
-    if (!reply.tunnelRunning) return reply;
     final source = _tunnelStatus.runtime.monitor?.routeAuthoritySource;
-    return expected != null &&
+    final valid = !reply.tunnelRunning ||
+        expected != null &&
             (source == null ||
                 source.profileId == profile.id &&
                     source.ownerEpoch == reply.ownerEpoch &&
                     source.artifactSha256 ==
-                        'sha256:${expected.artifact.configSha256}')
-        ? reply
-        : null;
+                        'sha256:${expected.artifact.configSha256}');
+    if (cached != null && identical(_selectorProbes.scope, cached)) {
+      _selectorProbes.reconcile(
+          valid && reply.tunnelRunning
+              ? _selectorProbeScope(
+                  reply.ownerEpoch, reply.proxyRevision, network)
+              : null,
+          reply.groups);
+    }
+    return valid ? reply : null;
   }
 
   bool get supportsSelectorGroupProbes =>
@@ -231,6 +300,7 @@ extension HomeRuntimeActions on HomeController {
       if (verified == null ||
           after == null ||
           !stillCurrent() ||
+          probeUrlController.text.trim() != url ||
           after.now != group.now ||
           !listEquals(after.effectiveMembers, group.effectiveMembers)) {
         return null;
@@ -257,26 +327,31 @@ extension HomeRuntimeActions on HomeController {
               error: delays[member] == null ? 'probe failed' : '',
             ),
       ];
-      // These readings belong to this picker. They are not routing samples.
-      return (
-        selectors: verified.selectors,
-        measurements: PathProbeResultView(
-          profileId: profile.id,
-          url: url,
-          expected: expected,
-          pathSource: 'request',
-          recordSamples: false,
-          samplesRecorded: false,
-          sampleCount: 0,
-          sampleError: '',
-          cacheUpdated: false,
-          reloadRequested: false,
-          pathCountTotal: group.effectiveMembers.length,
-          maxPaths: group.effectiveMembers.length,
-          pathsTruncated: items.length < group.effectiveMembers.length,
-          results: items,
-        )
+      final measurements = PathProbeResultView(
+        profileId: profile.id,
+        url: url,
+        expected: expected,
+        pathSource: 'request',
+        recordSamples: false,
+        samplesRecorded: false,
+        sampleCount: 0,
+        sampleError: '',
+        cacheUpdated: false,
+        reloadRequested: false,
+        pathCountTotal: group.effectiveMembers.length,
+        maxPaths: group.effectiveMembers.length,
+        pathsTruncated: items.length < group.effectiveMembers.length,
+        results: items,
       );
+      final scope = _selectorProbeScope(verified.selectors.ownerEpoch,
+          verified.selectors.proxyRevision, verified.network);
+      if (scope != null && items.isNotEmpty) {
+        _selectorProbes.record(
+            scope, after, SelectorProbeBatch(measurements, DateTime.now()));
+      } else {
+        _selectorProbes.reconcile(null, const {});
+      }
+      return (selectors: verified.selectors, measurements: measurements);
     } catch (_) {
       return null;
     }

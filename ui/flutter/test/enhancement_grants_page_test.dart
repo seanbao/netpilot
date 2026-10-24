@@ -20,6 +20,15 @@ import 'package:netpilot/bridge/target_operation_intent_models.dart';
 import 'package:netpilot/bridge/target_verification_models.dart';
 import 'package:netpilot/design/connection_controls.dart';
 import 'package:netpilot/design/experience_components.dart';
+import 'package:netpilot/design/netpilot_haptics.dart';
+
+class _SaveHaptics extends NetPilotHaptics {
+  int confirmations = 0;
+  @override
+  Future<void> mediumImpact() async {
+    confirmations++;
+  }
+}
 
 String h([String c = 'a']) => 'sha256:${c * 64}';
 common.StateVersion version() =>
@@ -401,6 +410,7 @@ class GrantSourceAuthority extends ChangeNotifier {
 
 Future<void> show(WidgetTester t, Grants client,
     {bool ordinaryTraffic = false,
+    NetPilotHaptics haptics = const NetPilotHaptics(),
     String? restoreGrantSha256,
     VoidCallback? onOrdinarySetupFinished,
     bool settle = true,
@@ -441,6 +451,7 @@ Future<void> show(WidgetTester t, Grants client,
                 child: child!,
               ),
           home: EnhancementGrantsPage(
+              haptics: haptics,
               ordinaryTraffic: ordinaryTraffic,
               restoreGrantSha256: restoreGrantSha256,
               onOrdinarySetupFinished: onOrdinarySetupFinished,
@@ -582,6 +593,28 @@ ScopedEnhancementExecutionStatusView status(int until,
         udpSniffBlocked: udpSniffBlocked);
 
 void main() {
+  testWidgets(
+      'closing a quick preset preview restores focus to its selected card',
+      (t) async {
+    final client = Grants();
+    await show(t, client);
+    final preview = find.byKey(const Key('grant-quick-preview-safe'));
+    await t.ensureVisible(preview);
+    await t.tap(preview);
+    await t.pumpAndSettle();
+    final close = find.byKey(const Key('grant-review-close'));
+    expect(close, findsOneWidget);
+    await t.tap(close);
+    await t.pumpAndSettle();
+    final card = find.byKey(const Key('grant-preset-safe'));
+    final focus = t
+        .widget<InkWell>(
+            find.descendant(of: card, matching: find.byType(InkWell)))
+        .focusNode!;
+    expect(focus.hasPrimaryFocus, isTrue);
+    expect(t.widget<Semantics>(card).properties.selected, isTrue);
+    expect(client.sends, 0);
+  });
   for (final language in AppLanguage.values) {
     final zh = language == AppLanguage.zh;
     for (final viewport in [const Size(360, 640), const Size(760, 900)]) {
@@ -1905,7 +1938,9 @@ void main() {
       (t) async {
     final c = Grants();
     final store = DeleteFailingGrantIntentStore();
-    await show(t, c, intentStore: store, viewport: const Size(393, 851));
+    final haptics = _SaveHaptics();
+    await show(t, c,
+        haptics: haptics, intentStore: store, viewport: const Size(393, 851));
     await review(t);
     await t.tap(find.byKey(const Key('grant-confirm')));
     await t.pumpAndSettle();
@@ -1913,6 +1948,7 @@ void main() {
     final localFailure =
         t.widget<Text>(find.byKey(const Key('grant-save-error'))).data!;
     expect(localFailure, contains('授权已保存，但本机待处理记录整理失败'));
+    expect(haptics.confirmations, 1);
     expect(localFailure, isNot(contains('结果待确认')));
     expect(
         find.textContaining('local pending delete unavailable'), findsNothing);
@@ -1928,6 +1964,21 @@ void main() {
     expect(store.deletes, 1);
     expect(store.snapshot.intent, isNull);
     expectInViewport(t, find.byKey(const Key('grant-save-done')));
+    expect(haptics.confirmations, 1);
+  });
+  testWidgets('a terminally rejected grant produces no save haptic', (t) async {
+    final client = Grants()
+      ..pending = true
+      ..queryState = common.MutationState.MUTATION_STATE_REJECTED_TERMINAL;
+    final haptics = _SaveHaptics();
+    await show(t, client, haptics: haptics);
+    await review(t);
+    await t.tap(find.byKey(const Key('grant-confirm')));
+    await t.pumpAndSettle();
+    await t.tap(find.byKey(const Key('grant-review-query')));
+    await t.pumpAndSettle();
+    expect(client.queries, 1);
+    expect(haptics.confirmations, 0);
   });
   testWidgets(
       'querying another profile terminal grant does not dismiss its slot or claim this profile saved',
@@ -2109,7 +2160,9 @@ void main() {
       ..sendGate = gate
       ..pending = true;
     final store = CacheIntentStore();
-    await show(t, c, intentStore: store, viewport: const Size(393, 851));
+    final haptics = _SaveHaptics();
+    await show(t, c,
+        haptics: haptics, intentStore: store, viewport: const Size(393, 851));
     await review(t);
     final originalConfirm = t
         .widget<FilledButton>(find.byKey(const Key('grant-confirm')))
@@ -2119,6 +2172,7 @@ void main() {
     expect(c.sends, 1);
     final pendingBytes = store.snapshot.facts.writeToBuffer();
     expectInViewport(t, find.byKey(const Key('grant-save-busy')));
+    expect(haptics.confirmations, 0);
     expect(
         t
             .widget<FilledButton>(find.byKey(const Key('grant-confirm')))
@@ -2153,10 +2207,15 @@ void main() {
     expect(store.snapshot.facts.writeToBuffer(), pendingBytes);
     expect(find.byKey(const Key('grant-confirm')), findsNothing);
     c.queryState = common.MutationState.MUTATION_STATE_COMMITTED;
+    expect(haptics.confirmations, 0);
     await t.tap(find.byKey(const Key('grant-review-query')));
     await t.pumpAndSettle();
     expect(c.queries, 2);
     expect(c.sends, 1);
+    expect(haptics.confirmations, 1);
+    originalConfirm();
+    await t.pumpAndSettle();
+    expect(haptics.confirmations, 1);
     expectInViewport(t, find.byKey(const Key('grant-save-done')));
     expect(t.takeException(), isNull);
   });

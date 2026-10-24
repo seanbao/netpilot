@@ -8,9 +8,11 @@ import 'package:netpilot/app_strings.dart';
 import 'package:netpilot/bridge/models.dart';
 import 'package:netpilot/design/netpilot_haptics.dart';
 import 'package:netpilot/home/home_selector_group_sheet.dart';
+import 'package:netpilot/home/home_selector_probe_history.dart';
 import 'package:netpilot/home/home_selector_selection_result.dart';
 
 import 'support/selector_group_fixtures.dart';
+import 'home_traffic_overview_test.dart' show trafficOwner;
 
 const _members = [
   'Slow',
@@ -55,9 +57,13 @@ Future<void> _show(
   Map<String, String> memberTypes = const {},
   PathProbeResultView? probeSession,
   HomeSelectorGroupProbe? onProbeGroup,
+  SelectorProbeBatches? Function()? recentProbes,
+  DateTime Function()? now,
   HomeSelectorSelectionAction? onSelectGroupMember,
   Listenable? selectionChanges,
   HomeSelectorSnapshot Function()? currentSelection,
+  Future<LiveSelectorGroupsView?> Function({required bool force})?
+      readLiveSelectors,
   NetPilotHaptics haptics = const NetPilotHaptics(),
   Size size = const Size(760, 900),
   double scale = 1,
@@ -96,9 +102,12 @@ Future<void> _show(
               memberTypes: memberTypes,
               probeSession: probeSession,
               onProbeGroup: onProbeGroup,
+              recentProbes: recentProbes,
+              now: now,
               onSelectGroupMember: onSelectGroupMember,
               selectionChanges: selectionChanges,
               currentSelection: currentSelection,
+              readLiveSelectors: readLiveSelectors,
               haptics: haptics,
             ),
             child: const Text('Open picker'),
@@ -112,6 +121,264 @@ Future<void> _show(
 }
 
 void main() {
+  final time = DateTime.utc(2026, 12, 3);
+  SelectorProbeScope scope(
+      {String profile = 'profile-home',
+      String session = '8',
+      String network = 'wifi-1',
+      String epoch = 'epoch-1',
+      String url = 'https://probe.test'}) {
+    final runtime = trafficOwner(session);
+    return (
+      owner: RuntimeEvidenceOwner(
+          profileId: profile,
+          session: runtime.session,
+          artifact: runtime.artifact),
+      profileHash: 'hash',
+      profileEpoch: 1,
+      configurationRevision: 'rev',
+      controlRevision: BigInt.one,
+      ownerEpoch: epoch,
+      proxyRevision: BigInt.one,
+      network: network,
+      routeNetwork: null,
+      url: url,
+      expected: '204',
+      timeoutMs: 3000
+    );
+  }
+
+  LiveSelectorGroupView group(String name,
+          [List<String> members = const ['A', 'B']]) =>
+      LiveSelectorGroupView(
+          name: name,
+          effectiveMembers: members,
+          now: members.first,
+          defaultSelected: members.first,
+          usesProvider: false);
+
+  test(
+      'manual probe history retains the eight most recently measured groups and their last two batches',
+      () {
+    final history = SelectorProbeHistory();
+    final groups = List.generate(9, (i) => group('Group $i'));
+    final batches = List.generate(11,
+        (i) => SelectorProbeBatch(_session, time.add(Duration(minutes: i))));
+    for (var i = 0; i < 8; i++) {
+      history.record(scope(), groups[i], batches[i]);
+    }
+    history.record(scope(), groups.first, batches[8]);
+    history.record(scope(), groups.first, batches[9]);
+    history.record(scope(), groups.last, batches[10]);
+    expect(history.lookup(scope(), groups.first),
+        (latest: batches[9], previous: batches[8]));
+    expect(history.lookup(scope(), groups[1]), isNull);
+    expect(
+        groups.where((g) => history.lookup(scope(), g) != null), hasLength(8));
+  });
+
+  test(
+      'changes to profile, session, runtime epoch, network, target or ordered roster retire both batches',
+      () {
+    final history = SelectorProbeHistory();
+    final gateway = group('Gateway');
+    final batch = SelectorProbeBatch(_session, time);
+    for (final other in [
+      scope(profile: 'other'),
+      scope(session: '9'),
+      scope(epoch: 'epoch-2'),
+      scope(network: 'cellular-2'),
+      scope(url: 'https://other.test'),
+      null
+    ]) {
+      history.record(scope(), gateway, batch);
+      history.reconcile(other, {gateway.name: gateway});
+      expect(history.lookup(scope(), gateway), isNull);
+      history.reconcile(scope(), {gateway.name: gateway});
+      expect(history.lookup(scope(), gateway), isNull,
+          reason: 'Returning to an old context cannot restore it');
+    }
+    history.record(scope(), gateway, batch);
+    final reordered = group('Gateway', ['B', 'A']);
+    history.reconcile(scope(), {gateway.name: reordered});
+    expect(history.lookup(scope(), gateway), isNull);
+    expect(history.lookup(scope(), reordered), isNull);
+  });
+
+  for (final language in AppLanguage.values) {
+    testWidgets(
+        'reopen immediately shows age, deltas and expiry in ${language.name}',
+        (tester) async {
+      final history = SelectorProbeHistory();
+      final gateway = group('Gateway');
+      var clock = time;
+      final zh = language == AppLanguage.zh;
+      var calls = 0;
+      await _show(tester,
+          members: gateway.effectiveMembers,
+          language: language,
+          now: () => clock,
+          recentProbes: () => history.lookup(scope(), gateway),
+          onSelectGroupMember: (_, {required closeExistingConnections}) async =>
+              const HomeSelectorSelectionResult(
+                  HomeSelectorSelectionStatus.failed),
+          onProbeGroup: () async {
+            final first = calls++ == 0;
+            final result = selectorProbeFixture(measurements: [
+              _reading('A', first ? 108 : 132),
+              _reading('B', first ? 60 : 48)
+            ]);
+            history.record(scope(), gateway, SelectorProbeBatch(result, clock));
+            return result;
+          });
+      await tester.tap(find.byKey(_probeKey));
+      await tester.pumpAndSettle();
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      clock = time.add(const Duration(minutes: 2));
+      await tester.tap(find.text('Open picker'));
+      await tester.pumpAndSettle();
+      expect(calls, 1);
+      expect(find.text(zh ? '2 分钟前测得' : 'Measured 2m ago'), findsOneWidget);
+      expect(find.text('60 ms'), findsOneWidget);
+      await tester.tap(find.byKey(_probeKey));
+      await tester.pumpAndSettle();
+      expect(
+          find.descendant(of: _member('B'), matching: find.text('48 ms (-12)')),
+          findsOneWidget);
+      expect(
+          find.descendant(
+              of: _member('A'), matching: find.text('132 ms (+24)')),
+          findsOneWidget);
+      expect(tester.widget<FilledButton>(find.byKey(_fastestKey)).onPressed,
+          isNotNull);
+      clock = clock.add(SelectorProbeBatch.freshness);
+      await tester.pump(SelectorProbeBatch.freshness);
+      expect(find.textContaining(zh ? '已过期' : 'Expired'), findsOneWidget);
+      expect(tester.widget<FilledButton>(find.byKey(_fastestKey)).onPressed,
+          isNull);
+      expect(find.text('48 ms (-12)'), findsOneWidget);
+      expect(calls, 2);
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+  }
+
+  testWidgets(
+      'Pick fastest rechecks the network before switching and ignores '
+      'native latencies left over from the retired batch', (tester) async {
+    final gateway = LiveSelectorGroupView(
+        name: 'Gateway',
+        now: 'A',
+        defaultSelected: 'A',
+        effectiveMembers: const ['A', 'B'],
+        memberLatencyMs: const {'A': 120, 'B': 30},
+        usesProvider: false);
+    final snapshot = LiveSelectorGroupsView(
+        tunnelRunning: true,
+        ownerEpoch: 'epoch-1',
+        proxyRevision: BigInt.one,
+        groups: {'Gateway': gateway});
+    final history = SelectorProbeHistory();
+    final result = selectorProbeFixture(
+        measurements: [_reading('A', 120), _reading('B', 30)]);
+    history.record(scope(), gateway, SelectorProbeBatch(result, time));
+    var network = 'wifi-1';
+    var switches = 0;
+    await _show(tester,
+        members: gateway.effectiveMembers,
+        now: () => time,
+        recentProbes: () => history.lookup(scope(), gateway),
+        readLiveSelectors: ({required force}) async {
+          expect(force, isTrue);
+          history.reconcile(scope(network: network), snapshot.groups);
+          return snapshot;
+        },
+        onProbeGroup: () async => result,
+        onSelectGroupMember: (_, {required closeExistingConnections}) async {
+          switches++;
+          return const HomeSelectorSelectionResult(
+              HomeSelectorSelectionStatus.confirmed);
+        });
+    expect(tester.widget<FilledButton>(find.byKey(_fastestKey)).onPressed,
+        isNotNull);
+    network = 'cellular-2';
+    await tester.tap(find.byKey(_fastestKey));
+    await tester.pumpAndSettle();
+    expect(switches, 0);
+    expect(find.text('Measured just now'), findsNothing);
+    expect(find.text('30 ms'), findsOneWidget);
+    expect(
+        tester.widget<FilledButton>(find.byKey(_fastestKey)).onPressed, isNull);
+  });
+
+  testWidgets(
+      'a saved selection without any confirmed live member keeps '
+      'its saved label until readback', (tester) async {
+    final snapshot = LiveSelectorGroupsView(
+        tunnelRunning: true,
+        ownerEpoch: 'epoch-1',
+        proxyRevision: BigInt.one,
+        groups: {
+          'Gateway': LiveSelectorGroupView(
+              name: 'Gateway',
+              now: '',
+              defaultSelected: '',
+              effectiveMembers: const ['A', 'B'],
+              usesProvider: false)
+        });
+    await _show(tester,
+        members: const ['A', 'B'],
+        readLiveSelectors: ({required force}) async => snapshot,
+        onSelectGroupMember: (action,
+                {required closeExistingConnections}) async =>
+            HomeSelectorSelectionResult.committedWithoutReadback(
+                SelectorGroupOverridesView.empty, BigInt.one, action));
+    await tester.tap(_member('B'));
+    await tester.pumpAndSettle();
+    expect(
+        find.descendant(
+            of: _member('B'), matching: find.text('Saved selection')),
+        findsOneWidget);
+    expect(find.byIcon(Icons.check_rounded), findsNothing);
+  });
+
+  testWidgets(
+      'pending indicator stays on the tapped row while the last confirmed member keeps its checkmark',
+      (tester) async {
+    final pending = Completer<HomeSelectorSelectionResult>();
+    await _show(tester,
+        members: const ['A', 'B'],
+        onSelectGroupMember: (_, {required closeExistingConnections}) =>
+            pending.future);
+    await tester.tap(_member('B'));
+    await tester.pump();
+    expect(find.descendant(of: _member('B'), matching: find.text('Switching…')),
+        findsOneWidget);
+    expect(
+        find.descendant(
+            of: _member('A'), matching: find.byIcon(Icons.check_rounded)),
+        findsOneWidget);
+    expect(
+        find.descendant(
+            of: _member('B'), matching: find.byIcon(Icons.check_rounded)),
+        findsNothing);
+    pending.complete(HomeSelectorSelectionResult(
+        HomeSelectorSelectionStatus.confirmed,
+        committed: true,
+        liveReadback: LiveSelectorGroupsView(
+            tunnelRunning: true,
+            ownerEpoch: 'new',
+            proxyRevision: BigInt.two,
+            groups: {
+              'Gateway': group('Gateway', ['B', 'A'])
+            })));
+    await tester.pumpAndSettle();
+    expect(find.text('Switching…'), findsNothing);
+    expect(
+        find.descendant(
+            of: _member('B'), matching: find.byIcon(Icons.check_rounded)),
+        findsOneWidget);
+  });
   testWidgets(
       'selector searches names and known types in a lazy 200-member list',
       (tester) async {
@@ -338,7 +605,12 @@ void main() {
     expect(find.text('119 ms'), findsNothing);
   });
 
-  for (final size in [const Size(360, 640), const Size(760, 900)]) {
+  for (final size in const [
+    Size(360, 640),
+    Size(420, 840),
+    Size(760, 900),
+    Size(1070, 900)
+  ]) {
     for (final language in AppLanguage.values) {
       for (final scale in [1.0, 1.2, 1.3]) {
         testWidgets('selector tools fit $size at $scale in ${language.name}',

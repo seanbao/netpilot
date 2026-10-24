@@ -290,21 +290,27 @@ extension HomeProfileActions on HomeController {
     required HomeProfilePreviewConfirmation confirmPreview,
     int tabIndexAfterImport = 0,
     ({String name, String content})? openedFile,
+    bool Function()? handoffCurrent,
   }) {
-    if (!_guardProfileMutation()) {
+    if (openedFile == null && !_guardProfileMutation()) {
       return Future<void>.value();
     }
     late ProfileImportEditorOwner importEditorOwner;
+    var started = false;
+    bool current() => isActive && (handoffCurrent?.call() ?? true);
     return _profileImportAction.pickFile(
       tabIndexAfterImport: tabIndexAfterImport,
+      startAfterConfirmation: openedFile != null,
       loadFile: openedFile == null
           ? null
           : () async => PickedProfileView(
                 sourceName: openedFile.name,
-                contentLease: await _bridge.putProfileContent(openedFile.content),
+                contentLease:
+                    await _bridge.putProfileContent(openedFile.content),
               ),
       startAction: () {
         _beginProfileAction();
+        started = true;
         importEditorOwner = ProfileImportEditorOwner.picked(
           editor: _profileEditor,
           editorContent: contentController.text,
@@ -312,8 +318,17 @@ extension HomeProfileActions on HomeController {
         );
       },
       settleAction: _recoverInvalidatedProfileHydration,
-      isActive: () => isActive,
-      confirmPreview: confirmPreview,
+      isActive: () =>
+          current() &&
+          (openedFile == null || !started || externalProfileActionsReady),
+      confirmPreview: (preview) async {
+        final decision = await confirmPreview(preview);
+        if (openedFile != null &&
+            (!current() || !externalProfileActionsReady || _operation.busy)) {
+          return null;
+        }
+        return decision;
+      },
       saveProfileContent: (request) => _saveProfileImportRequest(
         request,
         editorOwner: importEditorOwner,
@@ -457,7 +472,22 @@ extension HomeProfileActions on HomeController {
       _profileEditor.canPreview;
 
   bool get canChangeProfiles =>
-      !_profileAccessBlockedByTunnel && !_profileMutationBlocked;
+      !_recoveringStartup &&
+      !_profileAccessBlockedByTunnel &&
+      !_profileMutationBlocked;
+
+  bool get externalProfileActionsReady {
+    final operations = targetOperations;
+    return canChangeProfiles &&
+        !_profileEditor.hasUnsavedChanges &&
+        (_profileHydration.status == ProfileHydrationStatus.ready ||
+            _profileHydration.status ==
+                ProfileHydrationStatus.noActiveProfile) &&
+        (operations?.store == null ||
+            operations!.initialized &&
+                operations.storageError == null &&
+                operations.pending == null);
+  }
 
   Future<void> previewProfileArtifact() async {
     if (!canPreviewProfile) {
@@ -769,6 +799,7 @@ extension HomeProfileActions on HomeController {
     final smartRouting = _smartRouting;
     final catalogVersion = _workspace.catalogStateVersion;
     if (!isActive ||
+        _recoveringStartup ||
         _lifecycleState != 'resumed' ||
         _profileSwitchInProgress ||
         _operation.busy ||

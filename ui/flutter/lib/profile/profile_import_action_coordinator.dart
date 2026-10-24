@@ -296,6 +296,7 @@ class ProfileImportActionCoordinator {
   Future<void> pickFile({
     required int tabIndexAfterImport,
     ProfileFilePicker? loadFile,
+    bool startAfterConfirmation = false,
     required ProfileImportActionStarter startAction,
     required ProfileImportActionSettler settleAction,
     required ProfileImportActiveChecker isActive,
@@ -304,6 +305,31 @@ class ProfileImportActionCoordinator {
     ProfileImportExistingProfileSelector useExistingProfile =
         _unsupportedExistingProfileSelection,
   }) {
+    if (startAfterConfirmation) {
+      // A shared file can be read while startup is still restoring the editor.
+      // Reserve the interaction now and claim the editor only for a decision.
+      return _runExclusive(() async {
+        var started = false;
+        try {
+          await _pickFileOnce(
+            tabIndexAfterImport: tabIndexAfterImport,
+            loadFile: loadFile,
+            isActive: isActive,
+            confirmPreview: (preview) async {
+              final decision = await confirmPreview(preview);
+              if (decision == null || !isActive()) return null;
+              started = true;
+              startAction();
+              return decision;
+            },
+            saveProfileContent: saveProfileContent,
+            useExistingProfile: useExistingProfile,
+          );
+        } finally {
+          if (started) await settleAction();
+        }
+      });
+    }
     return _runExclusive(
       () => _runStartedAction(
         startAction: startAction,

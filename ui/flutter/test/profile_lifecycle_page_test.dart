@@ -27,6 +27,8 @@ import 'package:netpilot/bridge/control_v1_transport.dart'
 import 'package:netpilot/bridge/daily_use_models.dart';
 import 'package:netpilot/bridge/gen/netpilot/v1/common.pb.dart' as common;
 import 'package:netpilot/bridge/models.dart';
+import 'package:netpilot/bridge/netpilot_bridge.dart';
+import 'package:netpilot/bridge/target_operation_intent_models.dart';
 import 'package:netpilot/config/config_widgets.dart';
 import 'package:netpilot/profile/profile_lifecycle_page.dart';
 
@@ -42,6 +44,7 @@ import 'package:netpilot/home/home_connection_controls.dart';
 import 'package:netpilot/fixtures/sample_config.dart';
 import 'support/control_v1_test_support.dart';
 import 'support/controller_owner.dart';
+import 'support/enhancement_cache_fixtures.dart' show CacheIntentStore;
 import 'support/product_test_fonts.dart';
 
 void main() {
@@ -164,8 +167,16 @@ void main() {
     _mockClipboard(() async => throw PlatformException(code: 'denied'));
     final h = _Harness();
     await h.mount(tester, creationSource: ProfileCreationSource.subscription);
-    expect(find.byKey(const Key('subscription-import-clipboard')), findsNothing);
-    expect(find.byKey(const Key('subscription-import-url')), findsOneWidget);
+    expect(
+        find.byKey(const Key('subscription-import-clipboard')), findsNothing);
+    final field = find.byKey(const Key('subscription-import-url'));
+    expect(
+        tester
+            .widget<EditableText>(
+                find.descendant(of: field, matching: find.byType(EditableText)))
+            .focusNode
+            .hasFocus,
+        isTrue);
     expect(tester.takeException(), isNull);
   });
 
@@ -180,9 +191,43 @@ void main() {
     await tester.enterText(field, '');
     reply.complete({'text': 'https://copied.example'});
     await _frame(tester);
-    expect(find.byKey(const Key('subscription-import-clipboard')), findsNothing);
+    expect(
+        find.byKey(const Key('subscription-import-clipboard')), findsNothing);
     expect(tester.widget<TextField>(field).controller!.text, isEmpty);
     expect(h.client.downloads, isEmpty);
+  });
+
+  testWidgets(
+      'wide profile menu distinguishes normalized duplicate names and selects the exact record',
+      (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(1070, 900);
+    addTearDown(tester.view.reset);
+    MockBridge.reset();
+    final bridge = _LaunchBridge();
+    await bridge.saveProfile(sampleConfig, sourceName: 'Travel.yaml');
+    final chosen = await bridge.saveProfile('$sampleConfig\n# work',
+        sourceName: 'Travel.yml');
+    await bridge.saveProfile('$sampleConfig\n# home', sourceName: 'Home.yaml');
+    final profiles = (await bridge.listProfiles()).profiles;
+    final matches =
+        profiles.where((p) => p.sourceName.startsWith('Travel')).toList();
+    expect(matches, hasLength(2));
+    await tester.pumpWidget(NetPilotApp(bridge: bridge));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byType(PopupMenuButton<ProfileSummaryView>));
+    await tester.pumpAndSettle();
+    expect(find.text('Travel'), findsNWidgets(2));
+    String subtitle(ProfileSummaryView p) =>
+        '${p.sourceName} · ${p.contentSha256.split(':').last.substring(0, 12)}';
+    for (final profile in matches) {
+      expect(find.text(subtitle(profile)), findsOneWidget);
+    }
+    await tester.tap(find
+        .text(subtitle(matches.singleWhere((p) => p.id == chosen.profileId))));
+    await tester.pumpAndSettle();
+    expect((await bridge.listProfiles()).activeProfileId, chosen.profileId);
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('Android shortcuts select the existing cold and warm routes',
@@ -203,6 +248,80 @@ void main() {
     await send({'kind': 'shortcut', 'destination': 'access'});
     await _frame(tester);
     expect(route(), HomeRoute.advancedPolicy);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+      'shortcuts, subscription and shared YAML appear during recovery; only explicit confirmation can write',
+      (tester) async {
+    MockBridge.reset();
+    final client = _Client();
+    final host = _LaunchHost(client);
+    final store = _RecoveringStore();
+    final bridge = _LaunchBridge(client: host, store: store);
+    final receipts = <int>[];
+    final send = _mockAndroidLaunches(
+        cold: {'kind': 'shortcut', 'destination': 'activity'},
+        onReceipt: receipts.add);
+    await tester.pumpWidget(NetPilotApp(
+        bridge: bridge, androidLaunchHandoffs: androidLaunchHandoffs()));
+    await _frame(tester);
+    expect(tester.widget<HomeShell>(find.byType(HomeShell)).route,
+        HomeRoute.activity);
+    expect(receipts, [1]);
+    expect(store.started && host.diagnosticsStarted, isTrue);
+    await send({
+      'kind': 'subscription',
+      'url': 'https://review.test/feed',
+      'name': 'Travel'
+    });
+    await _frame(tester);
+    final url = find.byKey(const Key('subscription-import-url'));
+    expect(tester.widget<TextField>(url).controller!.text,
+        'https://review.test/feed');
+    expect(
+        find.text(tester.element(url).t.isZh
+            ? '正在确认配置和待处理操作…'
+            : 'Checking the profile and pending operations…'),
+        findsOneWidget);
+    expect(
+        tester
+            .widget<EditableText>(
+                find.descendant(of: url, matching: find.byType(EditableText)))
+            .focusNode
+            .hasFocus,
+        isFalse);
+    expect(
+        tester
+            .widget<FilledButton>(
+                find.byKey(const Key('subscription-import-download')))
+            .onPressed,
+        isNull);
+    expect(client.downloads, isEmpty);
+    await send(
+        {'kind': 'yaml', 'name': 'shared.yaml', 'content': sampleConfig});
+    await _frame(tester);
+    final preview = find.byType(ImportProfilePreviewDialog);
+    expect(preview, findsOneWidget);
+    final confirm = find.descendant(
+        of: find.bySemanticsIdentifier(
+            importProfilePreviewConfirmSemanticsIdentifier),
+        matching: find.byType(FilledButton));
+    expect(tester.widget<FilledButton>(confirm).onPressed, isNull);
+    expect((await bridge.listProfiles()).profiles, isEmpty);
+    store.recovered.complete();
+    await _frame(tester);
+    expect(tester.widget<FilledButton>(confirm).onPressed, isNotNull);
+    expect((await bridge.listProfiles()).profiles, isEmpty);
+    expect(host.diagnosticsDone.isCompleted, isFalse);
+    await tester.ensureVisible(confirm);
+    await tester.tap(confirm);
+    await tester.pumpAndSettle();
+    expect((await bridge.listProfiles()).profiles.single.sourceName, 'shared');
+    expect(client.downloads, isEmpty);
+    expect(receipts, [1, 2, 3]);
+    host.diagnosticsDone.complete();
+    await _frame(tester);
     expect(tester.takeException(), isNull);
   });
 
@@ -240,10 +359,11 @@ void main() {
     expect(client.downloads, isEmpty);
   });
 
-  testWidgets('shared Android YAML stays unsaved until the existing confirmation',
+  testWidgets(
+      'shared Android YAML stays unsaved until the existing confirmation',
       (tester) async {
     MockBridge.reset();
-    final bridge = testNetPilotBridge();
+    final bridge = _LaunchBridge();
     final send = _mockAndroidLaunches();
     await tester.pumpWidget(NetPilotApp(
         bridge: bridge, androidLaunchHandoffs: androidLaunchHandoffs()));
@@ -2485,6 +2605,42 @@ void _mockClipboard(Future<Object?> Function() read) {
   });
   addTearDown(
       () => messenger.setMockMethodCallHandler(SystemChannels.platform, null));
+}
+
+class _LaunchHost extends _MaintenanceHost {
+  _LaunchHost(super.dailyUse);
+  final diagnosticsDone = Completer<void>();
+  bool diagnosticsStarted = false;
+  @override
+  Future<HostDiagnosticsView> getHostDiagnostics() async {
+    diagnosticsStarted = true;
+    await diagnosticsDone.future;
+    return super.getHostDiagnostics();
+  }
+}
+
+class _RecoveringStore extends CacheIntentStore {
+  final recovered = Completer<void>();
+  bool started = false;
+  @override
+  Future<TargetOperationIntentSnapshotView> read() async {
+    started = true;
+    await recovered.future;
+    return super.read();
+  }
+}
+
+class _LaunchBridge extends NetPilotBridge {
+  _LaunchBridge(
+      {MockNetPilotControlV1Client? client,
+      TargetOperationIntentClientPort? store})
+      : targetOperationIntentClient = store ?? CacheIntentStore(),
+        super(
+            controlV1Client: client ?? testMockControlV1Client(),
+            inlineProfileSourceName: 'test-inline');
+
+  @override
+  final TargetOperationIntentClientPort targetOperationIntentClient;
 }
 
 class _DelayedHandoffHost extends MockNetPilotControlV1Client {

@@ -276,7 +276,7 @@ class HomeConnectionIdentity extends StatelessWidget {
           state.route != HomeRoute.advancedProfiles &&
           available.isNotEmpty &&
           !busy &&
-          state.tunnelAuthorityReady &&
+          !state.tunnelMutationBlocked &&
           (lifecycle.state == TunnelLifecycleStateView.stopped ||
               lifecycle.state == TunnelLifecycleStateView.running);
       final configuration = Row(mainAxisSize: MainAxisSize.min, children: [
@@ -288,18 +288,30 @@ class HomeConnectionIdentity extends StatelessWidget {
       final profileControl = canSwitch
           ? PopupMenuButton<ProfileSummaryView>(
               tooltip: t.switchProfile,
-              itemBuilder: (context) => [
-                for (final entry in available)
+              itemBuilder: (context) {
+                final subtitles =
+                    profileMenuSubtitles(state.workspace.profiles);
+                return [
+                  for (final entry in available)
+                    PopupMenuItem(
+                      value: entry,
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(profilePresentationName(entry.sourceName)),
+                          if (subtitles[entry.id] case final subtitle?)
+                            Text(subtitle, style: theme.textTheme.bodySmall),
+                        ],
+                      ),
+                    ),
                   PopupMenuItem(
-                    value: entry,
-                    child: Text(profilePresentationName(entry.sourceName)),
+                    onTap: () => controller
+                        .selectDestination(HomeRoute.advancedProfiles),
+                    child: Text(t.profilesWorkspace),
                   ),
-                PopupMenuItem(
-                  onTap: () =>
-                      controller.selectDestination(HomeRoute.advancedProfiles),
-                  child: Text(t.profilesWorkspace),
-                ),
-              ],
+                ];
+              },
               onSelected: (target) {
                 if (controller.state.tunnelStatus.lifecycle.state ==
                     TunnelLifecycleStateView.running) {

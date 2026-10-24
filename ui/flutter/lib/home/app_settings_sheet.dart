@@ -369,36 +369,25 @@ class _NotificationLiveSpeedTile extends StatefulWidget {
 
 class _NotificationLiveSpeedTileState
     extends State<_NotificationLiveSpeedTile> {
-  bool _enabled = false;
-  bool _busy = true;
-  bool _failed = false;
+  bool? _enabled;
+  bool _checking = false;
 
   @override
   void initState() {
     super.initState();
-    _load();
+    _confirm();
   }
 
-  Future<void> _load() async {
-    final current = await widget.inspections.readNotificationLiveSpeed();
+  Future<void> _confirm([bool? requested]) async {
+    if (_checking) return;
+    setState(() => _checking = true);
+    final current = requested == null
+        ? await widget.inspections.readNotificationLiveSpeed()
+        : await widget.inspections.setNotificationLiveSpeed(requested);
     if (mounted) {
       setState(() {
-        _enabled = current ?? false;
-        _busy = false;
-        _failed = current == null;
-      });
-    }
-  }
-
-  Future<void> _set(bool enabled) async {
-    if (_busy) return;
-    setState(() => _busy = true);
-    final saved = await widget.inspections.setNotificationLiveSpeed(enabled);
-    if (mounted) {
-      setState(() {
-        _enabled = saved ?? _enabled;
-        _busy = false;
-        _failed = saved != enabled;
+        _enabled = current;
+        _checking = false;
       });
     }
   }
@@ -406,15 +395,35 @@ class _NotificationLiveSpeedTileState
   @override
   Widget build(BuildContext context) {
     final zh = context.t.isZh;
+    final title = Text(zh ? '通知栏实时网速' : 'Live speed in notification');
+    const icon = ExperienceIconTile(Icons.speed_rounded);
+    final enabled = _enabled;
+    if (_checking || enabled == null) {
+      return ListTile(
+        leading: icon,
+        title: title,
+        subtitle: Semantics(
+          liveRegion: true,
+          child: Text(_checking
+              ? (zh ? '正在确认状态…' : 'Checking status…')
+              : (zh ? '状态待确认' : 'Status unconfirmed')),
+        ),
+        trailing: _checking
+            ? null
+            : TextButton(
+                key: const Key('notification-live-speed-retry'),
+                style: TextButton.styleFrom(minimumSize: const Size(48, 48)),
+                onPressed: _confirm,
+                child: Text(zh ? '重试' : 'Retry'),
+              ),
+      );
+    }
     return SwitchListTile(
       key: const Key('notification-live-speed'),
-      title: Text(zh ? '通知栏实时网速' : 'Live speed in notification'),
-      subtitle: _failed
-          ? Text(zh ? '暂时无法确认设置' : 'Setting could not be confirmed')
-          : null,
-      secondary: const ExperienceIconTile(Icons.speed_rounded),
-      value: _enabled,
-      onChanged: _busy ? null : _set,
+      title: title,
+      secondary: icon,
+      value: enabled,
+      onChanged: _confirm,
     );
   }
 }

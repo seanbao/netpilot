@@ -10,6 +10,7 @@ import '../design/experience_components.dart';
 import '../design/netpilot_haptics.dart';
 import 'home_network_inspector.dart';
 import 'home_selector_selection_result.dart';
+import 'home_selector_probe_history.dart';
 
 typedef HomeSelectorSnapshot = ({
   bool canSwitch,
@@ -184,6 +185,8 @@ Future<void> showSelectorGroupSheet(
   HomeSelectorSnapshot Function()? currentSelection,
   PathProbeResultView? probeSession,
   HomeSelectorGroupProbe? onProbeGroup,
+  SelectorProbeBatches? Function()? recentProbes,
+  DateTime Function()? now,
   Map<String, String> memberTypes = const {},
   NetPilotHaptics haptics = const NetPilotHaptics(),
   Future<bool>? savedGrant,
@@ -198,6 +201,8 @@ Future<void> showSelectorGroupSheet(
     currentSelection: currentSelection,
     probeSession: probeSession,
     onProbeGroup: onProbeGroup,
+    recentProbes: recentProbes,
+    now: now,
     memberTypes: memberTypes,
     haptics: haptics,
     savedGrant: savedGrant,
@@ -216,6 +221,8 @@ class HomeSelectorMemberPicker extends StatefulWidget {
     this.currentSelection,
     this.probeSession,
     this.onProbeGroup,
+    this.recentProbes,
+    this.now,
     this.memberTypes = const {},
     this.haptics = const NetPilotHaptics(),
     this.savedGrant,
@@ -239,6 +246,8 @@ class HomeSelectorMemberPicker extends StatefulWidget {
   final HomeSelectorSnapshot Function()? currentSelection;
   final PathProbeResultView? probeSession;
   final HomeSelectorGroupProbe? onProbeGroup;
+  final SelectorProbeBatches? Function()? recentProbes;
+  final DateTime Function()? now;
   final Map<String, String> memberTypes;
   final NetPilotHaptics haptics;
   final Future<bool>? savedGrant;
@@ -261,7 +270,13 @@ class _SelectorGroupSheetState extends State<HomeSelectorMemberPicker> {
   bool _probeFailed = false;
   bool _fastestFirst = false;
   bool _reachableOnly = false;
-  PathProbeResultView? _recentProbe;
+  SelectorProbeBatches? _localBatches;
+  bool _unconfirmedBatch = false;
+  bool _readFailed = false;
+  Timer? _ageTimer;
+  SelectorProbeBatch? _timedBatch;
+  String? _pendingMember, _lastLiveMember;
+  DateTime get _now => widget.now?.call() ?? DateTime.now();
   (BigInt, (String, BigInt)?)? _probeRevision;
 
   HomeSelectorSelectionStatus? _outcome;
@@ -270,16 +285,53 @@ class _SelectorGroupSheetState extends State<HomeSelectorMemberPicker> {
   @override
   void initState() {
     super.initState();
-    _refresh();
+    _refresh(force: widget.recentProbes?.call() != null);
   }
 
   @override
   void dispose() {
+    _ageTimer?.cancel();
     _search.dispose();
     super.dispose();
   }
 
   void _clearSearch() => setState(_search.clear);
+
+  SelectorProbeBatches? _batches(HomeSelectorSnapshot? selection) {
+    if (selection?.canSwitch == false) return null;
+    if (widget.recentProbes case final remembered?) {
+      final batches = remembered();
+      if (batches != null || !_unconfirmedBatch) return batches;
+    }
+    return _probeRevision ==
+            (
+              (selection?.overrides ?? _overrides).controlRevision,
+              selection?.liveRevision
+            )
+        ? _localBatches
+        : null;
+  }
+
+  void _updateAgeTimer(SelectorProbeBatch? batch) {
+    if (identical(batch, _timedBatch) && _ageTimer?.isActive == true) return;
+    _ageTimer?.cancel();
+    _timedBatch = batch;
+    if (batch == null) return;
+    final age = _now.difference(batch.measuredAt);
+    final nextMinute = Duration(minutes: age.inMinutes + 1) - age;
+    _ageTimer = Timer(nextMinute, () {
+      if (!mounted) return;
+      setState(() {});
+      // Refresh the local roster and network along with its visible age. This
+      // read never probes members. Pick fastest also rechecks at the tap.
+      if (widget.recentProbes != null &&
+          ModalRoute.isCurrentOf(context) == true &&
+          WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed &&
+          !_probing) {
+        unawaited(_refresh(force: true));
+      }
+    });
+  }
 
   Future<void> _probeGroup() async {
     final probe = widget.onProbeGroup;
@@ -314,7 +366,17 @@ class _SelectorGroupSheetState extends State<HomeSelectorMemberPicker> {
       }
       _probeFailed = result == null || result.results.isEmpty;
       if (!_probeFailed) {
-        _recentProbe = result;
+        _readFailed = false;
+        _unconfirmedBatch =
+            widget.recentProbes != null && widget.recentProbes!.call() == null;
+        _localBatches = widget.recentProbes == null || _unconfirmedBatch
+            ? (
+                latest: SelectorProbeBatch(result!, _now),
+                previous: !_unconfirmedBatch && _probeRevision == revision
+                    ? _localBatches?.latest
+                    : null
+              )
+            : null;
         _probeRevision = revision;
       }
     });
@@ -336,6 +398,7 @@ class _SelectorGroupSheetState extends State<HomeSelectorMemberPicker> {
     if (!mounted || generation != _readGeneration) return;
     setState(() {
       _reading = false;
+      _readFailed = snapshot == null;
       if (snapshot != null && widget.currentSelection == null) {
         _liveGroup = snapshot.groups[widget.group.name];
         _liveUnconfirmed = _confirmed != null &&
@@ -344,7 +407,8 @@ class _SelectorGroupSheetState extends State<HomeSelectorMemberPicker> {
     });
   }
 
-  Future<void> _apply(SelectorGroupSelectionAction action) async {
+  Future<void> _apply(SelectorGroupSelectionAction action,
+      {SelectorProbeBatch? measured}) async {
     final apply = widget.onSelectGroupMember;
     final selection = widget.currentSelection?.call();
     if (_busy || _probing || apply == null || selection?.canSwitch == false) {
@@ -352,11 +416,33 @@ class _SelectorGroupSheetState extends State<HomeSelectorMemberPicker> {
     }
     setState(() {
       _busy = true;
+      _pendingMember =
+          action is SelectGroupMemberAction ? action.memberName : null;
+      final live = selection == null ? _liveGroup : selection.liveGroup;
+      if (selection?.liveSelectionCurrent != false &&
+          !_liveUnconfirmed &&
+          live != null &&
+          live.now.isNotEmpty) {
+        _lastLiveMember = live.now;
+      }
       _outcome = null;
     });
     HomeSelectorSelectionResult result;
     try {
-      result = await apply(action, closeExistingConnections: _closeExisting);
+      final verified = measured == null ||
+          widget.readLiveSelectors == null ||
+          await _read(force: true) != null;
+      if (!mounted) return;
+      if (measured != null &&
+          (!verified ||
+              !measured.isFresh(_now) ||
+              !identical(_batches(widget.currentSelection?.call())?.latest,
+                  measured))) {
+        result = const HomeSelectorSelectionResult(
+            HomeSelectorSelectionStatus.conflict);
+      } else {
+        result = await apply(action, closeExistingConnections: _closeExisting);
+      }
     } catch (_) {
       result =
           const HomeSelectorSelectionResult(HomeSelectorSelectionStatus.failed);
@@ -368,6 +454,7 @@ class _SelectorGroupSheetState extends State<HomeSelectorMemberPicker> {
         result.committedOverrides != null;
     setState(() {
       _busy = false;
+      _pendingMember = null;
       _outcome = result.committedOverrides != null
           ? HomeSelectorSelectionStatus.confirmed
           : result.status;
@@ -384,6 +471,7 @@ class _SelectorGroupSheetState extends State<HomeSelectorMemberPicker> {
       }
       if (confirmed) {
         _liveUnconfirmed = !selectorReadbackMatches(live, action);
+        if (!_liveUnconfirmed) _lastLiveMember = live!.now;
         _confirmed = action;
       } else if (result.committed) {
         _liveUnconfirmed = live == null;
@@ -464,20 +552,33 @@ class _SelectorGroupSheetState extends State<HomeSelectorMemberPicker> {
                 group.proxies.contains(item.path.name)))
           pathName(item): item,
     };
-    final currentBatch = scopeAvailable &&
-        _recentProbe != null &&
-        _probeRevision == (overrides.controlRevision, selection?.liveRevision);
-    final recent = <String, PathProbeItemView>{
-      if (currentBatch)
-        for (final item in _recentProbe?.results ?? const <PathProbeItemView>[])
-          if (validReading(item) && memberNames.contains(pathName(item)))
-            pathName(item): item,
-    };
+    final batches = _batches(selection);
+    final batch = batches?.latest;
+    final currentBatch = batch != null;
+    final recent = batch?.readings ?? const <String, PathProbeItemView>{};
+    _updateAgeTimer(batch);
+    final age = batch == null
+        ? 0
+        : _now.difference(batch.measuredAt).inMinutes.clamp(0, 1 << 31);
+    final stale = batch != null && !batch.isFresh(_now);
+    final unconfirmed = batch != null && (_readFailed || _unconfirmedBatch);
+    final measuredLabel = age == 0
+        ? text('刚刚测得', 'Measured just now')
+        : text('$age 分钟前测得', 'Measured ${age}m ago');
     final native = liveStale && showTools ? null : live?.memberLatencyMs;
+    // Native health history has no timestamp or network identity. After a
+    // manual batch is retired it can still be displayed, but cannot select
+    // a member without an independently scoped measurement.
+    final needsScopedReading =
+        !currentBatch && canProbe && widget.recentProbes != null;
+    int? nativeDelayFor(String member) =>
+        needsScopedReading && measurements.containsKey(member)
+            ? null
+            : native?[member];
     int? reachableDelay(String member) {
       if (recent[member] case final item?) return item.ok ? item.delayMs : null;
       if (currentBatch || _probeFailed) return null;
-      if (native?[member] case final delay?) return delay;
+      if (nativeDelayFor(member) case final delay?) return delay;
       final item = measurements[member];
       return item?.ok == true ? item!.delayMs : null;
     }
@@ -488,8 +589,9 @@ class _SelectorGroupSheetState extends State<HomeSelectorMemberPicker> {
             (native?.keys.any(memberNames.contains) ?? false));
     String? fastest;
     int? fastestDelay;
-    if (hasReadings && !_probeFailed) {
+    if (hasReadings && !_probeFailed && !stale && !unconfirmed) {
       for (final member in members) {
+        if (needsScopedReading && measurements[member]?.ok != true) continue;
         final delay = reachableDelay(member);
         if (delay != null &&
             (fastestDelay == null ||
@@ -743,6 +845,7 @@ class _SelectorGroupSheetState extends State<HomeSelectorMemberPicker> {
                                     key:
                                         const Key('home-selector-pick-fastest'),
                                     onPressed: busy ||
+                                            _reading ||
                                             !canChange ||
                                             fastest == null ||
                                             fastest == source.member
@@ -753,8 +856,22 @@ class _SelectorGroupSheetState extends State<HomeSelectorMemberPicker> {
                                                 groupName: group.name,
                                                 memberName: fastest!,
                                               ),
+                                              measured: batch,
                                             ),
                                     child: Text(text('选最快', 'Pick fastest')),
+                                  ),
+                                if (batch != null)
+                                  ExperienceStatusPill(
+                                    label: stale
+                                        ? text('$measuredLabel · 已过期',
+                                            '$measuredLabel · Expired')
+                                        : unconfirmed
+                                            ? text('$measuredLabel · 待确认',
+                                                '$measuredLabel · Unconfirmed')
+                                            : measuredLabel,
+                                    tone: stale || unconfirmed
+                                        ? ExperienceTone.caution
+                                        : ExperienceTone.neutral,
                                   ),
                               ],
                             ),
@@ -829,14 +946,28 @@ class _SelectorGroupSheetState extends State<HomeSelectorMemberPicker> {
                     itemCount: visibleMembers.length,
                     itemBuilder: (context, index) {
                       final member = visibleMembers[index].name;
-                      final active = member == source.member;
+                      final pending =
+                          scopeAvailable && member == _pendingMember;
+                      final keepConfirmed = scopeAvailable &&
+                          (_busy || liveStale) &&
+                          _lastLiveMember != null;
+                      final active = keepConfirmed
+                          ? member == _lastLiveMember
+                          : !liveUnconfirmed && member == source.member;
                       final latest = recent[member];
-                      final nativeDelay = currentBatch ? null : native?[member];
+                      final previous = batches?.previous?.readings[member];
+                      final delta = latest?.ok == true && previous?.ok == true
+                          ? latest!.delayMs - previous!.delayMs
+                          : null;
+                      final nativeDelay =
+                          currentBatch ? null : nativeDelayFor(member);
                       final measurement =
                           currentBatch ? null : measurements[member];
                       final latency = latest != null
                           ? HomeProbeLatencyPill(
-                              measurement: latest, selectorColors: showTools)
+                              measurement: latest,
+                              selectorColors: showTools,
+                              delta: delta)
                           : nativeDelay != null
                               ? HomeProbeLatencyPill.native(
                                   delayMs: nativeDelay,
@@ -889,7 +1020,10 @@ class _SelectorGroupSheetState extends State<HomeSelectorMemberPicker> {
                                       runSpacing: 5,
                                       children: [
                                         Text(member, style: style.titleSmall),
-                                        if (active || latency != null)
+                                        if (active ||
+                                            pending ||
+                                            member == source.member ||
+                                            latency != null)
                                           Wrap(
                                             crossAxisAlignment:
                                                 WrapCrossAlignment.center,
@@ -898,10 +1032,25 @@ class _SelectorGroupSheetState extends State<HomeSelectorMemberPicker> {
                                             children: [
                                               if (active)
                                                 ExperienceStatusPill(
-                                                  label: source.label,
+                                                  label:
+                                                      keepConfirmed && liveStale
+                                                          ? text('上次确认',
+                                                              'Last confirmed')
+                                                          : source.label,
                                                   icon: Icons.check_rounded,
                                                   tone: ExperienceTone.action,
                                                 ),
+                                              if (!active &&
+                                                  member == source.member &&
+                                                  liveStale)
+                                                ExperienceStatusPill(
+                                                    label: source.label),
+                                              if (pending)
+                                                Semantics(
+                                                    liveRegion: true,
+                                                    child: ExperienceStatusPill(
+                                                        label: text('切换中…',
+                                                            'Switching…'))),
                                               if (latency != null) latency,
                                             ],
                                           ),

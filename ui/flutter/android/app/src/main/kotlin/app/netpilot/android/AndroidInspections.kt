@@ -63,6 +63,7 @@ internal object AndroidInspections {
                         icons.load(name, uid)
                     } else null
                     "probeSelectorGroup" -> probeSelectorGroup(request)
+                    "selectorProbeNetwork" -> if (request.size == 1) selectorProbeNetwork() else null
                     "liveConnectionTelemetry" -> liveConnectionTelemetry(context, request)
                     "closeConnection" -> closeConnection(request).wireValue
                     "notificationLiveSpeed" -> if (request.size == 1) {
@@ -167,9 +168,10 @@ internal object AndroidInspections {
             if (session != owner.session || artifact.sessionCursor.ref != owner.session ||
                 artifact.sessionCursor.revision != owner.revision || artifact.artifact.configSHA256 != owner.artifactSHA256
             ) return null
-            return verifiedSelectorGroupProbe(profile, groupName, ownerEpoch, revision,
+            val network = selectorProbeNetwork()
+            val result = verifiedSelectorGroupProbe(profile, groupName, ownerEpoch, revision,
                 read = AndroidVpnProcessController::readLiveSelectorGroups,
-                stillCurrent = { AndroidPathProbeRuntimeAuthority.access() == access },
+                stillCurrent = { AndroidPathProbeRuntimeAuthority.access() == access && selectorProbeNetwork() == network },
             ) {
                 MihomoDelayProbeClient().probeGroup(
                     MihomoDelayProbeRequest(
@@ -181,11 +183,21 @@ internal object AndroidInspections {
                         controllerSecret = AndroidMihomoControllerSecrets.secretFor(session),
                     ),
                 )
-            }
+            } ?: return null
+            return if (network == null) result else result + ("network" to network)
         } finally {
             probing.set(false)
         }
     }
+}
+
+private fun selectorProbeNetwork(): String? {
+    val route = AndroidVpnProcessController.physicalUnderlaySnapshot() ?: return null
+    val epoch = route.physicalEpoch ?: return null
+    val revision = route.networkRevision ?: return null
+    val handle = route.networkHandle ?: return null
+    if (!route.running || !route.ready || route.cleanupPending) return null
+    return "${epoch.serviceGeneration}:${epoch.tunGeneration}:${route.monitorGeneration}:$revision:$handle"
 }
 
 /** Bind both full reads to the same runtime and return only the requested group's post-probe state. */

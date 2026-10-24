@@ -259,6 +259,7 @@ void main() {
   for (final language in AppLanguage.values) {
     for (final size in const [
       Size(360, 640),
+      Size(420, 840),
       Size(760, 900),
       Size(1070, 900)
     ]) {
@@ -530,6 +531,115 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byType(HomeLineDetails), findsOneWidget);
     expect(find.byKey(_detailKey), findsNothing);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets(
+      'list keeps its route, IME back order, query and scroll through detail and folding',
+      (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(420, 840);
+    addTearDown(tester.view.reset);
+    final owner = trafficOwner('8');
+    final snapshot = trafficSnapshot(owner, [
+      for (var i = 0; i < 36; i++)
+        (
+          host: 'host-$i.example',
+          exit: 'DIRECT',
+          sent: 10,
+          received: 20,
+          concern: false,
+          probe: false
+        ),
+    ]);
+    await tester.pumpWidget(_panel(
+        AppLanguage.en,
+        1.3,
+        Scaffold(
+            body: ListView(children: [
+          HomeTrafficOverview(
+              owner: owner,
+              minimumStateVersion: targetFixtureVersion,
+              liveWorkspace: true,
+              read: (_) async => snapshot),
+        ]))));
+    await tester.pumpAndSettle();
+    final browse = find.byTooltip('Browse all observations');
+    await tester.ensureVisible(browse);
+    await tester.tap(browse);
+    await tester.pumpAndSettle();
+    final route = ModalRoute.of(tester.element(_sheet));
+    final field = find.descendant(of: _sheet, matching: find.byType(TextField));
+    await tester.enterText(field, 'host-');
+    tester.view.viewInsets = const FakeViewPadding(bottom: 200);
+    await tester.pumpAndSettle();
+    await tester.binding.handlePopRoute();
+    tester.view.resetViewInsets();
+    await tester.pumpAndSettle();
+    expect(tester.testTextInput.isVisible, isFalse);
+    expect(field, findsOneWidget);
+    final list =
+        find.descendant(of: _sheet, matching: find.byType(CustomScrollView));
+    final scroll = tester.widget<CustomScrollView>(list).controller!;
+    scroll.jumpTo(980);
+    await tester.pumpAndSettle();
+    final offset = scroll.offset;
+    final row = find
+        .descendant(of: list, matching: find.byType(ListTile))
+        .hitTestable()
+        .first;
+    final name = (tester.widget<ListTile>(row).title! as Text).data!;
+    Future<void> select() async {
+      await tester.tap(row);
+      await tester.pumpAndSettle();
+      expect(ModalRoute.of(tester.element(_sheet)), same(route));
+      expect(
+          tester
+              .widget<HomeLineDetails>(find.byType(HomeLineDetails))
+              .line
+              .target
+              .value,
+          name.split(':').first);
+    }
+
+    await select();
+    expect(find.byType(BackButton).hitTestable(), findsOneWidget);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(tester.widget<TextField>(field).controller!.text, 'host-');
+    expect(scroll.offset, offset);
+    await select();
+    for (final physical in [const Size(2248, 2480), const Size(2364, 1672)]) {
+      tester.view.devicePixelRatio = 2.75;
+      tester.view.physicalSize = physical;
+      await tester.pumpAndSettle();
+      expect(find.byKey(_detailKey), findsOneWidget);
+      expect(
+          find.descendant(
+              of: _sheet, matching: find.widgetWithText(ListTile, name)),
+          findsOneWidget);
+      expect(
+          tester
+              .widget<HomeLineDetails>(find.byType(HomeLineDetails))
+              .line
+              .target
+              .value,
+          name.split(':').first);
+      expect(tester.widget<TextField>(field).controller!.text, 'host-');
+      expect(scroll.offset, offset);
+    }
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(420, 840);
+    await tester.pumpAndSettle();
+    expect(find.byType(HomeLineDetails), findsOneWidget);
+    await tester.tap(find.byType(BackButton));
+    await tester.pumpAndSettle();
+    expect(tester.widget<TextField>(field).controller!.text, 'host-');
+    expect(scroll.offset, offset);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(_sheet, findsNothing);
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox.shrink());
   });

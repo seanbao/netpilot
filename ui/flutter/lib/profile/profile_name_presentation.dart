@@ -1,3 +1,6 @@
+import '../bridge/models.dart';
+import '../diagnostics/value_formatters.dart';
+
 const _profileSourceSuffixes = <String>[
   '.config',
   '.yaml',
@@ -32,4 +35,30 @@ String profilePresentationName(String sourceName) {
     presented = candidate;
   }
   return presented;
+}
+
+/// Only ambiguous menu labels need a second line. Identical imports can even
+/// share a filename and fingerprint, so keep their catalog positions distinct.
+Map<String, String> profileMenuSubtitles(List<ProfileSummaryView> profiles) {
+  final byName = <String, List<ProfileSummaryView>>{};
+  for (final profile in profiles) {
+    (byName[profilePresentationName(profile.sourceName)] ??= []).add(profile);
+  }
+  final subtitles = <String, String>{};
+  for (final entries in byName.values.where((group) => group.length > 1)) {
+    final bySource = <String, List<ProfileSummaryView>>{};
+    for (final entry in entries) {
+      final hash = shortHash(entry.contentSha256.split(':').last);
+      final source =
+          [entry.sourceName.trim(), if (hash.isNotEmpty) hash].join(' · ');
+      (bySource[source] ??= []).add(entry);
+    }
+    for (final MapEntry(:key, :value) in bySource.entries) {
+      for (final (i, entry) in value.indexed) {
+        subtitles[entry.id] =
+            value.length == 1 ? key : '$key · ${i + 1}/${value.length}';
+      }
+    }
+  }
+  return subtitles;
 }

@@ -20,6 +20,69 @@ void main() {
   setUpAll(loadProductTestFonts);
 
   const toggle = Key('lan-proxy-sharing');
+  for (final timeout in [false, true]) {
+    testWidgets(
+        'notification speed never shows an unconfirmed switch and retries reads (timeout=$timeout)',
+        (tester) async {
+      final held = Completer<Object?>();
+      final saved = Completer<Object?>();
+      final requests = <Object?>[];
+      var reads = 0;
+      final messenger = tester.binding.defaultBinaryMessenger;
+      messenger.setMockDecodedMessageHandler<Object?>(_channel,
+          (message) async {
+        final request = message as List;
+        if (request.first == 'notificationLiveSpeed') {
+          requests.add(request.first);
+          if (++reads == 1) return timeout ? held.future : null;
+          return reads == 2;
+        }
+        if (request.first == 'setNotificationLiveSpeed') {
+          requests.add(request.first);
+          return saved.future;
+        }
+        return null;
+      });
+      addTearDown(() => messenger.setMockDecodedMessageHandler(_channel, null));
+      await tester.pumpWidget(_settings(AppLanguage.en));
+      final tile = find.byKey(const Key('notification-live-speed'));
+      final retry = find.byKey(const Key('notification-live-speed-retry'));
+      if (timeout) {
+        await tester.pump();
+        expect(tile, findsNothing);
+        expect(find.text('Checking status…'), findsWidgets);
+        await tester.pump(const Duration(seconds: 3));
+      }
+      await tester.pumpAndSettle();
+      expect(tile, findsNothing);
+      expect(find.text('Status unconfirmed'), findsWidgets);
+      expect(requests, ['notificationLiveSpeed']);
+      await tester.ensureVisible(retry);
+      await tester.tap(retry);
+      await tester.pumpAndSettle();
+      expect(tester.widget<SwitchListTile>(tile).value, isTrue);
+      if (timeout) {
+        held.complete(false);
+        await tester.pump();
+      }
+      await tester.tap(tile);
+      await tester.pump();
+      expect(tile, findsNothing);
+      saved.complete(null);
+      await tester.pumpAndSettle();
+      expect(retry, findsOneWidget);
+      await tester.tap(retry);
+      await tester.pumpAndSettle();
+      expect(tester.widget<SwitchListTile>(tile).value, isFalse);
+      expect(requests, [
+        'notificationLiveSpeed',
+        'notificationLiveSpeed',
+        'setNotificationLiveSpeed',
+        'notificationLiveSpeed'
+      ]);
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+  }
   testWidgets(
       '640dp modal on a 1070dp fold leaves the endpoint visible above the QR',
       (tester) async {

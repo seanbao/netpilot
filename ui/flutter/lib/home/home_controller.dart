@@ -91,6 +91,7 @@ import '../rules/runtime_rule_action_coordinator.dart';
 import '../rules/runtime_rule_command_coordinator.dart';
 import 'home_view_state.dart';
 import 'home_selector_selection_result.dart';
+import 'home_selector_probe_history.dart';
 
 part 'home_controller_profile_actions.dart';
 part 'home_controller_runtime_actions.dart';
@@ -236,6 +237,7 @@ class HomeController extends ChangeNotifier {
     _wireCoordinators();
     targetOperations?.addListener(_targetOperationChanged);
     contentController.addListener(_handleProfileEditorChanged);
+    probeUrlController.addListener(_invalidateSelectorProbeContext);
   }
 
   final NetPilotBridge _bridge;
@@ -311,6 +313,8 @@ class HomeController extends ChangeNotifier {
   late final PathProbeActionCoordinator _pathProbeAction;
   bool _pathProbeInProgress = false;
   bool _selectorGroupSelectionInProgress = false;
+  final _selectorProbes = SelectorProbeHistory();
+  Listenable get selectorProbeChanges => _selectorProbes;
   int? _selectorConfigRefreshEpoch;
   late final StartupSelfTestActionCoordinator _startupSelfTestAction;
   late final RuntimeRefreshActionCoordinator _runtimeRefreshAction;
@@ -347,9 +351,10 @@ class HomeController extends ChangeNotifier {
   final _sessionNodeTraffic =
       ValueNotifier<Map<String, RuntimeNodeTrafficView>?>(null);
 
-  (ProfileView?, bool, bool, bool, bool) get _maintenanceInputs => (
+  (ProfileView?, bool, bool, bool, bool, bool) get _maintenanceInputs => (
         _workspace.profile,
         canChangeProfiles,
+        externalProfileActionsReady,
         _operation.busy,
         _profileEditor.hasUnsavedChanges,
         androidConnectionOwnerRulesAvailable,
@@ -401,6 +406,7 @@ class HomeController extends ChangeNotifier {
   StreamSubscription<void>? _tunnelAuthorityChangesSubscription;
   String _tunnelAuthorityErrorDetail = '';
   bool _started = false;
+  bool _recoveringStartup = false;
   bool _disposed = false;
   bool _applyingEditorContent = false;
   String _observedProfileEditorText = '';
@@ -433,6 +439,7 @@ class HomeController extends ChangeNotifier {
         runtimeRefreshInProgress: _runtimeRefresh.inProgress,
         lifecycleState: _lifecycleState,
         tunnelAuthorityState: _statusRefresh.authorityState,
+        recoveringStartup: _recoveringStartup,
         tunnelStartInProgress: _tunnelStartOperationId != null,
         canCancelLocalTunnelStart: _canCancelLocalTunnelStart,
         tunnelStopInProgress: _tunnelStopInProgress,
@@ -539,14 +546,17 @@ class HomeController extends ChangeNotifier {
       return;
     }
     _started = true;
+    _recoveringStartup = true;
     _observeTunnelAuthorityChanges();
     if (_enableUiHeartbeat) _uiSession.startHeartbeat();
     await Future.wait<void>([
-      restoreAppState(),
-      syncTunnelStatus(),
+      Future.wait<void>([
+        restoreAppState(),
+        syncTunnelStatus(),
+        if (targetOperations != null) targetOperations!.refresh(),
+      ]).then((_) => _commit(() => _recoveringStartup = false)),
       syncHostDiagnostics(),
       syncNotificationPermission(),
-      if (targetOperations != null) targetOperations!.refresh(),
     ]);
     if (isActive && _statusRefresh.hasAuthority) {
       _maybeRunStartupSelfTest(_tunnelStatus);
@@ -837,6 +847,7 @@ class HomeController extends ChangeNotifier {
       _sessionNodeTraffic.value = traffic;
     }
     if (!trafficOnly) {
+      _invalidateSelectorProbeContext();
       _profileMaintenance.value = _maintenanceInputs;
       _presentationRevision.value++;
     }
@@ -892,6 +903,7 @@ class HomeController extends ChangeNotifier {
     _statusPolling.dispose();
     _statusRefresh.dispose();
     _profileMaintenance.dispose();
+    _selectorProbes.dispose();
     _presentationRevision.dispose();
     _sessionNodeTraffic.dispose();
     _operationCoordinator.dispose();

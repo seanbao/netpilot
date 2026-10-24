@@ -569,6 +569,7 @@ class HomeLineDetails extends StatelessWidget {
       {super.key,
       required this.line,
       this.inPane = false,
+      this.onBack,
       this.appOwner,
       this.onManageAppScope,
       this.loadAppIcon,
@@ -581,6 +582,7 @@ class HomeLineDetails extends StatelessWidget {
 
   final HomeNetworkConnection line;
   final bool inPane;
+  final VoidCallback? onBack;
   final AndroidConnectionOwnerView? appOwner;
   final ValueChanged<String>? onManageAppScope;
   final AppLauncherIconLoader? loadAppIcon;
@@ -638,6 +640,7 @@ class HomeLineDetails extends StatelessWidget {
                       inPane ? 8 : 20, 0, inPane ? 4 : 20, 20),
                   children: [
                     HomeNetworkInspectionHeader(
+                      onBack: onBack,
                       icon: Icons.timeline_rounded,
                       title: text('线路详情', 'Connection details'),
                       closeLabel: inPane
@@ -976,18 +979,21 @@ class HomeProbeLatencyPill extends StatelessWidget {
     super.key,
     required PathProbeItemView measurement,
     this.selectorColors = false,
+    this.delta,
   })  : _measurement = measurement,
         _nativeDelay = null;
   const HomeProbeLatencyPill.native({
     super.key,
     required int delayMs,
     this.selectorColors = false,
-  })  : _measurement = null,
+  })  : delta = null,
+        _measurement = null,
         _nativeDelay = delayMs;
 
   final PathProbeItemView? _measurement;
   final int? _nativeDelay;
   final bool selectorColors;
+  final int? delta;
 
   @override
   Widget build(BuildContext context) {
@@ -1001,7 +1007,9 @@ class HomeProbeLatencyPill extends StatelessWidget {
         ? timeout
             ? targetText(context, '超时', 'Timeout')
             : targetText(context, '失败', 'Failed')
-        : '$delay ms';
+        : delta == null
+            ? '$delay ms'
+            : '$delay ms (${delta! > 0 ? '+' : ''}$delta)';
     final (surface, ink, border) = switch (delay) {
       _ when failed || selectorColors && delay >= 300 => (
           NetPilotTheme.problemSurface,

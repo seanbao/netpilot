@@ -59,13 +59,16 @@ void main() {
     await controller.startTunnel(confirmRecovery: () async => true);
     final status = controller.state.tunnelStatus;
     var replyProfile = controller.state.profile!.id;
+    var network = '1:1:1:1:21';
     final requests = <List<Object?>>[];
     binding.defaultBinaryMessenger.setMockDecodedMessageHandler(channel,
         (raw) async {
       final request = raw! as List<Object?>;
       requests.add(request);
+      if (request.first == 'selectorProbeNetwork') return network;
       return {
         'profileId': replyProfile,
+        'network': network,
         'selectors': pb.ReadLiveSelectorGroupsResponse(
             tunnelRunning: true,
             ownerEpoch: request[7]! as String,
@@ -97,6 +100,26 @@ void main() {
     ]);
     expect(result!.selectors.groups['Gateway']!.memberLatencyMs, {'A': 31});
     expect(result.measurements.results.map((item) => item.ok), [true, false]);
+    final first =
+        controller.recentSelectorProbes('Gateway', result.selectors)!.latest;
+    final second = (await controller.probeSelectorGroup('Gateway'))!;
+    expect(
+        controller.recentSelectorProbes('Gateway', second.selectors)?.previous,
+        same(first));
+    network = '1:1:1:2:22';
+    final moved = await controller.readLiveSelectorGroups();
+    expect(controller.recentSelectorProbes('Gateway', moved), isNull);
+    final remeasured = (await controller.probeSelectorGroup('Gateway'))!;
+    expect(
+        controller
+            .recentSelectorProbes('Gateway', remeasured.selectors)!
+            .previous,
+        isNull);
+    final url = controller.probeUrlController.text;
+    controller.probeUrlController.text = 'https://other.test';
+    controller.probeUrlController.text = url;
+    expect(controller.recentSelectorProbes('Gateway', remeasured.selectors),
+        isNull);
     replyProfile = 'other-profile';
     expect(await controller.probeSelectorGroup('Gateway'), isNull);
   });

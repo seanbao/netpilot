@@ -941,11 +941,13 @@ class ImportProfilePreviewDialog extends StatefulWidget {
     super.key,
     required this.profile,
     this.exactDuplicateProfiles = const [],
+    this.canConfirm = true,
     this.androidConnectionOwnerRulesAvailable = false,
   });
 
   final ProfileView profile;
   final List<ProfileSummaryView> exactDuplicateProfiles;
+  final bool canConfirm;
   final bool androidConnectionOwnerRulesAvailable;
 
   @override
@@ -1311,7 +1313,7 @@ class _ImportProfilePreviewDialogState
           Semantics(
             identifier: importProfilePreviewSaveCopySemanticsIdentifier,
             child: OutlinedButton(
-              onPressed: _save,
+              onPressed: widget.canConfirm ? _save : null,
               child: Text(t.importAsCopy),
             ),
           ),
@@ -1319,7 +1321,7 @@ class _ImportProfilePreviewDialogState
           Semantics(
             identifier: importProfilePreviewUseExistingSemanticsIdentifier,
             child: FilledButton(
-              onPressed: _useExisting,
+              onPressed: widget.canConfirm ? _useExisting : null,
               child: Text(t.useExistingProfile),
             ),
           )
@@ -1327,7 +1329,7 @@ class _ImportProfilePreviewDialogState
           Semantics(
             identifier: importProfilePreviewConfirmSemanticsIdentifier,
             child: FilledButton(
-              onPressed: _save,
+              onPressed: widget.canConfirm ? _save : null,
               child: Text(t.confirmImport),
             ),
           ),

@@ -149,7 +149,7 @@ class HomePagePresenter {
         controller.canChangeProfiles &&
         (!prefilled ||
             (!controller.state.operation.busy &&
-                !controller.state.profileEditor.hasUnsavedChanges));
+                controller.externalProfileActionsReady));
 
     Navigator.of(context).push<void>(MaterialPageRoute(
       builder: (_) => ListenableBuilder(
@@ -160,6 +160,7 @@ class HomePagePresenter {
               controller.androidConnectionOwnerRulesAvailable,
           creationSource: creationSource,
           initialSubscription: initialSubscription,
+          recoveringStartup: controller.state.recoveringStartup,
           scanSubscriptionQr: controller.androidInspections == null
               ? null
               : scanAndroidSubscriptionQr,
@@ -760,6 +761,8 @@ class HomePagePresenter {
                         : (groupName) => controller.hasSavedSelectorGroupGrant(
                             profile.id, groupName),
                 probeInProgress: probeInProgress,
+                recentSelectorProbes: controller.recentSelectorProbes,
+                selectorProbeChanges: controller.selectorProbeChanges,
                 onProbeGroup:
                     !controller.supportsSelectorGroupProbes || liveOwner == null
                         ? null

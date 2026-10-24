@@ -501,6 +501,7 @@ extension HomeTunnelActions on HomeController {
   }
 
   bool _guardTunnelAuthorityMutation() {
+    if (_recoveringStartup) return false;
     if (_statusRefresh.hasAuthority) {
       return true;
     }

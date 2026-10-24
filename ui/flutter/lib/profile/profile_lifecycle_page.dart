@@ -81,6 +81,7 @@ class ProfileLifecyclePage extends StatefulWidget {
       this.onConnectProfile,
       this.canChangeProfiles,
       this.authority,
+      this.recoveringStartup = false,
       this.androidConnectionOwnerRulesAvailable = false,
       this.connectionControlsBuilder});
   final ProfileCreationSource? creationSource;
@@ -91,6 +92,7 @@ class ProfileLifecyclePage extends StatefulWidget {
   final ProfileSubscriptionCheckSettingsView? reviewSubscriptionUpdate;
   final ConnectionControlsBuilder? connectionControlsBuilder;
   final bool androidConnectionOwnerRulesAvailable;
+  final bool recoveringStartup;
   final DailyUseClientPort client;
   final ProfileView? profile;
   final Future<PickedProfileView?> Function() pickFile;
@@ -145,8 +147,10 @@ class _ProfileLifecyclePageState extends State<ProfileLifecyclePage>
   bool get _profileMutationBlocked => widget.canChangeProfiles?.call() == false;
 
   Widget _profileMutationHint() => ExperienceInfoStrip(
-        child: Text(_t('VPN 断开后可修改配置。',
-            'Changes are available once the VPN is confirmed disconnected.')),
+        child: Text(widget.recoveringStartup
+            ? _t('正在确认配置和待处理操作…', 'Checking the profile and pending operations…')
+            : _t('VPN 断开后可修改配置。',
+                'Changes are available once the VPN is confirmed disconnected.')),
       );
 
   Future<T?> _showDialog<T>(
@@ -1468,6 +1472,8 @@ class _ProfileLifecyclePageState extends State<ProfileLifecyclePage>
         const SizedBox(height: 12),
         TextField(
           key: const Key('subscription-import-url'),
+          autofocus:
+              widget.initialSubscription == null && _importUrl.text.isEmpty,
           controller: _importUrl,
           onChanged: (_) => _subscriptionUrlEdited(),
           enabled: !blocked,

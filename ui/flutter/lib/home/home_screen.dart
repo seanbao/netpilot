@@ -12,6 +12,8 @@ import '../bridge/target_evidence_models.dart';
 import '../activity/target_operation_pending_card.dart';
 import '../design/connection_controls.dart';
 import '../design/experience_strings.dart';
+import '../diagnostics/tunnel_status_refresh_coordinator.dart'
+    show tunnelAuthoritySyncBusyPhase;
 import '../diagnostics/connection_readiness.dart';
 import '../profile/profile_lifecycle_page.dart';
 import 'home_controller.dart';
@@ -52,7 +54,6 @@ class HomeScreen extends StatefulWidget {
 
 class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   late final HomeController _controller;
-  late final Future<void> _startup;
   StreamSubscription<AndroidLaunchDelivery>? _androidLaunchSubscription;
   int _latestAndroidLaunchId = 0;
   int _presentedAndroidLaunchId = 0;
@@ -123,8 +124,6 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       return;
     }
     _latestAndroidLaunchId = id;
-    await _startup;
-    if (!_currentAndroidLaunch(id)) return;
     await _presentAndroidLaunch(delivery.handoff, id);
     // Also consumes a rejected import whose staging never reached a preview.
     await _acknowledgeAfterPresentation(id);
@@ -174,7 +173,9 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       _showLaunchMessage(t.profileDraftBlocksSavedProfileActions);
       return;
     }
-    if (handoff is AndroidYamlHandoff && state.operation.busy) {
+    if (handoff is AndroidYamlHandoff &&
+        state.operation.busy &&
+        state.operation.busyPhase != tunnelAuthoritySyncBusyPhase) {
       _showLaunchMessage(t.operationInProgress);
       return;
     }
@@ -196,16 +197,18 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               creationSource: ProfileCreationSource.subscription,
               initialSubscription: (url: url, name: name));
     } else if (handoff case AndroidYamlHandoff(:final name, :final content)) {
-      if (!_controller.canChangeProfiles) {
-        _showLaunchMessage(t.profileSaveRuntimeBlocked);
-        return;
-      }
       final importing = _controller.pickProfileFile(
         openedFile: (name: name, content: content),
+        handoffCurrent: () => _currentAndroidLaunch(id),
         tabIndexAfterImport: HomeRoute.advancedProfiles.index,
         confirmPreview: (preview) async {
           if (!_currentAndroidLaunch(id)) return null;
-          final decision = dialogs.confirmProfileImport(preview);
+          final decision = dialogs.confirmProfileImport(preview,
+              authority: _controller.profileMaintenanceChanges,
+              canConfirm: () =>
+                  _currentAndroidLaunch(id) &&
+                  _controller.externalProfileActionsReady &&
+                  !_controller.state.operation.busy);
           unawaited(_acknowledgeAfterPresentation(id));
           return decision;
         },
@@ -232,10 +235,9 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     }
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) {
-        _startup = _controller.start();
+        unawaited(_controller.start());
         _androidLaunchSubscription =
             widget.androidLaunchHandoffs?.listen(_receiveAndroidLaunch);
-        unawaited(_startup);
       }
     });
   }

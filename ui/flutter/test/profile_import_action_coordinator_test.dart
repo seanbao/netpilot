@@ -338,6 +338,37 @@ void main() {
     ]);
   });
 
+  for (final outcome in ['cancel', 'superseded', 'confirm']) {
+    test('shared file preview claims the editor only on confirmation: $outcome',
+        () async {
+      final events = <String>[];
+      final editor = <String>[];
+      final coordinator = _coordinator(events);
+      var current = true;
+      await coordinator.pickFile(
+        tabIndexAfterImport: 0,
+        startAfterConfirmation: true,
+        startAction: () => editor.add('begin'),
+        settleAction: () async => editor.add('settle'),
+        isActive: () => current,
+        confirmPreview: (preview) async {
+          expect(editor, isEmpty);
+          expect(events, contains('run-end:profile_import_preview'));
+          current = outcome != 'superseded';
+          return outcome == 'cancel'
+              ? null
+              : ProfileImportSaveDecision(preview.profile.sourceName);
+        },
+        saveProfileContent: (request) async {
+          editor.add('save');
+          return _profile('saved', request.sourceName);
+        },
+      );
+      expect(editor, outcome == 'confirm' ? ['begin', 'save', 'settle'] : []);
+      expect(events.last, 'release:lease-token');
+    });
+  }
+
   test('picker cancellation is a normal null result', () async {
     final events = <String>[];
     final coordinator = _coordinator(events, cancelPick: true);
