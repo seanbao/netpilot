@@ -28,20 +28,7 @@ func probePath(ctx context.Context, proxy C.Proxy, path *pb.PathRef, tag, target
 		out.Error = proto.String("path_unavailable")
 		return out
 	}
-	transport := &http.Transport{DisableKeepAlives: true, DialContext: func(ctx context.Context, _, address string) (net.Conn, error) {
-		m := C.Metadata{NetWork: C.TCP}
-		if err := m.SetRemoteAddress(address); err != nil {
-			return nil, err
-		}
-		return proxy.DialContext(ctx, &m)
-	}}
-	client := http.Client{Transport: transport, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	req, err := http.NewRequestWithContext(ctx, http.MethodHead, target, nil)
-	if err != nil {
-		out.Error = proto.String("invalid_url")
-		return out
-	}
-	res, err := client.Do(req)
+	status, err := probeHTTP(ctx, target, proxy.DialContext)
 	if err != nil {
 		reason := "connection_failed"
 		if ctx.Err() == context.DeadlineExceeded {
@@ -50,14 +37,46 @@ func probePath(ctx context.Context, proxy C.Proxy, path *pb.PathRef, tag, target
 		out.Error = &reason
 		return out
 	}
-	res.Body.Close()
-	out.StatusCode = proto.Uint32(uint32(res.StatusCode))
-	if !codes.Check(uint16(res.StatusCode)) {
+	out.StatusCode = proto.Uint32(uint32(status))
+	if !codes.Check(status) {
 		out.Error = proto.String("unexpected_status")
 		return out
 	}
 	out.Ok, out.DelayMs = proto.Bool(true), proto.Uint64(uint64(time.Since(start).Milliseconds()))
 	return out
+}
+
+func probeHTTP(ctx context.Context, target string, dial func(context.Context, *C.Metadata) (C.Conn, error)) (uint16, error) {
+	// This transport serves a single request. Tie its dial to the operation
+	// even if net/http detaches a pending dial from the request context.
+	transport := &http.Transport{DisableKeepAlives: true, IdleConnTimeout: 4 * time.Second, DialContext: func(_ context.Context, _, address string) (net.Conn, error) {
+		m := C.Metadata{NetWork: C.TCP}
+		if err := m.SetRemoteAddress(address); err != nil {
+			return nil, err
+		}
+		return dial(ctx, &m)
+	}}
+	client := http.Client{Transport: transport, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	req, err := http.NewRequestWithContext(ctx, http.MethodHead, target, nil)
+	if err != nil {
+		return 0, err
+	}
+	res, err := client.Do(req)
+	if err != nil {
+		return 0, err
+	}
+	res.Body.Close()
+	return uint16(res.StatusCode), nil
+}
+
+func expectedProbeStatus(expected string, u *url.URL) string {
+	if expected == "" || strings.EqualFold(expected, "auto") {
+		if strings.HasSuffix(u.Path, "/generate_204") {
+			return "204"
+		}
+		return "200-599"
+	}
+	return expected
 }
 
 // Execute holds the lifecycle mutex on entry and exit. Slow network I/O
@@ -102,12 +121,7 @@ func (h *Coordinator) probe(ctx context.Context, q *pb.ProbePathsRequest) (*pb.P
 	if q.Expected == nil {
 		expected = plan.GetProbePolicy().GetProbeExpected()
 	}
-	if expected == "" || strings.EqualFold(expected, "auto") {
-		expected = "200-599"
-		if strings.HasSuffix(u.Path, "/generate_204") {
-			expected = "204"
-		}
-	}
+	expected = expectedProbeStatus(expected, u)
 	codes, err := utils.NewUnsignedRanges[uint16](expected)
 	if err != nil || len(codes) == 0 {
 		return nil, invalid("invalid expected HTTP status")

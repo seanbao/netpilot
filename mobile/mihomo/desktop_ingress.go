@@ -10,6 +10,7 @@ import (
 	"github.com/metacubex/mihomo/config"
 	"github.com/metacubex/mihomo/hub/executor"
 	"github.com/metacubex/mihomo/tunnel"
+	"github.com/metacubex/mihomo/tunnel/statistic"
 )
 
 // Invalidate old verification tickets in the same critical section as native
@@ -19,6 +20,7 @@ func ApplyDesktopConfig(cfg *config.Config) error {
 	defer operations.Unlock()
 	err := executor.ApplyConfig(cfg, true)
 	if err == nil || executor.IsPostPublishError(err) {
+		lanProxy.closeSession()
 		revokeDesktopOwner()
 	}
 	return err
@@ -43,19 +45,29 @@ func BindDesktopIngress(ingress io.Closer, yaml, epoch, hash string) error {
 	if ingress == nil || dnsLoadedArtifactSHA256 != hash {
 		return errors.New("desktop ingress artifact mismatch")
 	}
+	lanProxy.closeSession()
 	state.mu.Lock()
 	state.initialized, state.configLoaded, state.tun = true, true, ingress
+	if state.underlay == nil {
+		state.underlay = &underlaySession{first: statistic.AdvanceUnderlayGeneration()}
+	}
 	state.mu.Unlock()
 	tunnel.SetRouteResolutionSelector(selectInstalledRoutePlan)
 	_, err := bindRouteAuthorityOwnerLocked(epoch, hash)
-	return err
+	if err != nil {
+		return err
+	}
+	lanProxy.openSession()
+	return nil
 }
 
 func RetireDesktopIngress() {
 	operations.Lock()
 	defer operations.Unlock()
+	lanProxy.closeSession()
 	revokeDesktopOwner()
 	state.mu.Lock()
+	retireUnderlayLocked()
 	state.initialized, state.configLoaded, state.tun = false, false, nil
 	state.mu.Unlock()
 	dnsLoadedArtifactSHA256 = ""

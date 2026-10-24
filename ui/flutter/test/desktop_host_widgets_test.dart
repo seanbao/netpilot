@@ -9,6 +9,11 @@ import 'package:netpilot/app_operation_state.dart';
 import 'package:netpilot/app_route.dart';
 import 'package:netpilot/app_scope/app_vpn_scope_page.dart';
 import 'package:netpilot/app_strings.dart';
+import 'package:netpilot/bridge/control_v1_client.dart';
+import 'package:netpilot/bridge/control_v1_daily_use.dart';
+import 'package:netpilot/bridge/control_v1_host_binding.dart';
+import 'package:netpilot/bridge/gen/netpilot/v1/common.pb.dart' as common;
+import 'package:netpilot/bridge/control_v1_transport.dart';
 import 'package:netpilot/bridge/daily_use_models.dart';
 import 'package:netpilot/bridge/desktop_control_v1_transport.dart';
 import 'package:netpilot/bridge/desktop_daemon_supervisor.dart';
@@ -20,6 +25,10 @@ import 'package:netpilot/fixtures/sample_config.dart';
 import 'package:netpilot/home/app_settings_sheet.dart';
 import 'package:netpilot/home/home_controller.dart';
 import 'package:netpilot/home/home_dialogs.dart';
+import 'package:netpilot/home/home_live_connections.dart';
+import 'package:netpilot/home/home_selector_group_sheet.dart';
+import 'package:netpilot/home/home_traffic_overview.dart';
+import 'package:netpilot/design/netpilot_qr_code.dart';
 import 'package:netpilot/home/home_page_presenter.dart';
 import 'package:netpilot/home/home_screen.dart';
 import 'package:netpilot/design/experience_components.dart';
@@ -30,6 +39,9 @@ import 'package:netpilot/widgets/tunnel_presentation.dart';
 
 import 'support/control_v1_test_support.dart';
 import 'support/controller_owner.dart';
+import 'support/selector_group_fixtures.dart';
+import 'home_traffic_overview_test.dart'
+    show trafficOwner, trafficSnapshot, disableMotion;
 import 'support/tunnel_status_fixtures.dart';
 
 // Give every platform the same port so the test exercises the UI's platform
@@ -48,6 +60,27 @@ class _HostWithDailyUse extends MockNetPilotControlV1Client {
 
   @override
   final DailyUseClientPort dailyUse = _DailyUse();
+}
+
+class _RuntimeHost with DesktopRuntimeInspections {
+  _RuntimeHost(this.reply);
+  final Object? Function(String, Map<String, Object?>) reply;
+
+  @override
+  Future<Object?> exchangeInspection(
+          String channel, Map<String, Object?> request,
+          {Duration timeout = const Duration(seconds: 12)}) async =>
+      reply(channel, request);
+}
+
+class _SelectorClient extends RecordingSelectorClient {
+  _SelectorClient(this._inspections)
+      : super(liveSelectorMembers: const {
+          'Gateway': ['A', 'B']
+        });
+  final NetPilotRuntimeInspections _inspections;
+  @override
+  NetPilotRuntimeInspections get runtimeInspections => _inspections;
 }
 
 class _Proxy implements DesktopProxyController {
@@ -118,6 +151,181 @@ Widget _app(Widget home, TargetPlatform platform,
             home: Scaffold(body: home)));
 
 void main() {
+  test('desktop daily-use quota reads and clears the exact source', () async {
+    final source = 'sha256:${'a' * 64}';
+    var cleared = false;
+    final host = _RuntimeHost((channel, request) {
+      expect(channel, 'U');
+      expect(request['profile_id'], 'profile');
+      expect(request['source_url_sha256'], source);
+      if (request['action'] == 'clear') return cleared = true;
+      expect(request['action'], 'read');
+      return cleared
+          ? null
+          : {
+              'remaining': 55,
+              'total': 100,
+              'expire': 2000000000,
+              'capturedMs': 1500000000000
+            };
+    });
+    final daily = NetPilotControlV1Client(
+        hostBinding: ControlV1HostBinding(
+      platform: common.Platform.PLATFORM_WINDOWS,
+      runtimeInspections: host,
+      inlineProfileSourceName: 'desktop-inline',
+      negotiationTimeout: const Duration(seconds: 5),
+      requiredOperations: const [],
+      optionalOperations: const [],
+      exchange: (request, timeout) =>
+          throw UnsupportedError('unexpected control call'),
+    )).dailyUse! as ControlV1DailyUseClient;
+    expect(await daily.readSubscriptionQuota!('profile', source), (
+      remaining: 55,
+      total: 100,
+      expires: DateTime.fromMillisecondsSinceEpoch(2000000000000),
+      captured: DateTime.fromMillisecondsSinceEpoch(1500000000000)
+    ));
+    await daily.clearQuota('profile', source);
+    expect(await daily.readSubscriptionQuota!('profile', source), isNull);
+  });
+
+  testWidgets('desktop selector probes the roster and picks its fastest member',
+      (tester) async {
+    disableMotion(tester);
+    MockBridge.reset();
+    var probes = 0;
+    final client = _SelectorClient(_RuntimeHost((channel, request) {
+      expect(channel, 'S');
+      if (request['network_only'] == true) {
+        return {'network': 'desktop:1:local'};
+      }
+      probes++;
+      expect(request['members'], ['A', 'B']);
+      expect(request['selected'], 'A');
+      expect(request['profile_id'], isNotEmpty);
+      return {
+        'owner_epoch': request['owner_epoch'],
+        'group': request['group'],
+        'network': 'desktop:1:local',
+        'results': {'A': 150, 'B': 28}
+      };
+    }));
+    final bridge = testNetPilotBridge(controlV1Client: client);
+    await bridge.saveProfile(providerSelectorProfileYaml,
+        sourceName: 'probe.yaml');
+    final controller = HomeController(bridge: bridge);
+    addTearDown(controller.dispose);
+    await controller.start();
+    await controller.startTunnel(confirmRecovery: () async => true);
+    final live = (await controller.readLiveSelectorGroups())!;
+    final group = live.groups['Gateway']!;
+    expect(controller.supportsSelectorGroupProbes, isTrue);
+    expect(controller.androidInspections, isNull);
+    await tester.pumpWidget(_app(
+        Builder(
+            builder: (context) => TextButton(
+                onPressed: () => showSelectorGroupSheet(
+                      context,
+                      group: controller.state.profile!.proxyGroups
+                          .singleWhere((g) => g.name == group.name),
+                      liveGroup: group,
+                      overrides: SelectorGroupOverridesView.empty,
+                      onProbeGroup: () async =>
+                          (await controller.probeSelectorGroup(group.name))
+                              ?.measurements,
+                      readLiveSelectors: ({required force}) =>
+                          controller.readLiveSelectorGroups(),
+                      recentProbes: () =>
+                          controller.recentSelectorProbes(group.name, live),
+                      onSelectGroupMember: controller.setSelectorGroupSelection,
+                    ),
+                child: const Text('Open selector'))),
+        TargetPlatform.linux));
+    await tester.tap(find.text('Open selector'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('home-selector-probe')));
+    await tester.pumpAndSettle();
+    expect(probes, 1);
+    expect(find.text('28 ms'), findsOneWidget);
+    final fastest = find.byKey(const Key('home-selector-pick-fastest'));
+    expect(tester.widget<FilledButton>(fastest).onPressed, isNotNull);
+    await tester.ensureVisible(fastest);
+    await tester.tap(fastest);
+    await tester.pumpAndSettle();
+    expect((client.calls.single.action as SelectGroupMemberAction).memberName,
+        'B');
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets(
+      'desktop live connection keeps the row on error and acknowledges a vanished tracker',
+      (tester) async {
+    disableMotion(tester);
+    final owner = trafficOwner('7');
+    final epoch = 'rm1:${'d' * 32}:1';
+    var attempts = 0;
+    final host = _RuntimeHost((channel, request) {
+      expect(channel, 'K');
+      expect(request, {
+        'owner_epoch': epoch,
+        'profile_id': owner.profileId,
+        'id': 'activity-0'
+      });
+      return {'status': ++attempts == 1 ? 'error' : 'not_found'};
+    });
+    final snapshot = trafficSnapshot(owner, const [
+      (
+        host: 'download.example',
+        exit: 'DIRECT',
+        sent: 1234,
+        received: 4567,
+        concern: false,
+        probe: false
+      )
+    ]);
+    Future<void> inspect(String monitorEpoch) async {
+      await tester.pumpWidget(_app(
+          ListView(children: [
+            HomeTrafficOverview(
+              owner: owner,
+              minimumStateVersion: snapshot.stateVersion,
+              liveWorkspace: true,
+              read: (_) async => snapshot,
+              desktopOwnerEpoch: monitorEpoch,
+              closeConnection: host.closeConnection,
+            )
+          ]),
+          TargetPlatform.windows));
+      await tester.pumpAndSettle();
+      final row = find
+          .descendant(
+              of: find.byType(HomeLiveConnections),
+              matching: find.text('download.example:443'))
+          .first;
+      await tester.ensureVisible(row);
+      await tester.tap(row);
+      await tester.pumpAndSettle();
+    }
+
+    final close = find.byKey(const Key('network-line-close-connection'));
+    await inspect('rm1:${'d' * 32}:2');
+    expect(close, findsNothing);
+    expect(attempts, 0);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await inspect(epoch);
+    await tester.ensureVisible(close);
+    await tester.tap(close);
+    await tester.pumpAndSettle();
+    expect(find.text('Could not close connection'), findsOneWidget);
+    expect(close, findsOneWidget);
+    await tester.tap(close);
+    await tester.pumpAndSettle();
+    expect(attempts, 2);
+    expect(find.text('Connection already ended'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   for (final platform in [
     TargetPlatform.android,
     TargetPlatform.linux,
@@ -149,6 +357,7 @@ void main() {
         LogicalKeyboardKey.digit1,
         LogicalKeyboardKey.digit2,
         LogicalKeyboardKey.digit3,
+        LogicalKeyboardKey.digit4,
         LogicalKeyboardKey.keyR,
         LogicalKeyboardKey.comma
       ]) {
@@ -157,7 +366,12 @@ void main() {
       expect(
           routes,
           desktop
-              ? [HomeRoute.home, HomeRoute.activity, HomeRoute.advancedProfiles]
+              ? [
+                  HomeRoute.home,
+                  HomeRoute.activity,
+                  HomeRoute.advancedProfiles,
+                  HomeRoute.advancedPolicy
+                ]
               : isEmpty);
       expect(refreshes, desktop ? 1 : 0);
       expect(find.byType(AppSettingsSheet),
@@ -171,6 +385,7 @@ void main() {
       await tester.tap(find.byType(TextField));
       await tester.pump();
       await chord(LogicalKeyboardKey.digit2);
+      await chord(LogicalKeyboardKey.digit4);
       await chord(LogicalKeyboardKey.keyR);
       await chord(LogicalKeyboardKey.comma);
       expect(routes, isEmpty);
@@ -179,6 +394,67 @@ void main() {
     });
 
     if (desktop) {
+      for (final scale in [1.0, 1.3]) {
+        testWidgets('$platform LAN settings and active QR fit at ${scale}x',
+            (tester) async {
+          tester.view.devicePixelRatio = 1;
+          tester.view.physicalSize = const Size(640, 700);
+          addTearDown(tester.view.reset);
+          const consent = {
+            'owner_epoch': 'owner',
+            'profile_id': 'profile',
+            'network_generation': 1,
+            'interfaceName': 'Ethernet',
+            'address': '192.168.1.20'
+          };
+          var active = false;
+          final host = _RuntimeHost((channel, request) {
+            expect(channel, 'L');
+            if (request['action'] == 'set') {
+              expect(request['consent'], consent);
+              active = request['enabled'] == true;
+            }
+            return {
+              'enabled': active,
+              'active': active,
+              'reason': active ? 'active' : 'no_lan_interface',
+              'consent': consent,
+              if (active) ...{
+                'interfaceName': 'Ethernet',
+                'address': '192.168.1.20',
+                'port': 7890
+              }
+            };
+          });
+          await tester.pumpWidget(_app(
+              Builder(
+                  builder: (context) => MediaQuery(
+                        data: MediaQuery.of(context)
+                            .copyWith(textScaler: TextScaler.linear(scale)),
+                        child: DesktopProxyScope(
+                            transport: _Proxy(),
+                            child: AppSettingsSheet(runtimeInspections: host)),
+                      )),
+              platform));
+          await tester.pumpAndSettle();
+          final toggle = find.byKey(const Key('lan-proxy-sharing'));
+          expect(find.byType(DesktopProxyTile), findsOneWidget);
+          expect(tester.getTopLeft(find.byType(DesktopLaunchAtLoginTile)).dy,
+              lessThan(tester.getTopLeft(toggle).dy));
+          expect(find.text('No eligible LAN interface found'), findsOneWidget);
+          expect(
+              find.byKey(const Key('notification-live-speed')), findsNothing);
+          await tester.ensureVisible(toggle);
+          await tester.tap(toggle);
+          await tester.pumpAndSettle();
+          final qr = find.byType(NetPilotQrCode);
+          await tester.ensureVisible(qr);
+          expect(qr.hitTestable(), findsOneWidget);
+          expect(find.text('HTTP / SOCKS5: 192.168.1.20:7890'), findsOneWidget);
+          expect(tester.takeException(), isNull);
+          await tester.pumpWidget(const SizedBox.shrink());
+        });
+      }
       for (final language in AppLanguage.values) {
         for (final size in [
           const Size(800, 600),

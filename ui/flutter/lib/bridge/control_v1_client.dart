@@ -873,11 +873,12 @@ class NetPilotControlV1Client
   late final DailyUseClientPort? dailyUse = ControlV1DailyUseClient(_execute,
       nowMs: _nowMs,
       readInstalledAppKinds: androidInspections?.installedAppKinds,
-      readSubscriptionQuota: androidInspections?.readSubscriptionQuota,
-      clearSubscriptionQuota: androidInspections?.clearSubscriptionQuota,
+      readSubscriptionQuota: runtimeInspections?.readSubscriptionQuota,
+      clearSubscriptionQuota: runtimeInspections?.clearSubscriptionQuota,
       supportsOperation: (operation) async =>
           (await _ensureNegotiated()).capabilities[operation]?.enabled == true);
 
+  final NetPilotRuntimeInspections? runtimeInspections;
   final NetPilotAndroidInspections? androidInspections;
   NetPilotControlV1Client({
     required ControlV1HostBinding hostBinding,
@@ -895,6 +896,7 @@ class NetPilotControlV1Client
     int profileCatalogPageSize = ProfileCatalogLoader.defaultPageSize,
   })  : _exchange = hostBinding.exchange,
         androidInspections = hostBinding.androidInspections,
+        runtimeInspections = hostBinding.runtimeInspections,
         _platform = hostBinding.platform,
         _clientName = clientName,
         _clientVersion = clientVersion,

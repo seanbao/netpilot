@@ -171,6 +171,12 @@ class NetPilotBridge {
     return client is NetPilotControlV1Client ? client.androidInspections : null;
   }
 
+  NetPilotRuntimeInspections? get runtimeInspections {
+    final client = _controlV1Client;
+    return androidInspections ??
+        (client is NetPilotControlV1Client ? client.runtimeInspections : null);
+  }
+
   bool get androidConnectionOwnerRulesAvailable {
     final client = _controlV1Client;
     return client is NetPilotControlV1Client &&

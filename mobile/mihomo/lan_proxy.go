@@ -9,7 +9,6 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
-	"syscall"
 	"time"
 
 	"github.com/metacubex/mihomo/adapter/inbound"
@@ -119,7 +118,7 @@ func (r *lanProxyRuntime) start(sessionID int64, ip netip.Addr, port uint16) (*L
 	}
 	r.stopLocked()
 	active, err := newLanProxyIngress(requested, port)
-	if errors.Is(err, syscall.EADDRINUSE) {
+	if errors.Is(err, lanAddressInUse) {
 		active, err = newLanProxyIngress(requested, 0)
 	}
 	if err != nil {

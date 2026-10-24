@@ -4,9 +4,16 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'control_v1_host_binding.dart';
+import 'control_v1_transport.dart';
+import 'daily_use_models.dart' show SubscriptionQuotaView;
+import 'live_connection_telemetry.dart';
+import 'models/runtime_models.dart'
+    show RuntimeEvidenceOwner, LiveSelectorGroupView, LiveSelectorGroupsView;
 import 'desktop_daemon_supervisor.dart';
 import 'models/tunnel_models.dart' show RuntimeNodeTrafficView;
 import 'gen/netpilot/v1/common.pb.dart' as common;
+
+part 'desktop_runtime_inspections.dart';
 
 const _requestLimit = 64 * 1024;
 const _responseLimit = 2 * 1024 * 1024;
@@ -107,11 +114,14 @@ abstract interface class DesktopProxyController {
   Future<bool> setLaunchAtLogin(bool enabled);
 }
 
-final class DesktopControlV1Transport implements DesktopProxyController {
+final class DesktopControlV1Transport
+    with DesktopRuntimeInspections
+    implements DesktopProxyController {
   DesktopControlV1Transport(this.supervisor) {
     _interruptions = supervisor.interruptions.listen((issue) {
       if (_closed) return;
       latestSnapshot = null;
+      _lanConsent = null;
       _dropControls();
       _eventSocket?.destroy();
       _events.addError(issue);
@@ -161,6 +171,7 @@ final class DesktopControlV1Transport implements DesktopProxyController {
             : common.Platform.PLATFORM_LINUX,
         inlineProfileSourceName: 'desktop-inline',
         exchange: exchange,
+        runtimeInspections: this,
         negotiationTimeout: const Duration(seconds: 30),
         requiredOperations: _desktopOperations,
         optionalOperations: const [
@@ -226,11 +237,20 @@ final class DesktopControlV1Transport implements DesktopProxyController {
       _setting('A', {'enabled': enabled});
 
   Future<bool> _setting(String channel, Map<String, Object?> request) async {
-    final bytes = await _exchange(
-        channel, utf8.encode(jsonEncode(request)), const Duration(seconds: 12));
-    final result = jsonDecode(utf8.decode(bytes));
+    final result = await exchangeInspection(channel, request);
     if (result is bool) return result;
     throw StateError('Desktop setting unavailable');
+  }
+
+  @override
+  Future<Object?> exchangeInspection(
+      String channel, Map<String, Object?> request,
+      {Duration timeout = const Duration(seconds: 12)}) async {
+    final payload = utf8.encode(jsonEncode(request));
+    if (payload.length > (channel == 'S' ? 4096 : 512)) {
+      throw const FormatException('Desktop inspection request too large');
+    }
+    return jsonDecode(utf8.decode(await _exchange(channel, payload, timeout)));
   }
 
   void _dropControls() {

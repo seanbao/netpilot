@@ -91,6 +91,7 @@ type Coordinator struct {
 	activity           map[string]*activityRecord
 	pick               func(context.Context) (string, error)
 	subscriptionClient func(bool) *http.Client
+	quotas             subscriptionQuotas
 	picker             bool
 	changed            chan struct{}
 	closed             bool
@@ -102,7 +103,8 @@ func openCoordinator(o Options) (*Coordinator, error) {
 	}
 	h := &Coordinator{changed: make(chan struct{}), activity: make(map[string]*activityRecord), pending: make(map[string]bool),
 		canProxy: proxyAvailable(), picker: pickerAvailable(), pick: pickFile, subscriptionClient: fetchClient, statePath: filepath.Join(o.DataDir, "desktop-host.json")}
-	h.engine = engine{options: o, tunAdapter: nativeTun{}, proxy: systemProxy{backend: nativeProxy{}}}
+	h.engine = engine{options: o, tunAdapter: nativeTun{}, proxy: systemProxy{backend: nativeProxy{}}, lanInterfaces: detectDesktopLanInterfaces}
+	h.quotas = make(subscriptionQuotas)
 	success := false
 	defer func() {
 		if !success {
@@ -163,6 +165,7 @@ func (h *Coordinator) Close() error {
 		return nil
 	}
 	h.closed = true
+	clear(h.quotas)
 	close(h.changed)
 	for _, a := range h.activity {
 		if a.cancel != nil {
@@ -474,6 +477,17 @@ func (h *Coordinator) Execute(ctx context.Context, input []byte) []byte {
 			return errorBytes(r, invalid("unexpected desktop artifact capability"))
 		}
 		bytes := core.DesktopExecutor().Execute(ctx, input)
+		if len(h.quotas) != 0 {
+			switch op {
+			case pb.Operation_OPERATION_DELETE_PROFILE, pb.Operation_OPERATION_PUT_PROFILE_CONTENT,
+				pb.Operation_OPERATION_GET_PROFILE_LIFECYCLE, pb.Operation_OPERATION_PREVIEW_PROFILE_UPDATE,
+				pb.Operation_OPERATION_APPLY_PROFILE_UPDATE, pb.Operation_OPERATION_UPDATE_PROFILE_SUBSCRIPTION:
+				var reply pb.ResponseEnvelope
+				if proto.Unmarshal(bytes, &reply) == nil && reply.GetExecute() != nil {
+					h.quotas.observe(r, reply.GetExecute())
+				}
+			}
+		}
 		if (op == pb.Operation_OPERATION_CONFIRM_ENHANCEMENT_GRANT || op == pb.Operation_OPERATION_REVOKE_ENHANCEMENT_GRANT) && h.engine.in != nil {
 			var reply pb.ResponseEnvelope
 			if proto.Unmarshal(bytes, &reply) == nil && reply.GetExecute() != nil {

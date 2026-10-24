@@ -2,6 +2,14 @@ import 'models/runtime_models.dart';
 
 enum LiveConnectionCloseResult { closed, alreadyClosed, failed }
 
+bool matchesConnectionProducer(
+    RuntimeObservationView observation, String epoch) {
+  final provenance = observation.provenance;
+  return provenance != null &&
+      epoch ==
+          '${provenance.producerOpaqueId}:${provenance.producerGeneration}';
+}
+
 typedef LiveThroughputSample = ({int upBytesPerSec, int downBytesPerSec});
 
 typedef AndroidConnectionOwnerView = ({
@@ -30,12 +38,8 @@ final class AndroidLiveConnectionTelemetry {
         : null;
   }
 
-  bool matches(RuntimeObservationView observation) {
-    final provenance = observation.provenance;
-    return provenance != null &&
-        producerEpoch ==
-            '${provenance.producerOpaqueId}:${provenance.producerGeneration}';
-  }
+  bool matches(RuntimeObservationView observation) =>
+      matchesConnectionProducer(observation, producerEpoch);
 
   static final _epoch = RegExp(r'^rm1:[0-9a-f]{32}:[1-9][0-9]*$');
   static final _id = RegExp(r'^connection-[0-9a-f]{64}$');

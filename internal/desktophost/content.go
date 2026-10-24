@@ -120,7 +120,7 @@ func (h *Coordinator) fetchSubscription(ctx context.Context, q *pb.FetchProfileS
 	service := appservice.DefaultService()
 	client := h.subscriptionClient(q.TrustedLanHttps)
 	h.mu.Unlock()
-	data, err := downloadSubscription(ctx, client, q.Url)
+	data, quota, err := downloadSubscription(ctx, client, q.Url)
 	h.mu.Lock()
 	if deadline, ok := ctx.Deadline(); ctx.Err() != nil || (ok && !time.Now().Before(deadline)) {
 		return nil, failure(pb.ErrorCode_ERROR_CODE_DEADLINE_EXCEEDED, "subscription deadline elapsed")
@@ -135,28 +135,33 @@ func (h *Coordinator) fetchSubscription(ctx context.Context, q *pb.FetchProfileS
 	if err != nil {
 		return nil, err
 	}
+	h.quotas.stage(lease, src.URLSHA256, quota)
 	return &pb.FetchProfileSubscriptionResponse{Lease: lease, SourceUrlSha256: src.URLSHA256}, nil
 }
 
-func downloadSubscription(ctx context.Context, client *http.Client, url string) ([]byte, error) {
+func downloadSubscription(ctx context.Context, client *http.Client, url string) ([]byte, *subscriptionQuota, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
-		return nil, invalid("invalid subscription URL")
+		return nil, nil, invalid("invalid subscription URL")
 	}
 	defer client.CloseIdleConnections()
 	res, err := client.Do(req)
 	if err != nil {
-		return nil, unavailable("subscription fetch failed")
+		return nil, nil, unavailable("subscription fetch failed")
 	}
 	defer res.Body.Close()
 	if res.StatusCode != http.StatusOK {
-		return nil, unavailable("subscription server did not return a profile")
+		return nil, nil, unavailable("subscription server did not return a profile")
 	}
 	data, err := readBounded(res.Body, appservice.MaxProfileContentBytes)
 	if err != nil {
-		return nil, invalid("subscription exceeds content budget or is empty")
+		return nil, nil, invalid("subscription exceeds content budget or is empty")
 	}
-	return data, nil
+	var quota *subscriptionQuota
+	if headers := res.Header.Values("Subscription-Userinfo"); len(headers) == 1 {
+		quota = parseSubscriptionQuota(headers[0], time.Now().UnixMilli())
+	}
+	return data, quota, nil
 }
 func permission() *pb.NotificationPermissionStatusResponse {
 	return &pb.NotificationPermissionStatusResponse{Required: proto.Bool(false), Requested: proto.Bool(false), Granted: proto.Bool(false), PermanentlyDenied: proto.Bool(false)}

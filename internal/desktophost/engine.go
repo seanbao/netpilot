@@ -82,6 +82,9 @@ type engine struct {
 	monitor                     desktopMonitor
 	profileHash, configRevision string
 	probeCancel                 context.CancelFunc
+	lanEnabled                  bool
+	lanInterface, lanIPv4       string
+	lanInterfaces               func() []lanInterface
 }
 
 func buildCapability() *pb.TunnelArtifactHostExecutionCapability {
@@ -182,6 +185,12 @@ func (h *Coordinator) load(ctx context.Context, id string, smart *bool, policy s
 			err = errors.Join(err, h.stop(ctx))
 		}
 	}()
+	if reloading {
+		e.stopLanSharing()
+		if e.probeCancel != nil {
+			e.probeCancel()
+		}
+	}
 	if err = native.ApplyDesktopConfig(cfg); err != nil {
 		if executor.IsPostPublishError(err) {
 			e.loaded = true
@@ -231,9 +240,6 @@ func (h *Coordinator) load(ctx context.Context, id string, smart *bool, policy s
 			return err
 		}
 	}
-	if e.probeCancel != nil {
-		e.probeCancel()
-	}
 	e.epoch, e.profile = epoch, id
 	e.profileHash, e.configRevision = a.ProfileContentSha256, a.ConfigurationRevision
 	e.monitor = desktopMonitor{started: time.Now()}
@@ -263,6 +269,7 @@ func (h *Coordinator) stop(ctx context.Context) error {
 
 func (h *Coordinator) retireSession(ctx context.Context) error {
 	e := &h.engine
+	e.stopLanSharing()
 	if e.probeCancel != nil {
 		e.probeCancel()
 	}

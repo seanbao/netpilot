@@ -747,29 +747,31 @@ class _HomeTrafficOverviewState extends State<HomeTrafficOverview>
 
     final manage = widget.onManageAppScope == null ? null : manageAppScope;
     final inspectTarget = widget.onOpenWorkspaceTarget ?? open;
+    String? connectionEpoch() =>
+        widget.desktopOwnerEpoch ?? _liveTelemetry?.producerEpoch;
 
     Future<bool> Function()? closeAction(HomeNetworkConnection line) {
       final close = widget.closeConnection;
       final observation = line.observation;
-      final scoped = _liveTelemetry;
+      final epoch = connectionEpoch();
       if (close == null ||
-          scoped == null ||
+          epoch == null ||
           !observation.active ||
-          !scoped.matches(observation) ||
+          !matchesConnectionProducer(observation, epoch) ||
           !_hasFreshSnapshot) {
         return null;
       }
       return () async {
         if (!sameSceneOwner() ||
             !_hasFreshSnapshot ||
-            _liveTelemetry?.producerEpoch != scoped.producerEpoch) {
+            connectionEpoch() != epoch) {
           return false;
         }
-        final result = await close(owner, scoped.producerEpoch, observation.id);
+        final result = await close(owner, epoch, observation.id);
         if (!context.mounted ||
             !sameSceneOwner() ||
             !_hasFreshSnapshot ||
-            _liveTelemetry?.producerEpoch != scoped.producerEpoch) {
+            connectionEpoch() != epoch) {
           return false;
         }
         final closed = result == LiveConnectionCloseResult.closed ||

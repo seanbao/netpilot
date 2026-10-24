@@ -8,7 +8,7 @@ import 'control_v1_adapters.dart' show controlV1LiveSelectorGroups;
 import 'gen/netpilot/v1/control.pb.dart' show ReadLiveSelectorGroupsResponse;
 import 'live_connection_telemetry.dart';
 import 'models/runtime_models.dart'
-    show RuntimeEvidenceOwner, LiveSelectorGroupsView;
+    show RuntimeEvidenceOwner, LiveSelectorGroupView, LiveSelectorGroupsView;
 
 /// Platform clipboard access shares the bridge boundary. Call only after an
 /// explicit copy action; this never reads or changes Core configuration.
@@ -128,9 +128,96 @@ typedef AndroidLanProxyOutcome = ({
   AndroidLanProxyFailure? failure,
 });
 
+typedef SelectorGroupProbe = ({
+  LiveSelectorGroupsView selectors,
+  Map<String, int?> delays,
+  String? network,
+});
+
+abstract interface class NetPilotRuntimeInspections {
+  Future<SelectorGroupProbe?> probeSelectorGroup({
+    required RuntimeEvidenceOwner owner,
+    required String groupName,
+    required LiveSelectorGroupView group,
+    required String ownerEpoch,
+    required BigInt proxyRevision,
+    required String url,
+    required int timeoutMs,
+    required String expected,
+  });
+  Future<String?> readSelectorProbeNetwork();
+  Future<LiveConnectionCloseResult> closeConnection(
+      RuntimeEvidenceOwner owner, String producerEpoch, String observationId);
+  Future<SubscriptionQuotaView?> readSubscriptionQuota(
+      String profile, String source);
+  Future<void> clearSubscriptionQuota(String profile, String source);
+  Future<AndroidLanProxyOutcome> readLanProxyStatus();
+  Future<AndroidLanProxyOutcome> setLanProxySharing(bool enabled);
+}
+
+SubscriptionQuotaView? decodeSubscriptionQuota(Object? value) {
+  if (value is! Map || value['capturedMs'] is! int) return null;
+  final captured = value['capturedMs'] as int;
+  final remaining = value['remaining'];
+  final total = value['total'];
+  final expire = value['expire'];
+  final hasQuota = remaining is int &&
+      total is int &&
+      total > 0 &&
+      remaining >= 0 &&
+      remaining <= total;
+  final expires = expire is int && expire > 0 && expire <= 8640000000000
+      ? DateTime.fromMillisecondsSinceEpoch(expire * 1000)
+      : null;
+  if ((!hasQuota && expires == null) ||
+      captured <= 0 ||
+      captured > 8640000000000000) {
+    return null;
+  }
+  return (
+    remaining: hasQuota ? remaining : null,
+    total: hasQuota ? total : null,
+    expires: expires,
+    captured: DateTime.fromMillisecondsSinceEpoch(captured)
+  );
+}
+
+AndroidLanProxyStatus? decodeLanProxyStatus(Object? value) {
+  if (value is! Map) return null;
+  final enabled = value['enabled'];
+  final active = value['active'];
+  final reason = value['reason'];
+  if (enabled is! bool || active is! bool) return null;
+  if (!active) {
+    return (
+      enabled: enabled,
+      address: null,
+      interfaceName: null,
+      reason: reason is String ? reason : null,
+    );
+  }
+  final ip = value['ip'] ?? value['address'];
+  final port = value['port'];
+  if (!enabled ||
+      ip is! String ||
+      !RegExp(r'^\d{1,3}(\.\d{1,3}){3}$').hasMatch(ip) ||
+      port is! int ||
+      port < 1 ||
+      port > 65535) {
+    return null;
+  }
+  final name = value['interface'] ?? value['interfaceName'];
+  return (
+    enabled: true,
+    address: '$ip:$port',
+    interfaceName: name is String ? name : null,
+    reason: null
+  );
+}
+
 /// Android-only presentation data that the Control-V1 read models do not
 /// carry. A missing value leaves the standard Control-V1 surfaces available.
-class NetPilotAndroidInspections {
+class NetPilotAndroidInspections implements NetPilotRuntimeInspections {
   const NetPilotAndroidInspections({
     BasicMessageChannel<Object?> channel = const BasicMessageChannel<Object?>(
       'netpilot/android-inspections',
@@ -157,39 +244,18 @@ class NetPilotAndroidInspections {
     }
   }
 
+  @override
   Future<void> clearSubscriptionQuota(String profile, String source) async {
     await _inspect(['clearSubscriptionQuota', profile, source],
         const Duration(seconds: 2));
   }
 
+  @override
   Future<SubscriptionQuotaView?> readSubscriptionQuota(
       String profile, String source) async {
     final value = await _inspect(
         ['subscriptionQuota', profile, source], const Duration(seconds: 2));
-    if (value is! Map || value['capturedMs'] is! int) return null;
-    final captured = value['capturedMs'] as int;
-    final remaining = value['remaining'];
-    final total = value['total'];
-    final expire = value['expire'];
-    final hasQuota = remaining is int &&
-        total is int &&
-        total > 0 &&
-        remaining >= 0 &&
-        remaining <= total;
-    final expires = expire is int && expire > 0 && expire <= 8640000000000
-        ? DateTime.fromMillisecondsSinceEpoch(expire * 1000)
-        : null;
-    if ((!hasQuota && expires == null) ||
-        captured <= 0 ||
-        captured > 8640000000000000) {
-      return null;
-    }
-    return (
-      remaining: hasQuota ? remaining : null,
-      total: hasQuota ? total : null,
-      expires: expires,
-      captured: DateTime.fromMillisecondsSinceEpoch(captured)
-    );
+    return decodeSubscriptionQuota(value);
   }
 
   Future<String?> packageForUid(int uid) async {
@@ -219,9 +285,11 @@ class NetPilotAndroidInspections {
     return value is bool ? value : null;
   }
 
+  @override
   Future<AndroidLanProxyOutcome> readLanProxyStatus() =>
       _lanProxyStatus(const ['lanProxyStatus']);
 
+  @override
   Future<AndroidLanProxyOutcome> setLanProxySharing(bool enabled) =>
       _lanProxyStatus(['setLanProxySharing', enabled]);
 
@@ -229,7 +297,7 @@ class NetPilotAndroidInspections {
     try {
       final value =
           await _lanChannel.send(request).timeout(const Duration(seconds: 3));
-      final status = _decodeLanProxyStatus(value);
+      final status = decodeLanProxyStatus(value);
       return (
         status: status,
         failure: status == null ? AndroidLanProxyFailure.unavailable : null
@@ -243,39 +311,7 @@ class NetPilotAndroidInspections {
     }
   }
 
-  AndroidLanProxyStatus? _decodeLanProxyStatus(Object? value) {
-    if (value is! Map) return null;
-    final enabled = value['enabled'];
-    final active = value['active'];
-    final reason = value['reason'];
-    if (enabled is! bool || active is! bool) return null;
-    if (!active) {
-      return (
-        enabled: enabled,
-        address: null,
-        interfaceName: null,
-        reason: reason is String ? reason : null,
-      );
-    }
-    final ip = value['ip'];
-    final port = value['port'];
-    if (!enabled ||
-        ip is! String ||
-        !RegExp(r'^\d{1,3}(\.\d{1,3}){3}$').hasMatch(ip) ||
-        port is! int ||
-        port < 1 ||
-        port > 65535) {
-      return null;
-    }
-    final name = value['interface'];
-    return (
-      enabled: true,
-      address: '$ip:$port',
-      interfaceName: name is String ? name : null,
-      reason: null
-    );
-  }
-
+  @override
   Future<LiveConnectionCloseResult> closeConnection(RuntimeEvidenceOwner owner,
       String producerEpoch, String observationId) async {
     final result = await _inspect([
@@ -320,18 +356,16 @@ class NetPilotAndroidInspections {
     return AndroidLiveConnectionTelemetry.decode(response);
   }
 
+  @override
   Future<String?> readSelectorProbeNetwork() async {
     final value = await _inspect(
         const ['selectorProbeNetwork'], const Duration(seconds: 2));
     return value is String && value.isNotEmpty ? value : null;
   }
 
-  Future<
-      ({
-        LiveSelectorGroupsView selectors,
-        Map<String, int?> delays,
-        String? network
-      })?> probeSelectorGroup({
+  @override
+  Future<SelectorGroupProbe?> probeSelectorGroup({
+    LiveSelectorGroupView? group,
     required RuntimeEvidenceOwner owner,
     required String groupName,
     required String ownerEpoch,

@@ -34,6 +34,8 @@ class DesktopShortcuts extends StatelessWidget {
               onRoute(HomeRoute.activity);
             case '3':
               onRoute(HomeRoute.advancedProfiles);
+            case '4':
+              onRoute(HomeRoute.advancedPolicy);
             case ',':
               onSettings();
             case 'R':

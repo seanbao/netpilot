@@ -213,7 +213,7 @@ extension HomeRuntimeActions on HomeController {
       _bridge.readLiveSelectorGroups(profileId: profile.id),
       cached == null
           ? Future<String?>.value()
-          : _bridge.androidInspections!.readSelectorProbeNetwork(),
+          : _bridge.runtimeInspections!.readSelectorProbeNetwork(),
     ).wait;
     if (!isActive ||
         profileEpoch != _profileSwitchEpoch ||
@@ -245,10 +245,10 @@ extension HomeRuntimeActions on HomeController {
   }
 
   bool get supportsSelectorGroupProbes =>
-      supportsPathProbes && _bridge.androidInspections != null;
+      supportsPathProbes && _bridge.runtimeInspections != null;
 
   Future<HomeSelectorProbeResult?> probeSelectorGroup(String groupName) async {
-    final inspections = _bridge.androidInspections;
+    final inspections = _bridge.runtimeInspections;
     final profile = _workspace.profile;
     final config = _workspace.runtimeConfig;
     final profileEpoch = _profileSwitchEpoch;
@@ -290,6 +290,7 @@ extension HomeRuntimeActions on HomeController {
       final verified = await inspections.probeSelectorGroup(
         owner: expectedOwner,
         groupName: groupName,
+        group: group,
         ownerEpoch: live.ownerEpoch,
         proxyRevision: live.proxyRevision,
         url: url,

@@ -300,6 +300,16 @@ class HomePagePresenter {
     }
 
     final liveOwner = liveNetworkOwner();
+    final monitorSource =
+        state.tunnelStatus.runtime.monitor?.routeAuthoritySource;
+    final desktopOwnerEpoch = context.t.isDesktop &&
+            liveOwner != null &&
+            monitorSource != null &&
+            monitorSource.profileId == liveOwner.profileId &&
+            monitorSource.artifactSha256 ==
+                'sha256:${liveOwner.artifact.configSha256}'
+        ? monitorSource.ownerEpoch
+        : null;
     final mapOwner = liveNetworkOwner(requireConfirmed: false);
     final liveVersion = workspace.runtimeConfig?.stateVersion;
     final liveRevision = workspace.runtimeConfig?.configurationRevision;
@@ -804,10 +814,7 @@ class HomePagePresenter {
                 : ConfiguredNodeField(nodes: profile.nodes)
             : HomeTrafficOverview(
                 owner: mapOwner,
-                desktopOwnerEpoch: context.t.isDesktop && liveOwner != null
-                    ? state.tunnelStatus.runtime.monitor?.routeAuthoritySource
-                        ?.ownerEpoch
-                    : null,
+                desktopOwnerEpoch: desktopOwnerEpoch,
                 liveWorkspace: true,
                 snapshotAuthorityConfirmed: liveOwner != null,
                 minimumStateVersion: liveVersion,
@@ -865,7 +872,7 @@ class HomePagePresenter {
                     controller.readLiveConnectionTelemetry,
                 loadAppIcon:
                     controller.androidInspections?.loadInstalledAppIcon,
-                closeConnection: controller.androidInspections?.closeConnection,
+                closeConnection: controller.runtimeInspections?.closeConnection,
                 onClearTargetMemory: clearTargetMemory,
                 onManageAppScope: !context.t.isDesktop &&
                         liveOwner != null &&

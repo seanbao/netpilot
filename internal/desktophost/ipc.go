@@ -200,6 +200,21 @@ func (s *Server) serve(c net.Conn) {
 		s.cancel()
 	case 'E':
 		s.events(c)
+	case 'S', 'K', 'U', 'L':
+		limit := uint32(512)
+		if mode[0] == 'S' {
+			limit = 4096
+		}
+		c.SetReadDeadline(time.Now().Add(4 * time.Second))
+		data, err := readFrame(c, limit)
+		if err != nil {
+			return
+		}
+		reply, err := json.Marshal(s.host.runtimeInspection(s.ctx, mode[0], data))
+		if err == nil {
+			c.SetWriteDeadline(time.Now().Add(4 * time.Second))
+			_ = writeFrame(c, reply)
+		}
 	case 'A':
 		// An empty object reads the OS entry. A boolean requests a change
 		// and returns its readback. A null reply means the operation failed.

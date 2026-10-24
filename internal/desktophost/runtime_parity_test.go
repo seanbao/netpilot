@@ -1,0 +1,503 @@
+//go:build (linux && !android) || windows
+
+package desktophost
+
+import (
+	"bytes"
+	"context"
+	"encoding/binary"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"net/netip"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/metacubex/mihomo/adapter/outbound"
+	C "github.com/metacubex/mihomo/constant"
+	"github.com/metacubex/mihomo/tunnel/statistic"
+	pb "github.com/seanbao/netpilot/internal/contract/gen/netpilot/v1"
+	native "github.com/seanbao/netpilot/mobile/mihomo"
+	"google.golang.org/protobuf/proto"
+)
+
+func inspection[T any](t *testing.T, s *Server, mode byte, q any) T {
+	t.Helper()
+	c := connect(t, s.Ready(), mode)
+	defer c.Close()
+	data, err := json.Marshal(q)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = writeFrame(c, data); err != nil {
+		t.Fatal(err)
+	}
+	c.SetReadDeadline(time.Now().Add(5 * time.Second))
+	data, err = readFrame(c, maxResponse)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var reply T
+	if err := json.Unmarshal(data, &reply); err != nil {
+		t.Fatal(err)
+	}
+	return reply
+}
+
+func TestPrivateRuntimeInspectionFrames(t *testing.T) {
+	opts := isolated(t)
+	opts.Listen = "127.0.0.1:0"
+	s := startTest(t, opts)
+	for mode, limit := range map[byte]uint32{'S': 4096, 'K': 512, 'U': 512, 'L': 512} {
+		for _, authenticated := range []bool{false, true} {
+			var c net.Conn
+			if authenticated {
+				c = connect(t, s.Ready(), mode)
+				_ = binary.Write(c, binary.BigEndian, limit+1)
+			} else {
+				var err error
+				c, err = net.Dial("tcp4", s.Ready().Address)
+				if err != nil {
+					t.Fatal(err)
+				}
+				_, _ = io.WriteString(c, strings.Repeat("0", 64)+"\n"+string(mode))
+				_ = writeFrame(c, []byte(`{"action":"status"}`))
+			}
+			_ = c.SetReadDeadline(time.Now().Add(time.Second))
+			var one [1]byte
+			if n, err := c.Read(one[:]); n != 0 || err == nil || errors.Is(err, os.ErrDeadlineExceeded) {
+				t.Fatalf("%c auth=%t: %d %v", mode, authenticated, n, err)
+			}
+			c.Close()
+		}
+	}
+}
+
+func TestDesktopSelectorInspection(t *testing.T) {
+	s := startTest(t, isolated(t))
+	c := connect(t, s.Ready(), 'C')
+	id := saveProfile(t, c)
+	status := startProfile(t, c, id)
+	epoch := status.Runtime.Monitor.RouteAuthoritySource.OwnerEpoch
+	readLive := func() *pb.ReadLiveSelectorGroupsResponse {
+		return result(t, c, request(t, 167, &pb.ReadLiveSelectorGroupsRequest{ProfileId: &id})).GetReadLiveSelectorGroups()
+	}
+	readCore := func() *pb.RuntimeConfigResponse {
+		return result(t, c, request(t, 110, &pb.RuntimeConfigRequest{ProfileId: id, ObservationLimit: 32, MetricSampleLimit: 32})).GetGetRuntimeConfig()
+	}
+	live, core := readLive(), readCore()
+	var heads atomic.Int32
+	entered := make(chan struct{})
+	origin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodHead || !r.Close {
+			t.Error("probe must send a single-use HEAD")
+		}
+		heads.Add(1)
+		switch r.URL.Path {
+		case "/redirect":
+			http.Redirect(w, r, "/pass", 302)
+		case "/wait":
+			close(entered)
+			<-r.Context().Done()
+		default:
+			w.WriteHeader(204)
+		}
+	}))
+	defer origin.Close()
+	type probeReply struct {
+		Owner          string `json:"owner_epoch"`
+		Group, Network string
+		Results        map[string]int64
+	}
+	q := selectorProbeRequest{Owner: epoch, Profile: id, Group: "Choice", URL: origin.URL, Expected: "200-204", TimeoutMS: 2000, Members: []string{"DIRECT", "REJECT"}}
+	network := inspection[map[string]string](t, s, 'S', map[string]bool{"network_only": true})["network"]
+	reply := inspection[*probeReply](t, s, 'S', q)
+	if reply == nil || reply.Owner != epoch || reply.Network != network || reply.Group != q.Group || len(reply.Results) != 2 || reply.Results["DIRECT"] < 0 || reply.Results["REJECT"] != -1 {
+		t.Fatalf("probe: %+v", reply)
+	}
+	q.Members = []string{"DIRECT"}
+	q.URL += "/redirect"
+	if got := inspection[probeReply](t, s, 'S', q); got.Results["DIRECT"] != -1 || heads.Load() != 2 {
+		t.Fatal("probe followed redirect or ignored status", got)
+	}
+	after := readCore()
+	if !proto.Equal(live, readLive()) || !proto.Equal(core.StateVersion, after.StateVersion) ||
+		len(after.Observations) != len(core.Observations) || len(after.MetricSamples) != len(core.MetricSamples) {
+		t.Fatal("manual inspection changed selectors, delay history or Core evidence")
+	}
+	for _, change := range []func(*selectorProbeRequest){
+		func(q *selectorProbeRequest) { q.Owner = "old" }, func(q *selectorProbeRequest) { q.Profile = "other" },
+		func(q *selectorProbeRequest) { q.URL = "http://user@localhost/" }, func(q *selectorProbeRequest) { q.Expected = "65740" },
+		func(q *selectorProbeRequest) { q.Members = []string{"missing"} }, func(q *selectorProbeRequest) { q.TimeoutMS = 15001 },
+		func(q *selectorProbeRequest) { q.Members = make([]string, 257) }, func(q *selectorProbeRequest) { q.Members = []string{"DIRECT", "DIRECT"} },
+	} {
+		invalid := q
+		change(&invalid)
+		if inspection[*probeReply](t, s, 'S', invalid) != nil {
+			t.Fatal("accepted invalid probe")
+		}
+	}
+	q.URL, q.TimeoutMS = origin.URL+"/wait", 15000
+	waiting := connect(t, s.Ready(), 'S')
+	data, _ := json.Marshal(q)
+	if err := writeFrame(waiting, data); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-entered:
+	case <-time.After(3 * time.Second):
+		t.Fatal("probe did not dial")
+	}
+	stopProfile(t, c, status)
+	waiting.SetReadDeadline(time.Now().Add(2 * time.Second))
+	data, err := readFrame(waiting, 4096)
+	if err != nil || string(data) != "null" {
+		t.Fatal("retired probe returned a result", string(data), err)
+	}
+	if network := inspection[map[string]string](t, s, 'S', map[string]bool{"network_only": true})["network"]; network != "" {
+		t.Fatal("retired fingerprint", network)
+	}
+}
+
+func TestDesktopSelectorDialBudgetAndNetworkFence(t *testing.T) {
+	s := startTest(t, isolated(t))
+	control := connect(t, s.Ready(), 'C')
+	var yaml strings.Builder
+	yaml.WriteString("proxy-groups:\n")
+	var names []string
+	for i := range 24 {
+		name := fmt.Sprintf("member-%d", i)
+		names = append(names, name)
+		fmt.Fprintf(&yaml, "  - {name: %s, type: select, proxies: [DIRECT]}\n", name)
+	}
+	fmt.Fprintf(&yaml, "  - {name: Batch, type: select, proxies: [%s]}\nrules:\n  - MATCH,Batch\n", strings.Join(names, ", "))
+	id := saveProfileContent(t, control, []byte(yaml.String()), false)
+	status := startProfile(t, control, id)
+	entered := make(chan struct{}, len(names))
+	release := make(chan struct{})
+	origin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		entered <- struct{}{}
+		select {
+		case <-r.Context().Done():
+		case <-release:
+		}
+	}))
+	defer origin.Close()
+	defer close(release)
+	q := selectorProbeRequest{Owner: status.Runtime.Monitor.RouteAuthoritySource.OwnerEpoch,
+		Profile: id, Group: "Batch", URL: origin.URL, Expected: "200", TimeoutMS: 15000, Members: names}
+	conn := connect(t, s.Ready(), 'S')
+	data, _ := json.Marshal(q)
+	if err := writeFrame(conn, data); err != nil {
+		t.Fatal(err)
+	}
+	timer := time.NewTimer(3 * time.Second)
+	defer timer.Stop()
+	for range 16 {
+		select {
+		case <-entered:
+		case <-timer.C:
+			t.Fatal("expected sixteen concurrent HEAD requests")
+		}
+	}
+	if inspection[any](t, s, 'S', q) != nil {
+		t.Fatal("accepted overlapping probe batch")
+	}
+	select {
+	case <-entered:
+		t.Fatal("exceeded sixteen concurrent dials")
+	case <-time.After(50 * time.Millisecond):
+	}
+	h := s.host
+	h.mu.Lock()
+	err := h.engine.syncObservedNetwork("changed-during-probe", true, false, nil)
+	h.mu.Unlock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	conn.SetReadDeadline(time.Now().Add(2 * time.Second))
+	data, err = readFrame(conn, 4096)
+	if err != nil || string(data) != "null" {
+		t.Fatal("published probe results for a retired network", string(data), err)
+	}
+}
+
+func trackedPipe(t *testing.T) (statistic.Tracker, net.Conn) {
+	t.Helper()
+	conn, peer := net.Pipe()
+	tracker := statistic.NewTCPTracker(outbound.NewConn(conn, outbound.NewDirect()), statistic.DefaultManager, &C.Metadata{UnderlayGeneration: statistic.UnderlayGeneration()}, nil, 0, 0, false)
+	t.Cleanup(func() {
+		peer.Close()
+		if statistic.DefaultManager.Get(tracker.ID()) != nil {
+			tracker.Close()
+		}
+	})
+	return tracker, peer
+}
+
+func TestDesktopCloseConnectionInspection(t *testing.T) {
+	s := startTest(t, isolated(t))
+	c := connect(t, s.Ready(), 'C')
+	profile := saveProfile(t, c)
+	status := startProfile(t, c, profile)
+	epoch := status.Runtime.Monitor.RouteAuthoritySource.OwnerEpoch
+	tracker, peer := trackedPipe(t)
+	closeID := func(owner, id string) string {
+		return inspection[map[string]string](t, s, 'K', map[string]string{"owner_epoch": owner, "profile_id": profile, "id": id})["status"]
+	}
+	if closeID("retired", tracker.ID()) != "error" || closeID(epoch, "bad-id") != "error" || statistic.DefaultManager.Get(tracker.ID()) != tracker {
+		t.Fatal("missing tracker fence")
+	}
+	if closeID(epoch, tracker.ID()) != "closed" || closeID(epoch, tracker.ID()) != "not_found" {
+		t.Fatal("wrong close result")
+	}
+	peer.SetReadDeadline(time.Now().Add(time.Second))
+	if _, err := peer.Read(make([]byte, 1)); err != io.EOF {
+		t.Fatal("socket still open", err)
+	}
+}
+
+func TestDesktopUnderlayCutoff(t *testing.T) {
+	s := startTest(t, isolated(t))
+	c := connect(t, s.Ready(), 'C')
+	startProfile(t, c, saveProfile(t, c))
+	h := s.host
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	e := &h.engine
+	e.network.signature = ""
+	before := statistic.UnderlayGeneration()
+	old, peer := trackedPipe(t)
+	sig := func(gw string) string {
+		return networkSignature([]string{"4/ethernet/192.168.1.5/24"}, []defaultRoute{{4, netip.MustParseAddr(gw), 10}}, []string{"192.168.1.1"})
+	}
+	if err := e.syncObservedNetwork(sig("192.168.1.1"), true, false, nil); err != nil {
+		t.Fatal(err)
+	}
+	if statistic.UnderlayGeneration() != before || statistic.DefaultManager.Get(old.ID()) != old {
+		t.Fatal("initial observation cut live sockets")
+	}
+	first := e.networkFingerprint()
+	if err := e.syncObservedNetwork(sig("192.168.1.2"), true, false, nil); err != nil {
+		t.Fatal(err)
+	}
+	if e.networkFingerprint() == "" || first == e.networkFingerprint() {
+		t.Fatal("network fingerprint did not change")
+	}
+	fresh, _ := trackedPipe(t)
+	peer.SetReadDeadline(time.Now().Add(2 * time.Second))
+	if _, err := peer.Read(make([]byte, 1)); err != io.EOF || statistic.DefaultManager.Get(fresh.ID()) != fresh {
+		t.Fatal("underlay cutoff crossed generations", err)
+	}
+}
+
+func TestDesktopLanConsent(t *testing.T) {
+	s := startTest(t, isolated(t))
+	control := connect(t, s.Ready(), 'C')
+	call := func(q lanRequest) lanStatus { return inspection[lanStatus](t, s, 'L', q) }
+	enable := lanRequest{Action: "set", Enabled: proto.Bool(true)}
+	if initial := call(lanRequest{Action: "status"}); initial.Enabled || initial.Active || initial.Reason != "off" {
+		t.Fatal(initial)
+	}
+	if stopped := call(enable); stopped.Enabled || stopped.Reason != "vpn_inactive" {
+		t.Fatal(stopped)
+	}
+	id := saveProfile(t, control)
+	startProfile(t, control, id)
+	h := s.host
+	links := detectDesktopLanInterfaces()
+	h.mu.Lock()
+	h.engine.lanInterfaces = func() []lanInterface { return nil }
+	h.mu.Unlock()
+	if got := call(enable); got.Reason != "no_lan_interface" || got.Active {
+		t.Fatal(got)
+	}
+	if len(links) == 0 {
+		t.Skip("no private LAN interface available for a real listener")
+	}
+	h.mu.Lock()
+	h.engine.lanInterfaces = func() []lanInterface { return links }
+	h.mu.Unlock()
+	// Whether this test or an existing listener holds 7890, sharing must
+	// still bind an ephemeral port on the exact consented private address.
+	busy, err := net.Listen("tcp4", net.JoinHostPort(links[0].ip.String(), "7890"))
+	if err == nil {
+		defer busy.Close()
+	}
+	active := call(enable)
+	if !active.Enabled || !active.Active || active.Reason != "active" || active.Interface != links[0].name || active.Address != links[0].ip.String() || active.Port <= 0 || active.Port == 7890 {
+		t.Fatal(active)
+	}
+	addr := net.JoinHostPort(active.Address, fmt.Sprint(active.Port))
+	client, err := net.DialTimeout("tcp4", addr, time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer client.Close()
+	h.mu.Lock()
+	h.engine.lanInterfaces = func() []lanInterface {
+		return []lanInterface{{name: "other-link", ip: links[0].ip, link: links[0].link + 1}}
+	}
+	err = h.engine.syncObservedNetwork("replacement", true, false, nil)
+	h.mu.Unlock()
+	if err != nil || native.LanProxyStatus().Active || call(lanRequest{Action: "status"}).Enabled {
+		t.Fatal("interface replacement kept consent", err)
+	}
+	enable.Consent = &active.Consent
+	if call(enable).Active {
+		t.Fatal("stale consent rebound to another interface")
+	}
+	client.SetReadDeadline(time.Now().Add(time.Second))
+	if _, err := client.Read(make([]byte, 1)); err == nil || errors.Is(err, os.ErrDeadlineExceeded) {
+		t.Fatal("network change left accepted socket open", err)
+	}
+	h.mu.Lock()
+	h.engine.lanInterfaces = func() []lanInterface { return links }
+	h.mu.Unlock()
+	enable.Consent = nil
+	if !call(enable).Active {
+		t.Fatal("fresh opt-in failed")
+	}
+	snapshot := result(t, control, request(t, 219, &pb.HostSnapshotRequest{})).GetGetHostSnapshot()
+	prefs := &pb.ApplyTunnelPreferencesRequest{SmartRouting: proto.Bool(false), ExpectedPreferencesGeneration: snapshot.Durable.Preferences.Generation, ExpectedTunnel: snapshot.Durable.TunnelLifecycle.Session, ExpectedHostStateVersion: snapshot.Durable.HostStateVersion}
+	result(t, control, request(t, 205, prefs))
+	if call(lanRequest{Action: "status"}).Active || native.LanProxyStatus().Active {
+		t.Fatal("reload kept consent")
+	}
+	if !call(enable).Active {
+		t.Fatal("fresh opt-in after reload failed")
+	}
+	status := result(t, control, request(t, 214, &pb.TunnelStatusRequest{})).GetGetTunnelStatus()
+	stopProfile(t, control, status)
+	if native.LanProxySessionID() != 0 || native.LanProxyStatus().Active || call(lanRequest{Action: "status"}).Enabled {
+		t.Fatal("stop kept LAN sharing")
+	}
+}
+
+func TestDesktopSubscriptionQuotaLifecycle(t *testing.T) {
+	opts := isolated(t)
+	s := startTest(t, opts)
+	control := connect(t, s.Ready(), 'C')
+	const url = "https://example.com/profile"
+	const header = "UPLOAD=48; Download=52; total=89765432123456; ExPiRe=2134567890"
+	var responseHeader atomic.Value
+	responseHeader.Store(header)
+	origin := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Subscription-UserInfo", responseHeader.Load().(string))
+		io.WriteString(w, "mode: rule\nrules:\n  - MATCH,DIRECT\n")
+	}))
+	defer origin.Close()
+	transport := origin.Client().Transport.(*http.Transport).Clone()
+	transport.DialContext = func(ctx context.Context, network, _ string) (net.Conn, error) {
+		return new(net.Dialer).DialContext(ctx, network, origin.Listener.Addr().String())
+	}
+	s.host.mu.Lock()
+	s.host.subscriptionClient = func(bool) *http.Client { return &http.Client{Transport: transport} }
+	s.host.mu.Unlock()
+	fetch := func() *pb.FetchProfileSubscriptionResponse {
+		return result(t, control, request(t, 224, &pb.FetchProfileSubscriptionRequest{Url: url, ExpectedUrlSha256: digest([]byte(url))})).GetFetchProfileSubscription()
+	}
+	f := fetch()
+	cmd := &pb.ProfileUpdateCommand{Kind: pb.ProfileUpdateKind_PROFILE_UPDATE_KIND_YAML, SourceName: "subscription", NewSubscriptionUrl: url, SubscriptionUrlSha256: f.SourceUrlSha256, ContentDescriptor: f.Lease.Descriptor_}
+	preview := func() {
+		q := request(t, 136, &pb.PreviewProfileUpdateRequest{Command: cmd})
+		q.ProfileContentLease = f.Lease
+		result(t, control, q)
+	}
+	preview()
+	q := request(t, 137, &pb.ApplyProfileUpdateRequest{Command: cmd})
+	q.ProfileContentLease = f.Lease
+	id := result(t, control, q).GetApplyProfileUpdate().ProfileId
+	life := result(t, control, request(t, 134, &pb.GetProfileLifecycleRequest{ProfileId: id})).GetGetProfileLifecycle()
+	source := life.Subscription.SourceId
+	query := func(action, id, source string) map[string]string {
+		return map[string]string{"action": action, "profile_id": id, "source_url_sha256": source}
+	}
+	read := func(id, source string) *subscriptionQuota {
+		return inspection[*subscriptionQuota](t, s, 'U', query("read", id, source))
+	}
+	check := func() {
+		t.Helper()
+		for _, key := range []string{source, f.SourceUrlSha256} {
+			got := read(id, key)
+			if got == nil || got.CapturedMS <= 0 || got.Remaining == nil || *got.Remaining != 89765432123356 || *got.Total != 89765432123456 || *got.Expire != 2134567890 {
+				t.Fatalf("quota read: %+v", got)
+			}
+		}
+		if read("other", source) != nil || read(id, digest([]byte("retired source"))) != nil {
+			t.Fatal("cross-profile or cross-source quota")
+		}
+	}
+	check()
+	if err := filepath.WalkDir(opts.DataDir, func(path string, entry os.DirEntry, err error) error {
+		if err != nil || entry.IsDir() {
+			return err
+		}
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		for _, marker := range []string{"89765432123456", "2134567890", "capturedMs", "Subscription-Userinfo"} {
+			if bytes.Contains(data, []byte(marker)) {
+				t.Fatalf("quota persisted in %s", entry.Name())
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if !inspection[bool](t, s, 'U', query("clear", id, source)) || read(id, source) != nil {
+		t.Fatal("quota clear failed")
+	}
+	cmd.ProfileId = &id
+	cmd.ExpectedConfigurationRevision = life.ConfigurationRevision
+	cmd.ExpectedSubscriptionSourceId = source
+	cmd.NewSubscriptionUrl = ""
+	refresh := func() { f = fetch(); cmd.ContentDescriptor = f.Lease.Descriptor_; preview() }
+	refresh()
+	check()
+	responseHeader.Store("upload=1;download=-1;total=100")
+	refresh()
+	if read(id, source) != nil {
+		t.Fatal("invalid refreshed header kept previous quota")
+	}
+	responseHeader.Store(header)
+	refresh()
+	check()
+	catalog := result(t, control, request(t, 105, &pb.ListProfilesRequest{PageSize: 32})).GetListProfiles()
+	result(t, control, request(t, 108, &pb.DeleteProfileRequest{ProfileId: id, Owner: &pb.ProfileCatalogMutationOwner{CatalogStateVersion: catalog.StateVersion, CatalogActiveProfileId: catalog.ActiveProfileId, Summary: catalog.Profiles[0]}}))
+	if read(id, source) != nil {
+		t.Fatal("deleted profile kept quota")
+	}
+}
+
+func TestDesktopSubscriptionQuotaBounds(t *testing.T) {
+	for _, header := range []string{"", strings.Repeat("a", 4097), "upload=0;download=0;total=9223372036854775808", "expire=8640000000001", "expire=1;EXPIRE=1", "expire=+1", "expire=", "total=7", "upload=-0;expire=3"} {
+		if parseSubscriptionQuota(header, 1) != nil {
+			t.Fatalf("accepted %q", header)
+		}
+	}
+	q := parseSubscriptionQuota("total=9223372036854775807;upload=9223372036854775807;download=9223372036854775807;expire=8640000000001", 1)
+	if q == nil || *q.Remaining != 0 || q.Expire != nil {
+		t.Fatal("overflow or invalid expiry", q)
+	}
+	q = parseSubscriptionQuota("future=x;expire=8640000000000", 1)
+	if q == nil || q.Remaining != nil || *q.Expire != 8640000000000 {
+		t.Fatal("expiry-only header", q)
+	}
+	captures := make(subscriptionQuotas)
+	for i := int64(1); i <= 70; i++ {
+		captures.stage(&pb.ProfileContentLease{OpaqueToken: proto.String(fmt.Sprint(i)), CreatedUnixMs: &i, ExpiresUnixMs: proto.Int64(100)}, "hash", q)
+	}
+	if len(captures) != 64 || captures["6"] != nil || captures["70"] == nil {
+		t.Fatal("unbounded or stale captures")
+	}
+}

@@ -109,7 +109,24 @@ func (e *engine) syncNetwork() error {
 
 func (e *engine) syncObservedNetwork(sig string, v4, v6 bool, err error) error {
 	n := &e.network
+	if err != nil {
+		sig = ""
+	}
+	if e.lanEnabled {
+		e.validateLanSharing(e.lanInterfaces())
+	}
 	if sig != n.signature || err != nil {
+		if e.in != nil && e.epoch != "" {
+			if n.signature != "" && sig != n.signature {
+				if cutoff := native.CaptureUnderlayConnectionCutoff(); cutoff != nil {
+					// Native cleanup owns the captured generation and survives this poll.
+					go cutoff.CloseStaleConnections()
+				}
+			}
+			if e.probeCancel != nil {
+				e.probeCancel()
+			}
+		}
 		_ = native.ClearDNSCaptureContext(e.epoch)
 		native.ClearRoutePlanSnapshot()
 		n.verification = nil
@@ -132,6 +149,13 @@ func (e *engine) syncObservedNetwork(sig string, v4, v6 bool, err error) error {
 	n.source = &pb.RuntimeDNSCaptureSource{CaptureId: source.CaptureID, OwnerEpoch: source.OwnerEpoch, ArtifactSha256: source.ArtifactSHA256, AndroidNetworkGeneration: source.AndroidNetworkGeneration, NetworkGeneration: source.NetworkGeneration, DnsEpoch: source.DNSEpoch, NetworkContextId: source.NetworkContextID, DnsContextId: source.DNSContextID}
 	n.v4, n.v6 = v4, v6
 	return nil
+}
+
+func (e *engine) networkFingerprint() string {
+	if e.in == nil || e.network.signature == "" {
+		return ""
+	}
+	return fmt.Sprintf("desktop:%d:%s", e.network.generation, e.network.signature)
 }
 
 // The background lifecycle owner installs Core's plan. OP226 Context only

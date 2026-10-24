@@ -4,6 +4,8 @@ package mihomo
 
 import "golang.org/x/sys/unix"
 
+const lanAddressInUse = unix.EADDRINUSE
+
 func duplicateTunFileDescriptor(fd int32) (int, error) {
 	// Mihomo uses zero as the sentinel for "open a new TUN". F_DUPFD_CLOEXEC
 	// both transfers a close-on-exec duplicate and guarantees a descriptor >= 3

@@ -13,6 +13,10 @@ import 'package:netpilot/bridge/gen/netpilot/v1/control.pb.dart' as wire;
 import 'package:netpilot/bridge/gen/netpilot/v1/read_models.pb.dart' as reads;
 import 'package:netpilot/bridge/gen/netpilot/v1/schema_metadata.dart';
 import 'package:netpilot/bridge/models.dart';
+import 'package:netpilot/bridge/daily_use_models.dart'
+    show SubscriptionQuotaClientPort;
+import 'package:netpilot/bridge/live_connection_telemetry.dart';
+import 'package:netpilot/diagnostics/runtime_session_scope.dart';
 import 'package:netpilot/diagnostics/diagnostic_findings.dart';
 import 'package:netpilot/diagnostics/diagnostic_report.dart';
 import 'package:netpilot/diagnostics/diagnostic_export_policy.dart';
@@ -297,6 +301,11 @@ void main() {
         expect(stopped.systemProxyActive, isFalse);
         expect(stopped.tunActive, isFalse);
         expect(stopped.tunReadiness, ready.tunReadiness);
+        final inspections = bridge.runtimeInspections!;
+        expect(bridge.androidInspections, isNull);
+        expect((await inspections.readLanProxyStatus()).status?.enabled, false);
+        expect((await inspections.setLanProxySharing(true)).status?.reason,
+            'vpn_inactive');
         final initial =
             await Future.wait([bridge.tunnelStatus(), bridge.tunnelStatus()]);
         expect(
@@ -339,6 +348,65 @@ void main() {
           await origin.close(force: true);
           await serving.cancel();
         });
+        final owner = currentRuntimeEvidenceOwner(
+            profileId: saved.profileId, tunnelStatus: started)!;
+        final live =
+            await bridge.readLiveSelectorGroups(profileId: saved.profileId);
+        final measured = await inspections.probeSelectorGroup(
+            owner: owner,
+            groupName: 'Choice',
+            group: live.groups['Choice']!,
+            ownerEpoch: live.ownerEpoch,
+            proxyRevision: live.proxyRevision,
+            url: 'http://127.0.0.1:${origin.port}/test',
+            timeoutMs: 1000,
+            expected: '204');
+        expect(measured!.delays['DIRECT'], greaterThanOrEqualTo(0));
+        expect(measured.delays['REJECT'], isNull);
+        expect(measured.network, await inspections.readSelectorProbeNetwork());
+        final source = 'sha256:${'a' * 64}';
+        expect(await inspections.readSubscriptionQuota(saved.profileId, source),
+            isNull);
+        await (bridge.dailyUse! as SubscriptionQuotaClientPort)
+            .clearQuota(saved.profileId, source);
+
+        final localPort =
+            desktopLoopbackPort(transport.latestSnapshot!.mixedProxy!)!;
+        final conn =
+            await Socket.connect(InternetAddress.loopbackIPv4, localPort);
+        final stream = StreamIterator(conn);
+        try {
+          conn.write(
+              'CONNECT 127.0.0.1:${origin.port} HTTP/1.1\r\nHost: 127.0.0.1:${origin.port}\r\n\r\n');
+          await conn.flush();
+          expect(await stream.moveNext().timeout(const Duration(seconds: 3)),
+              true);
+          expect(ascii.decode(stream.current), contains('200'));
+          String? tracker;
+          for (var i = 0; tracker == null && i < 40; i++) {
+            await Future<void>.delayed(const Duration(milliseconds: 100));
+            final config = await bridge.runtimeConfig(saved.profileId);
+            tracker = config.observations
+                .where((row) =>
+                    row.active && row.destination.endsWith(':${origin.port}'))
+                .firstOrNull
+                ?.id;
+          }
+          expect(tracker, isNotNull);
+          expect(await inspections.closeConnection(owner, 'stale', tracker!),
+              LiveConnectionCloseResult.failed);
+          expect(
+              await inspections.closeConnection(
+                  owner, live.ownerEpoch, tracker),
+              LiveConnectionCloseResult.closed);
+          expect(
+              await inspections.closeConnection(
+                  owner, live.ownerEpoch, tracker),
+              LiveConnectionCloseResult.alreadyClosed);
+        } finally {
+          conn.destroy();
+          await stream.cancel();
+        }
         final probe = await bridge.probePaths(saved.profileId,
             url: 'http://127.0.0.1:${origin.port}/test',
             expected: '204',

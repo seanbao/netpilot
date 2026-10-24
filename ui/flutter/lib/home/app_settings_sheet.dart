@@ -12,6 +12,7 @@ import '../bridge/control_v1_transport.dart'
     show
         AndroidLanProxyOutcome,
         NetPilotAndroidInspections,
+        NetPilotRuntimeInspections,
         writePlatformClipboardText;
 import '../design/connection_controls.dart';
 import '../design/netpilot_haptics.dart';
@@ -63,6 +64,7 @@ Future<void> showNetPilotSettingsSheet(
               _ => null,
             },
             androidInspections: controller?.androidInspections,
+            runtimeInspections: controller?.runtimeInspections,
             openQuickSettingsGuide: openQuickSettingsGuide,
             onOpenDiagnostics: onOpenDiagnostics,
           );
@@ -92,6 +94,7 @@ class AppSettingsSheet extends StatelessWidget {
     this.onOpenBatterySettings,
     this.batterySettingsFeedback,
     this.androidInspections,
+    this.runtimeInspections,
     this.haptics = const NetPilotHaptics(),
     this.openQuickSettingsGuide = false,
     this.onOpenDiagnostics,
@@ -102,6 +105,7 @@ class AppSettingsSheet extends StatelessWidget {
   final VoidCallback? onOpenBatterySettings;
   final String? batterySettingsFeedback;
   final NetPilotAndroidInspections? androidInspections;
+  final NetPilotRuntimeInspections? runtimeInspections;
   final NetPilotHaptics haptics;
   final bool openQuickSettingsGuide;
   final VoidCallback? onOpenDiagnostics;
@@ -110,6 +114,13 @@ class AppSettingsSheet extends StatelessWidget {
   Widget build(BuildContext context) {
     final t = context.t;
     final openBatterySettings = onOpenBatterySettings;
+    final desktop = t.desktopPlatform == TargetPlatform.linux ||
+        t.desktopPlatform == TargetPlatform.windows;
+    final android = !kIsWeb &&
+        !t.isDesktop &&
+        Theme.of(context).platform == TargetPlatform.android;
+    final lanInspections =
+        runtimeInspections ?? (android ? androidInspections : null);
     return Semantics(
       identifier: appSettingsSemanticsIdentifier,
       container: true,
@@ -148,9 +159,7 @@ class AppSettingsSheet extends StatelessWidget {
                               child: _LanguageSettingsTile()),
                           ExperienceSection(
                             child: Column(children: [
-                              if (t.desktopPlatform == TargetPlatform.linux ||
-                                  t.desktopPlatform ==
-                                      TargetPlatform.windows) ...[
+                              if (desktop) ...[
                                 const DesktopProxyTile(),
                                 const Divider(
                                     height: 1, indent: 16, endIndent: 16),
@@ -184,11 +193,7 @@ class AppSettingsSheet extends StatelessWidget {
                                         : null,
                                   ),
                                 ),
-                              if (!kIsWeb &&
-                                  !t.isDesktop &&
-                                  Theme.of(context).platform ==
-                                      TargetPlatform.android &&
-                                  openBatterySettings != null) ...[
+                              if (android && openBatterySettings != null) ...[
                                 const Divider(
                                     height: 1, indent: 16, endIndent: 16),
                                 _BatterySettingsTile(
@@ -197,19 +202,18 @@ class AppSettingsSheet extends StatelessWidget {
                                   feedback: batterySettingsFeedback,
                                 ),
                               ],
-                              if (!kIsWeb &&
-                                  !t.isDesktop &&
-                                  Theme.of(context).platform ==
-                                      TargetPlatform.android &&
-                                  androidInspections != null) ...[
+                              if (android && androidInspections != null) ...[
                                 const Divider(
                                     height: 1, indent: 16, endIndent: 16),
                                 _NotificationLiveSpeedTile(
                                     inspections: androidInspections!),
+                              ],
+                              if ((desktop || android) &&
+                                  lanInspections != null) ...[
                                 const Divider(
                                     height: 1, indent: 16, endIndent: 16),
                                 _LanProxySharingTile(
-                                  inspections: androidInspections!,
+                                  inspections: lanInspections,
                                   haptics: haptics,
                                 ),
                               ],
@@ -491,7 +495,7 @@ class _LanProxySharingTile extends StatefulWidget {
     required this.haptics,
   });
 
-  final NetPilotAndroidInspections inspections;
+  final NetPilotRuntimeInspections inspections;
   final NetPilotHaptics haptics;
 
   @override
@@ -609,15 +613,22 @@ class _LanProxySharingTileState extends State<_LanProxySharingTile>
   @override
   Widget build(BuildContext context) {
     final zh = context.t.isZh;
+    final desktop = context.t.isDesktop;
     final status = _outcome?.status;
     final unconfirmed = _outcome?.failure != null;
     final address = _saving ? null : status?.address;
     final matrix = _matrix;
     final hint = switch (status?.reason) {
+      'vpn_inactive' =>
+        zh ? '请先连接本地代理或 TUN' : 'Connect the local proxy or TUN first',
+      'no_lan_interface' =>
+        zh ? '未检测到可用局域网网卡' : 'No eligible LAN interface found',
       'vpn_disconnected' => zh ? '请先连接 VPN' : 'Connect the VPN first',
       'no_lan_ipv4' =>
         zh ? '请先连接 Wi-Fi 或开启热点' : 'Connect to Wi-Fi or hotspot first',
-      'bind_failed' => zh ? '暂时无法启动共享代理' : 'Could not start the proxy',
+      'start_failed' ||
+      'bind_failed' =>
+        zh ? '暂时无法启动共享代理' : 'Could not start the proxy',
       'link_changed' =>
         zh ? '网络已更改，共享已关闭' : 'Sharing stopped because the network changed',
       _ => null,
@@ -654,9 +665,13 @@ class _LanProxySharingTileState extends State<_LanProxySharingTile>
             key: const Key('lan-proxy-sharing'),
             secondary: const ExperienceIconTile(Icons.lan_outlined),
             title: Text(zh ? '局域网共享代理' : 'LAN proxy sharing'),
-            subtitle: Text(zh
-                ? '仅限受信任的同一 Wi-Fi 或热点设备使用'
-                : 'Only share on a trusted Wi-Fi or hotspot'),
+            subtitle: Text(desktop
+                ? (zh
+                    ? '仅限同一受信任局域网内的设备使用'
+                    : 'Only share with devices on a trusted LAN')
+                : zh
+                    ? '仅限受信任的同一 Wi-Fi 或热点设备使用'
+                    : 'Only share on a trusted Wi-Fi or hotspot'),
             value: status.enabled,
             onChanged: _set,
           ),
@@ -691,9 +706,13 @@ class _LanProxySharingTileState extends State<_LanProxySharingTile>
                   ),
                 ),
                 Text(
-                    zh
-                        ? '在另一台设备的 Wi-Fi 代理设置中填写此地址'
-                        : "Enter this address in the other device's Wi-Fi proxy settings",
+                    desktop
+                        ? (zh
+                            ? '在另一台设备的代理设置中填写此地址'
+                            : "Enter this address in the other device's proxy settings")
+                        : zh
+                            ? '在另一台设备的 Wi-Fi 代理设置中填写此地址'
+                            : "Enter this address in the other device's Wi-Fi proxy settings",
                     textAlign: TextAlign.center),
                 Wrap(
                   alignment: WrapAlignment.center,
