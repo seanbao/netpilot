@@ -297,19 +297,24 @@ class NetPilotQrCode extends StatelessWidget {
     super.key,
     required this.matrix,
     required this.semanticLabel,
+    this.dimension = 160,
   });
 
   final NetPilotQrMatrix matrix;
   final String semanticLabel;
+  final double dimension;
 
   @override
   Widget build(BuildContext context) => Semantics(
         image: true,
         label: semanticLabel,
         child: RepaintBoundary(
-          child: CustomPaint(
-            size: const Size.square(160),
-            painter: _QrPainter(matrix, MediaQuery.devicePixelRatioOf(context)),
+          child: SizedBox.square(
+            dimension: dimension,
+            child: CustomPaint(
+              painter:
+                  _QrPainter(matrix, MediaQuery.devicePixelRatioOf(context)),
+            ),
           ),
         ),
       );
@@ -323,7 +328,7 @@ class _QrPainter extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
-    canvas.drawColor(Colors.white, BlendMode.src);
+    canvas.drawRect(Offset.zero & size, Paint()..color = Colors.white);
     // Keep each module a whole number of physical pixels and leave at least
     // four white modules on every edge.
     final step = (size.shortestSide * pixelRatio / (matrix.size + 8)).floor() /

@@ -121,6 +121,44 @@ Widget app(ReadRepairs client,
             ])))));
 void main() {
   setUpAll(loadProductTestFonts);
+  testWidgets(
+      'hidden ticker and paused app cancel repair polling and resume exactly once',
+      (tester) async {
+    var reads = 0;
+    final client = ReadRepairs()
+      ..next = (profile) async {
+        reads++;
+        return PersistentRepairsView(
+            profile, persistentDisplayFixture(profile: profile));
+      };
+    final visible = ValueNotifier(false);
+    addTearDown(visible.dispose);
+    await tester.pumpWidget(ValueListenableBuilder(
+        valueListenable: visible,
+        child: app(client),
+        builder: (_, enabled, child) =>
+            TickerMode(enabled: enabled, child: child!)));
+    await tester.pump(const Duration(seconds: 15));
+    expect(reads, 0);
+    visible.value = true;
+    await tester.pumpAndSettle();
+    expect(reads, 1);
+    await tester.pump(const Duration(seconds: 5));
+    expect(reads, 2);
+    visible.value = false;
+    await tester.pump();
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+    visible.value = true;
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 20));
+    expect(reads, 2);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pumpAndSettle();
+    expect(reads, 3);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump(const Duration(seconds: 10));
+    expect(reads, 3);
+  });
   for (final language in [AppLanguage.zh, AppLanguage.en]) {
     testWidgets(
         'captured disabled repair waits for native removal: ${language.name}',

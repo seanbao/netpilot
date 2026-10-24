@@ -1,6 +1,7 @@
 package app.netpilot.android
 
 import android.content.Context
+import app.netpilot.contract.v1.ReadLiveSelectorGroupsResponse
 import io.flutter.plugin.common.BasicMessageChannel
 import io.flutter.plugin.common.BinaryMessenger
 import io.flutter.plugin.common.StandardMessageCodec
@@ -143,15 +144,16 @@ internal object AndroidInspections {
         )
     }
 
-    private fun probeSelectorGroup(request: List<*>): Map<String, Int?>? {
-        if (request.size != 8) return null
-        val profile = request[1] as? String ?: return null
-        val groupName = request[2] as? String ?: return null
-        val ownerEpoch = request[3] as? String ?: return null
-        val revision = (request[4] as? String)?.toULongOrNull()?.toLong() ?: return null
-        val url = request[5] as? String ?: return null
-        val timeout = (request[6] as? Int)?.takeIf { it in 1000..30_000 } ?: return null
-        val expected = request[7] as? String ?: return null
+    private fun probeSelectorGroup(request: List<*>): Map<String, Any>? {
+        if (request.size != 12) return null
+        val owner = liveConnectionOwner(request) ?: return null
+        val profile = owner.profileID
+        val groupName = request[6] as? String ?: return null
+        val ownerEpoch = request[7] as? String ?: return null
+        val revision = (request[8] as? String)?.toULongOrNull()?.toLong() ?: return null
+        val url = request[9] as? String ?: return null
+        val timeout = (request[10] as? Int)?.takeIf { it in 1000..30_000 } ?: return null
+        val expected = request[11] as? String ?: return null
         if (profile.isBlank() || groupName.isBlank() || ownerEpoch.isBlank()) return null
         val target = parseProbeTargetURL(url.ifBlank { DEFAULT_PATH_PROBE_URL }) ?: return null
         if (!probing.compareAndSet(false, true)) return null
@@ -161,34 +163,54 @@ internal object AndroidInspections {
             val access = AndroidPathProbeRuntimeAuthority.access()
             val session = access.sessionRef ?: return null
             if (access.vpnStatus != "running" || access.defaultProfileID != profile) return null
-            val selectors = AndroidVpnProcessController.readLiveSelectorGroups(profile)
-            if (!selectors.tunnelRunning || selectors.ownerEpoch != ownerEpoch ||
-                selectors.proxyRevision != revision
+            val artifact = access.artifactOwner ?: return null
+            if (session != owner.session || artifact.sessionCursor.ref != owner.session ||
+                artifact.sessionCursor.revision != owner.revision || artifact.artifact.configSHA256 != owner.artifactSHA256
             ) return null
-            val group = selectors.groupsList.singleOrNull { it.groupName == groupName } ?: return null
-            val members = group.effectiveMembersList
-            // Mihomo bounds its own roster because OP167 can truncate a larger group.
-            if (members.isEmpty()) return null
-            val delays = MihomoDelayProbeClient().probeGroup(
-                MihomoDelayProbeRequest(
-                    clashPort = access.clashPort,
-                    tag = groupName,
-                    targetURL = target.url,
-                    timeoutMS = timeout,
-                    expected = expectedStatusForURL(target.url, expected),
-                    controllerSecret = AndroidMihomoControllerSecrets.secretFor(session),
-                ),
-            ) ?: return null
-            val current = AndroidVpnProcessController.readLiveSelectorGroups(profile)
-            val currentGroup = current.groupsList.singleOrNull { it.groupName == groupName } ?: return null
-            if (!current.tunnelRunning || current.ownerEpoch != ownerEpoch ||
-                current.proxyRevision != selectors.proxyRevision ||
-                currentGroup.effectiveMembersList != members || currentGroup.now != group.now ||
-                AndroidPathProbeRuntimeAuthority.access() != access
-            ) return null
-            return members.associateWith { delays[it] }
+            return verifiedSelectorGroupProbe(profile, groupName, ownerEpoch, revision,
+                read = AndroidVpnProcessController::readLiveSelectorGroups,
+                stillCurrent = { AndroidPathProbeRuntimeAuthority.access() == access },
+            ) {
+                MihomoDelayProbeClient().probeGroup(
+                    MihomoDelayProbeRequest(
+                        clashPort = access.clashPort,
+                        tag = groupName,
+                        targetURL = target.url,
+                        timeoutMS = timeout,
+                        expected = expectedStatusForURL(target.url, expected),
+                        controllerSecret = AndroidMihomoControllerSecrets.secretFor(session),
+                    ),
+                )
+            }
         } finally {
             probing.set(false)
         }
     }
+}
+
+/** Bind both full reads to the same runtime and return only the requested group's post-probe state. */
+internal fun verifiedSelectorGroupProbe(
+    profile: String,
+    groupName: String,
+    ownerEpoch: String,
+    revision: Long,
+    read: (String) -> ReadLiveSelectorGroupsResponse,
+    stillCurrent: () -> Boolean,
+    probe: () -> Map<String, Int>?,
+): Map<String, Any>? {
+    fun group(snapshot: ReadLiveSelectorGroupsResponse) =
+        snapshot.takeIf { it.tunnelRunning && it.ownerEpoch == ownerEpoch && it.proxyRevision == revision }
+            ?.groupsList?.singleOrNull { it.groupName == groupName && !it.implicitGlobal }
+
+    val before = group(read(profile)) ?: return null
+    if (before.effectiveMembersCount == 0) return null
+    val delays = probe() ?: return null
+    val current = read(profile)
+    val after = group(current) ?: return null
+    if (after.effectiveMembersList != before.effectiveMembersList || after.now != before.now || !stillCurrent()) return null
+    return mapOf(
+        "profileId" to profile,
+        "selectors" to current.toBuilder().clearGroups().addGroups(after).build().toByteArray(),
+        "delays" to after.effectiveMembersList.associateWith { delays[it] },
+    )
 }

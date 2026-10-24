@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:netpilot/app/netpilot_theme.dart';
@@ -9,7 +10,9 @@ import 'package:netpilot/bridge/control_v1_transport.dart';
 import 'package:netpilot/design/netpilot_haptics.dart';
 import 'package:netpilot/design/netpilot_qr_code.dart';
 import 'package:netpilot/home/app_settings_sheet.dart';
+import 'package:netpilot/home/home_controller.dart';
 
+import 'support/control_v1_test_support.dart';
 import 'support/product_test_fonts.dart';
 
 void main() {
@@ -17,9 +20,74 @@ void main() {
   setUpAll(loadProductTestFonts);
 
   const toggle = Key('lan-proxy-sharing');
+  testWidgets(
+      '640dp modal on a 1070dp fold leaves the endpoint visible above the QR',
+      (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(1070, 900);
+    addTearDown(tester.view.reset);
+    _LanSharingHost(tester);
+    final controller = _SettingsController();
+    addTearDown(controller.dispose);
+    const screen = Key('settings-screen');
+    await tester.pumpWidget(RepaintBoundary(
+        key: screen,
+        child: AppStringsScope(
+          language: AppLanguage.zh,
+          onLanguageChanged: (_) {},
+          child: MaterialApp(
+              theme: NetPilotTheme.data()
+                  .copyWith(platform: TargetPlatform.android),
+              home: Builder(
+                  builder: (context) => Scaffold(
+                      body: TextButton(
+                          onPressed: () => showNetPilotSettingsSheet(context,
+                              controller: controller),
+                          child: const Text('设置'))))),
+        )));
+    await tester.tap(find.text('设置'));
+    await tester.pumpAndSettle();
+    expect(tester.getSize(find.byType(AppSettingsSheet)).width, 640);
+    await tester.ensureVisible(find.byKey(toggle));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(toggle));
+    await tester.pumpAndSettle();
+    final endpoint = find.text('HTTP / SOCKS5: 192.168.255.255:65535');
+    await Scrollable.ensureVisible(tester.element(endpoint), alignment: .2);
+    await tester.pumpAndSettle();
+    final label = tester.getRect(endpoint);
+    final qr = tester.getRect(find.byType(NetPilotQrCode));
+    expect(qr.size, const Size.square(176));
+    expect(qr.top - label.bottom, 12);
+    final boundary =
+        tester.renderObject<RenderRepaintBoundary>(find.byKey(screen));
+    await tester.runAsync(() async {
+      final image = await boundary.toImage();
+      try {
+        final pixels = (await image.toByteData())!;
+        var ink = 0;
+        for (var y = label.top.ceil(); y < label.bottom.floor(); y++) {
+          for (var x = label.left.ceil(); x < label.right.floor(); x++) {
+            if (pixels.getUint8((y * image.width + x) * 4) < 80) ink++;
+          }
+        }
+        expect(ink, greaterThan(30),
+            reason: 'the QR background must not paint over the endpoint');
+      } finally {
+        image.dispose();
+      }
+    });
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   for (final language in AppLanguage.values) {
     final zh = language == AppLanguage.zh;
-    for (final size in [const Size(360, 640), const Size(760, 900)]) {
+    for (final size in [
+      const Size(360, 640),
+      const Size(640, 900),
+      const Size(760, 900),
+      const Size(1070, 900),
+    ]) {
       for (final scale in [1.0, 1.2, 1.3]) {
         testWidgets(
             'LAN sharing at ${language.name} ${size.width}×${size.height} $scale',
@@ -53,6 +121,11 @@ void main() {
           expect(find.text('HTTP / SOCKS5: $address'), findsOneWidget);
           expect(tester.widget<SwitchListTile>(tile).value, isTrue);
           final qr = tester.widget<NetPilotQrCode>(find.byType(NetPilotQrCode));
+          final qrRect = tester.getRect(find.byType(NetPilotQrCode));
+          final endpoint = tester.getRect(find.text('HTTP / SOCKS5: $address'));
+          expect(qrRect.width, inInclusiveRange(168, 184));
+          expect(qrRect.height, qrRect.width);
+          expect(qrRect.top - endpoint.bottom, inInclusiveRange(0, 48));
           expect(qr.matrix.version, 3);
           expect(find.text(zh ? '共享接口 ap0' : 'Sharing on ap0'), findsOneWidget);
           expect(
@@ -212,6 +285,13 @@ const _channel = BasicMessageChannel<Object?>(
   'netpilot/android-inspections',
   StandardMessageCodec(),
 );
+
+class _SettingsController extends HomeController {
+  _SettingsController() : super(bridge: testNetPilotBridge());
+  @override
+  NetPilotAndroidInspections get androidInspections =>
+      const NetPilotAndroidInspections(channel: _channel, lanChannel: _channel);
+}
 
 Widget _settings(
   AppLanguage language, {

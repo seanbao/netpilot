@@ -9,12 +9,47 @@ import app.netpilot.contract.v1.ResetGroupSelection
 import app.netpilot.contract.v1.SelectGroupMember
 import app.netpilot.contract.v1.SetSelectorGroupSelectionRequest
 import app.netpilot.contract.v1.SetSelectorGroupSelectionResponse
+import app.netpilot.contract.v1.LiveSelectorGroupState
+import app.netpilot.contract.v1.ReadLiveSelectorGroupsResponse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class AndroidSelectorOverrideValidationTest {
+    @Test fun delayProbeUsesTwoNativeSnapshotsAndReturnsTheVerifiedGroupOnly() {
+        val group = LiveSelectorGroupState.newBuilder()
+            .setGroupName("Gateway").setNow("A").addAllEffectiveMembers(listOf("A", "B")).build()
+        val before = ReadLiveSelectorGroupsResponse.newBuilder()
+            .setTunnelRunning(true).setOwnerEpoch("owner").setProxyRevision(2)
+            .addGroups(group).addGroups(group.toBuilder().setGroupName("Other")).build()
+        val updated = group.toBuilder().putMemberLatencyMs("A", 16).build()
+        var after = before.toBuilder().setGroups(0, updated).build()
+        var current = true
+        fun run(): Map<String, Any>? {
+            var reads = 0
+            val result = verifiedSelectorGroupProbe("profile", "Gateway", "owner", 2,
+                read = { profile ->
+                    assertEquals("profile", profile)
+                    if (++reads == 1) before else after
+                }, stillCurrent = { current }, probe = { mapOf("A" to 16) })
+            assertEquals(2, reads)
+            return result
+        }
+        val result = checkNotNull(run())
+        val verified = ReadLiveSelectorGroupsResponse.parseFrom(result["selectors"] as ByteArray)
+        assertEquals(listOf(updated), verified.groupsList)
+        assertEquals(mapOf("A" to 16, "B" to null), result["delays"])
+        current = false
+        assertNull(run())
+        current = true
+        after = before.toBuilder().setGroups(0, updated.toBuilder().setNow("B")).build()
+        assertNull(run())
+        after = before.toBuilder().setOwnerEpoch("other").build()
+        assertNull(run())
+    }
+
     private fun base(revision: Long) = SetSelectorGroupSelectionRequest.newBuilder()
         .setProfileId("profile-home")
         .setExpectedConfigurationRevision("sha256:" + "a".repeat(64))

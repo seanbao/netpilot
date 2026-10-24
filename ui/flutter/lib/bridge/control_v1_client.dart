@@ -2750,60 +2750,7 @@ class NetPilotControlV1Client
       ),
       control.ExecuteResponse_Result.readLiveSelectorGroups,
     );
-    final snapshot = response.readLiveSelectorGroups;
-    Never invalid() => throw const NetPilotControlV1Exception(
-        'live selector response has invalid owner or membership');
-    if (!snapshot.tunnelRunning) {
-      if (snapshot.ownerEpoch.isNotEmpty ||
-          snapshot.proxyRevision != Int64.ZERO ||
-          snapshot.groups.isNotEmpty) {
-        invalid();
-      }
-      return LiveSelectorGroupsView.stopped();
-    }
-    final epoch = RegExp(r'^rm1:(?!0{32}:)[0-9a-f]{32}:([1-9][0-9]{0,18})$')
-        .firstMatch(snapshot.ownerEpoch);
-    if (epoch == null ||
-        int.tryParse(epoch.group(1)!) == null ||
-        snapshot.proxyRevision == Int64.ZERO) {
-      invalid();
-    }
-    final groups = <String, LiveSelectorGroupView>{};
-    final names = <String>{};
-    for (final group in snapshot.groups) {
-      final members = group.effectiveMembers;
-      final unique = members.toSet();
-      if (group.groupName.trim().isEmpty ||
-          !names.add(group.groupName) ||
-          group.now.trim().isEmpty ||
-          members.isEmpty ||
-          members.length > 512 ||
-          unique.length != members.length ||
-          members.any((member) => member.trim().isEmpty) ||
-          (!unique.contains(group.now) && members.length != 512) ||
-          (group.implicitGlobal && group.groupName != 'GLOBAL') ||
-          group.memberLatencyMs.entries.any((delay) =>
-              !unique.contains(delay.key) ||
-              delay.value < 1 ||
-              delay.value > 65535)) {
-        invalid();
-      }
-      if (group.implicitGlobal) continue;
-      groups[group.groupName] = LiveSelectorGroupView(
-        name: group.groupName,
-        now: group.now,
-        defaultSelected: group.defaultSelected,
-        effectiveMembers: members,
-        usesProvider: group.usesProvider,
-        memberLatencyMs: group.memberLatencyMs,
-      );
-    }
-    return LiveSelectorGroupsView(
-      tunnelRunning: true,
-      ownerEpoch: snapshot.ownerEpoch,
-      proxyRevision: BigInt.parse(snapshot.proxyRevision.toStringUnsigned()),
-      groups: groups,
-    );
+    return controlV1LiveSelectorGroups(response.readLiveSelectorGroups);
   }
 
   @override

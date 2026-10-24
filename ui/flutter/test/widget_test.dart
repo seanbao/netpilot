@@ -2118,7 +2118,7 @@ void main() {
     await tester.tap(find.widgetWithText(FilledButton, '连接'));
     await tester.pumpAndSettle();
     expect(MockBridge.lastRuntimeConfigMaxObservations, 40);
-    expect(MockBridge.lastRuntimeConfigMaxMetricSamples, 40);
+    expect(MockBridge.lastRuntimeConfigMaxMetricSamples, 1);
     await openAdvancedDiagnostics(tester);
     await revealDiagnostics(
       tester,

@@ -5,6 +5,33 @@ import org.junit.Assert.assertThrows
 import org.junit.Test
 
 class AndroidInstalledAppsProviderTest {
+    @Test fun labelsAndKindsShareOneScanUntilInventoryChanges() {
+        var scans = 0
+        var now = 10L
+        var language = "en"
+        val provider = AndroidInstalledAppsProvider("app.netpilot.android", { language }, { now }) {
+            scans++
+            listOf(AndroidInstalledApp("org.test.browser", "$language $scans", scans % 2 == 1))
+        }
+        val labels = AndroidInstalledAppsProvider.forUser(1012345) { provider }
+        val kinds = AndroidInstalledAppsProvider.forUser(1012345) { error("second provider for the same user") }
+        val otherUser = AndroidInstalledAppsProvider.forUser(2012345) {
+            AndroidInstalledAppsProvider("app.netpilot.android") { emptyList() }
+        }
+        assertEquals("en 1", labels.listInstalledApps(refresh = true).appsList.single().label)
+        assertEquals(true, kinds.installedAppKinds()["org.test.browser"])
+        assertEquals(emptyMap<String, Boolean>(), otherUser.installedAppKinds())
+        assertEquals(1, scans)
+        language = "zh"
+        assertEquals("zh 2", provider.listInstalledApps().appsList.single().label)
+        now += 5_000
+        assertEquals(true, provider.installedAppKinds()["org.test.browser"])
+        provider.invalidate()
+        assertEquals(false, provider.installedAppKinds()["org.test.browser"])
+        assertEquals("zh 5", provider.listInstalledApps(refresh = true).appsList.single().label)
+        assertEquals(5, scans)
+    }
+
     @Test fun inventoryIsDeduplicatedBoundedAndExcludesNetpilot() {
         val provider = AndroidInstalledAppsProvider("app.netpilot.android") { listOf(
             AndroidInstalledApp("app.netpilot.android", "NetPilot"),

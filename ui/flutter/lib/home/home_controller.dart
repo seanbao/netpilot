@@ -347,6 +347,16 @@ class HomeController extends ChangeNotifier {
   final _sessionNodeTraffic =
       ValueNotifier<Map<String, RuntimeNodeTrafficView>?>(null);
 
+  (ProfileView?, bool, bool, bool, bool) get _maintenanceInputs => (
+        _workspace.profile,
+        canChangeProfiles,
+        _operation.busy,
+        _profileEditor.hasUnsavedChanges,
+        androidConnectionOwnerRulesAvailable,
+      );
+  late final _profileMaintenance = ValueNotifier(_maintenanceInputs);
+  Listenable get profileMaintenanceChanges => _profileMaintenance;
+
   Listenable get presentationChanges => _presentationRevision;
   ValueListenable<Map<String, RuntimeNodeTrafficView>?>
       get sessionNodeTraffic => _sessionNodeTraffic;
@@ -577,7 +587,11 @@ class HomeController extends ChangeNotifier {
       // passive traffic preview must not supersede it or queue a second one.
       unawaited(syncTunnelStatus());
     }
-    return _bridge.runtimeConfig(profileId, preview: true);
+    return _bridge.runtimeConfig(profileId,
+        preview: true,
+        maxObservations: 40,
+        maxMetricSamples: 1,
+        maxChangeHistory: 1);
   }
 
   EnhancementTargetCacheClientPort? get enhancementTargetCache =>
@@ -822,7 +836,10 @@ class HomeController extends ChangeNotifier {
     if (!mapEquals(_sessionNodeTraffic.value, traffic)) {
       _sessionNodeTraffic.value = traffic;
     }
-    if (!trafficOnly) _presentationRevision.value++;
+    if (!trafficOnly) {
+      _profileMaintenance.value = _maintenanceInputs;
+      _presentationRevision.value++;
+    }
     super.notifyListeners();
   }
 
@@ -874,6 +891,7 @@ class HomeController extends ChangeNotifier {
     _tunnelAuthorityChangesSubscription = null;
     _statusPolling.dispose();
     _statusRefresh.dispose();
+    _profileMaintenance.dispose();
     _presentationRevision.dispose();
     _sessionNodeTraffic.dispose();
     _operationCoordinator.dispose();

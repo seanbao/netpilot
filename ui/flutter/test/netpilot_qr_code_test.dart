@@ -1,3 +1,5 @@
+import 'dart:ui' as ui;
+
 import 'package:crypto/crypto.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
@@ -130,7 +132,25 @@ void main() {
         matching: find.byType(RepaintBoundary),
       ),
     );
+    final painter = tester
+        .widget<CustomPaint>(find.descendant(
+            of: find.byType(NetPilotQrCode),
+            matching: find.byType(CustomPaint)))
+        .painter!;
     await tester.runAsync(() async {
+      // The sheet and QR may share a canvas on the Android compositor. The
+      // QR's white background must leave the already-painted header intact.
+      final recorder = ui.PictureRecorder();
+      final canvas = Canvas(recorder)
+        ..drawColor(Colors.blue, BlendMode.src)
+        ..translate(0, 48);
+      painter.paint(canvas, boundary.size);
+      final picture = recorder.endRecording();
+      final sheet = await picture.toImage(200, 240);
+      final data = (await sheet.toByteData())!;
+      expect(data.getUint32(0), 0x2196f3ff);
+      sheet.dispose();
+      picture.dispose();
       final image = await boundary.toImage();
       try {
         final rgba = (await image.toByteData())!.buffer.asUint8List();

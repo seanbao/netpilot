@@ -542,6 +542,7 @@ void main() {
     disableMotion(tester);
     final owner = trafficOwner('7');
     var snapshot = _snapshot(owner);
+    var captured = 0;
     await tester.pumpWidget(_panel(
         AppLanguage.en,
         1,
@@ -552,6 +553,12 @@ void main() {
             minimumStateVersion: targetFixtureVersion,
             liveWorkspace: true,
             read: (_) async => snapshot,
+            readLiveConnectionTelemetry: (_) async =>
+                AndroidLiveConnectionTelemetry(
+                    producerEpoch: _producer,
+                    capturedMs: ++captured,
+                    throughput: (upBytesPerSec: captured, downBytesPerSec: 0),
+                    owners: {'activity-0': _browser}),
           ),
         ]))));
     await tester.pumpAndSettle();
@@ -563,6 +570,21 @@ void main() {
     final detail = find.byType(HomeLineDetails);
     String target() => tester.widget<HomeLineDetails>(detail).line.target.value;
     expect(target(), 'stream.example');
+    final searchField =
+        find.descendant(of: _sheet, matching: find.byType(TextField));
+    await tester.enterText(searchField, 'example');
+    await tester.pumpAndSettle();
+    final inventory =
+        find.descendant(of: _sheet, matching: find.byType(ListView));
+    final unchangedList = tester.widget<ListView>(inventory);
+    final before = captured;
+    for (var tick = 0; tick < 3; tick++) {
+      snapshot = _snapshot(owner);
+      await tester.pump(const Duration(seconds: 8));
+      await tester.pumpAndSettle();
+      expect(tester.widget<ListView>(inventory), same(unchangedList));
+    }
+    expect(captured, before + 3);
     snapshot = _snapshot(owner, includeStream: false);
     await tester.pump(const Duration(seconds: 8));
     await tester.pumpAndSettle();

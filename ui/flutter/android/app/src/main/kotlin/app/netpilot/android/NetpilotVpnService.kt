@@ -4724,9 +4724,11 @@ class NetpilotVpnService : VpnService() {
         if (!AndroidVpnNotificationSpeedPreference.enabled(this)) return
         setNotificationIdleRequest(request.takeUnless { hasActive })
         val speed = if (hasActive) {
-            val rates = JSONObject(Mihomo.trafficJSON())
-            AndroidVpnNotificationSpeed(rates.getLong("upload").coerceAtLeast(0),
-                rates.getLong("download").coerceAtLeast(0))
+            notificationLiveSpeed.readTrafficIfDue(SystemClock.elapsedRealtime()) {
+                val rates = JSONObject(Mihomo.trafficJSON())
+                AndroidVpnNotificationSpeed(rates.getLong("upload").coerceAtLeast(0),
+                    rates.getLong("download").coerceAtLeast(0))
+            } ?: return
         } else AndroidVpnNotificationSpeed.Idle
         if (!offerNotificationLiveSpeed(request, speed) && !hasActive) scheduleNotificationIdleRefresh()
     }

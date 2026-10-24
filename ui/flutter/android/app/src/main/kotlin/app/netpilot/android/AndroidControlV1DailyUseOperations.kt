@@ -23,7 +23,7 @@ internal class AndroidTypedControlV1DailyUseOperations(
     override fun execute(request: ExecuteRequest): ExecuteResponse = try {
         ExecuteResponse.newBuilder().apply {
         when (request.operationCase) {
-            ExecuteRequest.OperationCase.LIST_INSTALLED_APPS -> listInstalledApps = apps.listInstalledApps()
+            ExecuteRequest.OperationCase.LIST_INSTALLED_APPS -> listInstalledApps = apps.listInstalledApps(refresh = true)
             ExecuteRequest.OperationCase.READ_RULE_DRAFT -> readRuleDraft = drafts.read(request.readRuleDraft)
             ExecuteRequest.OperationCase.WRITE_RULE_DRAFT -> writeRuleDraft = drafts.write(request.writeRuleDraft)
             ExecuteRequest.OperationCase.DELETE_RULE_DRAFT -> deleteRuleDraft = drafts.delete(request.deleteRuleDraft)

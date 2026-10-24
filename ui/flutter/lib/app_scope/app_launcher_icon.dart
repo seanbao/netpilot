@@ -1,8 +1,10 @@
 import 'package:flutter/material.dart';
-import 'package:flutter/foundation.dart' show Uint8List;
+import 'package:flutter/foundation.dart' show SynchronousFuture, Uint8List;
 
 typedef AppLauncherIconLoader = Future<Uint8List?> Function(String packageName,
     {int? uid});
+
+typedef _IconKey = (AppLauncherIconLoader, String, int?);
 
 class AppLauncherIcon extends StatefulWidget {
   const AppLauncherIcon({
@@ -18,12 +20,48 @@ class AppLauncherIcon extends StatefulWidget {
   final AppLauncherIconLoader? load;
   final double size;
 
+  static final _cache = <_IconKey, Uint8List>{};
+  static final _inFlight = <_IconKey, Future<Uint8List?>>{};
+  static int _generation = 0;
+
+  static void clearCache() {
+    _generation++;
+    _cache.clear();
+    _inFlight.clear();
+  }
+
+  static Future<Uint8List?> _fetch(
+      AppLauncherIconLoader load, String package, int? uid) {
+    final key = (load, package, uid);
+    final cached = _cache.remove(key);
+    if (cached != null) {
+      _cache[key] = cached;
+      return SynchronousFuture(cached);
+    }
+    return _inFlight.putIfAbsent(key, () {
+      late final Future<Uint8List?> request;
+      request = Future<Uint8List?>.microtask(() => load(package, uid: uid))
+          .then((bytes) {
+        if (bytes != null && identical(_inFlight[key], request)) {
+          _cache[key] = bytes;
+          if (_cache.length > 64) _cache.remove(_cache.keys.first);
+        }
+        return bytes;
+      }).whenComplete(() {
+        // A reload can start a new request for the same package before this one completes.
+        if (identical(_inFlight[key], request)) _inFlight.remove(key);
+      });
+      return request;
+    });
+  }
+
   @override
   State<AppLauncherIcon> createState() => _AppLauncherIconState();
 }
 
 class _AppLauncherIconState extends State<AppLauncherIcon> {
   Future<Uint8List?>? _icon;
+  late int _generation;
 
   @override
   void initState() {
@@ -34,7 +72,8 @@ class _AppLauncherIconState extends State<AppLauncherIcon> {
   @override
   void didUpdateWidget(AppLauncherIcon oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.packageName != widget.packageName ||
+    if (_generation != AppLauncherIcon._generation ||
+        oldWidget.packageName != widget.packageName ||
         oldWidget.uid != widget.uid ||
         oldWidget.load != widget.load) {
       _load();
@@ -42,9 +81,12 @@ class _AppLauncherIconState extends State<AppLauncherIcon> {
   }
 
   void _load() {
+    _generation = AppLauncherIcon._generation;
     final package = widget.packageName;
-    _icon =
-        package == null ? null : widget.load?.call(package, uid: widget.uid);
+    final load = widget.load;
+    _icon = package == null || load == null
+        ? null
+        : AppLauncherIcon._fetch(load, package, widget.uid);
   }
 
   @override

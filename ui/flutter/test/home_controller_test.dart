@@ -1,13 +1,18 @@
 import 'dart:async';
 
+import 'package:fixnum/fixnum.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:netpilot/activity/target_details_page.dart';
 import 'package:netpilot/app_operation_state.dart';
 import 'package:netpilot/app_route.dart';
 import 'package:netpilot/app_strings.dart';
 import 'package:netpilot/bridge/control_v1_client.dart';
+import 'package:netpilot/bridge/control_v1_transport.dart';
+import 'package:netpilot/bridge/gen/netpilot/v1/read_models.pb.dart' as reads;
 import 'package:netpilot/bridge/gen/netpilot/v1/common.pb.dart' as common;
+import 'package:netpilot/bridge/gen/netpilot/v1/control.pb.dart' as pb;
 import 'package:netpilot/bridge/control_v1_path_probe_adapter.dart';
 import 'package:netpilot/bridge/mock_bridge.dart';
 import 'package:netpilot/bridge/mock_control_v1_client.dart';
@@ -35,6 +40,83 @@ import 'support/target_evidence_fixtures.dart';
 import 'support/tunnel_status_fixtures.dart';
 
 void main() {
+  test(
+      'group probe does one OP167 and consumes only a matching native post-probe group',
+      () async {
+    final binding = TestWidgetsFlutterBinding.ensureInitialized();
+    const channel = BasicMessageChannel<Object?>(
+        'netpilot/android-inspections', StandardMessageCodec());
+    MockBridge.reset();
+    final client = RecordingSelectorClient(liveSelectorMembers: const {
+      'Gateway': ['A', 'B']
+    });
+    final bridge = _GroupProbeBridge(client);
+    await bridge.saveProfile(providerSelectorProfileYaml,
+        sourceName: 'probe.yaml');
+    final controller = HomeController(bridge: bridge);
+    addTearDown(controller.dispose);
+    await controller.start();
+    await controller.startTunnel(confirmRecovery: () async => true);
+    final status = controller.state.tunnelStatus;
+    var replyProfile = controller.state.profile!.id;
+    final requests = <List<Object?>>[];
+    binding.defaultBinaryMessenger.setMockDecodedMessageHandler(channel,
+        (raw) async {
+      final request = raw! as List<Object?>;
+      requests.add(request);
+      return {
+        'profileId': replyProfile,
+        'selectors': pb.ReadLiveSelectorGroupsResponse(
+            tunnelRunning: true,
+            ownerEpoch: request[7]! as String,
+            proxyRevision: Int64.parseInt(request[8]! as String),
+            groups: [
+              reads.LiveSelectorGroupState(
+                  groupName: 'Gateway',
+                  now: 'A',
+                  usesProvider: true,
+                  effectiveMembers: ['A', 'B'],
+                  memberLatencyMs: [const MapEntry('A', 31)])
+            ]).writeToBuffer(),
+        'delays': {'A': 31, 'B': null},
+      };
+    });
+    addTearDown(() => binding.defaultBinaryMessenger
+        .setMockDecodedMessageHandler(channel, null));
+    client.operations.clear();
+    final result = await controller.probeSelectorGroup('Gateway');
+    expect(client.operations.where((op) => op == 'OP167'), ['OP167']);
+    expect(requests.single.take(7), [
+      'probeSelectorGroup',
+      replyProfile,
+      status.lifecycle.sessionCursor!.opaqueId,
+      status.lifecycle.sessionCursor!.generation,
+      status.lifecycle.sessionCursor!.revision,
+      status.lifecycle.artifactApply.appliedArtifact!.configSha256,
+      'Gateway'
+    ]);
+    expect(result!.selectors.groups['Gateway']!.memberLatencyMs, {'A': 31});
+    expect(result.measurements.results.map((item) => item.ok), [true, false]);
+    replyProfile = 'other-profile';
+    expect(await controller.probeSelectorGroup('Gateway'), isNull);
+  });
+
+  test(
+      'Home OP110 requests 40/1/1 while a full runtime read retains its limits',
+      () async {
+    MockBridge.reset();
+    final client = RecordingSelectorClient();
+    final bridge = testNetPilotBridge(controlV1Client: client);
+    final saved =
+        await bridge.saveProfile(sampleConfig, sourceName: 'home.yaml');
+    final controller = HomeController(bridge: bridge);
+    addTearDown(controller.dispose);
+    client.runtimeLimits.clear();
+    await controller.readHomeTraffic(saved.profileId);
+    await bridge.runtimeConfig(saved.profileId);
+    expect(client.runtimeLimits, [(40, 1, 1), (200, 200, 50)]);
+  });
+
   test('live provider selectors follow OP166 and drop the pre-stop snapshot',
       () async {
     MockBridge.reset();
@@ -4868,6 +4950,14 @@ final class _FailedStopRecoveryBridge extends NetPilotBridge {
         pending == null ? _knownStoppedRuntimeStatus() : await pending.future;
     return status;
   }
+}
+
+final class _GroupProbeBridge extends NetPilotBridge {
+  _GroupProbeBridge(NetPilotControlV1ClientPort client)
+      : super(controlV1Client: client, inlineProfileSourceName: 'test');
+  @override
+  NetPilotAndroidInspections get androidInspections =>
+      const NetPilotAndroidInspections();
 }
 
 final class _QueuedTunnelStatusBridge extends NetPilotBridge {

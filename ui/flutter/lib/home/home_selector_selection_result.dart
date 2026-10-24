@@ -1,5 +1,10 @@
 import '../bridge/models.dart';
 
+typedef HomeSelectorProbeResult = ({
+  PathProbeResultView measurements,
+  LiveSelectorGroupsView selectors,
+});
+
 enum HomeSelectorSelectionStatus { confirmed, busy, conflict, failed }
 
 final class HomeSelectorSelectionResult {

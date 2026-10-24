@@ -48,6 +48,18 @@ internal class AndroidVpnLiveSpeedThrottle {
     private var published: Update? = null
     private var pending: Update? = null
     private var lastAttemptMs: Long? = null
+    private var lastTrafficReadMs: Long? = null
+
+    fun readTrafficIfDue(nowMs: Long, read: () -> AndroidVpnNotificationSpeed): AndroidVpnNotificationSpeed? {
+        synchronized(this) {
+            if (pending != null || remainingMs(nowMs) > 0 ||
+                lastTrafficReadMs?.let { nowMs - it < 2_000 } == true
+            ) return null
+            // Even unchanged rates or a failed JNI read consume this sampling interval.
+            lastTrafficReadMs = nowMs
+        }
+        return read()
+    }
 
     @Synchronized
     fun sample(owner: String, speed: AndroidVpnNotificationSpeed, nowMs: Long): Update? {
@@ -87,6 +99,7 @@ internal class AndroidVpnLiveSpeedThrottle {
         published = null
         pending = null
         lastAttemptMs = null
+        lastTrafficReadMs = null
         return needsClear
     }
 }

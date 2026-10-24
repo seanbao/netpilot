@@ -127,6 +127,7 @@ class _AppVpnScopePageState extends State<AppVpnScopePage> {
   }
 
   Future<void> _load() async {
+    AppLauncherIcon.clearCache();
     final generation = ++_readGeneration;
     setState(() {
       _loading = true;

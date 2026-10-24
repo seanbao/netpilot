@@ -8,6 +8,27 @@ import org.junit.Test
 
 class AndroidVpnLiveSpeedThrottleTest {
     @Test
+    fun `sixty active ticks read JNI thirty times including constant rates then flush idle once`() {
+        val throttle = AndroidVpnLiveSpeedThrottle()
+        var reads = 0
+        for (second in 0 until 60) {
+            val now = second * 1000L
+            val speed = throttle.readTrafficIfDue(now) {
+                reads++
+                AndroidVpnNotificationSpeed(if (second < 58) 512 else 2048, 0)
+            } ?: continue
+            throttle.sample("owner", speed, now)?.let { throttle.settle(it, true, now) }
+        }
+        assertEquals(30, reads)
+        assertEquals(1000L, throttle.idleDelayMs(59_000))
+        val idle = checkNotNull(throttle.sample("owner", AndroidVpnNotificationSpeed.Idle, 60_000))
+        assertTrue(idle.idle)
+        throttle.settle(idle, true, 60_000)
+        assertNull(throttle.idleDelayMs(62_000))
+        assertNull(throttle.sample("owner", AndroidVpnNotificationSpeed.Idle, 62_000))
+    }
+
+    @Test
     fun `publishes changed speed at most every two seconds and one idle transition`() {
         val throttle = AndroidVpnLiveSpeedThrottle()
         val idle = AndroidVpnNotificationSpeed.Idle

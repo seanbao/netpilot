@@ -126,7 +126,7 @@ class _RenameProfileDialogState extends State<RenameProfileDialog> {
   }
 }
 
-class ProfileManagerCard extends StatelessWidget {
+class ProfileManagerCard extends StatefulWidget {
   const ProfileManagerCard({
     super.key,
     required this.profiles,
@@ -153,33 +153,99 @@ class ProfileManagerCard extends StatelessWidget {
   final ValueChanged<ProfileSummaryView> onDeleteProfile;
 
   @override
+  State<ProfileManagerCard> createState() => _ProfileManagerCardState();
+}
+
+class _ProfileManagerCardState extends State<ProfileManagerCard> {
+  List<ProfileSummaryView>? _catalog;
+  String? _loadedId;
+  ProfileSummaryView? _loaded;
+  final _others = <ProfileSummaryView>[];
+  final _byName = <String, List<ProfileSummaryView>>{};
+  (bool, bool, AppLanguage, double?)? _rowInputs;
+  Widget? _savedRows;
+  Widget? _loadedRow;
+
+  void _indexCatalog() {
+    final id = widget.currentProfile?.id;
+    if (identical(_catalog, widget.profiles) && _loadedId == id) return;
+    _catalog = widget.profiles;
+    _loadedId = id;
+    _loaded = null;
+    _others.clear();
+    _byName.clear();
+    for (final summary in widget.profiles) {
+      if (summary.id.isEmpty) continue;
+      (_byName[summary.sourceName.trim()] ??= []).add(summary);
+      if (summary.id == id) {
+        _loaded = summary;
+      } else {
+        _others.add(summary);
+      }
+    }
+    _rowInputs = null;
+  }
+
+  @override
   Widget build(BuildContext context) {
     final t = context.t;
+    final tunnelStatus = widget.tunnelStatus;
+    final editorHasUnsavedChanges = widget.editorHasUnsavedChanges;
     final tunnelBlocked = profileMutationBlockedByTunnelAuthority(
       state: tunnelStatus.lifecycle.state,
       session: tunnelStatus.lifecycle.session,
     );
-    final blocked = busy || tunnelBlocked || editorHasUnsavedChanges;
-    final canSwitchConnected = !busy &&
+    final blocked = widget.busy || tunnelBlocked || editorHasUnsavedChanges;
+    final canSwitchConnected = !widget.busy &&
         !editorHasUnsavedChanges &&
-        onSwitchConnectedProfile != null &&
+        widget.onSwitchConnectedProfile != null &&
         tunnelStatus.lifecycle.state == TunnelLifecycleStateView.running &&
         tunnelStatus.lifecycle.sessionCursor != null &&
         tunnelStatus.lifecycle.hostStateVersion != null &&
-        tunnelStatus.lifecycle.profileId == currentProfile?.id &&
+        tunnelStatus.lifecycle.profileId == widget.currentProfile?.id &&
         tunnelStatus.preparingStart == null;
-    final items = profiles
-        .where((summary) => summary.id.isNotEmpty)
-        .toList(growable: false);
-    final nameCounts = <String, int>{};
-    for (final summary in items) {
-      final name = summary.sourceName.trim();
-      nameCounts[name] = (nameCounts[name] ?? 0) + 1;
+    _indexCatalog();
+    final count = _others.length + (_loaded == null ? 0 : 1);
+    final listHeight =
+        _others.length > 6 ? MediaQuery.sizeOf(context).height * .60 : null;
+    final inputs = (blocked, canSwitchConnected, t.language, listHeight);
+    if (_rowInputs != inputs) {
+      _rowInputs = inputs;
+      Widget row(ProfileSummaryView summary) {
+        final names = _byName[summary.sourceName.trim()]!;
+        return _ProfileSummaryTile(
+          summary: summary,
+          active: summary.active,
+          loaded: summary.id == _loadedId,
+          enabled: !blocked,
+          onSwitchConnected: canSwitchConnected && !summary.active
+              ? () => widget.onSwitchConnectedProfile?.call(summary)
+              : null,
+          recordContext: names.length > 1
+              ? profileRecordContext(summary, t, profiles: names)
+              : null,
+          onSelect: () => widget.onSelectProfile(summary),
+          onRename: () => widget.onRenameProfile(summary),
+          onDelete: () => widget.onDeleteProfile(summary),
+        );
+      }
+
+      _loadedRow = _loaded == null ? null : row(_loaded!);
+      _savedRows = listHeight == null
+          ? Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              spacing: 8,
+              children: [for (final summary in _others) row(summary)])
+          : SizedBox(
+              height: listHeight,
+              child: ListView.separated(
+                primary: false,
+                padding: EdgeInsets.zero,
+                itemCount: _others.length,
+                itemBuilder: (_, index) => row(_others[index]),
+                separatorBuilder: (_, __) => const SizedBox(height: 8),
+              ));
     }
-    final displayed = [
-      ...items.where((item) => item.id == currentProfile?.id),
-      ...items.where((item) => item.id != currentProfile?.id),
-    ];
     return ExperienceSection(
       child: Padding(
         padding: const EdgeInsets.all(NetPilotSpacing.md),
@@ -195,13 +261,12 @@ class ProfileManagerCard extends StatelessWidget {
                         style: Theme.of(context).textTheme.titleMedium),
                   ),
                 ),
-                Text('${items.length}',
+                Text('$count',
                     style: Theme.of(context).textTheme.labelLarge?.copyWith(
                         color: Theme.of(context).colorScheme.onSurfaceVariant)),
               ],
             ),
-            if (editorHasUnsavedChanges ||
-                tunnelBlocked && items.length > 1) ...[
+            if (editorHasUnsavedChanges || tunnelBlocked && count > 1) ...[
               const SizedBox(height: 6),
               Text(
                 editorHasUnsavedChanges
@@ -215,27 +280,12 @@ class ProfileManagerCard extends StatelessWidget {
               ),
             ],
             const SizedBox(height: 12),
-            for (final summary in displayed) ...[
-              _ProfileSummaryTile(
-                summary: summary,
-                active: summary.active,
-                loaded: summary.id == currentProfile?.id,
-                enabled: !blocked,
-                onSwitchConnected: canSwitchConnected && !summary.active
-                    ? () => onSwitchConnectedProfile!(summary)
-                    : null,
-                recordContext: nameCounts[summary.sourceName.trim()]! > 1
-                    ? profileRecordContext(summary, t, profiles: items)
-                    : null,
-                onSelect: () => onSelectProfile(summary),
-                onRename: () => onRenameProfile(summary),
-                onDelete: () => onDeleteProfile(summary),
-              ),
-              if (summary.id == currentProfile?.id &&
-                  currentProfileActions != null)
-                currentProfileActions!,
-              if (summary != displayed.last) const SizedBox(height: 8),
+            if (_loadedRow != null) ...[
+              _loadedRow!,
+              if (widget.currentProfileActions case final actions?) actions,
+              if (_others.isNotEmpty) const SizedBox(height: 8),
             ],
+            if (_others.isNotEmpty) _savedRows!,
           ],
         ),
       ),

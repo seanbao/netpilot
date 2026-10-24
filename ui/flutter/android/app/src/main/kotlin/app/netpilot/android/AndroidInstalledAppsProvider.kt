@@ -1,7 +1,9 @@
 package app.netpilot.android
 
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.ApplicationInfo
 import android.graphics.Bitmap
 import android.graphics.Canvas
@@ -17,13 +19,18 @@ internal data class AndroidInstalledApp(
     val isSystem: Boolean = false,
 )
 
-/** A bounded, on-demand launcher inventory. No installed-app telemetry is retained or exported. */
+/** A bounded launcher inventory shared by the two local app-list readers. */
 internal class AndroidInstalledAppsProvider(
     private val ownPackageName: String,
+    private val locale: () -> String = { Locale.getDefault().toLanguageTag() },
+    private val nowMs: () -> Long = { System.nanoTime() / 1_000_000 },
     private val query: () -> List<AndroidInstalledApp>,
 ) {
-    fun listInstalledApps(): ListInstalledAppsResponse {
-        return ListInstalledAppsResponse.newBuilder().addAllApps(installedApps().map { app ->
+    private data class Snapshot(val locale: String, val atMs: Long, val apps: List<AndroidInstalledApp>)
+    private var snapshot: Snapshot? = null
+
+    fun listInstalledApps(refresh: Boolean = false): ListInstalledAppsResponse {
+        return ListInstalledAppsResponse.newBuilder().addAllApps(installedApps(refresh).map { app ->
             InstalledApp.newBuilder().setPackageName(app.packageName).setLabel(app.label).build()
         }).build()
     }
@@ -31,7 +38,18 @@ internal class AndroidInstalledAppsProvider(
     fun installedAppKinds(): Map<String, Boolean> =
         installedApps().associate { it.packageName to it.isSystem }
 
-    private fun installedApps(): List<AndroidInstalledApp> {
+    @Synchronized
+    fun invalidate() { snapshot = null }
+
+    @Synchronized
+    private fun installedApps(refresh: Boolean = false): List<AndroidInstalledApp> {
+        val language = locale()
+        val now = nowMs()
+        val cached = snapshot
+        if (!refresh && cached != null && cached.locale == language && now - cached.atMs in 0 until SNAPSHOT_TTL_MS) {
+            return cached.apps
+        }
+        snapshot = null
         val apps = query().asSequence()
             .filter { it.packageName != ownPackageName && validPackageName(it.packageName) }
             .distinctBy { it.packageName }
@@ -42,20 +60,34 @@ internal class AndroidInstalledAppsProvider(
             .sortedWith(compareBy<AndroidInstalledApp> { it.label.lowercase(Locale.ROOT) }.thenBy { it.packageName })
             .toList()
         check(apps.size <= MAX_APPS) { "installed application inventory exceeds the supported limit" }
+        snapshot = Snapshot(language, nowMs(), apps)
         return apps
     }
 
     companion object {
         const val MAX_APPS = 512
         const val MAX_LABEL = 200
+        private const val SNAPSHOT_TTL_MS = 5_000L
         private val PACKAGE = Regex("[A-Za-z][A-Za-z0-9_]*(\\.[A-Za-z][A-Za-z0-9_]*)+")
 
         fun validPackageName(value: String): Boolean =
             value.length <= 255 && PACKAGE.matches(value)
 
+        private val providers = mutableMapOf<Int, AndroidInstalledAppsProvider>()
+
         fun production(context: Context): AndroidInstalledAppsProvider {
             val application = context.applicationContext
-            return AndroidInstalledAppsProvider(application.packageName) {
+            // An application's Android UID includes its user. Both bridge channels use this provider.
+            return forUser(application.applicationInfo.uid) { create(application) }
+        }
+
+        @Synchronized
+        fun forUser(applicationUid: Int, create: () -> AndroidInstalledAppsProvider): AndroidInstalledAppsProvider =
+            providers.getOrPut(applicationUid, create)
+
+        private fun create(application: Context): AndroidInstalledAppsProvider {
+            val provider = AndroidInstalledAppsProvider(application.packageName,
+                locale = { application.resources.configuration.locales.toLanguageTags() }) {
                 val manager = application.packageManager
                 val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
                 @Suppress("DEPRECATION")
@@ -70,6 +102,16 @@ internal class AndroidInstalledAppsProvider(
                     )
                 }
             }
+            val filter = IntentFilter().apply {
+                addAction(Intent.ACTION_PACKAGE_ADDED)
+                addAction(Intent.ACTION_PACKAGE_REMOVED)
+                addAction(Intent.ACTION_PACKAGE_CHANGED)
+                addDataScheme("package")
+            }
+            application.registerReceiver(object : BroadcastReceiver() {
+                override fun onReceive(context: Context, intent: Intent) = provider.invalidate()
+            }, filter)
+            return provider
         }
     }
 }

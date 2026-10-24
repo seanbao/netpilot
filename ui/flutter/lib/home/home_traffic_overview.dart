@@ -95,7 +95,8 @@ class HomeTrafficOverview extends StatefulWidget {
   final PathProbeResultView? pathProbeResult;
   final bool probeInProgress;
   final VoidCallback? onProbePaths;
-  final Future<PathProbeResultView?> Function(String groupName)? onProbeGroup;
+  final Future<HomeSelectorProbeResult?> Function(String groupName)?
+      onProbeGroup;
   final VoidCallback? onConfigureAdaptiveRouting;
   final ValueChanged<TargetIdentityView>? onOpen;
   final ValueChanged<TargetIdentityView>? onOpenWorkspaceTarget;
@@ -213,13 +214,9 @@ class _HomeTrafficOverviewState extends State<HomeTrafficOverview>
   bool _browsingConnections = false;
   final _connectionChanges = ValueNotifier(0);
   final _closedObservationIds = <String>{};
-  (
-    ProfileView?,
-    RuntimeEvidenceOwner,
-    String?,
-    CoreStateVersionView?,
-    List<RuntimeObservationView>?
-  )? _projectionKey;
+  int _rowRevision = 0;
+  int _ownerRevision = 0;
+  (ProfileView?, RuntimeEvidenceOwner, String?, bool, int)? _projectionKey;
   late _HomeTrafficProjection _projection;
 
   bool get _active =>
@@ -313,6 +310,7 @@ class _HomeTrafficOverviewState extends State<HomeTrafficOverview>
         _awaitingReadback.removeWhere((name, action) =>
             selectorReadbackMatches(result.groups[name], action));
       });
+      _selectorFreshness?.cancel();
       _selectorFreshness = Timer(const Duration(seconds: 3), () {});
       _selectorChanges.value++;
       return result;
@@ -376,9 +374,11 @@ class _HomeTrafficOverviewState extends State<HomeTrafficOverview>
       _restart();
     }
     if (ownerChanged || authorityChanged) unawaited(_readLiveSelectors());
+    final version = _snapshot?.stateVersion;
     if (ownerChanged ||
         authorityChanged ||
-        oldWidget.minimumStateVersion != widget.minimumStateVersion) {
+        version?.covers(oldWidget.minimumStateVersion) !=
+            version?.covers(widget.minimumStateVersion)) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted && _browsingConnections) _connectionChanges.value++;
       });
@@ -437,10 +437,13 @@ class _HomeTrafficOverviewState extends State<HomeTrafficOverview>
     }
   }
 
-  void _updateLiveTelemetry(AndroidLiveConnectionTelemetry? telemetry) {
+  bool _updateLiveTelemetry(AndroidLiveConnectionTelemetry? telemetry) {
     final previous = _liveTelemetry;
     final sample = telemetry?.throughput;
     final sameProducer = telemetry?.producerEpoch == previous?.producerEpoch;
+    final changedOwners =
+        !sameProducer || !mapEquals(previous?.owners, telemetry?.owners);
+    if (changedOwners) _ownerRevision++;
     if (!sameProducer || sample == null) {
       _throughput.clear();
     }
@@ -450,6 +453,7 @@ class _HomeTrafficOverviewState extends State<HomeTrafficOverview>
       _throughput.add(sample);
     }
     _liveTelemetry = telemetry;
+    return changedOwners;
   }
 
   Future<void> _read() async {
@@ -463,6 +467,7 @@ class _HomeTrafficOverviewState extends State<HomeTrafficOverview>
         _readLiveTelemetry(),
       ).wait;
       if (!current()) return;
+      final wasFresh = _hasFreshSnapshot;
       final minimum = widget.minimumStateVersion;
       if (snapshot.profileId != widget.owner.profileId ||
           !snapshot.stateVersion.sameLineage(minimum)) {
@@ -472,6 +477,7 @@ class _HomeTrafficOverviewState extends State<HomeTrafficOverview>
           _needsFreshRead = true;
           _failed = true;
         });
+        if (_browsingConnections && wasFresh) _connectionChanges.value++;
         return;
       }
       final previousVersion = _snapshot?.stateVersion;
@@ -485,19 +491,28 @@ class _HomeTrafficOverviewState extends State<HomeTrafficOverview>
       // version alone cannot identify them: live bytes and custody can change
       // without a commit.
       final previous = _snapshot;
-      final sameRows = _hasFreshSnapshot &&
-          previous != null &&
-          previous.stateVersion == snapshot.stateVersion &&
-          previous.selectorOverrides.controlRevision ==
-              snapshot.selectorOverrides.controlRevision &&
-          mapEquals(previous.selectorOverrides.selections,
-              snapshot.selectorOverrides.selections) &&
+      final sameRows = previous != null &&
           _sameRows(
               previous.observations, snapshot.observations, _sameObservation);
-      if (sameRows && identical(telemetry, _liveTelemetry)) return;
+      final sameConfig = previous?.stateVersion == snapshot.stateVersion &&
+          previous!.selectorOverrides.controlRevision ==
+              snapshot.selectorOverrides.controlRevision &&
+          mapEquals(previous.selectorOverrides.selections,
+              snapshot.selectorOverrides.selections);
+      final hadChart = _throughput.length >= 2;
+      final ownersChanged = _updateLiveTelemetry(telemetry);
+      if (sameRows &&
+          sameConfig &&
+          wasFresh &&
+          !ownersChanged &&
+          (hadChart == (_throughput.length >= 2) ||
+              _currentProjection.scene.connections.isNotEmpty)) {
+        return;
+      }
       final previousControlRevision = _selectorOverrides.controlRevision;
       setState(() {
-        if (!sameRows) _snapshot = snapshot;
+        if (!sameRows) _rowRevision++;
+        _snapshot = snapshot;
         if (_closedObservationIds.isNotEmpty) {
           for (final observation in snapshot.observations) {
             if (!observation.active) {
@@ -505,27 +520,30 @@ class _HomeTrafficOverviewState extends State<HomeTrafficOverview>
             }
           }
         }
-        _updateLiveTelemetry(telemetry);
         _failed = false;
         _needsFreshRead = false;
       });
+      if (_browsingConnections && (!sameRows || !wasFresh || ownersChanged)) {
+        _connectionChanges.value++;
+      }
       if (_selectorOverrides.controlRevision != previousControlRevision) {
         _selectorChanges.value++;
       }
     } catch (_) {
       if (current()) {
+        final wasFresh = _hasFreshSnapshot;
         setState(() {
           _needsFreshRead = true;
           _failed = true;
           _updateLiveTelemetry(null);
         });
+        if (_browsingConnections && wasFresh) _connectionChanges.value++;
       }
     } finally {
       if (current()) {
         _reading = false;
         _refresh?.cancel();
         _refresh = Timer(const Duration(seconds: 8), () => unawaited(_read()));
-        if (_browsingConnections) _connectionChanges.value++;
       }
     }
   }
@@ -533,6 +551,7 @@ class _HomeTrafficOverviewState extends State<HomeTrafficOverview>
   @override
   void dispose() {
     _refresh?.cancel();
+    _throughput.dispose();
     _invalidateSelectorRead();
     WidgetsBinding.instance.removeObserver(this);
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -553,8 +572,9 @@ class _HomeTrafficOverviewState extends State<HomeTrafficOverview>
       widget.profile,
       widget.owner,
       snapshot?.profileId,
-      snapshot?.stateVersion,
-      snapshot?.observations,
+      snapshot?.stateVersion.covers(widget.owner.artifact.sourceStateVersion) ==
+          true,
+      _rowRevision,
     );
     if (_projectionKey != projectionKey) {
       _projection = _HomeTrafficProjection(HomeNetworkScene.build(
@@ -869,10 +889,35 @@ class _HomeTrafficOverviewState extends State<HomeTrafficOverview>
                 if (!canSwitchSelector() || widget.probeInProgress) {
                   return null;
                 }
+                final generation = _selectorReadGeneration;
                 final result = await widget.onProbeGroup?.call(group.name);
-                if (!sameSceneOwner()) return null;
-                await _readLiveSelectors(force: true);
-                return result;
+                if (!canSwitchSelector() ||
+                    !_foreground ||
+                    generation != _selectorReadGeneration) {
+                  return null;
+                }
+                final previous = _liveSelectors;
+                final verified = result?.selectors.groups[group.name];
+                if (result == null ||
+                    previous == null ||
+                    verified == null ||
+                    result.measurements.profileId != owner.profileId ||
+                    previous.ownerEpoch != result.selectors.ownerEpoch ||
+                    previous.proxyRevision != result.selectors.proxyRevision ||
+                    !_liveSelectionCurrent(group.name)) {
+                  await _readLiveSelectors(force: true);
+                  return null;
+                }
+                if (_selectorRequest != null) _invalidateSelectorRead();
+                // Only this group's post-probe state was returned. Keep the
+                // other groups' freshness deadline and pending readbacks.
+                setState(() => _liveSelectors = LiveSelectorGroupsView(
+                    tunnelRunning: true,
+                    ownerEpoch: previous.ownerEpoch,
+                    proxyRevision: previous.proxyRevision,
+                    groups: {...previous.groups, group.name: verified}));
+                _selectorChanges.value++;
+                return result.measurements;
               },
         memberTypes: {
           for (final node in widget.profile?.nodes ?? const <NodeView>[])
@@ -987,12 +1032,17 @@ class _HomeTrafficOverviewState extends State<HomeTrafficOverview>
       _browsingConnections = live;
       if (live && _refresh?.isActive != true) unawaited(_read());
       final onlyRerouted = _onlyRerouted;
-      List<HomeNetworkConnection> lines(_HomeTrafficProjection current) =>
-          (group?.call(current) ??
-                  (onlyRerouted ? current.rerouted : current.scene.connections))
-              .toList()
-            ..sort((a, b) =>
-                b.observation.lastEventAt.compareTo(a.observation.lastEventAt));
+      _HomeTrafficProjection? sortedProjection;
+      late List<HomeNetworkConnection> sortedLines;
+      List<HomeNetworkConnection> lines(_HomeTrafficProjection current) {
+        if (identical(sortedProjection, current)) return sortedLines;
+        sortedProjection = current;
+        return sortedLines = (group?.call(current) ??
+                (onlyRerouted ? current.rerouted : current.scene.connections))
+            .toList()
+          ..sort((a, b) =>
+              b.observation.lastEventAt.compareTo(a.observation.lastEventAt));
+      }
 
       final HomeNetworkConnection? line;
       try {
@@ -1007,6 +1057,7 @@ class _HomeTrafficOverviewState extends State<HomeTrafficOverview>
               : text('搜索目标或出口', 'Search destinations or exits'),
           items: lines(projection),
           changes: live ? _connectionChanges : null,
+          searchRevision: () => _ownerRevision,
           liveItems: live
               ? () => sameSceneOwner() && _hasFreshSnapshot
                   ? lines(_currentProjection)
@@ -1261,7 +1312,7 @@ class _HomeTrafficOverviewState extends State<HomeTrafficOverview>
           telemetry: telemetry,
           loadAppIcon: widget.loadAppIcon,
           onClearTargetMemory: widget.onClearTargetMemory,
-          throughput: _hasFreshSnapshot ? _throughput.samples : const [],
+          throughput: _hasFreshSnapshot ? _throughput : null,
           pathProbeResult: currentProbe(),
           selectorOverrides: _selectorOverrides,
           liveSelectorGroups: _liveSelectors?.groups ?? const {},
@@ -1344,6 +1395,7 @@ class _HomeTrafficOverviewState extends State<HomeTrafficOverview>
     required String searchLabel,
     required List<T> items,
     List<T> Function()? liveItems,
+    int Function()? searchRevision,
     required IconData icon,
     required String Function(T) name,
     required String Function(T) searchPath,
@@ -1378,6 +1430,7 @@ class _HomeTrafficOverviewState extends State<HomeTrafficOverview>
                 searchLabel: searchLabel,
                 icon: icon,
                 items: liveItems?.call() ?? items,
+                searchRevision: searchRevision?.call(),
                 name: name,
                 description: description,
                 searchPath: searchPath,
@@ -1492,6 +1545,7 @@ class _HomeNetworkChoices<T> extends StatefulWidget {
     required this.searchLabel,
     required this.icon,
     required this.items,
+    this.searchRevision,
     required this.name,
     required this.searchPath,
     required this.tag,
@@ -1510,6 +1564,7 @@ class _HomeNetworkChoices<T> extends StatefulWidget {
   final String title, closeLabel, searchLabel;
   final IconData icon;
   final List<T> items;
+  final int? searchRevision;
   final String Function(T) name, searchPath;
   final ({String label, bool technical}) Function(T) tag;
   final String Function(T)? description, count;
@@ -1532,6 +1587,8 @@ class _HomeNetworkChoicesState<T> extends State<_HomeNetworkChoices<T>> {
   final _inventoryFocus = FocusScopeNode();
   FocusNode? _returnFocus;
   Widget? _picker;
+  (List<T>, String, AppLanguage, int?)? _filterKey;
+  late List<T> _filtered;
   late Object? _selectedIdentity =
       switch (widget.initialSelection ?? widget.items.firstOrNull) {
     final initial? => _identity(initial),
@@ -1595,13 +1652,17 @@ class _HomeNetworkChoicesState<T> extends State<_HomeNetworkChoices<T>> {
 
   Widget _buildSheet(BuildContext context, BoxConstraints constraints) {
     final query = _search.text.trim().toLowerCase();
-    final matches = widget.unavailable != null
-        ? <T>[]
-        : query.isEmpty
-            ? widget.items
-            : widget.items
-                .where((item) => _matches(item, query))
-                .toList(growable: false);
+    final key =
+        (widget.items, query, context.appLanguage, widget.searchRevision);
+    if (_filterKey != key) {
+      _filterKey = key;
+      _filtered = query.isEmpty
+          ? widget.items
+          : widget.items
+              .where((item) => _matches(item, query))
+              .toList(growable: false);
+    }
+    final matches = widget.unavailable == null ? _filtered : <T>[];
     final zh = context.t.isZh;
     final pane = widget.detailPane;
     final split = pane != null && constraints.maxWidth >= 760;

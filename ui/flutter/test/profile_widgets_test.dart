@@ -7,6 +7,36 @@ import 'package:netpilot/profile/profile_widgets.dart';
 import 'support/tunnel_status_fixtures.dart';
 
 void main() {
+  testWidgets(
+      'long saved catalogs build visible rows and keep the loaded profile first',
+      (tester) async {
+    final profiles = [
+      for (var n = 0; n < 80; n++) _summary('id-$n', 'file-$n.yaml')
+    ];
+    final loaded = _profile('id-79', 'file-79.yaml');
+    Widget catalog() => _wrap(ProfileManagerCard(
+        profiles: profiles,
+        currentProfile: loaded,
+        busy: false,
+        tunnelStatus: TunnelStatusView.stopped(),
+        onSelectProfile: (_) {},
+        onRenameProfile: (_) {},
+        onDeleteProfile: (_) {}));
+    await tester.pumpWidget(catalog());
+    final first = find.text('file-0.yaml');
+    expect(tester.getTopLeft(find.text('file-79.yaml')).dy,
+        lessThan(tester.getTopLeft(first).dy));
+    expect(find.text('file-55.yaml'), findsNothing);
+    final firstWidget = tester.widget(first);
+    await tester.pumpWidget(catalog());
+    expect(tester.widget(first), same(firstWidget));
+    final scrollable = find.descendant(
+        of: find.byType(ListView), matching: find.byType(Scrollable));
+    await tester.scrollUntilVisible(find.text('file-55.yaml'), 450,
+        scrollable: scrollable);
+    expect(find.text('file-55.yaml'), findsOneWidget);
+  });
+
   testWidgets('ProfileManagerCard renders summaries and emits actions',
       (tester) async {
     _useLargeViewport(tester);

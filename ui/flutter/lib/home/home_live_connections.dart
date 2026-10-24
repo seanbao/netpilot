@@ -62,9 +62,13 @@ class _LiveConnectionProjection {
       hasUnknownSource |=
           line.observation.routeSource == RuntimeRouteSource.unknown;
       for (final node in line.nodeIds) {
-        byNode.putIfAbsent(node, () => []).add(line);
+        final stats = nodeStats.putIfAbsent(node, _NodeStats.new);
         if (line.observation.active) {
-          activeByNode.update(node, (count) => count + 1, ifAbsent: () => 1);
+          stats.active++;
+          stats.hasError |=
+              line.quality == HomeNetworkConnectionQuality.needsAttention;
+          stats.attention |= needsAttention;
+          stats.rerouted |= isRerouted;
         }
       }
       if (line.observation.active) {
@@ -80,8 +84,8 @@ class _LiveConnectionProjection {
     int compareNodes(HomeNetworkNode a, HomeNetworkNode b) {
       final selectors = compareHomeSelectorPriority(a, b);
       if (selectors != 0) return selectors;
-      final count =
-          (activeByNode[b.id] ?? 0).compareTo(activeByNode[a.id] ?? 0);
+      final count = (nodeStats[b.id]?.active ?? 0)
+          .compareTo(nodeStats[a.id]?.active ?? 0);
       if (count != 0) return count;
       final name = a.name.compareTo(b.name);
       return name != 0 ? name : a.kind.index.compareTo(b.kind.index);
@@ -101,8 +105,7 @@ class _LiveConnectionProjection {
 
   final List<HomeNetworkConnection> lines;
   final Map<String, HomeNetworkNode> byId;
-  final byNode = <String, List<HomeNetworkConnection>>{};
-  final activeByNode = <String, int>{};
+  final nodeStats = <String, _NodeStats>{};
   final activeByExit = <String, int>{};
   final nodes = <HomeNetworkNode>[];
   final distinct = <TargetIdentityView, HomeNetworkConnection>{};
@@ -115,6 +118,21 @@ class _LiveConnectionProjection {
   bool hasError = false, hasUnknownSource = false;
 }
 
+class _NodeStats {
+  int active = 0;
+  bool hasError = false, attention = false, rerouted = false;
+}
+
+class _NodeTraffic {
+  final bytes = ValueNotifier<RuntimeNodeTrafficView?>(null);
+  final fraction = ValueNotifier<double?>(null);
+
+  void dispose() {
+    bytes.dispose();
+    fraction.dispose();
+  }
+}
+
 class HomeLiveConnections extends StatefulWidget {
   const HomeLiveConnections({
     super.key,
@@ -123,7 +141,7 @@ class HomeLiveConnections extends StatefulWidget {
     this.telemetry,
     this.loadAppIcon,
     this.onClearTargetMemory,
-    this.throughput = const [],
+    this.throughput,
     this.desktopOwnerEpoch,
     required this.onInspectNode,
     required this.onInspectLine,
@@ -151,7 +169,7 @@ class HomeLiveConnections extends StatefulWidget {
   final AndroidLiveConnectionTelemetry? telemetry;
   final AppLauncherIconLoader? loadAppIcon;
   final ClearTargetMemory? onClearTargetMemory;
-  final List<LiveThroughputSample> throughput;
+  final ValueListenable<List<LiveThroughputSample>>? throughput;
   final ValueChanged<HomeNetworkNode> onInspectNode;
   final ValueChanged<HomeNetworkConnection> onInspectLine;
   final VoidCallback onBrowseNodes, onBrowseLines, onOpenMap;
@@ -180,6 +198,53 @@ class _HomeLiveConnectionsState extends State<HomeLiveConnections> {
   late _LiveConnectionProjection _projection;
   PathProbeResultView? _lastProbe;
   Map<(String, String), PathProbeItemView> _measurements = const {};
+
+  final _nodeTraffic = <String, _NodeTraffic>{};
+
+  @override
+  void initState() {
+    super.initState();
+    widget.sessionTraffic?.addListener(_updateNodeTraffic);
+  }
+
+  @override
+  void didUpdateWidget(HomeLiveConnections oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.sessionTraffic != oldWidget.sessionTraffic) {
+      oldWidget.sessionTraffic?.removeListener(_updateNodeTraffic);
+      widget.sessionTraffic?.addListener(_updateNodeTraffic);
+      _updateNodeTraffic();
+    }
+  }
+
+  void _updateNodeTraffic() {
+    final totals = widget.sessionTraffic?.value;
+    var peak = 0;
+    for (final name in _nodeTraffic.keys) {
+      final bytes = totals?[name];
+      if (bytes != null && bytes.upload + bytes.download > peak) {
+        peak = bytes.upload + bytes.download;
+      }
+    }
+    for (final entry in _nodeTraffic.entries) {
+      final bytes = totals?[entry.key];
+      entry.value.bytes.value = bytes;
+      entry.value.fraction.value = bytes == null
+          ? null
+          : peak == 0
+              ? 0.0
+              : (bytes.upload + bytes.download) / peak;
+    }
+  }
+
+  @override
+  void dispose() {
+    widget.sessionTraffic?.removeListener(_updateNodeTraffic);
+    for (final traffic in _nodeTraffic.values) {
+      traffic.dispose();
+    }
+    super.dispose();
+  }
 
   Widget? _selectorControl(HomeNetworkNode node) {
     final group = node.selectorGroup;
@@ -236,6 +301,16 @@ class _HomeLiveConnectionsState extends State<HomeLiveConnections> {
     if (_projectionKey != projectionKey) {
       _projection = _LiveConnectionProjection(widget.scene, missingExit);
       _projectionKey = projectionKey;
+      final names = {for (final node in _projection.nodes) node.name};
+      _nodeTraffic.removeWhere((name, signals) {
+        if (names.contains(name)) return false;
+        signals.dispose();
+        return true;
+      });
+      for (final name in names) {
+        _nodeTraffic.putIfAbsent(name, _NodeTraffic.new);
+      }
+      _updateNodeTraffic();
     }
     final projection = _projection;
     if (_lastProbe != widget.pathProbeResult) {
@@ -560,19 +635,14 @@ class _HomeLiveConnectionsState extends State<HomeLiveConnections> {
           20;
       const tileGap = 6.0;
       final twoColumns = matrixWidth >= 224 && !scaled;
-      Widget buildNodeGrid(Map<String, RuntimeNodeTrafficView>? totals) {
-        final maxNodeBytes = projection.nodes.fold<int>(0, (peak, node) {
-          final t = totals?[node.name];
-          final total = t == null ? 0 : t.upload + t.download;
-          return total > peak ? total : peak;
-        });
+      Widget buildNodeGrid() {
         Widget nodeTile(HomeNetworkNode node) => KeyedSubtree(
               key: ValueKey((node.kind, node.name)),
               child: _NodeCell(
                 key: ValueKey(node.id),
                 node: node,
-                lines: projection.byNode[node.id] ?? const [],
-                traffic: totals?[node.name],
+                stats: projection.nodeStats[node.id],
+                traffic: _nodeTraffic[node.name]!,
                 probe: current && node.configured
                     ? _measurements[(
                         node.kind == HomeNetworkNodeKind.group
@@ -581,7 +651,6 @@ class _HomeLiveConnectionsState extends State<HomeLiveConnections> {
                         node.name
                       )]
                     : null,
-                maxTrafficBytes: maxNodeBytes,
                 current: current,
                 onTap: () => widget.onInspectNode(node),
                 selectorControl: _selectorControl(node),
@@ -625,9 +694,7 @@ class _HomeLiveConnectionsState extends State<HomeLiveConnections> {
           order: 1,
           child: panel(
             text('出口与策略组', 'Exits and groups'),
-            ValueListenableBuilder(
-                valueListenable: traffic,
-                builder: (_, totals, __) => buildNodeGrid(totals)),
+            buildNodeGrid(),
             showProbe
                 ? Wrap(alignment: WrapAlignment.end, spacing: 3, children: [
                     _PanelLink(
@@ -772,11 +839,15 @@ class _HomeLiveConnectionsState extends State<HomeLiveConnections> {
             Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
               if (widget.observationNotice case final notice?)
                 Text(notice, style: theme.textTheme.labelSmall),
-              if (current && widget.throughput.length >= 2)
-                Padding(
-                  padding: const EdgeInsets.only(bottom: 6),
-                  child: ThroughputSparkline(samples: widget.throughput),
-                ),
+              if (current && widget.throughput != null)
+                ValueListenableBuilder(
+                    valueListenable: widget.throughput!,
+                    builder: (_, samples, __) => samples.length < 2
+                        ? const SizedBox.shrink()
+                        : Padding(
+                            padding: const EdgeInsets.only(bottom: 6),
+                            child: ThroughputSparkline(samples: samples),
+                          )),
               if (learned != null)
                 Padding(
                   padding: const EdgeInsets.only(bottom: 6),
@@ -1365,20 +1436,18 @@ class _NodeCell extends StatelessWidget {
   const _NodeCell({
     super.key,
     required this.node,
-    required this.lines,
+    required this.stats,
     required this.traffic,
     required this.probe,
-    required this.maxTrafficBytes,
     required this.current,
     required this.onTap,
     this.selectorControl,
   });
 
   final HomeNetworkNode node;
-  final List<HomeNetworkConnection> lines;
-  final RuntimeNodeTrafficView? traffic;
+  final _NodeStats? stats;
+  final _NodeTraffic traffic;
   final PathProbeItemView? probe;
-  final int maxTrafficBytes;
   final bool current;
   final VoidCallback onTap;
   final Widget? selectorControl;
@@ -1387,31 +1456,17 @@ class _NodeCell extends StatelessWidget {
   Widget build(BuildContext context) {
     final t = context.t;
     final theme = Theme.of(context);
-    final active = lines.where((line) => line.observation.active);
-    final count = active.length;
-    final hasError = current &&
-        active.any((line) =>
-            line.quality == HomeNetworkConnectionQuality.needsAttention);
-    final hasAttention = current && active.any(_attention);
-    final rerouted = current && active.any(_rerouted);
+    final count = stats?.active ?? 0;
+    final hasError = current && stats?.hasError == true;
+    final hasAttention = current && stats?.attention == true;
+    final rerouted = current && stats?.rerouted == true;
     final attentionTone =
         hasError ? ExperienceTone.error : ExperienceTone.caution;
     final (:label, :technical) = homeNetworkNodeTag(context, node);
-    final idle = lines.isEmpty && traffic == null;
-    final totalBytes =
-        traffic == null ? 0 : traffic!.upload + traffic!.download;
-    final activityFill =
-        current && maxTrafficBytes > 0 ? totalBytes / maxTrafficBytes : 0.0;
-    final trafficLabel = traffic == null
-        ? (idle
-            ? (current ? (t.isZh ? '待命' : 'Standby') : '—')
-            : (t.isZh ? '已记录' : 'Observed'))
-        : '↑${formatByteCount(traffic!.upload)} ↓${formatByteCount(traffic!.download)}';
     final caption = theme.textTheme.labelSmall
         ?.copyWith(fontSize: 10.5, color: NetPilotTheme.graphMuted);
     final monoCaption =
         caption?.copyWith(fontFamily: 'monospace', fontSize: 10.2);
-    final barDuration = ExperienceMotion.inspection(context);
     final protocol = ExperienceStatusPill(label: label, monospace: technical);
     final measurement = probe;
     final latency =
@@ -1491,12 +1546,23 @@ class _NodeCell extends StatelessWidget {
                 ),
               ),
               const SizedBox(height: 4),
-              Tooltip(
-                message: trafficLabel,
-                child: Text(trafficLabel,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: traffic != null ? monoCaption : caption),
+              ValueListenableBuilder(
+                valueListenable: traffic.bytes,
+                builder: (_, bytes, __) {
+                  final label = bytes != null
+                      ? '↑${formatByteCount(bytes.upload)} ↓${formatByteCount(bytes.download)}'
+                      : stats != null
+                          ? (t.isZh ? '已记录' : 'Observed')
+                          : current
+                              ? (t.isZh ? '待命' : 'Standby')
+                              : '—';
+                  return Tooltip(
+                      message: label,
+                      child: Text(label,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: bytes != null ? monoCaption : caption));
+                },
               ),
               const SizedBox(height: 4),
               if (latency != null)
@@ -1519,46 +1585,36 @@ class _NodeCell extends StatelessWidget {
                 const SizedBox(height: 5),
                 selectorControl!,
               ],
-              if (current && traffic != null) ...[
-                const SizedBox(height: 5),
-                ClipRRect(
-                  borderRadius: BorderRadius.circular(999),
-                  child: SizedBox(
-                    height: 3,
-                    child: Stack(
-                      fit: StackFit.expand,
-                      children: [
-                        const ColoredBox(color: Color(0xffeef2f7)),
-                        TweenAnimationBuilder<double>(
-                          tween: Tween(
-                              begin: barDuration == Duration.zero
-                                  ? activityFill
-                                  : 0,
-                              end: activityFill),
-                          duration: barDuration == Duration.zero
-                              ? Duration.zero
-                              : const Duration(milliseconds: 420),
-                          curve: ExperienceMotion.curve,
-                          builder: (context, factor, _) => RepaintBoundary(
-                            child: CustomPaint(
-                              key: const ValueKey('home-node-traffic-fill'),
-                              painter: _NodeTrafficPainter(
-                                factor.clamp(0.0, 1.0),
-                                hasAttention
-                                    ? attentionTone
-                                        .palette(theme.colorScheme)
-                                        .$2
-                                    : NetPilotTheme.brand,
-                                Directionality.of(context),
-                              ),
-                            ),
+              if (current)
+                ValueListenableBuilder(
+                  valueListenable: traffic.fraction,
+                  builder: (context, fraction, _) => fraction == null
+                      ? const SizedBox.shrink()
+                      : Padding(
+                          padding: const EdgeInsets.only(top: 5),
+                          child: ClipRRect(
+                            borderRadius: BorderRadius.circular(999),
+                            child: SizedBox(
+                                height: 3,
+                                child: Stack(fit: StackFit.expand, children: [
+                                  const ColoredBox(color: Color(0xffeef2f7)),
+                                  _NodeTrafficBar(
+                                    fraction: fraction,
+                                    color: hasAttention
+                                        ? attentionTone
+                                            .palette(theme.colorScheme)
+                                            .$2
+                                        : NetPilotTheme.brand,
+                                    duration:
+                                        ExperienceMotion.inspection(context) ==
+                                                Duration.zero
+                                            ? Duration.zero
+                                            : const Duration(milliseconds: 420),
+                                  ),
+                                ])),
                           ),
                         ),
-                      ],
-                    ),
-                  ),
                 ),
-              ],
             ]),
           ),
         ),
@@ -1567,16 +1623,63 @@ class _NodeCell extends StatelessWidget {
   }
 }
 
-class _NodeTrafficPainter extends CustomPainter {
-  const _NodeTrafficPainter(this.fraction, this.color, this.direction);
-
+class _NodeTrafficBar extends ImplicitlyAnimatedWidget {
+  const _NodeTrafficBar(
+      {required this.fraction, required this.color, required super.duration})
+      : super(curve: ExperienceMotion.curve);
   final double fraction;
+  final Color color;
+
+  @override
+  ImplicitlyAnimatedWidgetState<_NodeTrafficBar> createState() =>
+      _NodeTrafficBarState();
+}
+
+class _NodeTrafficBarState
+    extends ImplicitlyAnimatedWidgetState<_NodeTrafficBar> {
+  Tween<double>? _fill;
+  late Animation<double> _fraction;
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.duration != Duration.zero && widget.fraction > 0) {
+      _fill!.begin = 0;
+      controller.forward();
+    }
+  }
+
+  @override
+  void forEachTween(TweenVisitor<dynamic> visitor) {
+    _fill = visitor(_fill, widget.fraction,
+        (value) => Tween<double>(begin: value as double)) as Tween<double>?;
+  }
+
+  @override
+  void didUpdateTweens() {
+    _fraction = _fill!.animate(animation);
+  }
+
+  @override
+  Widget build(BuildContext context) => RepaintBoundary(
+          child: CustomPaint(
+        key: const ValueKey('home-node-traffic-fill'),
+        painter: _NodeTrafficPainter(
+            _fraction, widget.color, Directionality.of(context)),
+      ));
+}
+
+class _NodeTrafficPainter extends CustomPainter {
+  _NodeTrafficPainter(this.fraction, this.color, this.direction)
+      : super(repaint: fraction);
+
+  final Animation<double> fraction;
   final Color color;
   final TextDirection direction;
 
   @override
   void paint(Canvas canvas, Size size) {
-    final width = size.width * fraction;
+    final width = size.width * fraction.value;
     final left = direction == TextDirection.rtl ? size.width - width : 0.0;
     canvas.drawRect(
         Rect.fromLTWH(left, 0, width, size.height), Paint()..color = color);

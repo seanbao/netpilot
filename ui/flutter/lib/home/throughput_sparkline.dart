@@ -1,4 +1,3 @@
-import 'dart:collection';
 import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
@@ -10,20 +9,23 @@ import '../bridge/live_connection_telemetry.dart';
 import '../diagnostics/value_formatters.dart';
 
 /// Updated only by successful foreground reads of the current native session.
-final class ThroughputHistory {
+final class ThroughputHistory
+    extends ValueNotifier<List<LiveThroughputSample>> {
+  ThroughputHistory() : super(const []);
   static const capacity = 28;
-
-  final _samples = ListQueue<LiveThroughputSample>(capacity);
-
-  int get length => _samples.length;
-  List<LiveThroughputSample> get samples => List.unmodifiable(_samples);
+  int get length => value.length;
+  List<LiveThroughputSample> get samples => value;
 
   void add(LiveThroughputSample sample) {
-    if (_samples.length == capacity) _samples.removeFirst();
-    _samples.addLast(sample);
+    value = List.unmodifiable([
+      ...value.skip(value.length == capacity ? 1 : 0),
+      sample,
+    ]);
   }
 
-  void clear() => _samples.clear();
+  void clear() {
+    if (value.isNotEmpty) value = const [];
+  }
 }
 
 class ThroughputSparkline extends StatelessWidget {

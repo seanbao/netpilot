@@ -675,6 +675,7 @@ class _LanProxySharingTileState extends State<_LanProxySharingTile>
                   child: Padding(
                     padding: const EdgeInsets.all(4),
                     child: NetPilotQrCode(
+                      dimension: 176,
                       matrix: matrix,
                       semanticLabel: zh ? '共享代理二维码' : 'Sharing proxy QR code',
                     ),

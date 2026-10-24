@@ -153,7 +153,7 @@ class HomePagePresenter {
 
     Navigator.of(context).push<void>(MaterialPageRoute(
       builder: (_) => ListenableBuilder(
-        listenable: controller,
+        listenable: controller.profileMaintenanceChanges,
         builder: (_, __) => ProfileLifecyclePage(
           client: client,
           androidConnectionOwnerRulesAvailable:
@@ -165,7 +165,7 @@ class HomePagePresenter {
               : scanAndroidSubscriptionQr,
           reviewSubscriptionUpdate: subscriptionUpdate,
           canChangeProfiles: canChangeProfiles,
-          authority: controller.presentationChanges,
+          authority: controller.profileMaintenanceChanges,
           connectionControlsBuilder: (context,
               {required localOperationInProgress, required compact}) {
             if (creationSource != null && canChangeProfiles()) {

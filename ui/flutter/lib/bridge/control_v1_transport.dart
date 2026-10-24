@@ -3,8 +3,11 @@ import 'dart:async';
 import 'package:flutter/services.dart';
 
 import 'android_launch_handoff.dart';
+import 'control_v1_adapters.dart' show controlV1LiveSelectorGroups;
+import 'gen/netpilot/v1/control.pb.dart' show ReadLiveSelectorGroupsResponse;
 import 'live_connection_telemetry.dart';
-import 'models/runtime_models.dart' show RuntimeEvidenceOwner;
+import 'models/runtime_models.dart'
+    show RuntimeEvidenceOwner, LiveSelectorGroupsView;
 
 /// Platform clipboard access shares the bridge boundary. Call only after an
 /// explicit copy action; this never reads or changes Core configuration.
@@ -275,8 +278,9 @@ class NetPilotAndroidInspections {
     return AndroidLiveConnectionTelemetry.decode(response);
   }
 
-  Future<Map<String, int?>?> probeSelectorGroup({
-    required String profileId,
+  Future<({LiveSelectorGroupsView selectors, Map<String, int?> delays})?>
+      probeSelectorGroup({
+    required RuntimeEvidenceOwner owner,
     required String groupName,
     required String ownerEpoch,
     required BigInt proxyRevision,
@@ -286,7 +290,7 @@ class NetPilotAndroidInspections {
   }) async {
     final response = await _channel.send([
       'probeSelectorGroup',
-      profileId,
+      ..._connectionOwner(owner),
       groupName,
       ownerEpoch,
       proxyRevision.toString(),
@@ -294,10 +298,31 @@ class NetPilotAndroidInspections {
       timeoutMs,
       expected,
     ]).timeout(Duration(milliseconds: timeoutMs + 5000));
-    if (response is! Map || response.isEmpty || response.length > 512) {
-      return null;
+    if (response
+        case {
+          'profileId': final String profileId,
+          'selectors': final Uint8List bytes,
+          'delays': final Map delays
+        }
+        when profileId == owner.profileId &&
+            delays.isNotEmpty &&
+            delays.length <= 512) {
+      final selectors = controlV1LiveSelectorGroups(
+          ReadLiveSelectorGroupsResponse.fromBuffer(bytes));
+      final group = selectors.groups[groupName];
+      if (group != null &&
+          selectors.groups.length == 1 &&
+          selectors.tunnelRunning &&
+          selectors.ownerEpoch == ownerEpoch &&
+          selectors.proxyRevision == proxyRevision &&
+          group.effectiveMembers.length == delays.length &&
+          group.effectiveMembers.every(delays.containsKey) &&
+          delays.values
+              .every((delay) => delay == null || delay is int && delay >= 0)) {
+        return (selectors: selectors, delays: Map<String, int?>.from(delays));
+      }
     }
-    return Map<String, int?>.from(response);
+    return null;
   }
 }
 

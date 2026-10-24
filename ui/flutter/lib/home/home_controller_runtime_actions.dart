@@ -178,7 +178,7 @@ extension HomeRuntimeActions on HomeController {
   bool get supportsSelectorGroupProbes =>
       supportsPathProbes && _bridge.androidInspections != null;
 
-  Future<PathProbeResultView?> probeSelectorGroup(String groupName) async {
+  Future<HomeSelectorProbeResult?> probeSelectorGroup(String groupName) async {
     final inspections = _bridge.androidInspections;
     final profile = _workspace.profile;
     final config = _workspace.runtimeConfig;
@@ -218,8 +218,8 @@ extension HomeRuntimeActions on HomeController {
       final policy = config.runtimePolicy;
       final url = probeUrlController.text.trim();
       final expected = policy.probeExpected;
-      final delays = await inspections.probeSelectorGroup(
-        profileId: profile.id,
+      final verified = await inspections.probeSelectorGroup(
+        owner: expectedOwner,
         groupName: groupName,
         ownerEpoch: live.ownerEpoch,
         proxyRevision: live.proxyRevision,
@@ -227,7 +227,15 @@ extension HomeRuntimeActions on HomeController {
         timeoutMs: policy.probeTimeoutMs.clamp(1000, 30000),
         expected: expected,
       );
-      if (delays == null || !stillCurrent()) return null;
+      final after = verified?.selectors.groups[groupName];
+      if (verified == null ||
+          after == null ||
+          !stillCurrent() ||
+          after.now != group.now ||
+          !listEquals(after.effectiveMembers, group.effectiveMembers)) {
+        return null;
+      }
+      final delays = verified.delays;
       final groups = {for (final group in profile.proxyGroups) group.name};
       final items = [
         for (final member in group.effectiveMembers)
@@ -250,21 +258,24 @@ extension HomeRuntimeActions on HomeController {
             ),
       ];
       // These readings belong to this picker. They are not routing samples.
-      return PathProbeResultView(
-        profileId: profile.id,
-        url: url,
-        expected: expected,
-        pathSource: 'request',
-        recordSamples: false,
-        samplesRecorded: false,
-        sampleCount: 0,
-        sampleError: '',
-        cacheUpdated: false,
-        reloadRequested: false,
-        pathCountTotal: group.effectiveMembers.length,
-        maxPaths: group.effectiveMembers.length,
-        pathsTruncated: items.length < group.effectiveMembers.length,
-        results: items,
+      return (
+        selectors: verified.selectors,
+        measurements: PathProbeResultView(
+          profileId: profile.id,
+          url: url,
+          expected: expected,
+          pathSource: 'request',
+          recordSamples: false,
+          samplesRecorded: false,
+          sampleCount: 0,
+          sampleError: '',
+          cacheUpdated: false,
+          reloadRequested: false,
+          pathCountTotal: group.effectiveMembers.length,
+          maxPaths: group.effectiveMembers.length,
+          pathsTruncated: items.length < group.effectiveMembers.length,
+          results: items,
+        )
       );
     } catch (_) {
       return null;

@@ -796,6 +796,21 @@ void main() {
       warnings: const [],
     );
     final groups = <String>[];
+    var reads = 0;
+    LiveSelectorGroupsView snapshot({int? delay}) => LiveSelectorGroupsView(
+            tunnelRunning: true,
+            ownerEpoch: 'rm1:${'a' * 32}:1',
+            proxyRevision: BigInt.one,
+            groups: {
+              group.name: LiveSelectorGroupView(
+                name: group.name,
+                now: 'Edge West',
+                defaultSelected: 'Edge West',
+                effectiveMembers: group.proxies,
+                usesProvider: false,
+                memberLatencyMs: {if (delay != null) 'Edge Japan': delay},
+              )
+            });
     await _showSelectorWorkspace(
       tester,
       size: const Size(360, 640),
@@ -811,11 +826,18 @@ void main() {
           runtimeConfig: runtime,
           snapshotAuthorityConfirmed: confirmed,
           read: (_) async => runtime,
+          readLiveSelectorGroups: () async {
+            reads++;
+            return snapshot();
+          },
           onSelectGroupMember: (_, {required closeExistingConnections}) async =>
               HomeSelectorSelectionResult.confirmed(runtime),
           onProbeGroup: (groupName) async {
             groups.add(groupName);
-            return _probe(owner, [('node', 'Edge Japan', 16, '')]);
+            return (
+              measurements: _probe(owner, [('node', 'Edge Japan', 16, '')]),
+              selectors: snapshot(delay: 16)
+            );
           },
         ),
       ),
@@ -831,7 +853,10 @@ void main() {
     final close = find
         .bySemanticsIdentifier(homeNetworkInspectionCloseSemanticsIdentifier);
     await tap(switcher);
+    final beforeProbe = reads;
     await tap(probe);
+    expect(reads, beforeProbe,
+        reason: 'the picker already has the verified post-probe snapshot');
     expect(find.text('16 ms'), findsOneWidget);
     await tap(close.hitTestable());
 

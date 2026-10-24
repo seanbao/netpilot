@@ -193,6 +193,9 @@ void main() {
     final barPaint = tester.renderObject<RenderCustomPaint>(bar);
     final boundary = barPaint.parent! as RenderRepaintBoundary;
     final originalFill = barPaint.painter!;
+    final nodeCards = {
+      for (final id in rankedNodes) id: tester.widget(find.byKey(ValueKey(id))),
+    };
     final barPicture = boundary.debugLayer!.firstChild;
     expect(barPicture, isA<PictureLayer>());
     for (var tick = 1; tick <= 10; tick++) {
@@ -200,6 +203,10 @@ void main() {
       await tester.pump(const Duration(milliseconds: 100));
       expect(tester.widget(circuit), same(circuitWidget));
       expect(tester.widget(row), same(rowWidget));
+      for (final node in nodeCards.entries) {
+        expect(tester.widget(find.byKey(ValueKey(node.key))), same(node.value));
+      }
+      expect(barPaint.painter, same(originalFill));
     }
     await tester.pumpAndSettle();
     expect(scene(), same(initial));

@@ -45,7 +45,7 @@ class _PersistentRepairsPanelState extends State<PersistentRepairsPanel>
     with WidgetsBindingObserver {
   PersistentRepairsView? _view;
   bool _loading = false, _failed = false, _foreground = true;
-  bool? _routeCurrent;
+  bool _routeVisible = false;
   int _generation = 0;
   Stopwatch? _fresh;
   Duration _freshBudget = Duration.zero;
@@ -55,23 +55,16 @@ class _PersistentRepairsPanelState extends State<PersistentRepairsPanel>
   String text(String zh, String en) => targetText(context, zh, en);
   bool get _current =>
       _foreground &&
-      _routeCurrent != false &&
+      _routeVisible &&
       _fresh != null &&
       _fresh!.elapsed < _freshBudget;
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    final lifecycle = WidgetsBinding.instance.lifecycleState;
+    _foreground = lifecycle == null || lifecycle == AppLifecycleState.resumed;
     widget.operations?.addListener(_changed);
-    _load();
-    _timer = Timer.periodic(const Duration(seconds: 5), (_) {
-      if (mounted &&
-          _foreground &&
-          ModalRoute.of(context)?.isCurrent != false) {
-        setState(() {});
-        if (!_loading) _load();
-      }
-    });
   }
 
   void _changed() {
@@ -81,19 +74,30 @@ class _PersistentRepairsPanelState extends State<PersistentRepairsPanel>
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    final current = ModalRoute.of(context)?.isCurrent != false;
-    final previous = _routeCurrent;
-    _routeCurrent = current;
-    if (previous == null || previous == current) return;
-    if (!current) {
+    _routeVisible = ModalRoute.isCurrentOf(context) != false &&
+        TickerMode.valuesOf(context).enabled;
+    _syncPolling();
+  }
+
+  void _syncPolling() {
+    if (!_foreground || !_routeVisible) {
+      if (_timer == null) return;
+      _timer?.cancel();
+      _timer = null;
       _fresh = null;
+      _generation++;
+      _loading = false;
       return;
     }
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted && _foreground && _routeCurrent == true && !_loading) {
+    if (_timer != null) return;
+    _timer = Timer.periodic(const Duration(seconds: 5), (_) {
+      if (!_loading) {
         _load();
+      } else if (_fresh != null && !_current) {
+        setState(() => _fresh = null);
       }
     });
+    _load();
   }
 
   @override
@@ -119,13 +123,10 @@ class _PersistentRepairsPanelState extends State<PersistentRepairsPanel>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    _foreground = state == AppLifecycleState.resumed;
-    _fresh = null;
-    if (_foreground && !_loading) {
-      _load();
-    } else if (mounted) {
-      setState(() {});
-    }
+    final foreground = state == AppLifecycleState.resumed;
+    if (_foreground == foreground) return;
+    setState(() => _foreground = foreground);
+    _syncPolling();
   }
 
   @override
@@ -138,7 +139,7 @@ class _PersistentRepairsPanelState extends State<PersistentRepairsPanel>
   }
 
   Future<void> _load() async {
-    if (_loading) return;
+    if (_loading || !_foreground || !_routeVisible) return;
     final generation = ++_generation;
     setState(() {
       _loading = true;

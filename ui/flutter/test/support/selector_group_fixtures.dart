@@ -104,6 +104,7 @@ class RecordingSelectorClient extends MockNetPilotControlV1Client {
 
   final calls = <SelectorCall>[];
   final operations = <String>[];
+  final runtimeLimits = <(int, int, int)>[];
   Future<void>? beforeSelection;
   Future<LiveSelectorGroupsView> Function(LiveSelectorGroupsView)?
       afterLiveRead;
@@ -151,6 +152,8 @@ class RecordingSelectorClient extends MockNetPilotControlV1Client {
       required int metricSampleLimit,
       required int changeHistoryLimit}) async {
     operations.add('OP110');
+    runtimeLimits
+        .add((observationLimit, metricSampleLimit, changeHistoryLimit));
     final runtime = await super.getRuntimeConfig(profileId,
         observationLimit: observationLimit,
         metricSampleLimit: metricSampleLimit,
