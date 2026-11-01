@@ -77,12 +77,26 @@ class DesktopWindowTransport {
               });
   }
 
+  Future<ByteData?>? _send(String method, [Object? args]) =>
+      _messages.send(name, _codec.encodeMethodCall(MethodCall(method, args)));
+
   Future<bool> _invoke(String method, [Object? args]) async {
-    final reply = await _messages.send(
-        name, _codec.encodeMethodCall(MethodCall(method, args)));
+    final reply = await _send(method, args);
     if (reply == null) return false;
     _codec.decodeEnvelope(reply);
     return true;
+  }
+
+  /// A missing picker returns null. A user cancellation returns an empty path.
+  Future<String?> chooseFile(String? suggestedSavePath) async {
+    final reply = await _send(
+        suggestedSavePath == null ? 'pickFile' : 'saveFile', suggestedSavePath);
+    if (reply == null) return null;
+    try {
+      return _codec.decodeEnvelope(reply) as String?;
+    } on PlatformException {
+      return null;
+    }
   }
 
   Future<void> update(Map<String, Object> state) async {

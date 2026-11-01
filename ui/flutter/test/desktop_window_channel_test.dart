@@ -12,6 +12,30 @@ import 'package:netpilot/platform/desktop/desktop_window_channel.dart';
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
+  test('native file dialogs distinguish selection, cancellation and fallback',
+      () async {
+    const wire = MethodChannel('netpilot/desktop-window');
+    const transport = DesktopWindowTransport(name: 'netpilot/desktop-window');
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    addTearDown(() => messenger.setMockMethodCallHandler(wire, null));
+    const path = r'C:\NetPilot\清单.yaml';
+    final calls = <MethodCall>[];
+    messenger.setMockMethodCallHandler(wire, (call) async {
+      calls.add(call);
+      return call.method == 'pickFile' ? path : '';
+    });
+    expect(await transport.chooseFile(null), path);
+    expect(await transport.chooseFile(path), '');
+    expect(calls.map((call) => (call.method, call.arguments)),
+        [('pickFile', null), ('saveFile', path)]);
+    messenger.setMockMethodCallHandler(
+        wire, (_) async => throw PlatformException(code: 'dialog_unavailable'));
+    expect(await transport.chooseFile(null), isNull);
+    messenger.setMockMethodCallHandler(wire, null);
+    expect(await transport.chooseFile(path), isNull);
+  });
+
   test('both install schemes preserve one HTTPS form value and a bounded name',
       () async {
     const url = 'https://example.invalid/feed?key=a+b&group=1';

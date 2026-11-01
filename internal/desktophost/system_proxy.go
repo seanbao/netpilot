@@ -186,12 +186,18 @@ func (p systemProxy) recoveryChanges() ([]proxyChange, error) {
 	}
 	changes := make([]proxyChange, len(keys))
 	for i := range changes {
+		// Windows journals created before PAC support end after ProxyEnable.
+		if i == len(keys)-1 && keys[i].Key == "AutoConfigURL" && !decoder.More() {
+			changes = changes[:i]
+			break
+		}
 		if err := decoder.Decode(&changes[i]); err != nil {
 			return nil, err
 		}
 		change := changes[i]
 		if change.Applied.Key != keys[i].Key || change.Before.Key != change.Applied.Key ||
-			!change.Applied.Present || change.Applied.Kind != keys[i].Kind {
+			change.Applied.Present != keys[i].Present || change.Applied.Kind != keys[i].Kind ||
+			(!change.Applied.Present && change.Applied != keys[i]) {
 			return nil, errProxyRecoverySetting
 		}
 	}

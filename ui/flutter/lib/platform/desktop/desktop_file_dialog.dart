@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 
 import '../../app_strings.dart';
 import '../../bridge/control_v1_profile_file_adapter.dart';
+import '../../bridge/control_v1_transport.dart' show DesktopWindowTransport;
 import 'desktop_document_save.dart';
 
 typedef DesktopDocument = ({String name, String content});
@@ -221,6 +222,11 @@ Future<DesktopDocument> _readDocument(File file, bool zh) async {
 }
 
 Future<String?> _chooseNativePath(String? suggestedSavePath) async {
+  if (Platform.isWindows) {
+    const window = DesktopWindowTransport(name: 'netpilot/desktop-window');
+    final path = await window.chooseFile(suggestedSavePath);
+    if (path != null) return path;
+  }
   final env = Platform.environment;
   if (env.containsKey('FLUTTER_TEST')) return null;
   final saving = suggestedSavePath != null;
@@ -262,12 +268,23 @@ if ($env:NETPILOT_DIALOG_SAVE_PATH) {
   $d = New-Object Windows.Forms.OpenFileDialog
 }
 try {
+  $d.Title = 'NetPilot'
+  $d.Filter = 'YAML files (*.yaml;*.yml)|*.yaml;*.yml|All files (*.*)|*.*'
+  if ($env:NETPILOT_DIALOG_SAVE_PATH -and $d.FileName -notmatch '\.ya?ml$') { $d.FilterIndex = 2 }
   if ($d.ShowDialog() -eq 'OK') { [Console]::Write($d.FileName) } else { exit 1 }
 } finally { $d.Dispose() }
 """;
     choices.add((
       '${env['SystemRoot']}\\System32\\WindowsPowerShell\\v1.0\\powershell.exe',
-      ['-NoProfile', '-NonInteractive', '-STA', '-Command', dialog]
+      [
+        '-NoProfile',
+        '-NonInteractive',
+        '-WindowStyle',
+        'Hidden',
+        '-STA',
+        '-Command',
+        dialog
+      ]
     ));
   }
   for (final (program, args) in choices) {

@@ -4,8 +4,12 @@
 #include <io.h>
 #include <stdio.h>
 #include <windows.h>
+#include <shellapi.h>
 
+#include <filesystem>
 #include <iostream>
+#include <limits>
+#include <utility>
 
 void CreateAndAttachConsole() {
   if (::AllocConsole()) {
@@ -66,4 +70,57 @@ std::string Utf8FromUtf16(const wchar_t* utf16_string) {
     return std::string();
   }
   return utf8_string;
+}
+
+std::wstring Utf16FromUtf8(const std::string& text) {
+  if (text.empty() || text.size() > std::numeric_limits<int>::max()) return {};
+  const int bytes = static_cast<int>(text.size());
+  const int count =
+      MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, text.data(), bytes, nullptr, 0);
+  std::wstring wide(count, L'\0');
+  if (count > 0) {
+    MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, text.data(), bytes, wide.data(), count);
+  }
+  return wide;
+}
+
+std::vector<std::string> LaunchHandoffArguments(const std::vector<std::string>& args,
+                                                bool resolve_relative) {
+  std::vector<std::string> result;
+  size_t bytes = 0;
+  for (auto arg : args) {
+    if (arg.empty() || arg.front() == '-' || arg.size() > kMaxLaunchHandoffBytes ||
+        arg.find_first_of("\r\n\0", 0, 3) != std::string::npos)
+      continue;
+    const auto wide = Utf16FromUtf8(arg);
+    if (wide.empty()) continue;
+    if (arg.rfind("clash://", 0) != 0 && arg.rfind("netpilot://", 0) != 0 &&
+        arg.rfind("file://", 0) != 0) {
+      const std::filesystem::path path(wide);
+      const auto extension = path.extension().wstring();
+      if (arg.find("://") != std::string::npos ||
+          (_wcsicmp(extension.c_str(), L".yaml") != 0 && _wcsicmp(extension.c_str(), L".yml") != 0))
+        continue;
+      if (!path.is_absolute()) {
+        if (!resolve_relative) continue;
+        const DWORD size = GetCurrentDirectoryW(0, nullptr);
+        if (!size) continue;
+        std::wstring cwd(size, L'\0');
+        const DWORD length = GetCurrentDirectoryW(size, cwd.data());
+        if (!length || length >= size) continue;
+        cwd.resize(length);
+        // absolute also handles a drive-relative argument such as D:profile.yml.
+        std::error_code error;
+        const auto full = std::filesystem::absolute(std::filesystem::path(cwd) / path, error);
+        if (error || !full.is_absolute()) continue;
+        arg = Utf8FromUtf16(full.lexically_normal().c_str());
+        if (arg.empty()) continue;
+      }
+    }
+    const size_t extra = arg.size() + (result.empty() ? 0 : 1);
+    if (extra > kMaxLaunchHandoffBytes - bytes) continue;
+    bytes += extra;
+    result.push_back(std::move(arg));
+  }
+  return result;
 }

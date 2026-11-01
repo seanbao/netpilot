@@ -1,20 +1,49 @@
 #include "../win32_window.h"
+#include "../utils.h"
 
 #include <cstdlib>
+#include <filesystem>
+#include <iostream>
+#include <utility>
 
 namespace {
+bool shell_available = true;
+UINT tray_message;
+std::wstring tooltip;
+
+BOOL WINAPI Notify(DWORD operation, PNOTIFYICONDATAW icon) {
+  if (operation == NIM_ADD) tray_message = icon->uCallbackMessage;
+  if (operation == NIM_MODIFY) tooltip = icon->szTip;
+  return shell_available ? TRUE : FALSE;
+}
+
 class TestWindow : public Win32Window {
  public:
+  TestWindow() : Win32Window(Notify) {}
+  using Win32Window::RequestQuit;
+  using Win32Window::UpdateTrayState;
   int teardowns = 0;
   bool associated_at_destroy = false;
+  int menus = 0;
+  int quit_actions = 0;
+  bool dart_ready = false;
+  std::vector<std::string> handoff;
 
  protected:
-  bool OnCreate() override { return true; }
+  void ShowTrayMenu(POINT) override { ++menus; }
+  void OnLaunchHandoff(std::vector<std::string> args) override { handoff = std::move(args); }
+  bool OnTrayAction(const char* action) override {
+    if (!dart_ready || std::string(action) != "quit") return false;
+    ++quit_actions;
+    RequestQuit();  // Dart's acknowledgement after daemon disposal.
+    return true;
+  }
   void OnDestroy() override {
     ++teardowns;
     associated_at_destroy =
         GetHandle() && GetWindowLongPtrW(GetHandle(), GWLP_USERDATA) ==
                            reinterpret_cast<LONG_PTR>(this);
+    Win32Window::OnDestroy();
   }
 };
 
@@ -31,18 +60,16 @@ LRESULT CALLBACK Observe(HWND hwnd, UINT message, WPARAM wp, LPARAM lp) {
   }
   return result;
 }
-}  // namespace
-
-int main() {
+bool TestTeardown() {
   TestWindow window;
   for (int cycle = 1; cycle <= 2; ++cycle) {
     if (!window.Create(L"NetPilot teardown test", {0, 0}, {800, 600})) {
-      return EXIT_FAILURE;
+      return false;
     }
     detached_in_nc_destroy = false;
     original = reinterpret_cast<WNDPROC>(SetWindowLongPtrW(
         window.GetHandle(), GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(Observe)));
-    if (!original) return EXIT_FAILURE;
+    if (!original) return false;
     if (cycle == 1) {
       window.Destroy();
     } else {
@@ -51,8 +78,172 @@ int main() {
     window.Destroy();
     if (!detached_in_nc_destroy || !window.associated_at_destroy ||
         window.teardowns != cycle) {
-      return EXIT_FAILURE;
+      return false;
     }
   }
-  return EXIT_SUCCESS;
+  return true;
+}
+
+bool DrainMessages() {
+  MSG msg{};
+  bool quit = false;
+  while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) {
+    if (msg.message == WM_QUIT) {
+      quit = true;
+    } else {
+      TranslateMessage(&msg);
+      DispatchMessageW(&msg);
+    }
+  }
+  return quit;
+}
+
+bool TestTrayAndSession() {
+  TestWindow window;
+  const auto create = [&]() { return window.Create(L"NetPilot tray test", {10, 10}, {800, 600}); };
+  if (!create()) return false;
+  const auto hwnd = window.GetHandle();
+  window.SetQuitOnClose(true);
+  TrayState state;
+  state.tooltip = std::wstring(126, L'x') + L"\U0001F4BB";
+  window.UpdateTrayState(state, true);
+  if (tooltip != std::wstring(126, L'x')) return false;  // No split surrogate.
+  window.Show(true);
+  if (IsWindowVisible(hwnd)) return false;
+  SendMessageW(hwnd, tray_message, 0, MAKELPARAM(NIN_KEYSELECT, 1));
+  if (!IsWindowVisible(hwnd)) return false;
+  SendMessageW(hwnd, tray_message, 0, MAKELPARAM(WM_RBUTTONUP, 1));
+  SendMessageW(hwnd, tray_message, MAKELPARAM(-1, -1), MAKELPARAM(WM_CONTEXTMENU, 1));
+  if (window.menus != 1) return false;
+  SendMessageW(hwnd, WM_CLOSE, 0, 0);
+  if (window.GetHandle() != hwnd || IsWindowVisible(hwnd) || DrainMessages()) return false;
+
+  const UINT restarted = RegisterWindowMessageW(L"TaskbarCreated");
+  shell_available = false;
+  SendMessageW(hwnd, restarted, 0, 0);
+  if (!IsWindowVisible(hwnd)) return false;
+  shell_available = true;
+  SendMessageW(hwnd, restarted, 0, 0);
+  SendMessageW(hwnd, WM_CLOSE, 0, 0);
+  if (IsWindowVisible(hwnd) || !window.GetHandle()) return false;
+  window.RequestQuit();
+  if (!DrainMessages() || window.GetHandle()) return false;
+
+  shell_available = false;
+  if (!create()) return false;
+  window.UpdateTrayState({}, true);
+  window.Show(true);
+  if (!IsWindowVisible(window.GetHandle())) return false;
+  SendMessageW(window.GetHandle(), WM_CLOSE, 0, 0);
+  if (window.GetHandle() || !DrainMessages()) return false;
+  shell_available = true;
+  if (!create()) return false;
+  window.Show();
+  window.UpdateTrayState({}, false);
+  SendMessageW(window.GetHandle(), WM_CLOSE, 0, 0);
+  if (window.GetHandle() || !DrainMessages()) return false;
+
+  for (const bool ready : {false, true}) {
+    if (!create()) return false;
+    window.dart_ready = ready;
+    window.UpdateTrayState({}, true);
+    const HWND session = window.GetHandle();
+    if (SendMessageW(session, WM_QUERYENDSESSION, 0, ENDSESSION_LOGOFF) != TRUE) return false;
+    SendMessageW(session, WM_ENDSESSION, FALSE, ENDSESSION_LOGOFF);
+    if (!IsWindow(session) || window.quit_actions != 0) return false;
+    SendMessageW(session, WM_ENDSESSION, TRUE, ENDSESSION_LOGOFF);
+    if (window.GetHandle() || !DrainMessages() || window.quit_actions != (ready ? 1 : 0))
+      return false;
+  }
+  return true;
+}
+
+bool TestLaunchHandoff() {
+  TestWindow window;
+  if (!window.Create(L"NetPilot handoff test", {0, 0}, {800, 600})) return false;
+  const std::string uri = "netpilot://install-config?url=https%3A%2F%2Fexample.invalid";
+  const std::string file = Utf8FromUtf16(std::filesystem::absolute(L"local.YmL").c_str());
+  const std::vector<std::string> expected{uri, file};
+  if (LaunchHandoffArguments({"--minimized", uri, "local.YmL", "a\nb.yaml", "-x.yaml", "x.txt"},
+                             true) != expected)
+    return false;
+  auto send = [&](const COPYDATASTRUCT& data) {
+    return SendMessageW(window.GetHandle(), WM_COPYDATA, 0, reinterpret_cast<LPARAM>(&data));
+  };
+  std::string payload = uri + "\n" + file + "\nrelative.yaml\n--system-proxy";
+  COPYDATASTRUCT data{0x4E504844, static_cast<DWORD>(payload.size()), payload.data()};
+  if (send(data) != TRUE || window.handoff != expected) return false;
+  window.handoff.clear();
+  ++data.dwData;
+  if (send(data)) return false;
+  --data.dwData;
+  data.cbData = 0;
+  if (send(data)) return false;
+  std::string oversized(32769, 'x');
+  data.cbData = static_cast<DWORD>(oversized.size());
+  data.lpData = oversized.data();
+  if (send(data)) return false;
+  data.lpData = nullptr;
+  data.cbData = 1;
+  if (send(data) || !window.handoff.empty()) return false;
+  payload = "clash://";
+  payload.resize(32768, 'x');
+  data = {0x4E504844, static_cast<DWORD>(payload.size()), payload.data()};
+  if (!send(data) || window.handoff != std::vector<std::string>{payload}) return false;
+  payload.back() = '\0';
+  if (send(data)) return false;
+  payload.back() = static_cast<char>(0xff);
+  return !send(data);
+}
+
+bool TestPlacement() {
+  constexpr wchar_t settings[] = L"Software\\NetPilot\\Desktop";
+  POINT disconnected{1000000, 1000000};
+  if (RegSetKeyValueW(HKEY_CURRENT_USER, settings, L"WindowOrigin", REG_BINARY, &disconnected,
+                      sizeof(disconnected)) != ERROR_SUCCESS)
+    return false;
+  TestWindow window;
+  const auto create = [&]() {
+    return window.Create(L"NetPilot placement test", {0, 0}, {800, 600});
+  };
+  if (!create()) return false;
+  window.Show();
+  RECT bounds{};
+  MONITORINFO monitor{};
+  monitor.cbSize = sizeof(monitor);
+  if (!GetWindowRect(window.GetHandle(), &bounds) ||
+      !GetMonitorInfoW(MonitorFromWindow(window.GetHandle(), MONITOR_DEFAULTTONEAREST), &monitor) ||
+      bounds.left < monitor.rcWork.left || bounds.top < monitor.rcWork.top ||
+      bounds.right > monitor.rcWork.right || bounds.bottom > monitor.rcWork.bottom)
+    return false;
+  ShowWindow(window.GetHandle(), SW_MAXIMIZE);
+  window.Destroy();
+  if (!create()) return false;
+  window.Show();
+  if (!IsZoomed(window.GetHandle())) return false;
+  ShowWindow(window.GetHandle(), SW_RESTORE);
+  RECT restored{};
+  // The saved logical size can round by one pixel on a scaled monitor.
+  return GetWindowRect(window.GetHandle(), &restored) && bounds.left == restored.left &&
+         bounds.top == restored.top && std::abs(bounds.right - restored.right) <= 1 &&
+         std::abs(bounds.bottom - restored.bottom) <= 1;
+}
+}  // namespace
+
+int main() {
+  const std::wstring subkey =
+      L"Software\\NetPilotWindowTest-" + std::to_wstring(GetCurrentProcessId());
+  HKEY root = nullptr;
+  if (RegCreateKeyExW(HKEY_CURRENT_USER, subkey.c_str(), 0, nullptr, 0, KEY_ALL_ACCESS, nullptr,
+                      &root, nullptr) != ERROR_SUCCESS)
+    return EXIT_FAILURE;
+  bool passed = false;
+  if (RegOverridePredefKey(HKEY_CURRENT_USER, root) == ERROR_SUCCESS) {
+    passed = TestTeardown() && TestTrayAndSession() && TestLaunchHandoff() && TestPlacement();
+    RegOverridePredefKey(HKEY_CURRENT_USER, nullptr);
+  }
+  RegCloseKey(root);
+  RegDeleteTreeW(HKEY_CURRENT_USER, subkey.c_str());
+  if (!passed) std::cerr << "Win32 lifecycle test failed\n";
+  return passed ? EXIT_SUCCESS : EXIT_FAILURE;
 }

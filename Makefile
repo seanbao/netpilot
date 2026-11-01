@@ -276,7 +276,7 @@ desktop-daemon-linux:
 	GOOS=linux go build -ldflags '$(desktop_ldflags)' -o bin/desktop/linux/netpilot-desktopd ./cmd/netpilot-desktopd
 
 desktop-daemon-windows:
-	GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -ldflags '$(desktop_ldflags)' -o bin/desktop/windows/netpilot-desktopd.exe ./cmd/netpilot-desktopd
+	GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -ldflags '-H=windowsgui $(desktop_ldflags)' -o bin/desktop/windows/netpilot-desktopd.exe ./cmd/netpilot-desktopd
 
 desktop-check-windows: desktop-daemon-windows
 	GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go test -c -o bin/desktop/windows/desktophost.test.exe ./internal/desktophost

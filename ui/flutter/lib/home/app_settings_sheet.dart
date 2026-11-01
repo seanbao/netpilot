@@ -612,8 +612,9 @@ class _LanProxySharingTileState extends State<_LanProxySharingTile>
 
   @override
   Widget build(BuildContext context) {
-    final zh = context.t.isZh;
-    final desktop = context.t.isDesktop;
+    final t = context.t;
+    final zh = t.isZh;
+    final desktop = t.isDesktop;
     final status = _outcome?.status;
     final unconfirmed = _outcome?.failure != null;
     final address = _saving ? null : status?.address;
@@ -691,6 +692,13 @@ class _LanProxySharingTileState extends State<_LanProxySharingTile>
                 Text('HTTP / SOCKS5: $address',
                     textAlign: TextAlign.center,
                     style: Theme.of(context).textTheme.titleSmall),
+                if (t.desktopPlatform == TargetPlatform.windows &&
+                    status?.enabled == true)
+                  Text(
+                      zh
+                          ? '若局域网设备无法连接，请在 Windows 防火墙中允许 NetPilot 通过专用网络。'
+                          : 'If LAN devices cannot connect, allow NetPilot on Private networks in Windows Firewall.',
+                      textAlign: TextAlign.center),
                 DecoratedBox(
                   decoration: BoxDecoration(
                     border: Border.all(color: NetPilotTheme.graphBorder),

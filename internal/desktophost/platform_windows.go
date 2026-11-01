@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 	"unsafe"
 
 	tun "github.com/metacubex/sing-tun"
@@ -271,26 +272,27 @@ func (nativeTun) Readiness() tunCapability {
 
 const internetSettings = `Software\Microsoft\Windows\CurrentVersion\Internet Settings`
 
-type nativeProxy struct{}
+type nativeProxy struct{ subkey string }
 
 func desktopProxyBackend() (proxyBackend, bool) {
 	k, err := registry.OpenKey(registry.CURRENT_USER, internetSettings, registry.QUERY_VALUE|registry.SET_VALUE)
 	if err != nil {
-		return nativeProxy{}, false
+		return nativeProxy{internetSettings}, false
 	}
 	k.Close()
-	return nativeProxy{}, true
+	return nativeProxy{internetSettings}, true
 }
 func (nativeProxy) settings(a *net.TCPAddr) []proxyValue {
 	return []proxyValue{
 		{Key: "ProxyServer", Value: a.String(), Kind: registry.SZ, Present: true},
 		{Key: "ProxyOverride", Value: "<local>;localhost;127.*;[::1]", Kind: registry.SZ, Present: true},
 		{Key: "ProxyEnable", Value: "1", Kind: registry.DWORD, Present: true},
+		{Key: "AutoConfigURL"}, // A PAC takes precedence over a manual proxy.
 	}
 }
-func (nativeProxy) read(ctx context.Context, name string) (proxyValue, error) {
+func (p nativeProxy) read(ctx context.Context, name string) (proxyValue, error) {
 	v := proxyValue{Key: name}
-	k, err := registry.OpenKey(registry.CURRENT_USER, internetSettings, registry.QUERY_VALUE)
+	k, err := registry.OpenKey(registry.CURRENT_USER, p.subkey, registry.QUERY_VALUE)
 	if err != nil {
 		return v, err
 	}
@@ -308,8 +310,8 @@ func (nativeProxy) read(ctx context.Context, name string) (proxyValue, error) {
 	v.Present = err == nil
 	return v, err
 }
-func (nativeProxy) write(ctx context.Context, v proxyValue) error {
-	k, err := registry.OpenKey(registry.CURRENT_USER, internetSettings, registry.SET_VALUE)
+func (p nativeProxy) write(ctx context.Context, v proxyValue) error {
+	k, err := registry.OpenKey(registry.CURRENT_USER, p.subkey, registry.SET_VALUE)
 	if err != nil {
 		return err
 	}
@@ -384,12 +386,23 @@ func pickerAvailable() bool {
 	return err == nil && st.Mode().IsRegular()
 }
 func pickFile(ctx context.Context) (string, error) {
-	const dialog = `[Console]::OutputEncoding=[Text.UTF8Encoding]::new($false); Add-Type -AssemblyName System.Windows.Forms; $d=New-Object Windows.Forms.OpenFileDialog; if ($d.ShowDialog() -eq 'OK') { [Console]::Write($d.FileName) }; $d.Dispose()`
+	const dialog = `
+$ErrorActionPreference = 'Stop'
+[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
+Add-Type -AssemblyName System.Windows.Forms
+$d = New-Object Windows.Forms.OpenFileDialog
+try {
+    $d.Title = 'NetPilot'
+    $d.Filter = 'YAML files (*.yaml;*.yml)|*.yaml;*.yml|All files (*.*)|*.*'
+    if ($d.ShowDialog() -eq 'OK') { [Console]::Write($d.FileName) }
+} finally { $d.Dispose() }`
 	path, err := pickerPath()
 	if err != nil {
 		return "", err
 	}
-	b, err := exec.CommandContext(ctx, path, "-NoProfile", "-STA", "-Command", dialog).Output()
+	cmd := exec.CommandContext(ctx, path, "-NoProfile", "-NonInteractive", "-STA", "-Command", dialog)
+	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
+	b, err := cmd.Output()
 	// The picker writes a UTF-8 path without a newline. Preserve valid spaces.
 	return strings.TrimSuffix(strings.TrimSuffix(string(b), "\n"), "\r"), err
 }

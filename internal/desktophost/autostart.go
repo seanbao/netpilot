@@ -18,9 +18,9 @@ import (
 func (h *Coordinator) launchAtLogin(enabled *bool) (bool, error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	// The reserved OS entry survives moving the GUI. Reading or removing it
-	// must also work from an installation that cannot itself be registered.
-	if enabled == nil || !*enabled {
+	// The reserved entry can always be removed after moving the GUI.
+	// Windows readback also checks which portable installation it launches.
+	if (enabled != nil && !*enabled) || (enabled == nil && runtime.GOOS != "windows") {
 		return platformLaunchAtLogin("", enabled)
 	}
 	path := h.engine.options.GUIExecutable
@@ -37,12 +37,22 @@ func (h *Coordinator) launchAtLogin(enabled *bool) (bool, error) {
 	}
 	if !filepath.IsAbs(path) || filepath.Clean(path) != path || filepath.Dir(path) == path ||
 		!utf8.ValidString(path) || strings.IndexFunc(path, unicode.IsControl) >= 0 {
+		if enabled == nil {
+			return false, nil
+		}
 		return false, errors.New("invalid desktop executable path")
 	}
-	if err := checkLoginExecutable(path); err != nil {
-		return false, err
+	if enabled != nil {
+		if err := checkLoginExecutable(path); err != nil {
+			return false, err
+		}
 	}
 	return platformLaunchAtLogin(path, enabled)
+}
+
+func matchesWindowsLoginCommand(value, quotedExecutable string) bool {
+	return strings.EqualFold(strings.TrimSuffix(value, " --minimized"), quotedExecutable) &&
+		len(utf16.Encode([]rune(value))) <= 260
 }
 
 func windowsLoginCommand(path string) (string, error) {

@@ -4,9 +4,20 @@
 #include <windows.h>
 #include <shellapi.h>
 
-#include <functional>
-#include <memory>
 #include <string>
+#include <vector>
+
+struct TrayState {
+  std::wstring status_label = L"NetPilot";
+  std::wstring tooltip = L"NetPilot";
+  std::wstring show_label = L"Show NetPilot";
+  std::wstring connection_label = L"Connect";
+  bool connection_enabled = false;
+  std::wstring proxy_label = L"System proxy";
+  bool proxy_checked = false;
+  bool proxy_enabled = false;
+  std::wstring quit_label = L"Quit";
+};
 
 // A class abstraction for a high DPI-aware Win32 Window. Intended to be
 // inherited from by classes that wish to specialize with custom
@@ -14,9 +25,9 @@
 class Win32Window {
  public:
   struct Point {
-    unsigned int x;
-    unsigned int y;
-    Point(unsigned int x, unsigned int y) : x(x), y(y) {}
+    LONG x;
+    LONG y;
+    Point(LONG x, LONG y) : x(x), y(y) {}
   };
 
   struct Size {
@@ -26,20 +37,15 @@ class Win32Window {
         : width(width), height(height) {}
   };
 
-  Win32Window();
+  explicit Win32Window(decltype(&Shell_NotifyIconW) notify_icon = Shell_NotifyIconW);
   virtual ~Win32Window();
 
-  // Creates a win32 window with |title| that is positioned and sized using
-  // |origin| and |size|. New windows are created on the default monitor. Window
-  // sizes are specified to the OS in physical pixels, hence to ensure a
-  // consistent size this function will scale the inputted width and height as
-  // as appropriate for the default monitor. The window is invisible until
-  // |Show| is called. Returns true if the window was created successfully.
+  // Restore the last normal bounds, using the supplied logical bounds on first
+  // launch. The window stays invisible until the first Flutter frame.
   bool Create(const std::wstring& title, const Point& origin, const Size& size);
 
-  // Show the current window. Returns true if the window was successfully shown.
-  bool Show();
-  static bool RaiseExisting();
+  void Show(bool start_minimized = false);
+  static bool RaiseExisting(const std::vector<std::string>& args);
 
   // Release OS resources associated with window.
   void Destroy();
@@ -72,6 +78,12 @@ class Win32Window {
 
   // Called when Destroy is called.
   virtual void OnDestroy();
+  virtual bool OnTrayAction(const char* action);
+  virtual void OnLaunchHandoff(std::vector<std::string> args);
+  virtual void ShowTrayMenu(POINT location);
+  void UpdateTrayState(TrayState state, bool close_to_tray);
+  void RequestQuit();
+  bool IsQuitting() const { return quitting_; }
 
  private:
   friend class WindowClassRegistrar;
@@ -93,9 +105,23 @@ class Win32Window {
   static void UpdateTheme(HWND const window);
 
   void AddTrayIcon();
-  void ShowTrayMenu(POINT location);
+  void LoadTrayIcon();
+  void CopyTooltip();
+  void Present();
+  void EndSession();
+  void RememberNormalBounds(HWND window);
+  decltype(&Shell_NotifyIconW) notify_icon_;
   NOTIFYICONDATAW tray_{};
+  HICON owned_tray_icon_ = nullptr;
+  TrayState tray_state_;
+  bool tray_added_ = false;
+  bool close_to_tray_ = false;
+  bool hidden_to_tray_ = false;
+  bool quitting_ = false;
+  bool ending_session_ = false;
   SIZE normal_size_{};
+  POINT normal_origin_{};
+  bool maximized_ = false;
 
   bool quit_on_close_ = false;
 

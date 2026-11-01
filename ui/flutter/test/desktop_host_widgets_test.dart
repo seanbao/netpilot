@@ -644,8 +644,14 @@ void main() {
     });
 
     if (desktop) {
-      for (final scale in [1.0, 1.3]) {
-        testWidgets('$platform LAN settings and active QR fit at ${scale}x',
+      for (final (scale, language) in [
+        for (final scale in [1.0, 1.3]) ...[
+          (scale, AppLanguage.en),
+          if (platform == TargetPlatform.windows) (scale, AppLanguage.zh),
+        ],
+      ]) {
+        testWidgets(
+            '$platform ${language.name} LAN settings and active QR fit at ${scale}x',
             (tester) async {
           tester.view.devicePixelRatio = 1;
           tester.view.physicalSize = const Size(640, 700);
@@ -685,13 +691,21 @@ void main() {
                             transport: _Proxy(),
                             child: AppSettingsSheet(runtimeInspections: host)),
                       )),
-              platform));
+              platform,
+              language: language));
           await tester.pumpAndSettle();
           final toggle = find.byKey(const Key('lan-proxy-sharing'));
+          final zh = language == AppLanguage.zh;
+          final firewall = find.text(zh
+              ? '若局域网设备无法连接，请在 Windows 防火墙中允许 NetPilot 通过专用网络。'
+              : 'If LAN devices cannot connect, allow NetPilot on Private networks in Windows Firewall.');
           expect(find.byType(DesktopProxyTile), findsOneWidget);
           expect(tester.getTopLeft(find.byType(DesktopLaunchAtLoginTile)).dy,
               lessThan(tester.getTopLeft(toggle).dy));
-          expect(find.text('No eligible LAN interface found'), findsOneWidget);
+          expect(
+              find.text(zh ? '未检测到可用局域网网卡' : 'No eligible LAN interface found'),
+              findsOneWidget);
+          expect(firewall, findsNothing);
           expect(
               find.byKey(const Key('notification-live-speed')), findsNothing);
           await tester.ensureVisible(toggle);
@@ -701,6 +715,15 @@ void main() {
           await tester.ensureVisible(qr);
           expect(qr.hitTestable(), findsOneWidget);
           expect(find.text('HTTP / SOCKS5: 192.168.1.20:7890'), findsOneWidget);
+          expect(
+              firewall,
+              platform == TargetPlatform.windows
+                  ? findsOneWidget
+                  : findsNothing);
+          if (platform == TargetPlatform.windows) {
+            await tester.ensureVisible(firewall);
+            expect(firewall.hitTestable(), findsOneWidget);
+          }
           expect(tester.takeException(), isNull);
           await tester.pumpWidget(const SizedBox.shrink());
         });

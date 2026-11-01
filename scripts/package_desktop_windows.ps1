@@ -8,7 +8,7 @@ try {
     $version = (Select-String -Path ui/flutter/pubspec.yaml -Pattern '^version: (\S+)$').Matches[0].Groups[1].Value
     $daemon = 'bin/desktop/windows/netpilot-desktopd.exe'
     New-Item -Force -ItemType Directory (Split-Path $daemon) | Out-Null
-    go build -ldflags "-X github.com/seanbao/netpilot/internal/desktophost.releaseVersion=$version" -o $daemon ./cmd/netpilot-desktopd
+    go build -ldflags "-H=windowsgui -X github.com/seanbao/netpilot/internal/desktophost.releaseVersion=$version" -o $daemon ./cmd/netpilot-desktopd
     if ($LASTEXITCODE -ne 0) { throw 'Windows daemon build failed' }
 
     Push-Location ui/flutter

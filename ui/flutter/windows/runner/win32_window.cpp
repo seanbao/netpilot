@@ -5,8 +5,10 @@
 #include <windowsx.h>
 
 #include <algorithm>
+#include <utility>
 
 #include "resource.h"
+#include "utils.h"
 
 namespace {
 
@@ -23,7 +25,10 @@ constexpr wchar_t kWindowClassName[] = L"NetPilotDesktopWindow";
 constexpr wchar_t kSettings[] = L"Software\\NetPilot\\Desktop";
 constexpr UINT kTrayMessage = WM_APP + 1;
 constexpr UINT kActivateMessage = WM_APP + 2;
+constexpr UINT kQuitMessage = WM_APP + 3;
+constexpr ULONG_PTR kLaunchHandoffCopyDataId = 0x4E504844;  // NPHD
 const UINT kTaskbarCreated = RegisterWindowMessageW(L"TaskbarCreated");
+enum TrayCommand : UINT { kShow = 1, kToggleConnection, kToggleProxy, kQuit };
 
 RECT WorkArea(HMONITOR monitor) {
   MONITORINFO info{};
@@ -38,11 +43,6 @@ LONG WindowExtent(LONG logical, LONG minimum, LONG available, UINT dpi) {
   LONG maximum = std::max(1L, static_cast<LONG>(MulDiv(available, 96, dpi)));
   logical = std::clamp(logical, std::min(minimum, maximum), maximum);
   return std::min(available, static_cast<LONG>(MulDiv(logical, dpi, 96)));
-}
-
-void Present(HWND window) {
-  ShowWindow(window, IsIconic(window) ? SW_RESTORE : SW_SHOW);
-  SetForegroundWindow(window);
 }
 
 /// Registry key for app theme preference.
@@ -132,7 +132,7 @@ void WindowClassRegistrar::UnregisterWindowClass() {
   class_registered_ = false;
 }
 
-Win32Window::Win32Window() {
+Win32Window::Win32Window(decltype(&Shell_NotifyIconW) notify_icon) : notify_icon_(notify_icon) {
   ++g_active_window_count;
 }
 
@@ -145,51 +145,122 @@ bool Win32Window::Create(const std::wstring& title,
                          const Point& origin,
                          const Size& size) {
   Destroy();
+  quitting_ = false;
+  ending_session_ = false;
+  hidden_to_tray_ = false;
+  close_to_tray_ = false;
 
   const wchar_t* window_class =
       WindowClassRegistrar::GetInstance()->GetWindowClass();
 
-  const POINT target_point = {static_cast<LONG>(origin.x),
-                              static_cast<LONG>(origin.y)};
+  POINT target_point{};
+  DWORD bytes = sizeof(target_point);
+  const bool saved_origin =
+      RegGetValueW(HKEY_CURRENT_USER, kSettings, L"WindowOrigin", RRF_RT_REG_BINARY, nullptr,
+                   &target_point, &bytes) == ERROR_SUCCESS &&
+      bytes == sizeof(target_point);
+  if (!saved_origin) target_point = {origin.x, origin.y};
   HMONITOR monitor = MonitorFromPoint(target_point, MONITOR_DEFAULTTONEAREST);
   const UINT dpi = FlutterDesktopGetDpiForMonitor(monitor);
   const RECT area = WorkArea(monitor);
+  if (!saved_origin) {
+    target_point = {MulDiv(origin.x, dpi, 96), MulDiv(origin.y, dpi, 96)};
+  }
   SIZE saved{};
-  DWORD bytes = sizeof(saved);
+  bytes = sizeof(saved);
   if (RegGetValueW(HKEY_CURRENT_USER, kSettings, L"WindowSize", RRF_RT_REG_BINARY,
                    nullptr, &saved, &bytes) != ERROR_SUCCESS || bytes != sizeof(saved)) {
     saved = {static_cast<LONG>(size.width), static_cast<LONG>(size.height)};
   }
   const LONG width = WindowExtent(saved.cx, 800, area.right - area.left, dpi);
   const LONG height = WindowExtent(saved.cy, 600, area.bottom - area.top, dpi);
+  normal_origin_ = {std::clamp(target_point.x, area.left, area.right - width),
+                    std::clamp(target_point.y, area.top, area.bottom - height)};
+  normal_size_ = {MulDiv(width, 96, dpi), MulDiv(height, 96, dpi)};
 
-  HWND window = CreateWindow(
-      window_class, title.c_str(), WS_OVERLAPPEDWINDOW,
-      std::clamp(static_cast<LONG>(MulDiv(target_point.x, dpi, 96)), area.left, area.right - width),
-      std::clamp(static_cast<LONG>(MulDiv(target_point.y, dpi, 96)), area.top, area.bottom - height),
-      width, height,
-      nullptr, nullptr, GetModuleHandle(nullptr), this);
+  HWND window = CreateWindow(window_class, title.c_str(), WS_OVERLAPPEDWINDOW, normal_origin_.x,
+                             normal_origin_.y, width, height, nullptr, nullptr,
+                             GetModuleHandle(nullptr), this);
 
   if (!window) {
     return false;
   }
+  ChangeWindowMessageFilterEx(window, kActivateMessage, MSGFLT_ALLOW, nullptr);
+  ChangeWindowMessageFilterEx(window, WM_COPYDATA, MSGFLT_ALLOW, nullptr);
+  if (kTaskbarCreated) {
+    ChangeWindowMessageFilterEx(window, kTaskbarCreated, MSGFLT_ALLOW, nullptr);
+  }
+  DWORD maximized = 0;
+  bytes = sizeof(maximized);
+  maximized_ = RegGetValueW(HKEY_CURRENT_USER, kSettings, L"WindowMaximized", RRF_RT_REG_DWORD,
+                            nullptr, &maximized, &bytes) == ERROR_SUCCESS &&
+               maximized == 1;
 
   UpdateTheme(window);
 
   return OnCreate();
 }
 
-bool Win32Window::Show() {
-  return ShowWindow(window_handle_, SW_SHOWNORMAL);
+void Win32Window::Show(bool start_minimized) {
+  if (!window_handle_ || quitting_ || hidden_to_tray_ || IsWindowVisible(window_handle_)) return;
+  if (start_minimized && tray_added_) {
+    hidden_to_tray_ = true;
+    return;
+  }
+  ShowWindow(window_handle_, maximized_ ? SW_SHOWMAXIMIZED : SW_SHOWNORMAL);
 }
 
-bool Win32Window::RaiseExisting() {
+void Win32Window::Present() {
+  if (quitting_) return;
+  hidden_to_tray_ = false;
+  const int show = maximized_ ? SW_SHOWMAXIMIZED : SW_SHOW;
+  ShowWindow(window_handle_, IsIconic(window_handle_) ? SW_RESTORE : show);
+  SetForegroundWindow(window_handle_);
+}
+
+bool Win32Window::RaiseExisting(const std::vector<std::string>& args) {
   HWND window = FindWindowW(kWindowClassName, L"NetPilot");
   if (!window) return false;
   DWORD pid = 0;
   GetWindowThreadProcessId(window, &pid);
   AllowSetForegroundWindow(pid);
-  return PostMessageW(window, kActivateMessage, 0, 0) != FALSE;
+  std::string payload;
+  for (const auto& arg : LaunchHandoffArguments(args, true)) {
+    if (!payload.empty()) payload += '\n';
+    payload += arg;
+  }
+  bool delivered = true;
+  if (!payload.empty()) {
+    COPYDATASTRUCT cds{kLaunchHandoffCopyDataId, static_cast<DWORD>(payload.size()),
+                       payload.data()};
+    delivered = SendMessageTimeoutW(window, WM_COPYDATA, 0, reinterpret_cast<LPARAM>(&cds),
+                                    SMTO_ABORTIFHUNG, 2000, nullptr) != 0;
+  }
+  const bool activated = PostMessageW(window, kActivateMessage, 0, 0) != FALSE;
+  return delivered && activated;
+}
+
+void Win32Window::CopyTooltip() {
+  size_t count = std::min<size_t>(tray_state_.tooltip.size(), ARRAYSIZE(tray_.szTip) - 1);
+  if (count && IS_HIGH_SURROGATE(tray_state_.tooltip[count - 1])) --count;
+  tray_state_.tooltip.copy(tray_.szTip, count);
+  tray_.szTip[count] = L'\0';
+}
+
+void Win32Window::UpdateTrayState(TrayState state, bool close_to_tray) {
+  tray_state_ = std::move(state);
+  close_to_tray_ = close_to_tray;
+  CopyTooltip();
+  if (tray_added_) notify_icon_(NIM_MODIFY, &tray_);
+}
+
+void Win32Window::LoadTrayIcon() {
+  HICON icon = static_cast<HICON>(
+      LoadImageW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(IDI_APP_ICON), IMAGE_ICON,
+                 GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON), LR_DEFAULTCOLOR));
+  if (owned_tray_icon_) DestroyIcon(owned_tray_icon_);
+  owned_tray_icon_ = icon;
+  tray_.hIcon = icon ? icon : LoadIconW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(IDI_APP_ICON));
 }
 
 void Win32Window::AddTrayIcon() {
@@ -198,27 +269,56 @@ void Win32Window::AddTrayIcon() {
   tray_.uID = 1;
   tray_.uFlags = NIF_ICON | NIF_TIP | NIF_MESSAGE | NIF_SHOWTIP;
   tray_.uCallbackMessage = kTrayMessage;
-  tray_.hIcon = LoadIconW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(IDI_APP_ICON));
-  wcscpy_s(tray_.szTip, L"NetPilot");
-  if (Shell_NotifyIconW(NIM_ADD, &tray_)) {
+  LoadTrayIcon();
+  CopyTooltip();
+  tray_added_ = notify_icon_(NIM_ADD, &tray_) != FALSE;
+  if (tray_added_) {
     tray_.uVersion = NOTIFYICON_VERSION_4;
-    Shell_NotifyIconW(NIM_SETVERSION, &tray_);
+    if (!notify_icon_(NIM_SETVERSION, &tray_)) {
+      notify_icon_(NIM_DELETE, &tray_);
+      tray_added_ = false;
+    }
   }
+  if (!tray_added_ && hidden_to_tray_) Present();
 }
 
 void Win32Window::ShowTrayMenu(POINT location) {
   HMENU menu = CreatePopupMenu();
   if (!menu) return;
-  AppendMenuW(menu, MF_STRING, 1, L"Show");
-  AppendMenuW(menu, MF_STRING, 2, L"Quit");
+  AppendMenuW(menu, MF_STRING | MF_DISABLED | MF_GRAYED, 0, tray_state_.status_label.c_str());
+  AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+  AppendMenuW(menu, MF_STRING, kShow, tray_state_.show_label.c_str());
+  AppendMenuW(menu, MF_STRING | (tray_state_.connection_enabled ? MF_ENABLED : MF_GRAYED),
+              kToggleConnection, tray_state_.connection_label.c_str());
+  AppendMenuW(menu,
+              MF_STRING | (tray_state_.proxy_enabled ? MF_ENABLED : MF_GRAYED) |
+                  (tray_state_.proxy_checked ? MF_CHECKED : MF_UNCHECKED),
+              kToggleProxy, tray_state_.proxy_label.c_str());
+  AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+  AppendMenuW(menu, MF_STRING, kQuit, tray_state_.quit_label.c_str());
   SetForegroundWindow(window_handle_);
   const UINT command = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON,
       location.x, location.y, 0, window_handle_, nullptr);
   DestroyMenu(menu);
   PostMessageW(window_handle_, WM_NULL, 0, 0);
-  if (command == 1) Present(window_handle_);
-  if (command == 2) PostMessageW(window_handle_, WM_CLOSE, 0, 0);
-  if (command == 0) Shell_NotifyIconW(NIM_SETFOCUS, &tray_);
+  if (quitting_) return;
+  switch (command) {
+    case kShow:
+      Present();
+      break;
+    case kToggleConnection:
+      OnTrayAction("toggle_connection");
+      break;
+    case kToggleProxy:
+      OnTrayAction("toggle_system_proxy");
+      break;
+    case kQuit:
+      quitting_ = true;
+      if (!OnTrayAction("quit")) RequestQuit();
+      break;
+    default:
+      notify_icon_(NIM_SETFOCUS, &tray_);
+  }
 }
 
 // static
@@ -235,8 +335,20 @@ LRESULT CALLBACK Win32Window::WndProc(HWND const window,
     EnableFullDpiSupportIfAvailable(window);
     that->window_handle_ = window;
   } else if (Win32Window* that = GetThisFromHandle(window)) {
+    // Flutter's default WM_CLOSE asks Dart to dispose the daemon. Decide
+    // whether this is only a hide before giving the engine that message.
+    if (message == WM_CLOSE) {
+      if (that->tray_added_ && that->close_to_tray_ && !that->quitting_) {
+        that->hidden_to_tray_ = true;
+        ShowWindow(window, SW_HIDE);
+        return 0;
+      }
+      // The engine may redispatch WM_CLOSE after asynchronous daemon disposal.
+      that->quitting_ = true;
+    }
     // Complete the native lifetime even if a Flutter plugin handles messages.
     if (message == WM_DESTROY) {
+      that->quitting_ = true;
       that->child_content_ = nullptr;
       that->OnDestroy();
       if (that->quit_on_close_) PostQuitMessage(0);
@@ -246,6 +358,9 @@ LRESULT CALLBACK Win32Window::WndProc(HWND const window,
       SetWindowLongPtr(window, GWLP_USERDATA, 0);
       that->window_handle_ = nullptr;
       return DefWindowProc(window, message, wparam, lparam);
+    }
+    if (message == WM_COPYDATA || message == WM_QUERYENDSESSION || message == WM_ENDSESSION) {
+      return that->Win32Window::MessageHandler(window, message, wparam, lparam);
     }
     return that->MessageHandler(window, message, wparam, lparam);
   }
@@ -264,23 +379,47 @@ Win32Window::MessageHandler(HWND hwnd,
   }
   switch (message) {
     case kActivateMessage:
-      Present(hwnd);
+      Present();
       return 0;
+    case kQuitMessage:
+      Destroy();
+      return 0;
+    case WM_QUERYENDSESSION:
+      return TRUE;
+    case WM_ENDSESSION:
+      if (wparam != FALSE && !ending_session_) EndSession();
+      return 0;
+    case WM_COPYDATA: {
+      const auto* cds = reinterpret_cast<const COPYDATASTRUCT*>(lparam);
+      if (quitting_ || !cds || cds->dwData != kLaunchHandoffCopyDataId || !cds->lpData ||
+          cds->cbData == 0 || cds->cbData > kMaxLaunchHandoffBytes)
+        return FALSE;
+      const std::string payload(static_cast<const char*>(cds->lpData), cds->cbData);
+      if (payload.find('\0') != std::string::npos) return FALSE;
+      std::vector<std::string> lines;
+      for (size_t start = 0; start < payload.size();) {
+        const size_t end = payload.find('\n', start);
+        if (end != start) lines.push_back(payload.substr(start, end - start));
+        if (end == std::string::npos) break;
+        start = end + 1;
+      }
+      auto args = LaunchHandoffArguments(lines, false);
+      if (args.empty()) return FALSE;
+      OnLaunchHandoff(std::move(args));
+      return TRUE;
+    }
     case kTrayMessage:
+      if (!tray_added_ || quitting_) return 0;
       switch (LOWORD(lparam)) {
-        case WM_CONTEXTMENU:
-        case WM_RBUTTONUP: {
+        case WM_CONTEXTMENU: {
           POINT location{GET_X_LPARAM(wparam), GET_Y_LPARAM(wparam)};
-          if (LOWORD(lparam) == WM_RBUTTONUP || (location.x == -1 && location.y == -1)) {
-            GetCursorPos(&location);
-          }
+          if (location.x == -1 && location.y == -1) GetCursorPos(&location);
           ShowTrayMenu(location);
           break;
         }
         case NIN_SELECT:
         case NIN_KEYSELECT:
-        case WM_LBUTTONUP:
-          Present(hwnd);
+          Present();
           break;
       }
       return 0;
@@ -301,18 +440,19 @@ Win32Window::MessageHandler(HWND hwnd,
 
       SetWindowPos(hwnd, nullptr, newRectSize->left, newRectSize->top, newWidth,
                    newHeight, SWP_NOZORDER | SWP_NOACTIVATE);
+      if (tray_added_) {
+        LoadTrayIcon();
+        notify_icon_(NIM_MODIFY, &tray_);
+      }
 
       return 0;
     }
+    case WM_MOVE:
+      RememberNormalBounds(hwnd);
+      return 0;
     case WM_SIZE: {
-      if (wparam == SIZE_RESTORED) {
-        RECT outer{};
-        if (GetWindowRect(hwnd, &outer)) {
-          auto dpi = FlutterDesktopGetDpiForMonitor(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST));
-          normal_size_ = {MulDiv(outer.right - outer.left, 96, dpi),
-                          MulDiv(outer.bottom - outer.top, 96, dpi)};
-        }
-      }
+      if (wparam != SIZE_MINIMIZED) maximized_ = wparam == SIZE_MAXIMIZED;
+      if (wparam == SIZE_RESTORED) RememberNormalBounds(hwnd);
       RECT rect = GetClientArea();
       if (child_content_ != nullptr) {
         // Size and position the child window.
@@ -334,6 +474,56 @@ Win32Window::MessageHandler(HWND hwnd,
   }
 
   return DefWindowProc(hwnd, message, wparam, lparam);
+}
+
+void Win32Window::RememberNormalBounds(HWND window) {
+  RECT outer{};
+  if (!IsIconic(window) && !IsZoomed(window) && GetWindowRect(window, &outer)) {
+    const auto dpi =
+        FlutterDesktopGetDpiForMonitor(MonitorFromWindow(window, MONITOR_DEFAULTTONEAREST));
+    normal_origin_ = {outer.left, outer.top};
+    normal_size_ = {MulDiv(outer.right - outer.left, 96, dpi),
+                    MulDiv(outer.bottom - outer.top, 96, dpi)};
+  }
+}
+
+bool Win32Window::OnTrayAction(const char*) { return false; }
+void Win32Window::OnLaunchHandoff(std::vector<std::string>) {}
+
+void Win32Window::RequestQuit() {
+  if (!window_handle_) return;
+  quitting_ = true;
+  // Unwind the Flutter channel callback before tearing down its engine.
+  PostMessageW(window_handle_, kQuitMessage, 0, 0);
+}
+
+void Win32Window::EndSession() {
+  ending_session_ = true;
+  const bool already_quitting = quitting_;
+  quitting_ = true;
+  if (already_quitting || OnTrayAction("quit")) {
+    // Dart acknowledges quit after the daemon has restored the proxy. Windows
+    // may terminate us when WM_ENDSESSION returns, so dispatch that handshake
+    // here, bounded even if the engine or daemon is unresponsive.
+    const ULONGLONG deadline = GetTickCount64() + 4000;
+    while (window_handle_) {
+      const ULONGLONG now = GetTickCount64();
+      if (now >= deadline ||
+          MsgWaitForMultipleObjectsEx(0, nullptr, static_cast<DWORD>(deadline - now), QS_ALLINPUT,
+                                      MWMO_INPUTAVAILABLE) != WAIT_OBJECT_0)
+        break;
+      MSG msg{};
+      if (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) {
+        if (msg.message == WM_QUIT) {
+          PostQuitMessage(static_cast<int>(msg.wParam));
+          break;
+        }
+        TranslateMessage(&msg);
+        DispatchMessageW(&msg);
+      }
+    }
+  }
+  if (window_handle_) Destroy();
 }
 
 void Win32Window::Destroy() {
@@ -382,11 +572,19 @@ bool Win32Window::OnCreate() {
 
 void Win32Window::OnDestroy() {
   if (tray_.hWnd) {
-    Shell_NotifyIconW(NIM_DELETE, &tray_);
+    if (tray_added_) notify_icon_(NIM_DELETE, &tray_);
+    tray_added_ = false;
+    if (owned_tray_icon_) DestroyIcon(owned_tray_icon_);
+    owned_tray_icon_ = nullptr;
     tray_ = {};
     if (normal_size_.cx > 0 && normal_size_.cy > 0) {
       RegSetKeyValueW(HKEY_CURRENT_USER, kSettings, L"WindowSize", REG_BINARY,
                       &normal_size_, sizeof(normal_size_));
+      RegSetKeyValueW(HKEY_CURRENT_USER, kSettings, L"WindowOrigin", REG_BINARY, &normal_origin_,
+                      sizeof(normal_origin_));
+      const DWORD maximized = maximized_ ? 1 : 0;
+      RegSetKeyValueW(HKEY_CURRENT_USER, kSettings, L"WindowMaximized", REG_DWORD, &maximized,
+                      sizeof(maximized));
     }
   }
 }

@@ -19,3 +19,17 @@ func TestWindowsLoginCommand(t *testing.T) {
 		}
 	}
 }
+
+func TestWindowsLoginCommandMatchesOnlyThisExecutable(t *testing.T) {
+	const command = `"C:\Program Files\NetPilot.exe"`
+	for _, value := range []string{command, strings.ToUpper(command) + " --minimized"} {
+		if !matchesWindowsLoginCommand(value, command) {
+			t.Errorf("valid Run entry rejected: %q", value)
+		}
+	}
+	for _, value := range []string{`"C:\old\NetPilot.exe"`, command + " --system-proxy", command + " --minimized extra", strings.Trim(command, `"`)} {
+		if matchesWindowsLoginCommand(value, command) {
+			t.Errorf("unrelated Run entry accepted: %q", value)
+		}
+	}
+}

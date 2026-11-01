@@ -3,6 +3,7 @@
 
 #include <flutter/dart_project.h>
 #include <flutter/flutter_view_controller.h>
+#include <flutter/method_channel.h>
 
 #include <memory>
 
@@ -12,13 +13,15 @@
 class FlutterWindow : public Win32Window {
  public:
   // Creates a new FlutterWindow hosting a Flutter view running |project|.
-  explicit FlutterWindow(const flutter::DartProject& project);
+  FlutterWindow(const flutter::DartProject& project, const std::vector<std::string>& args);
   virtual ~FlutterWindow();
 
  protected:
   // Win32Window:
   bool OnCreate() override;
   void OnDestroy() override;
+  bool OnTrayAction(const char* action) override;
+  void OnLaunchHandoff(std::vector<std::string> args) override;
   LRESULT MessageHandler(HWND window, UINT const message, WPARAM const wparam,
                          LPARAM const lparam) noexcept override;
 
@@ -28,6 +31,11 @@ class FlutterWindow : public Win32Window {
 
   // The Flutter instance hosted by this window.
   std::unique_ptr<flutter::FlutterViewController> flutter_controller_;
+  std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>> channel_;
+  std::vector<std::string> pending_args_;
+  size_t pending_bytes_ = 0;
+  bool dart_ready_ = false;
+  bool start_minimized_ = false;
 };
 
 #endif  // RUNNER_FLUTTER_WINDOW_H_

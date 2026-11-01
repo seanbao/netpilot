@@ -3,7 +3,11 @@
 package desktophost
 
 import (
+	"encoding/json"
+	"net"
 	"net/netip"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -17,7 +21,10 @@ func TestWindowsLoginRunValue(t *testing.T) {
 	// Exercise the real registry without touching the user's startup list.
 	subkey := `Software\NetPilotTest-` + randomHex(10)
 	t.Cleanup(func() { registry.DeleteKey(registry.CURRENT_USER, subkey) })
-	exe := `C:\Program Files\NetPilot 应用\netpilot.exe`
+	exe := filepath.Join(t.TempDir(), "NetPilot 应用.exe")
+	if err := os.WriteFile(exe, nil, 0700); err != nil {
+		t.Fatal(err)
+	}
 	on, off := true, false
 	check := func(value *bool, want bool) {
 		t.Helper()
@@ -42,15 +49,29 @@ func TestWindowsLoginRunValue(t *testing.T) {
 		t.Fatal("Run command does not round trip", args, err)
 	}
 	check(nil, true)
+	if err := key.SetStringValue("NetPilot", cmd+" --minimized"); err != nil {
+		t.Fatal(err)
+	}
+	check(nil, true)
+	check(&on, true)
+	if got, _, err := key.GetStringValue("NetPilot"); err != nil || got != cmd+" --minimized" {
+		t.Fatal("re-enabling lost the minimized preference", got, err)
+	}
+	if err := os.Remove(exe); err != nil {
+		t.Fatal(err)
+	}
+	check(nil, false)
 	if err := key.SetStringValue("Other", "untouched"); err != nil {
 		t.Fatal(err)
 	}
-	// A moved installation must still expose and remove its old Run value,
-	// even when the new location is too long to register.
-	exe = `C:\New NetPilot\netpilot.exe`
-	check(nil, true)
+	// A moved installation can still remove the stale reserved entry.
+	exe = filepath.Join(t.TempDir(), "NetPilot.exe")
+	if err := os.WriteFile(exe, nil, 0700); err != nil {
+		t.Fatal(err)
+	}
+	check(nil, false)
 	exe = `C:\` + strings.Repeat("directory\\", 32) + "netpilot.exe"
-	check(nil, true)
+	check(nil, false)
 	check(&off, false)
 	check(nil, false)
 	if _, _, err := key.GetStringValue("NetPilot"); err != registry.ErrNotExist {
@@ -58,6 +79,90 @@ func TestWindowsLoginRunValue(t *testing.T) {
 	}
 	if other, _, err := key.GetStringValue("Other"); err != nil || other != "untouched" {
 		t.Fatal("unrelated startup entry changed", err)
+	}
+}
+
+// Use the native registry operations on an isolated key, without broadcasting
+// a change to the user's actual Internet Settings.
+type testWindowsProxy struct{ nativeProxy }
+
+func (testWindowsProxy) notify() error { return nil }
+
+func TestWindowsProxyPACRecovery(t *testing.T) {
+	const pac = "AutoConfigURL"
+	for _, scenario := range []string{"absent", "url", "expandable", "user-edit", "legacy"} {
+		t.Run(scenario, func(t *testing.T) {
+			subkey := `Software\NetPilotTest-` + randomHex(10)
+			key, _, err := registry.CreateKey(registry.CURRENT_USER, subkey, registry.ALL_ACCESS)
+			if err != nil {
+				t.Fatal(err)
+			}
+			key.Close()
+			t.Cleanup(func() { registry.DeleteKey(registry.CURRENT_USER, subkey) })
+			ctx := t.Context()
+			backend := testWindowsProxy{nativeProxy{subkey}}
+			p := systemProxy{backend: backend, journal: filepath.Join(privateTestDir(t), "journal")}
+			address := &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 8000}
+			before := proxyValue{Key: pac, Value: "https://example.invalid/prior.pac", Kind: registry.SZ, Present: true}
+			switch scenario {
+			case "absent":
+				before = proxyValue{Key: pac}
+			case "expandable":
+				before.Kind, before.Value = registry.EXPAND_SZ, `%USERPROFILE%\proxy.pac`
+			}
+			write := func(v proxyValue) {
+				t.Helper()
+				if err := backend.write(ctx, v); err != nil {
+					t.Fatal(err)
+				}
+			}
+			check := func(want proxyValue) {
+				t.Helper()
+				if got, err := backend.read(ctx, want.Key); err != nil || got != want {
+					t.Fatalf("read %s = %+v, %v; want %+v", want.Key, got, err, want)
+				}
+			}
+			write(before)
+			disabled := proxyValue{Key: "ProxyEnable", Value: "0", Kind: registry.DWORD, Present: true}
+			write(disabled)
+			if scenario == "legacy" {
+				// A previous daemon owned exactly these three registry values.
+				var legacy []proxyChange
+				for _, applied := range backend.settings(address)[:3] {
+					original, err := backend.read(ctx, applied.Key)
+					if err != nil {
+						t.Fatal(err)
+					}
+					legacy = append(legacy, proxyChange{original, applied})
+					write(applied)
+				}
+				data, err := json.Marshal(legacy)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := atomicPrivateWrite(p.journal, data); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := p.enable(ctx, address); err != nil {
+				t.Fatal(err)
+			}
+			check(proxyValue{Key: pac})
+			check(proxyValue{Key: "ProxyEnable", Value: "1", Kind: registry.DWORD, Present: true})
+			changes, err := p.recoveryChanges()
+			if err != nil || len(changes) != 4 || changes[3] != (proxyChange{before, proxyValue{Key: pac}}) {
+				t.Fatal("PAC was not journaled", changes, err)
+			}
+			if scenario == "user-edit" {
+				before.Value = "https://example.invalid/updated.pac"
+				write(before)
+			}
+			if err := p.restore(); err != nil {
+				t.Fatal(err)
+			}
+			check(before)
+			check(disabled)
+		})
 	}
 }
 

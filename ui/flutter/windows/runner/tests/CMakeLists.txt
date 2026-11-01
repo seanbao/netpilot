@@ -1,4 +1,4 @@
-add_executable(window_lifecycle_test window_lifecycle_test.cpp ../win32_window.cpp)
+add_executable(window_lifecycle_test window_lifecycle_test.cpp ../win32_window.cpp ../utils.cpp)
 apply_standard_settings(window_lifecycle_test)
 target_compile_definitions(window_lifecycle_test PRIVATE NOMINMAX)
 target_link_libraries(window_lifecycle_test PRIVATE flutter dwmapi shell32 advapi32)
