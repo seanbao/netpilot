@@ -74,6 +74,7 @@ internal interface AndroidRuntimeMonitorHandle {
     fun applySelectorGroupSelection(command: SetSelectorGroupSelectionRequest): Boolean = false
     fun readLiveSelectorGroups(): ReadLiveSelectorGroupsResponse =
         ReadLiveSelectorGroupsResponse.getDefaultInstance()
+    val connectionOwnerEpoch: String? get() = null
     fun readLiveConnectionTelemetry(): AndroidLiveConnectionTelemetry? = null
     fun resolveLiveConnectionId(producerEpoch: String, observationId: String): String? = null
     fun statusSnapshot(): AndroidRuntimeMonitorSnapshot? = null
@@ -210,6 +211,15 @@ internal class AndroidRuntimeMonitorCoordinator(
 
     fun readLiveConnectionTelemetry(request: AndroidLiveConnectionRequest): AndroidLiveConnectionTelemetry? =
         inspectLiveConnectionMonitor(request) { it.readLiveConnectionTelemetry() }
+
+    // Keep monitor replacement behind the bounded DELETE, even across a same-session reload.
+    fun closeAllConnections(
+        request: AndroidLiveConnectionRequest, ownerEpoch: String, close: () -> AndroidCloseAllConnectionsResult,
+    ): AndroidCloseAllConnectionsResult = synchronized(operationLock) {
+        inspectLiveConnectionMonitor(request) { monitor ->
+            if (monitor.connectionOwnerEpoch == ownerEpoch) close() else null
+        } ?: AndroidCloseAllConnectionsResult.Error
+    }
 
     fun resolveLiveConnectionId(
         request: AndroidLiveConnectionRequest,

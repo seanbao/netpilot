@@ -2,6 +2,7 @@ package app.netpilot.android
 
 import android.Manifest
 import android.app.Activity
+import android.content.ActivityNotFoundException
 import android.content.ContentResolver
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -21,6 +22,7 @@ import android.os.CancellationSignal
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.Looper
+import android.provider.MediaStore
 import android.view.Gravity
 import android.view.TextureView
 import android.view.View
@@ -30,6 +32,7 @@ import android.widget.FrameLayout
 import android.widget.ImageButton
 import android.widget.LinearLayout
 import android.widget.TextView
+import android.widget.ToggleButton
 import java.io.File
 import java.io.FileDescriptor
 import java.io.InputStream
@@ -39,6 +42,18 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.math.roundToInt
 
+internal fun launchQrImagePicker(sdk: Int, launch: (String) -> Unit) {
+    if (sdk >= Build.VERSION_CODES.TIRAMISU) {
+        try {
+            launch(MediaStore.ACTION_PICK_IMAGES)
+            return
+        } catch (_: ActivityNotFoundException) {
+            // Some system images have no Photo Picker activity.
+        }
+    }
+    launch(Intent.ACTION_OPEN_DOCUMENT)
+}
+
 /** This private screen returns validated import fields to the form that opened it. */
 class AndroidQrScanActivity : Activity(), TextureView.SurfaceTextureListener {
     private val main = Handler(Looper.getMainLooper())
@@ -47,6 +62,7 @@ class AndroidQrScanActivity : Activity(), TextureView.SurfaceTextureListener {
     private lateinit var texture: TextureView
     private lateinit var hint: TextView
     private lateinit var pickImage: Button
+    private lateinit var flashlight: ToggleButton
     private var camera: AndroidQrCamera? = null
     private var resumed = false
     private var permissionAsked = false
@@ -89,6 +105,11 @@ class AndroidQrScanActivity : Activity(), TextureView.SurfaceTextureListener {
         super.onPause()
     }
 
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        camera?.updateTransform()
+    }
+
     override fun onDestroy() {
         stopCamera()
         val read = imageRead
@@ -119,6 +140,11 @@ class AndroidQrScanActivity : Activity(), TextureView.SurfaceTextureListener {
                 if (!isFinishing && resumed && !picking && imageRead == null) {
                     showScanResult(result)
                 }
+            },
+            onFlashAvailabilityChanged = { available ->
+                flashlight.isChecked = false
+                flashlight.contentDescription = localized.getText(R.string.qr_scan_torch_on)
+                flashlight.visibility = if (available) View.VISIBLE else View.GONE
             },
             onUnavailable = ::cameraFailed,
         )
@@ -152,11 +178,15 @@ class AndroidQrScanActivity : Activity(), TextureView.SurfaceTextureListener {
         picking = true
         stopCamera()
         try {
-            startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
-                addCategory(Intent.CATEGORY_OPENABLE)
-                type = "image/*"
-                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-            }, PICK_IMAGE)
+            launchQrImagePicker(Build.VERSION.SDK_INT) { action ->
+                startActivityForResult(Intent(action).apply {
+                    type = "image/*"
+                    if (action == Intent.ACTION_OPEN_DOCUMENT) {
+                        addCategory(Intent.CATEGORY_OPENABLE)
+                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    }
+                }, PICK_IMAGE)
+            }
         } catch (_: RuntimeException) {
             picking = false
             startCamera()
@@ -286,6 +316,22 @@ class AndroidQrScanActivity : Activity(), TextureView.SurfaceTextureListener {
                 textSize = 22f
                 setTextColor(brand)
             }, LinearLayout.LayoutParams(0, -2, 1f))
+            flashlight = ToggleButton(localized).apply {
+                val label = localized.getText(R.string.qr_scan_flashlight)
+                textOn = label
+                textOff = label
+                text = label
+                isAllCaps = false
+                minimumWidth = dp(48)
+                minimumHeight = dp(48)
+                visibility = View.GONE
+                setOnClickListener {
+                    if (camera?.setTorchEnabled(isChecked) != true) isChecked = !isChecked
+                    contentDescription = localized.getText(
+                        if (isChecked) R.string.qr_scan_torch_off else R.string.qr_scan_torch_on)
+                }
+            }
+            addView(flashlight)
             addView(ImageButton(localized).apply {
                 setImageResource(android.R.drawable.ic_menu_close_clear_cancel)
                 setColorFilter(brand)

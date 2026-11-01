@@ -52,6 +52,9 @@ internal object AndroidLanAddressResolver {
         .minWithOrNull(compareBy({ it.first }, { it.second.interfaceName }, { it.second.ip }))
         ?.second
 
+    fun awaitingIdentity(address: AndroidLanAddress, observesTethering: Boolean): Boolean =
+        !address.pointToPoint && address.networkHandle == null && (observesTethering || priority(address.interfaceName) != null)
+
     // Binding an address shared by two interfaces cannot identify a single link.
     fun uniquelyBound(address: AndroidLanAddress, addresses: List<AndroidLanAddress>): Boolean =
         address in addresses && addresses.none { it.ip == address.ip && it != address }

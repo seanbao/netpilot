@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/semantics.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:netpilot/app_strings.dart';
+import 'package:netpilot/bridge/daily_use_models.dart';
 import 'package:netpilot/bridge/models.dart';
 import 'package:netpilot/config/config_node_field.dart';
 import 'package:netpilot/config/config_widgets.dart';
@@ -15,6 +16,70 @@ import 'package:netpilot/widgets/presentation.dart';
 import 'support/tunnel_status_fixtures.dart';
 
 void main() {
+  testWidgets(
+      'active HTTPS subscription can be checked once the editor is idle and saved',
+      (tester) async {
+    _useLargeViewport(tester);
+    final controller = TextEditingController();
+    addTearDown(controller.dispose);
+    final reviews = <ProfileSubscriptionReview>[];
+    final refresh = find.byKey(const Key('config-subscription-refresh'));
+    final https = _SubscriptionMaintenance('https://example.test/feed');
+    Future<void> show(_SubscriptionMaintenance client,
+        {bool busy = false,
+        ProfileEditorStatus status = ProfileEditorStatus.saved}) async {
+      await tester.pumpWidget(_wrap(ConfigPage(
+          profile: _profile(),
+          profiles: [_summary('profile-a', 'home.yaml', active: true)],
+          profileManagerTunnelStatus: TunnelStatusView.stopped(),
+          editorSnapshot: _editor(status),
+          controller: controller,
+          busy: busy,
+          profileMutationBlocked: false,
+          compiledHash: null,
+          compiledConfig: null,
+          compiledWarnings: const [],
+          compiledRuntimeRules: const [],
+          onPickFile: () {},
+          onSave: () {},
+          onDiscard: () {},
+          onPreview: () {},
+          onMaintainProfile: () {},
+          onSelectProfile: (_) {},
+          onRenameProfile: (_) {},
+          onDeleteProfile: (_) {},
+          profileMaintenanceClient: client,
+          onReviewSubscriptionUpdate: reviews.add)));
+      await tester.pumpAndSettle();
+    }
+
+    await show(_SubscriptionMaintenance(null));
+    expect(refresh, findsNothing);
+    await show(_SubscriptionMaintenance('http://example.test/feed'));
+    expect(refresh, findsNothing);
+    await show(https, busy: true);
+    expect(tester.widget<ActionChip>(refresh).onPressed, isNull);
+    await show(https, status: ProfileEditorStatus.modified);
+    expect(tester.widget<ActionChip>(refresh).onPressed, isNull);
+    expect(reviews, isEmpty);
+    await show(https);
+    expect(
+        find.descendant(of: refresh, matching: find.byIcon(Icons.sync_rounded)),
+        findsOneWidget);
+    await tester.ensureVisible(refresh);
+    await tester.tap(refresh);
+    expect(reviews, [
+      (
+        source: (
+          profileId: 'profile-a',
+          urlSha256: 'url-hash',
+          sourceId: 'source-id'
+        ),
+        requireAvailableUpdate: false
+      )
+    ]);
+  });
+
   for (final language in AppLanguage.values) {
     testWidgets(
         'rule distribution uses every rule for widths, legend and speech in ${language.name}',
@@ -1716,6 +1781,26 @@ Future<void> _expandRawYaml(WidgetTester tester) async {
   await tester.tap(find.text('原始 YAML（敏感）'));
   await tester.pumpAndSettle();
   expect(find.byType(TextField), findsOneWidget);
+}
+
+class _SubscriptionMaintenance extends Fake implements DailyUseClientPort {
+  _SubscriptionMaintenance(this.url);
+  final String? url;
+
+  @override
+  Future<ProfileLifecycleView> profileLifecycle(String profileId) async =>
+      ProfileLifecycleView(
+          profileId: profileId,
+          configurationRevision: 'revision',
+          revisions: const [],
+          subscription: url == null
+              ? null
+              : ProfileSubscriptionView(
+                  url: url!,
+                  displayUrl: url!,
+                  urlSha256: 'url-hash',
+                  sourceId: 'source-id',
+                  lastAppliedAt: 1));
 }
 
 ProfileView _profile({

@@ -148,6 +148,7 @@ abstract interface class NetPilotRuntimeInspections {
   Future<String?> readSelectorProbeNetwork();
   Future<LiveConnectionCloseResult> closeConnection(
       RuntimeEvidenceOwner owner, String producerEpoch, String observationId);
+  Future<bool> closeAllConnections(String ownerEpoch);
   Future<SubscriptionQuotaView?> readSubscriptionQuota(
       String profile, String source);
   Future<void> clearSubscriptionQuota(String profile, String source);
@@ -325,6 +326,13 @@ class NetPilotAndroidInspections implements NetPilotRuntimeInspections {
       'already_closed' => LiveConnectionCloseResult.alreadyClosed,
       _ => LiveConnectionCloseResult.failed,
     };
+  }
+
+  @override
+  Future<bool> closeAllConnections(String ownerEpoch) async {
+    final result = await _inspect(
+        ['closeAllConnections', ownerEpoch], const Duration(seconds: 4));
+    return result is Map && result['status'] == 'closed';
   }
 
   List<Object> _connectionOwner(RuntimeEvidenceOwner owner) => [

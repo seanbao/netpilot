@@ -53,9 +53,36 @@ func (h *Coordinator) runtimeInspection(ctx context.Context, mode byte, data []b
 			Owner   string `json:"owner_epoch"`
 			Profile string `json:"profile_id"`
 			ID      string `json:"id"`
+			All     bool   `json:"all"`
 		}
 		status := "error"
-		if json.Unmarshal(data, &q) == nil && !h.closed && e.owns(q.Owner, q.Profile) && trackerID.MatchString(q.ID) {
+		if json.Unmarshal(data, &q) != nil || h.closed || !e.owns(q.Owner, q.Profile) {
+			return map[string]string{"status": status}
+		}
+		if q.All && q.ID == "" {
+			var trackers []statistic.Tracker
+			statistic.DefaultManager.Range(func(t statistic.Tracker) bool {
+				if !t.Info().Start.Before(e.monitor.started) {
+					trackers = append(trackers, t)
+				}
+				return true
+			})
+			h.mu.Unlock()
+			count := 0
+			failed := false
+			for _, t := range trackers {
+				closed, err := tunnel.CloseTrackedTransport(t)
+				if err != nil {
+					failed = true
+				} else if closed {
+					count++
+				}
+			}
+			h.mu.Lock()
+			if !failed && !h.closed && e.owns(q.Owner, q.Profile) {
+				return map[string]any{"status": "closed", "closed_count": count}
+			}
+		} else if !q.All && trackerID.MatchString(q.ID) {
 			status = "not_found"
 			if t := statistic.DefaultManager.Get(q.ID); t != nil && !t.Info().Start.Before(e.monitor.started) {
 				// The tracker belongs to this snapshot. Its transport can block on close.

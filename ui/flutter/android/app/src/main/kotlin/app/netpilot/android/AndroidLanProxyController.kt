@@ -12,6 +12,7 @@ import android.net.TetheringManager
 import android.os.Build
 import io.nekohasekai.mihomo.Mihomo
 import java.net.Inet4Address
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.ScheduledThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 
@@ -19,6 +20,7 @@ internal data class AndroidLanProxyEndpoint(val ip: String, val port: Int)
 
 internal interface AndroidLanAddressObservation : AutoCloseable {
     fun addresses(): List<AndroidLanAddress>
+    fun selectAddress(): AndroidLanAddress? = AndroidLanAddressResolver.select(addresses())
     fun watchFallback(address: AndroidLanAddress, poll: () -> Unit): AutoCloseable?
 }
 
@@ -66,7 +68,7 @@ internal class AndroidLanProxyController(
     private var boundAddress: AndroidLanAddress? = null
     private var observation: AndroidLanAddressObservation? = null
     private var watcher: AutoCloseable? = null
-    private var watchToken: Any? = null
+    @Volatile private var watchToken: Any? = null
 
     @Synchronized
     fun status(): AndroidLanProxyStatus {
@@ -84,12 +86,22 @@ internal class AndroidLanProxyController(
         }
         if (boundAddress != null) return status()
         val current = session ?: return unavailable("vpn_disconnected")
-        val links = observation ?: return unavailable("no_lan_ipv4")
-        val address = AndroidLanAddressResolver.select(links.addresses()) ?: return unavailable("no_lan_ipv4")
         val token = Any()
-        watchToken = token
-        boundAddress = address
         try {
+            val links = observeAddresses { loss ->
+                // Let initial callbacks populate the inventory while opt-in holds the controller lock.
+                if (watchToken === token) synchronized(this) {
+                    if (watchToken === token) refresh(loss)
+                }
+            }
+            observation = links
+            val address = links.selectAddress()
+            if (address == null) {
+                closeObservation()
+                return unavailable("no_lan_ipv4")
+            }
+            watchToken = token
+            boundAddress = address
             val registered = links.watchFallback(address) {
                 synchronized(this) { if (watchToken === token) refresh() }
             }
@@ -120,11 +132,7 @@ internal class AndroidLanProxyController(
         val previous = session
         if (previous?.id == sessionID) return
         if (previous != null) retire(previous)
-        val current = Session(owner, sessionID)
-        session = current
-        observation = observeAddresses { loss ->
-            synchronized(this) { if (session === current && boundAddress != null) refresh(loss) }
-        }
+        session = Session(owner, sessionID)
     }
 
     @Synchronized
@@ -141,7 +149,6 @@ internal class AndroidLanProxyController(
         retiredThrough = maxOf(retiredThrough, currentNativeSession())
         stopSharing()
         session = null
-        closeObservation()
     }
 
     private fun refresh(loss: AndroidLanAddressLoss = AndroidLanAddressLoss()) {
@@ -161,7 +168,6 @@ internal class AndroidLanProxyController(
         retiredThrough = maxOf(retiredThrough, current.id)
         stopSharing()
         session = null
-        closeObservation()
     }
 
     private fun closeObservation() {
@@ -170,12 +176,16 @@ internal class AndroidLanProxyController(
     }
 
     private fun stopSharing(reason: String = "disabled") {
-        session?.let { stopProxy(it.id) }
         watchToken = null
-        watcher?.close()
-        watcher = null
-        boundAddress = null
-        unavailable(reason)
+        try {
+            session?.let { stopProxy(it.id) }
+        } finally {
+            watcher?.close()
+            watcher = null
+            boundAddress = null
+            closeObservation()
+            unavailable(reason)
+        }
     }
 }
 
@@ -208,17 +218,37 @@ internal object AndroidLanProxySharing {
     private class ObservedLinks(context: Context, changed: (AndroidLanAddressLoss) -> Unit) : AndroidLanAddressObservation {
         private val networks = mutableMapOf<Long, Set<Triple<String, String, Int>>>()
         private var tethered = emptySet<String>()
+        private val initialLink = CountDownLatch(1)
         private val linkWatcher = watchLinks(context) { event ->
             synchronized(this) {
                 event.lostNetwork?.let(networks::remove)
                 event.changedNetwork?.let { networks[it] = event.currentLinks }
             }
+            signalInitialLink()
             changed(event)
         }
         private val tetherWatcher = if (Build.VERSION.SDK_INT >= 36) watchTethering(context) { names ->
             val removed = synchronized(this) { (tethered - names).also { tethered = names } }
+            signalInitialLink()
             changed(AndroidLanAddressLoss(interfaces = removed))
         } else null
+
+        private fun signalInitialLink() {
+            if (initialLink.count > 0 && AndroidLanAddressResolver.select(addresses()) != null) initialLink.countDown()
+        }
+
+        override fun selectAddress(): AndroidLanAddress? {
+            val current = addresses()
+            AndroidLanAddressResolver.select(current)?.let {
+                initialLink.countDown()
+                return it
+            }
+            // Only opt-in waits for the first matching callback. A bare WLAN address
+            // cannot identify which network the user would be consenting to share.
+            if (linkWatcher == null && tetherWatcher == null) return null
+            if (current.none { AndroidLanAddressResolver.awaitingIdentity(it, tetherWatcher != null) }) return null
+            return if (initialLink.await(1, TimeUnit.SECONDS)) super.selectAddress() else null
+        }
 
         override fun addresses(): List<AndroidLanAddress> {
             val (links, names) = synchronized(this) { networks.toMap() to tethered }

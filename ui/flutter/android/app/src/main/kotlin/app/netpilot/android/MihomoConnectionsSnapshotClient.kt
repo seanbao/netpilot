@@ -20,7 +20,11 @@ internal enum class AndroidConnectionCloseResult(val wireValue: String) {
     Closed("closed"), AlreadyClosed("already_closed"), Failed("failed"),
 }
 
-/** Closes one tracker on the authenticated, session-local controller. */
+internal enum class AndroidCloseAllConnectionsResult(val status: String) {
+    Closed("closed"), Error("error"),
+}
+
+/** Connection mutations use only the authenticated, session-local controller. */
 internal class MihomoConnectionsSnapshotClient(
     private val clashPort: Int,
     private val controllerSecret: String,
@@ -29,25 +33,32 @@ internal class MihomoConnectionsSnapshotClient(
     },
 ) {
     fun closeConnection(connectionId: String): AndroidConnectionCloseResult {
-        if (clashPort !in 1..65535 || !secret.matches(controllerSecret) || !trackerId.matches(connectionId)) {
-            return AndroidConnectionCloseResult.Failed
-        }
+        if (!trackerId.matches(connectionId)) return AndroidConnectionCloseResult.Failed
         val segment = URLEncoder.encode(connectionId, Charsets.UTF_8.name())
+        return when (delete("/connections/$segment")) {
+            HttpURLConnection.HTTP_NO_CONTENT -> AndroidConnectionCloseResult.Closed
+            HttpURLConnection.HTTP_NOT_FOUND -> AndroidConnectionCloseResult.AlreadyClosed
+            else -> AndroidConnectionCloseResult.Failed
+        }
+    }
+
+    fun closeAllConnections(): AndroidCloseAllConnectionsResult =
+        if (delete("/connections") == HttpURLConnection.HTTP_NO_CONTENT) AndroidCloseAllConnectionsResult.Closed
+        else AndroidCloseAllConnectionsResult.Error
+
+    private fun delete(path: String): Int? {
+        if (clashPort !in 1..65535 || !secret.matches(controllerSecret)) return null
         var connection: HttpURLConnection? = null
         return try {
-            connection = openConnection(URL("http://127.0.0.1:$clashPort/connections/$segment"))
+            connection = openConnection(URL("http://127.0.0.1:$clashPort$path"))
             connection.requestMethod = "DELETE"
             connection.instanceFollowRedirects = false
             connection.connectTimeout = 1_000
             connection.readTimeout = 1_000
             connection.setRequestProperty("Authorization", "Bearer $controllerSecret")
-            when (connection.responseCode) {
-                HttpURLConnection.HTTP_NO_CONTENT -> AndroidConnectionCloseResult.Closed
-                HttpURLConnection.HTTP_NOT_FOUND -> AndroidConnectionCloseResult.AlreadyClosed
-                else -> AndroidConnectionCloseResult.Failed
-            }
+            connection.responseCode
         } catch (_: IOException) {
-            AndroidConnectionCloseResult.Failed
+            null
         } finally {
             connection?.disconnect()
         }

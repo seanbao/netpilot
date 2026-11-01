@@ -113,6 +113,101 @@ final _sheet = find.byType(BottomSheet);
 void main() {
   setUpAll(loadProductTestFonts);
 
+  testWidgets(
+      'close all confirms the displayed owner and refreshes the split sheet',
+      (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(1070, 900);
+    addTearDown(tester.view.reset);
+    disableMotion(tester);
+    final owner = trafficOwner('7');
+    var snapshot = _snapshot(owner);
+    var producer = _producer;
+    var reads = 0;
+    const channel = BasicMessageChannel<Object?>(
+        'netpilot/android-inspections', StandardMessageCodec());
+    final messenger = tester.binding.defaultBinaryMessenger;
+    final requests = <Object?>[];
+    messenger.setMockDecodedMessageHandler(channel, (request) async {
+      requests.add(request);
+      if (requests.length == 1) return {'status': 'error'};
+      snapshot = trafficSnapshot(owner, const []);
+      return {'status': 'closed'};
+    });
+    addTearDown(() => messenger.setMockDecodedMessageHandler(channel, null));
+    await tester.pumpWidget(_panel(
+        AppLanguage.en,
+        1,
+        Scaffold(
+            body: ListView(children: [
+          HomeTrafficOverview(
+              owner: owner,
+              minimumStateVersion: targetFixtureVersion,
+              liveWorkspace: true,
+              read: (_) async => snapshot,
+              readLiveConnectionTelemetry: (_) async =>
+                  AndroidLiveConnectionTelemetry(
+                      producerEpoch: producer, capturedMs: ++reads),
+              closeAllConnections:
+                  const NetPilotAndroidInspections().closeAllConnections),
+        ]))));
+    await tester.pumpAndSettle();
+    final row = _row('stream.example:443');
+    await tester.ensureVisible(row);
+    await tester.tap(row);
+    await tester.pumpAndSettle();
+    final button = find.byKey(const Key('live-connections-close-all'));
+    Future<void> openConfirmation() async {
+      await tester.tap(button);
+      await tester.pumpAndSettle();
+      expect(find.text('Close all active connections?'), findsOneWidget);
+    }
+
+    Future<void> answer(String label) async {
+      await tester.tap(find.descendant(
+          of: find.byType(AlertDialog), matching: find.text(label)));
+      await tester.pumpAndSettle();
+    }
+
+    await openConfirmation();
+    await answer('Cancel');
+    expect(requests, isEmpty);
+    expect(find.byType(HomeLineDetails), findsOneWidget);
+
+    await openConfirmation();
+    producer = 'rm1:${'e' * 32}:1';
+    await tester.pump(const Duration(seconds: 8));
+    await tester.pumpAndSettle();
+    await answer('Close all');
+    expect(requests, isEmpty);
+    expect(find.text('Could not close active connections'), findsOneWidget);
+    expect(button, findsNothing);
+    producer = _producer;
+    await tester.pump(const Duration(seconds: 8));
+    await tester.pumpAndSettle();
+
+    await openConfirmation();
+    await answer('Close all');
+    expect(requests, [
+      ['closeAllConnections', _producer]
+    ]);
+    expect(find.text('Could not close active connections'), findsOneWidget);
+    expect(find.byType(HomeLineDetails), findsOneWidget);
+    final before = reads;
+    await openConfirmation();
+    await answer('Close all');
+    expect(requests, List.filled(2, ['closeAllConnections', _producer]));
+    expect(reads, greaterThan(before));
+    expect(find.text('Closed active connections'), findsOneWidget);
+    expect(button, findsNothing);
+    expect(find.byType(HomeLineDetails), findsNothing);
+    expect(find.byKey(_detailKey), findsOneWidget);
+    expect(find.text('This connection ended or is outside the current filter'),
+        findsOneWidget);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   for (final terminal in ['closed', 'already_closed']) {
     testWidgets(
         'a failed Android close keeps its row and retries until $terminal',

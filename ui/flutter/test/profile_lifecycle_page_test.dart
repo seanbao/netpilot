@@ -2558,6 +2558,21 @@ void main() {
     await tester.tap(find.text('Cancel'));
     await _frame(tester);
     expect(client.applies, isEmpty);
+    client.enabled = false;
+    await tester.pageBack();
+    await _frame(tester);
+    final refresh = find.byKey(const Key('config-subscription-refresh'));
+    expect(badge, findsNothing);
+    await tester.ensureVisible(refresh);
+    await tester.tap(refresh);
+    await _frame(tester);
+    await _frame(tester);
+    expect(client.downloads, hasLength(2));
+    expect(client.previews.last.expectedSubscriptionSourceId, client.source);
+    expect(find.text('Apply').hitTestable(), findsOneWidget);
+    await tester.tap(find.text('Cancel'));
+    await _frame(tester);
+    expect(client.applies, isEmpty);
     expect(tester.takeException(), isNull);
   });
 

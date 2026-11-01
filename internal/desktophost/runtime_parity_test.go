@@ -265,6 +265,42 @@ func TestDesktopCloseConnectionInspection(t *testing.T) {
 	}
 }
 
+func TestDesktopCloseAllConnectionsInspection(t *testing.T) {
+	s := startTest(t, isolated(t))
+	c := connect(t, s.Ready(), 'C')
+	closeAll := func(owner string) (string, int) {
+		reply := inspection[struct {
+			Status string
+			Count  int `json:"closed_count"`
+		}](t, s, 'K', map[string]any{"owner_epoch": owner, "all": true})
+		return reply.Status, reply.Count
+	}
+	status := startProfile(t, c, saveProfile(t, c))
+	epoch := status.Runtime.Monitor.RouteAuthoritySource.OwnerEpoch
+	first, a := trackedPipe(t)
+	second, b := trackedPipe(t)
+	if result, _ := closeAll("retired"); result != "error" ||
+		statistic.DefaultManager.Get(first.ID()) != first || statistic.DefaultManager.Get(second.ID()) != second {
+		t.Fatal("retired owner affected current trackers")
+	}
+	if result, n := closeAll(epoch); result != "closed" || n != 2 {
+		t.Fatal(result, n)
+	}
+	for _, peer := range []net.Conn{a, b} {
+		peer.SetReadDeadline(time.Now().Add(time.Second))
+		if _, err := peer.Read(make([]byte, 1)); err != io.EOF {
+			t.Fatal("socket still open", err)
+		}
+	}
+	if result, n := closeAll(epoch); result != "closed" || n != 0 {
+		t.Fatal(result, n)
+	}
+	stopProfile(t, c, status)
+	if result, _ := closeAll(epoch); result != "error" {
+		t.Fatal("inactive runtime accepted close all")
+	}
+}
+
 func TestDesktopUnderlayCutoff(t *testing.T) {
 	s := startTest(t, isolated(t))
 	c := connect(t, s.Ready(), 'C')

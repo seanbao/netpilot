@@ -17,6 +17,7 @@ import android.os.SystemClock
 import android.util.Size
 import android.view.Surface
 import android.view.TextureView
+import java.nio.ByteBuffer
 import kotlin.math.abs
 
 /** Camera2 resources are main-thread confined. Only the bounded Y-plane scan runs on the worker. */
@@ -27,6 +28,7 @@ internal class AndroidQrCamera(
     private val main: Handler,
     private val decoder: Handler,
     private val onDecoded: (AndroidQrScanResult) -> Unit,
+    private val onFlashAvailabilityChanged: (Boolean) -> Unit,
     private val onUnavailable: () -> Unit,
 ) : AutoCloseable {
     private var closed = false
@@ -36,6 +38,7 @@ internal class AndroidQrCamera(
     private var reader: ImageReader? = null
     private var previewSize: Size? = null
     private var sensorRotation = 0
+    private var torch: QrPreviewTorch? = null
     private val displayListener = object : DisplayManager.DisplayListener {
         override fun onDisplayAdded(displayId: Int) = Unit
         override fun onDisplayRemoved(displayId: Int) = Unit
@@ -43,8 +46,9 @@ internal class AndroidQrCamera(
             if (view.display?.displayId == displayId) updateTransform()
         }
     }
-    // Accessed only by the image listener on the decoder looper.
+    // Confined to the decoder looper, including release after the last frame.
     private var nextFrameMs = 0L
+    private var luminanceBuffer: ByteArray? = null
 
     @SuppressLint("MissingPermission")
     fun open() {
@@ -66,6 +70,7 @@ internal class AndroidQrCamera(
                 } ?: return unavailable()
             previewSize = display
             sensorRotation = camera.get(CameraCharacteristics.SENSOR_ORIENTATION) ?: 0
+            val flashAvailable = camera.get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true
             val continuousFocus = camera.get(CameraCharacteristics.CONTROL_AF_AVAILABLE_MODES)
                 ?.contains(CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_PICTURE) == true
             texture.setDefaultBufferSize(display.width, display.height)
@@ -82,7 +87,7 @@ internal class AndroidQrCamera(
                         return
                     }
                     device = opened
-                    startPreview(opened, surface, frames.surface, continuousFocus)
+                    startPreview(opened, surface, frames.surface, continuousFocus, flashAvailable)
                 }
 
                 override fun onDisconnected(disconnected: CameraDevice) {
@@ -101,7 +106,9 @@ internal class AndroidQrCamera(
     }
 
     @Suppress("DEPRECATION")
-    private fun startPreview(device: CameraDevice, surface: Surface, frames: Surface, continuousFocus: Boolean) {
+    private fun startPreview(
+        device: CameraDevice, surface: Surface, frames: Surface, continuousFocus: Boolean, flashAvailable: Boolean,
+    ) {
         try {
             device.createCaptureSession(listOf(surface, frames), object : CameraCaptureSession.StateCallback() {
                 override fun onConfigured(configured: CameraCaptureSession) {
@@ -114,11 +121,20 @@ internal class AndroidQrCamera(
                         val capture = device.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW).apply {
                             addTarget(surface)
                             addTarget(frames)
+                            if (flashAvailable) set(CaptureRequest.FLASH_MODE, CaptureRequest.FLASH_MODE_OFF)
                             if (continuousFocus) {
                                 set(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_PICTURE)
                             }
                         }
                         configured.setRepeatingRequest(capture.build(), null, main)
+                        if (flashAvailable) {
+                            torch = QrPreviewTorch { enabled ->
+                                capture.set(CaptureRequest.FLASH_MODE,
+                                    if (enabled) CaptureRequest.FLASH_MODE_TORCH else CaptureRequest.FLASH_MODE_OFF)
+                                configured.setRepeatingRequest(capture.build(), null, main)
+                            }
+                        }
+                        onFlashAvailabilityChanged(flashAvailable)
                     } catch (_: Exception) {
                         unavailable()
                     }
@@ -133,6 +149,8 @@ internal class AndroidQrCamera(
             unavailable()
         }
     }
+
+    fun setTorchEnabled(enabled: Boolean): Boolean = torch?.setEnabled(enabled) == true
 
     fun updateTransform() {
         val size = previewSize ?: return
@@ -180,23 +198,8 @@ internal class AndroidQrCamera(
 
     private fun copyLuminance(image: Image): ByteArray? {
         val plane = image.planes.firstOrNull() ?: return null
-        val buffer = plane.buffer
-        val start = buffer.position()
-        val width = image.width
-        val height = image.height
-        val last = start.toLong() + (height - 1L) * plane.rowStride + (width - 1L) * plane.pixelStride
-        if (last >= buffer.limit()) return null
-        val pixels = ByteArray(width * height)
-        for (y in 0 until height) {
-            val row = start + y * plane.rowStride
-            if (plane.pixelStride == 1) {
-                buffer.position(row)
-                buffer.get(pixels, y * width, width)
-            } else {
-                for (x in 0 until width) pixels[y * width + x] = buffer.get(row + x * plane.pixelStride)
-            }
-        }
-        return pixels
+        return copyQrLuminance(plane.buffer, image.width, image.height, plane.rowStride, plane.pixelStride,
+            luminanceBuffer)?.also { luminanceBuffer = it }
     }
 
     private fun unavailable() {
@@ -208,14 +211,53 @@ internal class AndroidQrCamera(
     override fun close() {
         if (closed) return
         closed = true
+        torch?.close()
+        torch = null
+        onFlashAvailabilityChanged(false)
         displays?.unregisterDisplayListener(displayListener)
         session?.close()
         device?.close()
         reader?.close()
+        decoder.post { luminanceBuffer = null }
         preview?.release()
         session = null
         device = null
         reader = null
         preview = null
+    }
+}
+
+internal fun copyQrLuminance(
+    buffer: ByteBuffer, width: Int, height: Int, rowStride: Int, pixelStride: Int, reuse: ByteArray?,
+): ByteArray? {
+    val start = buffer.position()
+    val last = start.toLong() + (height - 1L) * rowStride + (width - 1L) * pixelStride
+    if (last >= buffer.limit()) return null
+    val size = width * height
+    val pixels = if (reuse?.size == size) reuse else ByteArray(size)
+    for (y in 0 until height) {
+        val row = start + y * rowStride
+        if (pixelStride == 1) {
+            buffer.position(row)
+            buffer.get(pixels, y * width, width)
+        } else {
+            for (x in 0 until width) pixels[y * width + x] = buffer.get(row + x * pixelStride)
+        }
+    }
+    return pixels
+}
+
+internal class QrPreviewTorch(private val submit: (Boolean) -> Unit) : AutoCloseable {
+    var enabled = false
+        private set
+
+    fun setEnabled(value: Boolean): Boolean = runCatching {
+        submit(value)
+        enabled = value
+    }.isSuccess
+
+    override fun close() {
+        if (enabled) setEnabled(false)
+        enabled = false
     }
 }

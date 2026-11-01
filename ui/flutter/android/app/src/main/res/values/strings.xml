@@ -8,6 +8,9 @@
     <string name="qr_scan_title">Scan QR</string>
     <string name="qr_scan_close">Close scanner</string>
     <string name="qr_scan_pick">Pick QR image</string>
+    <string name="qr_scan_flashlight">Flashlight</string>
+    <string name="qr_scan_torch_on">Turn on flashlight</string>
+    <string name="qr_scan_torch_off">Turn off flashlight</string>
     <string name="qr_scan_hint">Place the subscription QR code in the frame.</string>
     <string name="qr_scan_camera_unavailable">Camera unavailable. You can pick a QR image.</string>
     <string name="qr_scan_camera_denied">Camera access is off. You can pick a QR image.</string>

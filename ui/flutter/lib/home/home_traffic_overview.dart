@@ -73,6 +73,7 @@ class HomeTrafficOverview extends StatefulWidget {
       this.readLiveConnectionTelemetry,
       this.loadAppIcon,
       this.closeConnection,
+      this.closeAllConnections,
       this.onClearTargetMemory,
       this.onManageAppScope,
       this.onCheck,
@@ -111,6 +112,7 @@ class HomeTrafficOverview extends StatefulWidget {
   final AppLauncherIconLoader? loadAppIcon;
   final Future<LiveConnectionCloseResult> Function(
       RuntimeEvidenceOwner, String epoch, String id)? closeConnection;
+  final Future<bool> Function(String ownerEpoch)? closeAllConnections;
   final ClearTargetMemory? onClearTargetMemory;
   final ValueChanged<String>? onManageAppScope;
   final ValueChanged<TargetIdentityView>? onCheck;
@@ -206,6 +208,8 @@ class _HomeTrafficRoutes {
   };
   int mostRecentObservation = 0, directCount = 0, viaNodeCount = 0;
 }
+
+typedef _CloseAllConnections = Future<bool> Function();
 
 class _HomeTrafficOverviewState extends State<HomeTrafficOverview>
     with WidgetsBindingObserver {
@@ -383,6 +387,9 @@ class _HomeTrafficOverviewState extends State<HomeTrafficOverview>
     final version = _snapshot?.stateVersion;
     if (ownerChanged ||
         authorityChanged ||
+        oldWidget.desktopOwnerEpoch != widget.desktopOwnerEpoch ||
+        (oldWidget.closeAllConnections == null) !=
+            (widget.closeAllConnections == null) ||
         version?.covers(oldWidget.minimumStateVersion) !=
             version?.covers(widget.minimumStateVersion)) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -800,6 +807,34 @@ class _HomeTrafficOverviewState extends State<HomeTrafficOverview>
       };
     }
 
+    _CloseAllConnections? closeAllAction() {
+      if (!sameSceneOwner()) return null;
+      final epoch = connectionEpoch();
+      if (epoch == null || widget.closeAllConnections == null) return null;
+      bool current() =>
+          sameSceneOwner() &&
+          _hasFreshSnapshot &&
+          connectionEpoch() == epoch &&
+          _currentProjection.scene.connections.any((line) =>
+              line.observation.active &&
+              matchesConnectionProducer(line.observation, epoch));
+      if (!current()) return null;
+      return () async {
+        try {
+          if (!current()) return false;
+          final close = widget.closeAllConnections;
+          if (close == null) return false;
+          final closed = await close(epoch);
+          return closed &&
+              sameSceneOwner() &&
+              _hasFreshSnapshot &&
+              connectionEpoch() == epoch;
+        } finally {
+          if (sameSceneOwner()) _restart();
+        }
+      };
+    }
+
     Future<void> showLine(HomeNetworkConnection line) async {
       _browsingConnections = widget.liveWorkspace;
       try {
@@ -1075,6 +1110,10 @@ class _HomeTrafficOverviewState extends State<HomeTrafficOverview>
               ? text('搜索目标、出口或应用', 'Search destinations, exits or apps')
               : text('搜索目标或出口', 'Search destinations or exits'),
           items: lines(projection),
+          closeAllAction:
+              live && group == null && widget.closeAllConnections != null
+                  ? closeAllAction
+                  : null,
           changes: live ? _connectionChanges : null,
           searchRevision: () => _ownerRevision,
           liveItems: live
@@ -1423,6 +1462,7 @@ class _HomeTrafficOverviewState extends State<HomeTrafficOverview>
     required String searchLabel,
     required List<T> items,
     List<T> Function()? liveItems,
+    _CloseAllConnections? Function()? closeAllAction,
     int Function()? searchRevision,
     required IconData icon,
     required String Function(T) name,
@@ -1459,6 +1499,7 @@ class _HomeTrafficOverviewState extends State<HomeTrafficOverview>
                 searchLabel: searchLabel,
                 icon: icon,
                 items: liveItems?.call() ?? items,
+                closeAllAction: closeAllAction,
                 searchRevision: searchRevision?.call(),
                 name: name,
                 description: description,
@@ -1574,6 +1615,7 @@ class _HomeNetworkChoices<T> extends StatefulWidget {
     required this.searchLabel,
     required this.icon,
     required this.items,
+    this.closeAllAction,
     this.searchRevision,
     required this.name,
     required this.searchPath,
@@ -1593,6 +1635,7 @@ class _HomeNetworkChoices<T> extends StatefulWidget {
   final String title, closeLabel, searchLabel;
   final IconData icon;
   final List<T> items;
+  final _CloseAllConnections? Function()? closeAllAction;
   final int? searchRevision;
   final String Function(T) name, searchPath;
   final ({String label, bool technical}) Function(T) tag;
@@ -1621,6 +1664,7 @@ class _HomeNetworkChoicesState<T> extends State<_HomeNetworkChoices<T>> {
   Widget? _picker;
   (List<T>, String, AppLanguage, int?)? _filterKey;
   late List<T> _filtered;
+  bool _closingAll = false;
   late bool _detailOpened = widget.initialSelection != null;
   late Object? _selectedIdentity =
       switch (widget.initialSelection ?? widget.items.firstOrNull) {
@@ -1659,6 +1703,22 @@ class _HomeNetworkChoicesState<T> extends State<_HomeNetworkChoices<T>> {
         _inventoryFocus.hasFocus ? FocusManager.instance.primaryFocus : null;
     _inventoryFocus.unfocus();
     setState(() => _picker = builder(item, _backToInventory));
+  }
+
+  Future<void> _closeAll(
+      BuildContext context, _CloseAllConnections close) async {
+    if (_closingAll) return;
+    final selected = _selectedIdentity;
+    setState(() => _closingAll = true);
+    final closed = await confirmCloseAllLiveConnections(context, close);
+    if (!mounted) return;
+    setState(() {
+      _closingAll = false;
+      if (closed && _selectedIdentity == selected) {
+        _selectedIdentity = null;
+        _detailOpened = false;
+      }
+    });
   }
 
   void _backToInventory() {
@@ -1756,17 +1816,33 @@ class _HomeNetworkChoicesState<T> extends State<_HomeNetworkChoices<T>> {
         ),
       ),
     );
+    Widget withFeedback(Widget body) => widget.closeAllAction == null
+        ? body
+        : ScaffoldMessenger(
+            child: Scaffold(
+                backgroundColor: Colors.transparent,
+                resizeToAvoidBottomInset: false,
+                body: body));
     final inventory = SafeArea(
       top: false,
       child: SizedBox(
         height: MediaQuery.sizeOf(context).height * .65,
         child: Padding(
           padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
-          child: LayoutBuilder(builder: (context, box) {
+          child: withFeedback(LayoutBuilder(builder: (context, box) {
+            final close = widget.closeAllAction?.call();
             final header = HomeNetworkInspectionHeader(
                 icon: widget.icon,
                 title: widget.title,
                 titleMaxLines: 2,
+                trailingAction: close == null
+                    ? null
+                    : TextButton(
+                        key: const Key('live-connections-close-all'),
+                        onPressed: _closingAll
+                            ? null
+                            : () => _closeAll(context, close),
+                        child: Text(zh ? '全部断开' : 'Close all')),
                 closeLabel: widget.closeLabel);
             final fixedSearch = box.maxHeight >=
                 180 * MediaQuery.textScalerOf(context).scale(1);
@@ -1894,7 +1970,7 @@ class _HomeNetworkChoicesState<T> extends State<_HomeNetworkChoices<T>> {
                 ),
               ],
             );
-          }),
+          })),
         ),
       ),
     );

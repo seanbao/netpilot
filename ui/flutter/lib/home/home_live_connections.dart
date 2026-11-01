@@ -20,6 +20,41 @@ import 'throughput_sparkline.dart';
 
 enum _ConnectionFilter { all, rerouted, attention }
 
+Future<bool> confirmCloseAllLiveConnections(
+    BuildContext context, Future<bool> Function() close) async {
+  final zh = context.t.isZh;
+  final messenger = ScaffoldMessenger.of(context);
+  final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+            title: Text(zh ? '断开当前全部活跃连接？' : 'Close all active connections?'),
+            actions: [
+              TextButton(
+                  onPressed: () => Navigator.pop(context, false),
+                  child: Text(zh ? '取消' : 'Cancel')),
+              FilledButton(
+                  onPressed: () => Navigator.pop(context, true),
+                  child: Text(zh ? '全部断开' : 'Close all')),
+            ],
+          ));
+  if (confirmed != true || !context.mounted) return false;
+  var closed = false;
+  try {
+    closed = await close();
+  } catch (_) {
+    // A missing transport receipt cannot confirm that the connections closed.
+  }
+  if (messenger.mounted) {
+    messenger
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(
+          content: Text(closed
+              ? (zh ? '已断开当前活跃连接' : 'Closed active connections')
+              : (zh ? '未能断开活跃连接' : 'Could not close active connections'))));
+  }
+  return closed;
+}
+
 bool _rerouted(HomeNetworkConnection line) =>
     line.observation.routeSource == RuntimeRouteSource.netpilot;
 

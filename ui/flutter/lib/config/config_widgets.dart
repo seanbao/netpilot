@@ -134,8 +134,7 @@ class ConfigPage extends StatelessWidget {
   final ValueChanged<ProfileSummaryView>? onDeleteProfile;
   final VoidCallback? onMaintainProfile;
   final DailyUseClientPort? profileMaintenanceClient;
-  final ValueChanged<ProfileSubscriptionCheckSettingsView>?
-      onReviewSubscriptionUpdate;
+  final ValueChanged<ProfileSubscriptionReview>? onReviewSubscriptionUpdate;
   final VoidCallback? onOpenLocalDrafts;
   final VoidCallback? onImportSubscription;
   final VoidCallback? onRestoreBackup;
@@ -787,7 +786,7 @@ class _ProfileMaintenanceEntry extends StatefulWidget {
   final String? configurationRevision;
   final DailyUseClientPort? client;
   final VoidCallback? onTap;
-  final ValueChanged<ProfileSubscriptionCheckSettingsView>? onReviewUpdate;
+  final ValueChanged<ProfileSubscriptionReview>? onReviewUpdate;
 
   (String, String, String?) get _owner =>
       (profile.id, profile.contentSha256, configurationRevision);
@@ -801,7 +800,7 @@ class _ProfileMaintenanceEntryState extends State<_ProfileMaintenanceEntry>
     with WidgetsBindingObserver, AutomaticKeepAliveClientMixin {
   bool _visible = false;
   int _readGeneration = 0;
-  ProfileSubscriptionCheckSettingsView? _availableUpdate;
+  ({ProfileSubscriptionSource source, bool hasUpdate})? _subscription;
 
   @override
   bool get wantKeepAlive => true;
@@ -824,7 +823,7 @@ class _ProfileMaintenanceEntryState extends State<_ProfileMaintenanceEntry>
     final visible = ModalRoute.isCurrentOf(context) != false;
     if (_visible == visible) return;
     _visible = visible;
-    _availableUpdate = null;
+    _subscription = null;
     if (visible) unawaited(_readUpdateStatus());
   }
 
@@ -834,7 +833,7 @@ class _ProfileMaintenanceEntryState extends State<_ProfileMaintenanceEntry>
     if (oldWidget.client != widget.client ||
         oldWidget._owner != widget._owner) {
       _readGeneration++;
-      _availableUpdate = null;
+      _subscription = null;
       if (_visible) unawaited(_readUpdateStatus());
     }
   }
@@ -842,54 +841,51 @@ class _ProfileMaintenanceEntryState extends State<_ProfileMaintenanceEntry>
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed && _visible) {
-      if (_availableUpdate != null) setState(() => _availableUpdate = null);
+      if (_subscription != null) setState(() => _subscription = null);
       unawaited(_readUpdateStatus());
     }
   }
 
   Future<void> _readUpdateStatus() async {
     final client = widget.client;
-    if (client == null || client is! ProfileSubscriptionCheckClientPort) return;
-    final checks = client as ProfileSubscriptionCheckClientPort;
+    if (client == null) return;
     final (profileId, _, revision) = widget._owner;
     final generation = ++_readGeneration;
     bool current() => mounted && _visible && generation == _readGeneration;
-    ProfileSubscriptionCheckSettingsView? available;
+    ProfileSubscriptionSource? source;
+    bool hasUpdate = false;
     try {
       final lifecycle = await client.profileLifecycle(profileId);
       if (!current()) return;
-      final subscription = lifecycle.subscription;
       if (lifecycle.profileId == profileId &&
           (revision == null ||
               revision.isEmpty ||
-              lifecycle.configurationRevision == revision) &&
-          subscription != null &&
-          !subscription.trustedLanHttps &&
-          subscription.sourceId.isNotEmpty) {
-        final settings = await checks.subscriptionCheckSettings(
-            profileId, subscription.urlSha256, subscription.sourceId);
-        if (settings != null &&
-            settings.hasAvailableUpdate &&
-            settings.source ==
-                (
-                  profileId: profileId,
-                  urlSha256: subscription.urlSha256,
-                  sourceId: subscription.sourceId,
-                )) {
-          available = settings;
+              lifecycle.configurationRevision == revision)) {
+        source = lifecycle.httpsSubscriptionSource;
+        if (source != null &&
+            lifecycle.subscription?.trustedLanHttps == false &&
+            client is ProfileSubscriptionCheckClientPort) {
+          final settings = await (client as ProfileSubscriptionCheckClientPort)
+              .subscriptionCheckSettings(
+                  profileId, source.urlSha256, source.sourceId);
+          hasUpdate = settings != null &&
+              settings.source == source &&
+              settings.hasAvailableUpdate;
         }
       }
     } catch (_) {
       // The maintenance page can still open and report its own read outcome.
     }
-    if (current()) setState(() => _availableUpdate = available);
+    final summary =
+        source == null ? null : (source: source, hasUpdate: hasUpdate);
+    if (current()) setState(() => _subscription = summary);
   }
 
   @override
   Widget build(BuildContext context) {
     super.build(context);
     final chinese = context.appLanguage == AppLanguage.zh;
-    final update = _availableUpdate;
+    final subscription = _subscription;
     final review = widget.onReviewUpdate;
     final colors = Theme.of(context).colorScheme;
     final (fill, ink) = ExperienceTone.caution.palette(colors);
@@ -900,24 +896,44 @@ class _ProfileMaintenanceEntryState extends State<_ProfileMaintenanceEntry>
         onTap: widget.onTap,
         leading: const ExperienceIconTile(Icons.folder_copy_outlined),
         title: Text(chinese ? '更新、备份与历史版本' : 'Updates, backups and history'),
-        subtitle: update == null
+        subtitle: subscription == null
             ? (widget.profileName == null ? null : Text(widget.profileName!))
             : Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   if (widget.profileName case final name?) Text(name),
-                  ActionChip(
-                    key: const Key('config-subscription-update'),
-                    tooltip: chinese ? '查看订阅更新' : 'Review subscription update',
-                    label: Text(chinese ? '发现更新' : 'Update available'),
-                    backgroundColor: fill,
-                    disabledColor: fill,
-                    labelStyle:
-                        TextStyle(color: ink, fontWeight: FontWeight.w700),
-                    side: BorderSide(
-                        color: ExperienceTone.caution.border(colors)),
-                    onPressed: review == null ? null : () => review(update),
-                  ),
+                  Wrap(spacing: 8, children: [
+                    ActionChip(
+                      key: const Key('config-subscription-refresh'),
+                      avatar: const Icon(Icons.sync_rounded, size: 18),
+                      label: Text(chinese ? '更新订阅' : 'Check update'),
+                      onPressed: review == null
+                          ? null
+                          : () => review((
+                                source: subscription.source,
+                                requireAvailableUpdate: false
+                              )),
+                    ),
+                    if (subscription.hasUpdate)
+                      ActionChip(
+                        key: const Key('config-subscription-update'),
+                        tooltip:
+                            chinese ? '查看订阅更新' : 'Review subscription update',
+                        label: Text(chinese ? '发现更新' : 'Update available'),
+                        backgroundColor: fill,
+                        disabledColor: fill,
+                        labelStyle:
+                            TextStyle(color: ink, fontWeight: FontWeight.w700),
+                        side: BorderSide(
+                            color: ExperienceTone.caution.border(colors)),
+                        onPressed: review == null
+                            ? null
+                            : () => review((
+                                  source: subscription.source,
+                                  requireAvailableUpdate: true
+                                )),
+                      ),
+                  ]),
                 ],
               ),
         trailing: const Icon(Icons.chevron_right),

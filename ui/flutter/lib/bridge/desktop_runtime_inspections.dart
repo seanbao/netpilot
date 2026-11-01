@@ -102,6 +102,20 @@ mixin DesktopRuntimeInspections implements NetPilotRuntimeInspections {
   }
 
   @override
+  Future<bool> closeAllConnections(String ownerEpoch) async {
+    try {
+      final reply = await exchangeInspection(
+          'K', {'owner_epoch': ownerEpoch, 'all': true});
+      return switch (reply) {
+        {'status': 'closed', 'closed_count': final int count} => count >= 0,
+        _ => false,
+      };
+    } catch (_) {
+      return false;
+    }
+  }
+
+  @override
   Future<SubscriptionQuotaView?> readSubscriptionQuota(
       String profile, String source) async {
     try {

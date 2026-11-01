@@ -44,19 +44,13 @@ enum _ProfileOperation {
 typedef ProfileBackupExporter = Future<ExportDiagnosticsResultView> Function(
     String content, String fileName);
 
-typedef _SubscriptionCheckSource = ({
-  String profileId,
-  String urlSha256,
-  String sourceId,
-});
-
 enum _SubscriptionCheckPhase { reading, saving, ready, unconfirmed }
 
 class _SubscriptionChecks {
   const _SubscriptionChecks(this.source, this.phase,
       {this.lastConfirmed, this.changeNotConfirmed = false});
 
-  final _SubscriptionCheckSource source;
+  final ProfileSubscriptionSource source;
   final _SubscriptionCheckPhase phase;
   final ProfileSubscriptionCheckSettingsView? lastConfirmed;
   final bool changeNotConfirmed;
@@ -89,7 +83,7 @@ class ProfileLifecyclePage extends StatefulWidget {
   final Future<AndroidSubscriptionHandoff?> Function(String language)?
       scanSubscriptionQr;
   final ProfileMaintenanceSection? initialSection;
-  final ProfileSubscriptionCheckSettingsView? reviewSubscriptionUpdate;
+  final ProfileSubscriptionReview? reviewSubscriptionUpdate;
   final ConnectionControlsBuilder? connectionControlsBuilder;
   final bool androidConnectionOwnerRulesAvailable;
   final bool recoveringStartup;
@@ -258,9 +252,11 @@ class _ProfileLifecyclePageState extends State<ProfileLifecyclePage>
     await _run(_load, operation: _ProfileOperation.load);
     if (!mounted || epoch != _ownerEpoch || requested == null) return;
     final checks = _currentSubscriptionChecks;
-    if (checks?.phase == _SubscriptionCheckPhase.ready &&
-        checks?.source == requested.source &&
-        checks?.lastConfirmed?.hasAvailableUpdate == true) {
+    if (_lifecycle?.httpsSubscriptionSource == requested.source &&
+        (!requested.requireAvailableUpdate ||
+            (checks?.phase == _SubscriptionCheckPhase.ready &&
+                checks?.source == requested.source &&
+                checks?.lastConfirmed?.hasAvailableUpdate == true))) {
       await _run(_checkSubscription,
           operation: _ProfileOperation.updateSubscription);
     }
@@ -326,7 +322,7 @@ class _ProfileLifecyclePageState extends State<ProfileLifecyclePage>
 
   int _subscriptionCheckRequest = 0;
 
-  _SubscriptionCheckSource? get _subscriptionCheckSource {
+  ProfileSubscriptionSource? get _subscriptionCheckSource {
     final lifecycle = _lifecycle;
     final subscription = lifecycle?.subscription;
     if (widget.client is! ProfileSubscriptionCheckClientPort ||
@@ -348,13 +344,13 @@ class _ProfileLifecyclePageState extends State<ProfileLifecyclePage>
     return state?.source == _subscriptionCheckSource ? state : null;
   }
 
-  bool _ownsSubscriptionCheck(_SubscriptionCheckSource source, int request) =>
+  bool _ownsSubscriptionCheck(ProfileSubscriptionSource source, int request) =>
       mounted &&
       request == _subscriptionCheckRequest &&
       source == _subscriptionCheckSource;
 
   Future<ProfileSubscriptionCheckSettingsView?> _requestSubscriptionChecks(
-      _SubscriptionCheckSource source,
+      ProfileSubscriptionSource source,
       {bool? enabled}) async {
     final client = widget.client as ProfileSubscriptionCheckClientPort;
     final result = await client.subscriptionCheckSettings(
@@ -385,7 +381,7 @@ class _ProfileLifecyclePageState extends State<ProfileLifecyclePage>
   }
 
   Future<void> _readSubscriptionChecks(
-    _SubscriptionCheckSource source,
+    ProfileSubscriptionSource source,
     int request,
     ProfileSubscriptionCheckSettingsView? previous, {
     bool? requestedValue,

@@ -13,6 +13,28 @@ import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 
 class AndroidRuntimeMonitorCoordinatorTest {
+    @Test fun `bulk close cannot mutate a stopped or replacement producer even in the same session`() {
+        val coordinator = MonitorCoordinatorFixture().coordinator
+        val request = request()
+        val artifact = requireNotNull(request.artifactOwner)
+        val owner = AndroidLiveConnectionRequest(request.profileID, artifact.sessionCursor.ref,
+            artifact.sessionCursor.revision, artifact.artifact.configSHA256)
+        var deletes = 0
+        fun close(epoch: String) = coordinator.closeAllConnections(owner, epoch) {
+            deletes++
+            AndroidCloseAllConnectionsResult.Closed
+        }
+        assertEquals(AndroidCloseAllConnectionsResult.Error, close("monitor-1"))
+        coordinator.startOrReplace(request)
+        assertEquals(AndroidCloseAllConnectionsResult.Closed, close("monitor-1"))
+        coordinator.startOrReplace(request)
+        assertEquals(AndroidCloseAllConnectionsResult.Error, close("monitor-1"))
+        assertEquals(AndroidCloseAllConnectionsResult.Closed, close("monitor-2"))
+        coordinator.stop()
+        assertEquals(AndroidCloseAllConnectionsResult.Error, close("monitor-2"))
+        assertEquals(2, deletes)
+    }
+
     @Test
     fun validRequestCreatesStartsAndDelegatesStatus() {
         val fixture = MonitorCoordinatorFixture()
@@ -678,6 +700,7 @@ private class FakeRuntimeMonitorHandle(
 ) : AndroidRuntimeMonitorHandle {
     private var monitorActive = false
     val routePlanRefreshes = mutableListOf<AndroidCoreStateVersion>()
+    override val connectionOwnerEpoch get() = name
 
     override val active: Boolean
         get() = monitorActive

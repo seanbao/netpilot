@@ -393,6 +393,7 @@ void main() {
                 ?.id;
           }
           expect(tracker, isNotNull);
+          expect(await inspections.closeAllConnections('stale'), isFalse);
           expect(await inspections.closeConnection(owner, 'stale', tracker!),
               LiveConnectionCloseResult.failed);
           expect(
@@ -403,6 +404,8 @@ void main() {
               await inspections.closeConnection(
                   owner, live.ownerEpoch, tracker),
               LiveConnectionCloseResult.alreadyClosed);
+          expect(
+              await inspections.closeAllConnections(live.ownerEpoch), isTrue);
         } finally {
           conn.destroy();
           await stream.cancel();

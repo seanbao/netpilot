@@ -163,6 +163,14 @@ internal object AndroidVpnProcessController {
         return owner.resolveLiveConnectionIdFromProcess(lease, request, producerEpoch, observationId)
     }
 
+    fun closeAllConnections(
+        request: AndroidLiveConnectionRequest, ownerEpoch: String, close: () -> AndroidCloseAllConnectionsResult,
+    ): AndroidCloseAllConnectionsResult {
+        val (owner, lease) = state.captureActiveOwner { owner, lease -> owner to lease }
+            ?: return AndroidCloseAllConnectionsResult.Error
+        return owner.closeAllConnectionsFromProcess(lease, request, ownerEpoch, close)
+    }
+
     fun clearNotificationLiveSpeed() {
         activeService?.clearNotificationLiveSpeed()
     }

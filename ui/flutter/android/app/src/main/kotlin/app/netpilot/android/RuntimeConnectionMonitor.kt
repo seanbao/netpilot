@@ -877,6 +877,8 @@ internal class RuntimeConnectionMonitor(
         if (active) runCatching { onNotificationSpeedTick(hasActiveConnections) }
     }
 
+    override val connectionOwnerEpoch get() = "$connectionProducerID:1"
+
     override fun readLiveConnectionTelemetry(): AndroidLiveConnectionTelemetry? {
         if (!active) return null
         val traffic = JSONObject(Mihomo.trafficJSON())
@@ -885,7 +887,7 @@ internal class RuntimeConnectionMonitor(
         }
         val owners = liveInspection.readOwners(snapshots, resolveConnectionOwner)
         return AndroidLiveConnectionTelemetry(
-            producerEpoch = "$connectionProducerID:1",
+            producerEpoch = connectionOwnerEpoch,
             capturedMs = SystemClock.elapsedRealtime(),
             upload = traffic.getLong("upload"),
             download = traffic.getLong("download"),
@@ -896,7 +898,7 @@ internal class RuntimeConnectionMonitor(
     }
 
     override fun resolveLiveConnectionId(producerEpoch: String, observationId: String): String? {
-        if (!active || producerEpoch != "$connectionProducerID:1") return null
+        if (!active || producerEpoch != connectionOwnerEpoch) return null
         liveInspection.trackerId(observationId)?.let { return it }
         return synchronized(connectionSnapshotLock) {
             unsettledConnectionSnapshots.values.firstOrNull {

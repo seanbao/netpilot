@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="qr_scan_flashlight">手电筒</string>
+    <string name="qr_scan_torch_on">开启手电筒</string>
+    <string name="qr_scan_torch_off">关闭手电筒</string>
+</resources>

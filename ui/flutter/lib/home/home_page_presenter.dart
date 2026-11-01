@@ -129,7 +129,7 @@ class HomePagePresenter {
   void openProfileMaintenance(
     BuildContext context, {
     ProfileCreationSource? creationSource,
-    ProfileSubscriptionCheckSettingsView? subscriptionUpdate,
+    ProfileSubscriptionReview? subscriptionUpdate,
     ({String url, String? name})? initialSubscription,
   }) {
     final client = controller.dailyUseClient;
@@ -142,7 +142,7 @@ class HomePagePresenter {
       return;
     }
     if (subscriptionUpdate != null &&
-        subscriptionUpdate.profileId != latest.workspace.profile?.id) {
+        subscriptionUpdate.source.profileId != latest.workspace.profile?.id) {
       return;
     }
     if (!prefilled && creationSource != null && !controller.canChangeProfiles) {
@@ -757,7 +757,7 @@ class HomePagePresenter {
 
     void openMaintenance({
       ProfileCreationSource? creationSource,
-      ProfileSubscriptionCheckSettingsView? subscriptionUpdate,
+      ProfileSubscriptionReview? subscriptionUpdate,
     }) =>
         openProfileMaintenance(context,
             creationSource: creationSource,
@@ -873,6 +873,9 @@ class HomePagePresenter {
                 loadAppIcon:
                     controller.androidInspections?.loadInstalledAppIcon,
                 closeConnection: controller.runtimeInspections?.closeConnection,
+                closeAllConnections: interactionsBlocked
+                    ? null
+                    : controller.runtimeInspections?.closeAllConnections,
                 onClearTargetMemory: clearTargetMemory,
                 onManageAppScope: !context.t.isDesktop &&
                         liveOwner != null &&

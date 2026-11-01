@@ -79,6 +79,7 @@ internal object AndroidInspections {
                     "selectorProbeNetwork" -> if (request.size == 1) selectorProbeNetwork() else null
                     "liveConnectionTelemetry" -> liveConnectionTelemetry(context, request)
                     "closeConnection" -> closeConnection(request).wireValue
+                    "closeAllConnections" -> mapOf("status" to closeAllConnections(request).status)
                     "notificationLiveSpeed" -> if (request.size == 1) {
                         AndroidVpnNotificationSpeedPreference.enabled(context)
                     } else null
@@ -125,6 +126,27 @@ internal object AndroidInspections {
             // Resolve the scoped Core observation to the current monitor's active tracker in memory.
             val id = AndroidVpnProcessController.resolveLiveConnectionId(owner, epoch, observationId) ?: return failed
             return MihomoConnectionsSnapshotClient(access.clashPort, secret).closeConnection(id)
+        } finally {
+            closing.set(false)
+        }
+    }
+
+    private fun closeAllConnections(request: List<*>): AndroidCloseAllConnectionsResult {
+        val failed = AndroidCloseAllConnectionsResult.Error
+        if (request.size != 2) return failed
+        val epoch = (request[1] as? String)?.takeIf(producerEpochPattern::matches) ?: return failed
+        if (!closing.compareAndSet(false, true)) return failed
+        try {
+            val access = AndroidPathProbeRuntimeAuthority.access()
+            val artifact = access.artifactOwner ?: return failed
+            if (access.vpnStatus != "running") return failed
+            val cursor = artifact.sessionCursor
+            val owner = AndroidLiveConnectionRequest(access.defaultProfileID, cursor.ref, cursor.revision,
+                artifact.artifact.configSHA256)
+            val client = MihomoConnectionsSnapshotClient(access.clashPort, AndroidMihomoControllerSecrets.secretFor(cursor.ref))
+            return AndroidVpnProcessController.closeAllConnections(owner, epoch, client::closeAllConnections)
+        } catch (_: Exception) {
+            return failed
         } finally {
             closing.set(false)
         }

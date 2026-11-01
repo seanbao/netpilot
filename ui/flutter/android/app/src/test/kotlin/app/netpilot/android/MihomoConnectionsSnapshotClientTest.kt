@@ -61,6 +61,24 @@ class MihomoConnectionsSnapshotClientTest {
         }
     }
 
+    @Test fun `bulk delete uses authenticated loopback and only confirms a no-content response`() {
+        for (code in listOf(204, 200, 302, 401, 404, 500, -1)) {
+            lateinit var response: CloseResponse
+            val client = MihomoConnectionsSnapshotClient(8765, CLOSE_SECRET) {
+                CloseResponse(it, code).also { connection -> response = connection }
+            }
+            assertEquals(if (code == 204) AndroidCloseAllConnectionsResult.Closed else AndroidCloseAllConnectionsResult.Error,
+                client.closeAllConnections())
+            assertEquals("http://127.0.0.1:8765/connections", response.url.toExternalForm())
+            assertEquals("DELETE", response.requestMethod)
+            assertEquals("Bearer $CLOSE_SECRET", response.getRequestProperty("Authorization"))
+            assertFalse(response.instanceFollowRedirects)
+            assertTrue(response.disconnected)
+        }
+        assertEquals(AndroidCloseAllConnectionsResult.Error,
+            MihomoConnectionsSnapshotClient(8765, "") { error("unauthorized DELETE") }.closeAllConnections())
+    }
+
     private class CloseResponse(url: URL, private val status: Int) : HttpURLConnection(url) {
         var disconnected = false
             private set

@@ -9,6 +9,12 @@ import org.junit.Test
 import java.util.concurrent.TimeUnit
 
 class AndroidProfileSubscriptionChecksTest {
+    @Test fun `update notification uses the NetPilot icon and the Profiles launch handoff`() {
+        assertEquals(R.drawable.ic_quick_settings_netpilot, AndroidSubscriptionUpdateNotifications.smallIcon)
+        assertEquals(AndroidLaunchHandoff.Shortcut.PROFILES,
+            AndroidLaunchHandoff.Shortcut.fromAction(AndroidSubscriptionUpdateNotifications.launchAction))
+    }
+
     @Test
     fun noDownloadUntilEnabledAndSameCandidateNotifiesOnce() {
         val fixture = Fixture()

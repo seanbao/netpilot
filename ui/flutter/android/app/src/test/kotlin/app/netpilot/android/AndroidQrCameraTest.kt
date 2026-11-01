@@ -1,0 +1,58 @@
+package app.netpilot.android
+
+import android.content.ActivityNotFoundException
+import android.content.Intent
+import android.provider.MediaStore
+import java.nio.ByteBuffer
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotSame
+import org.junit.Assert.assertSame
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class AndroidQrCameraTest {
+    @Test fun `equal sized frames overwrite the same array including strided planes`() {
+        val first = copyQrLuminance(ByteBuffer.wrap(byteArrayOf(1, 2, 0, 3, 4)), 2, 2, 3, 1, null)!!
+        assertArrayEquals(byteArrayOf(1, 2, 3, 4), first)
+        val second = copyQrLuminance(ByteBuffer.wrap(byteArrayOf(5, 0, 6, 0, 7, 0, 8)), 2, 2, 4, 2, first)
+        assertSame(first, second)
+        assertArrayEquals(byteArrayOf(5, 6, 7, 8), second)
+        val resized = copyQrLuminance(ByteBuffer.wrap(byteArrayOf(9, 10)), 1, 2, 1, 1, first)
+        assertNotSame(first, resized)
+        assertArrayEquals(byteArrayOf(9, 10), resized)
+    }
+
+    @Test fun `torch follows accepted requests and resets even if the closing session fails`() {
+        val modes = mutableListOf<Boolean>()
+        var fail = false
+        val torch = QrPreviewTorch { modes += it; check(!fail) }
+        assertFalse(torch.enabled)
+        assertTrue(torch.setEnabled(true))
+        assertTrue(torch.enabled)
+        assertTrue(torch.setEnabled(false))
+        assertFalse(torch.enabled)
+        assertTrue(torch.setEnabled(true))
+        fail = true
+        assertFalse(torch.setEnabled(false))
+        assertTrue(torch.enabled)
+        torch.close()
+        assertFalse(torch.enabled)
+        assertEquals(listOf(true, false, true, false, false), modes)
+    }
+
+    @Test fun `picker uses a document on 29 and prefers photos on 33 and later`() {
+        fun actions(sdk: Int, missingPicker: Boolean = false) = buildList<String> {
+            launchQrImagePicker(sdk) { action ->
+                add(action)
+                if (missingPicker && action == MediaStore.ACTION_PICK_IMAGES) throw ActivityNotFoundException()
+            }
+        }
+        assertEquals(listOf(Intent.ACTION_OPEN_DOCUMENT), actions(29))
+        for (sdk in listOf(33, 36)) {
+            assertEquals(listOf(MediaStore.ACTION_PICK_IMAGES), actions(sdk))
+            assertEquals(listOf(MediaStore.ACTION_PICK_IMAGES, Intent.ACTION_OPEN_DOCUMENT), actions(sdk, true))
+        }
+    }
+}

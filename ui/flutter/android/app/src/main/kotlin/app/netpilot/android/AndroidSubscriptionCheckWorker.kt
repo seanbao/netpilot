@@ -71,11 +71,12 @@ internal class AndroidSubscriptionUpdateNotifications(private val context: Conte
             Notification.Builder(context)
         }
         val open = PendingIntent.getActivity(context, NOTIFICATION_ID,
-            Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP),
+            Intent(context, MainActivity::class.java).setAction(launchAction)
+                .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         return runCatching {
             manager.notify(tag(profileId), NOTIFICATION_ID, builder
-                .setSmallIcon(android.R.drawable.stat_sys_download_done)
+                .setSmallIcon(smallIcon)
                 .setContentTitle(context.getString(R.string.subscription_update_title))
                 .setContentText(context.getString(R.string.subscription_update_body))
                 .setVisibility(Notification.VISIBILITY_PRIVATE)
@@ -91,8 +92,10 @@ internal class AndroidSubscriptionUpdateNotifications(private val context: Conte
 
     private fun tag(profileId: String) = subscriptionSHA256(profileId.toByteArray(Charsets.UTF_8))
 
-    private companion object {
-        const val CHANNEL_ID = "netpilot.subscription.updates"
-        const val NOTIFICATION_ID = 228
+    companion object {
+        val launchAction = AndroidLaunchHandoff.Shortcut.PROFILES.action
+        val smallIcon = R.drawable.ic_quick_settings_netpilot
+        private const val CHANNEL_ID = "netpilot.subscription.updates"
+        private const val NOTIFICATION_ID = 228
     }
 }

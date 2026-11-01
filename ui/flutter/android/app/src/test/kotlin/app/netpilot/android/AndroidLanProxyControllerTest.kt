@@ -41,7 +41,10 @@ class AndroidLanProxyControllerTest {
         assertFalse(fake.controller.status().enabled)
         assertTrue(fake.events.isEmpty())
         assertNull(fake.tick)
+        assertEquals(0, fake.registrations)
         val active = fake.controller.setEnabled(true)
+        assertEquals(1, fake.registrations)
+        assertEquals(0, fake.releases)
         assertEquals(AndroidLanProxyEndpoint("192.168.1.20", 42200), active.endpoint)
         assertEquals(listOf("start:1:192.168.1.20"), fake.events)
         assertEquals(true, active.toWire()["active"])
@@ -51,6 +54,9 @@ class AndroidLanProxyControllerTest {
         assertNull(off.endpoint)
         assertNull(fake.tick)
         assertEquals("stop:1", fake.events.last())
+        assertEquals(1, fake.releases)
+        fake.controller.status()
+        assertEquals(1, fake.registrations)
     }
 
     @Test fun `VPN disconnect stops immediately and fences late and replacement callbacks`() {
@@ -58,6 +64,7 @@ class AndroidLanProxyControllerTest {
         fake.running()
         fake.controller.setEnabled(true)
         fake.controller.onVpnStopped(fake.owner, 1)
+        assertEquals(1, fake.releases)
         assertEquals("stop:1", fake.events.last())
         assertFalse(fake.controller.status().enabled)
         assertNull(fake.tick)
@@ -79,6 +86,7 @@ class AndroidLanProxyControllerTest {
         assertFalse(fake.controller.setEnabled(true).enabled)
         fake.running()
         assertEquals("no_lan_ipv4", fake.controller.setEnabled(true).reason)
+        assertEquals(1, fake.releases)
         fake.address = AndroidLanAddress("ap0", "192.168.43.1", 24, 8)
         assertFalse(fake.controller.status().enabled)
         assertTrue(fake.events.isEmpty())
@@ -95,6 +103,7 @@ class AndroidLanProxyControllerTest {
             val stale = checkNotNull(fake.tick)
             fake.address = changed
             stale()
+            assertEquals(1, fake.releases)
             fake.address = home.copy(networkHandle = 404)
             stale()
             assertFalse(fake.controller.status().enabled)
@@ -115,6 +124,7 @@ class AndroidLanProxyControllerTest {
         fake.controller.setEnabled(true)
         fake.running(sessionID = 2)
         fake.controller.onVpnRevoked()
+        assertEquals(fake.registrations, fake.releases)
         assertEquals("stop:2", fake.events.last())
         assertNull(fake.controller.status().endpoint)
         assertFalse(fake.controller.status().enabled)
@@ -127,6 +137,7 @@ class AndroidLanProxyControllerTest {
         fake.failBind = true
         val status = fake.controller.setEnabled(true)
         assertEquals("bind_failed", status.reason)
+        assertEquals(1, fake.releases)
         assertFalse(status.enabled)
         assertNull(status.endpoint)
         assertNull(fake.tick)
@@ -138,8 +149,11 @@ class AndroidLanProxyControllerTest {
         fake.running()
         fake.controller.setEnabled(true)
         val retiredWatcher = checkNotNull(fake.tick)
+        val retiredCallback = checkNotNull(fake.callback)
         fake.controller.setEnabled(false)
         fake.controller.setEnabled(true)
+        retiredCallback(AndroidLanAddressLoss(lostNetwork = 101))
+        assertTrue(fake.controller.status().enabled)
 
         fake.address = null
         val size = fake.events.size
@@ -210,6 +224,9 @@ class AndroidLanProxyControllerTest {
         var address: AndroidLanAddress? = AndroidLanAddress("wlan0", "192.168.1.20", 24, 7, 101)
         var otherAddress: AndroidLanAddress? = null
         var addressWatcher: ((AndroidLanAddressLoss) -> Unit)? = null
+        var callback: ((AndroidLanAddressLoss) -> Unit)? = null
+        var registrations = 0
+        var releases = 0
         val tick: (() -> Unit)?
             get() = addressWatcher?.let { watcher -> { watcher(AndroidLanAddressLoss()) } }
         var failBind = false
@@ -228,13 +245,18 @@ class AndroidLanProxyControllerTest {
                 nativeEndpoint = null
             },
             observeAddresses = { changed ->
+                registrations++
+                callback = changed
                 object : AndroidLanAddressObservation {
                     override fun addresses() = listOfNotNull(address, otherAddress)
                     override fun watchFallback(address: AndroidLanAddress, poll: () -> Unit): AutoCloseable {
                         addressWatcher = { loss -> if (loss == AndroidLanAddressLoss()) poll() else changed(loss) }
                         return AutoCloseable { addressWatcher = null }
                     }
-                    override fun close() = Unit
+                    override fun close() {
+                        releases++
+                        callback = null
+                    }
                 }
             },
         )

@@ -2,6 +2,7 @@ import 'dart:typed_data';
 
 import 'models.dart';
 import 'control_v1_errors.dart';
+import 'subscription_url_prefill.dart';
 
 class ProfileRevisionView {
   const ProfileRevisionView(
@@ -55,6 +56,17 @@ enum SubscriptionCheckStatusView {
   failed
 }
 
+typedef ProfileSubscriptionSource = ({
+  String profileId,
+  String urlSha256,
+  String sourceId,
+});
+
+typedef ProfileSubscriptionReview = ({
+  ProfileSubscriptionSource source,
+  bool requireAvailableUpdate,
+});
+
 class ProfileSubscriptionCheckSettingsView {
   const ProfileSubscriptionCheckSettingsView({
     required this.profileId,
@@ -77,7 +89,7 @@ class ProfileSubscriptionCheckSettingsView {
       lastCheckedUnixMs > 0 &&
       status == SubscriptionCheckStatusView.updateAvailable;
 
-  ({String profileId, String urlSha256, String sourceId}) get source =>
+  ProfileSubscriptionSource get source =>
       (profileId: profileId, urlSha256: urlSha256, sourceId: sourceId);
 }
 
@@ -104,6 +116,21 @@ class ProfileLifecycleView {
   final String repairStateRevision;
   final List<ProfileRevisionView> revisions;
   final ProfileSubscriptionView? subscription;
+
+  ProfileSubscriptionSource? get httpsSubscriptionSource {
+    final value = subscription;
+    if (value == null ||
+        value.sourceId.isEmpty ||
+        value.urlSha256.isEmpty ||
+        subscriptionPrefillUri(value.url)?.scheme != 'https') {
+      return null;
+    }
+    return (
+      profileId: profileId,
+      urlSha256: value.urlSha256,
+      sourceId: value.sourceId
+    );
+  }
 }
 
 enum ProfileUpdateKindView { yaml, backup, revision }
