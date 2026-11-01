@@ -232,12 +232,21 @@ Future<String?> _chooseNativePath(String? suggestedSavePath) async {
       'zenity',
       [
         '--file-selection',
-        if (saving) ...['--save', '--filename=$suggestedSavePath']
+        '--title=NetPilot',
+        if (saving) ...['--save', '--filename=$suggestedSavePath'] else
+          '--file-filter=YAML (*.yaml *.yml) | *.yaml *.yml',
+        '--file-filter=All files | *',
       ]
     ));
     choices.add((
       'kdialog',
-      saving ? ['--getsavefilename', suggestedSavePath] : ['--getopenfilename']
+      [
+        saving ? '--getsavefilename' : '--getopenfilename',
+        suggestedSavePath ?? '',
+        '*.yaml *.yml|YAML profiles\n*|All files',
+        '--title',
+        'NetPilot',
+      ]
     ));
   } else if (Platform.isWindows && (env['SystemRoot'] ?? '').isNotEmpty) {
     const dialog = r"""

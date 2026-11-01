@@ -4,6 +4,8 @@ package desktophost
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -12,6 +14,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"reflect"
 	"sync"
 	"testing"
 	"time"
@@ -68,6 +71,129 @@ func TestDesktopTUNStatusUsesAdapterProbe(t *testing.T) {
 	if changed.TUNAvailable || changed.TUNReason != "requires_elevation" || changed.TUN {
 		t.Fatalf("snapshot did not use the current adapter: %+v", changed)
 	}
+}
+
+type testTun struct {
+	tunCapability
+	configs  []LC.Tun
+	closes   int
+	fail     bool
+	closeErr error
+}
+
+func (t *testTun) Readiness() tunCapability { return t.tunCapability }
+func (t *testTun) Close() error             { t.closes++; return t.closeErr }
+func (t *testTun) Open(config LC.Tun) (io.Closer, error) {
+	t.configs = append(t.configs, config)
+	if t.fail {
+		return nil, errors.New("fixture open error")
+	}
+	return t, nil
+}
+
+func TestRuntimeTUNPreferenceAndLiveIngress(t *testing.T) {
+	s := startTest(t, isolated(t))
+	device := &testTun{tunCapability: tunCapability{true, "ready"}}
+	s.host.mu.Lock()
+	s.host.engine.tunAdapter = device
+	s.host.mu.Unlock()
+	toggle := func(request string, want map[string]any) {
+		t.Helper()
+		c := connect(t, s.Ready(), 'T')
+		defer c.Close()
+		if err := writeFrame(c, []byte(request)); err != nil {
+			t.Fatal(err)
+		}
+		b, err := readFrame(c, 256)
+		var got map[string]any
+		if err != nil || json.Unmarshal(b, &got) != nil || !reflect.DeepEqual(got, want) {
+			t.Fatalf("T %s = %s, %v; want %v", request, b, err, want)
+		}
+	}
+	ok := func(enabled, active bool) map[string]any {
+		return map[string]any{"ok": true, "tun_enabled": enabled, "tun_active": active, "restart_required": false}
+	}
+	for _, bad := range []string{`{}`, `{"enabled":null}`, `{"enabled":"true"}`, `false`,
+		`{"enabled":false,"enabled":true}`, `{"enabled":true,"other":1}`, `{"enabled":true}{}`} {
+		toggle(bad, map[string]any{"ok": false, "reason": "invalid_request"})
+	}
+	c := connect(t, s.Ready(), 'T')
+	if err := writeFrame(c, make([]byte, 257)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := readFrame(c, 256); err == nil {
+		t.Fatal("oversized TUN request was admitted")
+	}
+	c.Close()
+	_, changed := s.host.event()
+	toggle(`{"enabled":true}`, ok(true, false))
+	select {
+	case <-changed:
+	default:
+		t.Fatal("preference change did not notify watchers")
+	}
+	control := connect(t, s.Ready(), 'C')
+	id := saveProfile(t, control)
+	session := startProfile(t, control, id)
+	started, _ := s.host.event()
+	if !started.TUN || !started.TUNEnabled || len(device.configs) != 1 {
+		t.Fatalf("start did not apply the idle preference: %+v", started)
+	}
+	toggle(`{"enabled":true}`, ok(true, true))
+	s.host.mu.Lock()
+	device.tunCapability = tunCapability{TUNReason: "requires_elevation"}
+	s.host.mu.Unlock()
+	toggle(`{"enabled":true}`, map[string]any{"ok": false, "reason": "requires_elevation"})
+	toggle(`{"enabled":false}`, ok(false, false))
+	toggle(`{"enabled":false}`, ok(false, false))
+	for _, reason := range []string{"requires_elevation", "driver_unavailable", "device_unavailable", "unsupported_platform"} {
+		s.host.mu.Lock()
+		device.tunCapability = tunCapability{TUNReason: reason}
+		s.host.mu.Unlock()
+		toggle(`{"enabled":true}`, map[string]any{"ok": false, "reason": reason})
+	}
+	s.host.mu.Lock()
+	device.tunCapability = tunCapability{true, "ready"}
+	device.fail = true
+	s.host.mu.Unlock()
+	toggle(`{"enabled":true}`, map[string]any{"ok": false, "reason": "open_failed"})
+	failed, _ := s.host.event()
+	if failed.TUN || failed.TUNEnabled || failed.Owner != started.Owner || failed.Mixed != started.Mixed {
+		t.Fatal("failed live open disturbed the proxy session or preference")
+	}
+	origin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { fmt.Fprint(w, "ok") }))
+	defer origin.Close()
+	if got, err := httpThrough(started.Mixed, origin.URL); err != nil || got != "ok" {
+		t.Fatal("mixed listener stopped forwarding after failed TUN open", got, err)
+	}
+	s.host.mu.Lock()
+	device.fail = false
+	s.host.mu.Unlock()
+	toggle(`{"enabled":true}`, ok(true, true))
+	live, _ := s.host.event()
+	if !live.TUN || !live.TUNEnabled || live.Owner != started.Owner || live.Mixed != started.Mixed ||
+		len(device.configs) != 3 || !reflect.DeepEqual(device.configs[0], device.configs[2]) || device.closes != 1 {
+		t.Fatal("live toggle replaced the running session or used a different TUN configuration")
+	}
+	s.host.mu.Lock()
+	device.closeErr = errors.New("fixture cleanup error")
+	s.host.mu.Unlock()
+	toggle(`{"enabled":false}`, map[string]any{"ok": false, "reason": "close_failed"})
+	retired, _ := s.host.event()
+	if retired.TUN || retired.TUNEnabled || retired.Mixed != started.Mixed {
+		t.Fatal("cleanup error left a retired TUN active or disturbed local ingress")
+	}
+	toggle(`{"enabled":false}`, ok(false, false))
+	s.host.mu.Lock()
+	device.closeErr = nil
+	s.host.mu.Unlock()
+	toggle(`{"enabled":true}`, ok(true, true))
+	stopProfile(t, control, session)
+	stopped, _ := s.host.event()
+	if stopped.TUN || !stopped.TUNEnabled || device.closes != 3 {
+		t.Fatal("stop did not release TUN and retain the preference")
+	}
+	toggle(`{"enabled":false}`, ok(false, false))
 }
 
 func TestTUNAndAdoptedPolicyAdmission(t *testing.T) {

@@ -50,7 +50,8 @@ String desktopProxyCommand(String address, TargetPlatform platform) {
   if (platform == TargetPlatform.windows) {
     return "\$env:HTTP_PROXY='$http'; \$env:HTTPS_PROXY='$http'; \$env:ALL_PROXY='$socks'";
   }
-  return 'export http_proxy=$http https_proxy=$http all_proxy=$socks';
+  return 'export http_proxy=$http https_proxy=$http all_proxy=$socks '
+      'HTTP_PROXY=$http HTTPS_PROXY=$http ALL_PROXY=$socks';
 }
 
 class DesktopProxyTile extends StatefulWidget {
@@ -154,6 +155,15 @@ String _tunStatus(DesktopProxySnapshot event, bool zh) {
   return zh ? '当前模式：本地代理 · $readiness' : 'Mode: Local proxy · $readiness';
 }
 
+String _tunElevationHint(bool zh, TargetPlatform? platform) => platform ==
+        TargetPlatform.windows
+    ? (zh
+        ? '需要管理员权限以启用 Wintun 透明代理'
+        : 'Run as Administrator to enable Wintun TUN mode')
+    : (zh
+        ? '需要网络管理权限：可执行 sudo setcap cap_net_admin+ep <netpilot-desktopd 路径>'
+        : 'Requires CAP_NET_ADMIN (setcap cap_net_admin+ep on netpilot-desktopd)');
+
 class _DesktopProxyTileState extends State<DesktopProxyTile> {
   bool _changing = false;
 
@@ -177,6 +187,35 @@ class _DesktopProxyTileState extends State<DesktopProxyTile> {
     }
   }
 
+  Future<void> _setTun(DesktopProxyController transport, bool enabled) async {
+    final t = context.t;
+    final zh = t.isZh;
+    setState(() => _changing = true);
+    try {
+      await transport.setTunEnabled(enabled);
+    } catch (error) {
+      _feedback(switch (error) {
+        DesktopTunException(reason: 'requires_elevation') =>
+          _tunElevationHint(zh, t.desktopPlatform),
+        DesktopTunException(reason: 'device_unavailable') =>
+          zh ? 'TUN 设备不可用' : 'TUN device unavailable',
+        DesktopTunException(reason: 'driver_unavailable') =>
+          zh ? 'Wintun 驱动不可用' : 'Wintun driver unavailable',
+        DesktopTunException(reason: 'unsupported_platform') =>
+          zh ? '系统不支持 TUN' : 'TUN unsupported on this OS',
+        DesktopTunException(reason: 'open_failed') => zh
+            ? '无法打开 TUN 设备，本地代理仍在运行。'
+            : 'Could not open the TUN device. The local proxy is still running.',
+        DesktopTunException(reason: 'close_failed') => zh
+            ? 'TUN 已停止，但清理出错。请检查系统网络设置。'
+            : 'TUN stopped with a cleanup error. Check your network settings.',
+        _ => zh ? '无法更改 TUN 模式' : 'Could not change TUN mode',
+      });
+    } finally {
+      if (mounted) setState(() => _changing = false);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final t = context.t;
@@ -192,8 +231,6 @@ class _DesktopProxyTileState extends State<DesktopProxyTile> {
         final issue = transport?.interruption;
         final address =
             state.hasError || issue != null ? null : event?.mixedProxy;
-        final os =
-            t.desktopPlatform == TargetPlatform.windows ? 'Windows' : 'GNOME';
         final colors = Theme.of(context).colorScheme;
         final styles = Theme.of(context).textTheme;
         final description = issue?.exhausted == true
@@ -255,13 +292,12 @@ class _DesktopProxyTileState extends State<DesktopProxyTile> {
                 Flexible(
                     child: Text(
                         event.systemProxyAvailable
-                            ? (zh ? '$os 系统代理' : '$os system proxy')
-                            : (zh
-                                ? '$os 系统代理不可用'
-                                : '$os system proxy unavailable'),
+                            ? (zh ? '系统代理' : 'System proxy')
+                            : (zh ? '系统代理不可用' : 'System proxy unavailable'),
                         style: styles.bodySmall)),
                 const SizedBox(width: NetPilotSpacing.xxs),
                 Switch(
+                    key: const Key('desktop-system-proxy-toggle'),
                     value: event.systemProxyActive,
                     onChanged: !event.systemProxyAvailable || _changing
                         ? null
@@ -286,28 +322,53 @@ class _DesktopProxyTileState extends State<DesktopProxyTile> {
         return Padding(
           padding: const EdgeInsets.symmetric(
               horizontal: NetPilotSpacing.md, vertical: NetPilotSpacing.xs),
-          child: LayoutBuilder(builder: (context, constraints) {
-            if (controls == null) return info;
-            final textScale = MediaQuery.textScalerOf(context).scale(14) / 14;
-            if (constraints.maxWidth >= 620 * textScale) {
-              return Row(children: [
-                Expanded(flex: 2, child: info),
-                const SizedBox(width: NetPilotSpacing.md),
-                Flexible(
-                    flex: 3,
-                    child: Align(
-                        alignment: Alignment.centerRight, child: controls))
-              ]);
-            }
-            return Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  info,
-                  const SizedBox(height: NetPilotSpacing.xxs),
-                  controls
-                ]);
-          }),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              LayoutBuilder(builder: (context, constraints) {
+                if (controls == null) return info;
+                final textScale =
+                    MediaQuery.textScalerOf(context).scale(14) / 14;
+                if (constraints.maxWidth >= 620 * textScale) {
+                  return Row(children: [
+                    Expanded(flex: 2, child: info),
+                    const SizedBox(width: NetPilotSpacing.md),
+                    Flexible(
+                        flex: 3,
+                        child: Align(
+                            alignment: Alignment.centerRight, child: controls))
+                  ]);
+                }
+                return Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      info,
+                      const SizedBox(height: NetPilotSpacing.xxs),
+                      controls
+                    ]);
+              }),
+              if (event != null && issue == null && !state.hasError)
+                SwitchListTile(
+                  key: const Key('desktop-tun-toggle'),
+                  contentPadding: EdgeInsets.zero,
+                  dense: true,
+                  title: Text(zh ? 'TUN 透明代理' : 'TUN mode'),
+                  subtitle: !event.tunActive &&
+                          event.tunReadiness ==
+                              DesktopTunReadiness.requiresElevation
+                      ? Text(_tunElevationHint(zh, t.desktopPlatform))
+                      : null,
+                  value: event.tunEnabled,
+                  onChanged: !_changing &&
+                          (event.tunActive ||
+                              event.tunReadiness == DesktopTunReadiness.ready)
+                      ? (value) => _setTun(transport!, value)
+                      : null,
+                ),
+            ],
+          ),
         );
       },
     );

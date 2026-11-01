@@ -273,13 +273,13 @@ const internetSettings = `Software\Microsoft\Windows\CurrentVersion\Internet Set
 
 type nativeProxy struct{}
 
-func proxyAvailable() bool {
+func desktopProxyBackend() (proxyBackend, bool) {
 	k, err := registry.OpenKey(registry.CURRENT_USER, internetSettings, registry.QUERY_VALUE|registry.SET_VALUE)
 	if err != nil {
-		return false
+		return nativeProxy{}, false
 	}
 	k.Close()
-	return true
+	return nativeProxy{}, true
 }
 func (nativeProxy) settings(a *net.TCPAddr) []proxyValue {
 	return []proxyValue{

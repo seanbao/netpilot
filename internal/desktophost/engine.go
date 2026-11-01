@@ -218,9 +218,7 @@ func (h *Coordinator) load(ctx context.Context, id string, smart *bool, policy s
 		return err
 	}
 	if e.options.TUN && e.tun == nil {
-		c := artifact.HostExecutionCapability.Tun
-		e.tun, err = e.tunAdapter.Open(LC.Tun{Enable: true, Stack: C.TunSystem, Device: "NetPilot", AutoRoute: c.GetAutoRoute(), StrictRoute: c.GetStrictRoute(), AutoDetectInterface: true, MTU: c.Mtu, Inet4Address: []netip.Prefix{netip.MustParsePrefix(c.Addresses[0])}, DNSHijack: []string{"any:53"}})
-		if err != nil {
+		if err = e.openTUN(); err != nil {
 			return errors.New("could not open desktop TUN")
 		}
 	}
@@ -255,6 +253,23 @@ func (h *Coordinator) load(ctx context.Context, id string, smart *bool, policy s
 		close(e.in.ready)
 	}
 	return nil
+}
+
+// Route authority is bound to e.in and the loaded artifact. The optional OS
+// listener uses that same tunnel and owns only its device, routes and monitors.
+func (e *engine) openTUN() error {
+	c := buildCapability()
+	device, err := e.tunAdapter.Open(LC.Tun{
+		Enable: true, Stack: C.TunSystem, Device: "NetPilot", MTU: c.Tun.Mtu,
+		AutoRoute: c.Tun.GetAutoRoute(), StrictRoute: c.Tun.GetStrictRoute(),
+		AutoDetectInterface: c.GetRouteAutoDetectInterface(),
+		Inet4Address:        []netip.Prefix{netip.MustParsePrefix(c.Tun.Addresses[0])},
+		DNSHijack:           []string{"any:53"},
+	})
+	if err == nil {
+		e.tun = device
+	}
+	return err
 }
 
 func (h *Coordinator) stop(ctx context.Context) error {

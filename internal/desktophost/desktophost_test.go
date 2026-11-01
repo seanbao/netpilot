@@ -385,18 +385,20 @@ func TestIPCAuthenticationAndFrameLimits(t *testing.T) {
 		t.Fatal("invalid 256-bit token file")
 	}
 	for _, proof := range [][]byte{[]byte(strings.Repeat("0", 64) + "\n"), nil} {
-		c, err := net.Dial("tcp", r.Address)
-		if err != nil {
-			t.Fatal(err)
+		for _, channel := range []byte{'C', 'T'} {
+			c, err := net.Dial("tcp", r.Address)
+			if err != nil {
+				t.Fatal(err)
+			}
+			c.SetDeadline(time.Now().Add(time.Second))
+			c.Write(append(proof, channel))
+			writeFrame(c, []byte(`{"enabled":true}`+strings.Repeat(" ", 80)))
+			c.(*net.TCPConn).CloseWrite()
+			if b, _ := io.ReadAll(c); len(b) != 0 {
+				t.Fatalf("unauthenticated %c response", channel)
+			}
+			c.Close()
 		}
-		c.SetDeadline(time.Now().Add(time.Second))
-		c.Write(append(proof, 'C'))
-		writeFrame(c, []byte(strings.Repeat("x", 80)))
-		c.(*net.TCPConn).CloseWrite()
-		if b, _ := io.ReadAll(c); len(b) != 0 {
-			t.Fatal("unauthenticated response")
-		}
-		c.Close()
 	}
 	for _, n := range []uint32{0, maxRequest + 1, ^uint32(0)} {
 		c := connect(t, r, 'C')

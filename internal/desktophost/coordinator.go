@@ -97,13 +97,45 @@ type Coordinator struct {
 	closed             bool
 }
 
+func (h *Coordinator) setTUNEnabled(ctx context.Context, enabled bool) (bool, error) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	e := &h.engine
+	if h.closed || ctx.Err() != nil {
+		return false, errors.New("unavailable")
+	}
+	var closeErr error
+	if enabled {
+		if readiness := e.tunAdapter.Readiness(); !readiness.TUNAvailable {
+			return false, errors.New(readiness.TUNReason)
+		}
+		if e.in != nil && e.tun == nil {
+			if err := e.openTUN(); err != nil {
+				return false, errors.New("open_failed")
+			}
+		}
+	} else if e.tun != nil {
+		// Close retires the listener before releasing OS resources. Even a
+		// cleanup error must not publish a live listener or close it twice.
+		closeErr = e.tun.Close()
+		e.tun = nil
+	}
+	e.options.TUN = enabled
+	h.signal()
+	if closeErr != nil {
+		return false, errors.New("close_failed")
+	}
+	return e.tun != nil, nil
+}
+
 func openCoordinator(o Options) (*Coordinator, error) {
 	if !processOwner.TryLock() {
 		return nil, errors.New("Mihomo already belongs to a desktop coordinator")
 	}
+	backend, canProxy := desktopProxyBackend()
 	h := &Coordinator{changed: make(chan struct{}), activity: make(map[string]*activityRecord), pending: make(map[string]bool),
-		canProxy: proxyAvailable(), picker: pickerAvailable(), pick: pickFile, subscriptionClient: fetchClient, statePath: filepath.Join(o.DataDir, "desktop-host.json")}
-	h.engine = engine{options: o, tunAdapter: nativeTun{}, proxy: systemProxy{backend: nativeProxy{}}, lanInterfaces: detectDesktopLanInterfaces}
+		canProxy: canProxy, picker: pickerAvailable(), pick: pickFile, subscriptionClient: fetchClient, statePath: filepath.Join(o.DataDir, "desktop-host.json")}
+	h.engine = engine{options: o, tunAdapter: nativeTun{}, proxy: systemProxy{backend: backend}, lanInterfaces: detectDesktopLanInterfaces}
 	h.quotas = make(subscriptionQuotas)
 	success := false
 	defer func() {

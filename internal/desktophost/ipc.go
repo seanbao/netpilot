@@ -261,6 +261,23 @@ func (s *Server) serve(c net.Conn) {
 		ok := json.Unmarshal(data, &q) == nil && q.Enabled != nil && s.host.setSystemProxy(s.ctx, q.Owner, *q.Enabled) == nil
 		reply, _ := json.Marshal(ok)
 		_ = writeFrame(c, reply)
+	case 'T':
+		c.SetDeadline(time.Now().Add(10 * time.Second))
+		data, err := readFrame(c, 256)
+		if err != nil {
+			return
+		}
+		reply := map[string]any{"ok": false, "reason": "invalid_request"}
+		if enabled, valid := tunRequest(data); valid {
+			active, err := s.host.setTUNEnabled(s.ctx, enabled)
+			if err != nil {
+				reply["reason"] = err.Error()
+			} else {
+				reply = map[string]any{"ok": true, "tun_enabled": enabled, "tun_active": active, "restart_required": false}
+			}
+		}
+		b, _ := json.Marshal(reply)
+		_ = writeFrame(c, b)
 	case 'C':
 		for {
 			data, err := readFrame(c, maxRequest)
@@ -275,6 +292,20 @@ func (s *Server) serve(c net.Conn) {
 		}
 	}
 }
+
+// Admit exactly one boolean field, including rejecting duplicate preferences.
+func tunRequest(data []byte) (bool, bool) {
+	if !json.Valid(data) {
+		return false, false
+	}
+	d := json.NewDecoder(bytes.NewReader(data))
+	object, _ := d.Token()
+	key, _ := d.Token()
+	value, _ := d.Token()
+	enabled, ok := value.(bool)
+	return enabled, object == json.Delim('{') && key == "enabled" && ok && !d.More()
+}
+
 func readFrame(r io.Reader, limit uint32) ([]byte, error) {
 	var header [4]byte
 	if _, err := io.ReadFull(r, header[:]); err != nil {
@@ -309,6 +340,7 @@ type desktopEvent struct {
 	Status          json.RawMessage    `json:"status"`
 	Mixed           string             `json:"mixed_proxy,omitempty"`
 	TUN             bool               `json:"tun_active"`
+	TUNEnabled      bool               `json:"tun_enabled"`
 	ProxyAvailable  bool               `json:"system_proxy_available"`
 	Owner           string             `json:"owner_epoch,omitempty"`
 	SystemProxy     bool               `json:"system_proxy_active"`
@@ -322,7 +354,7 @@ type desktopEvent struct {
 func (h *Coordinator) event() (desktopEvent, <-chan struct{}) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	event := desktopEvent{Type: "snapshot", tunCapability: h.engine.tunAdapter.Readiness(), ProxyAvailable: h.canProxy, RestorePending: h.engine.proxy.restorePending, Connections: []connectionSample{}}
+	event := desktopEvent{Type: "snapshot", tunCapability: h.engine.tunAdapter.Readiness(), TUNEnabled: h.engine.options.TUN, ProxyAvailable: h.canProxy, RestorePending: h.engine.proxy.restorePending, Connections: []connectionSample{}}
 	event.Status, _ = (protojson.MarshalOptions{UseProtoNames: true}).Marshal(h.status())
 	if e := &h.engine; e.in != nil {
 		event.Mixed = e.in.listener.Address()

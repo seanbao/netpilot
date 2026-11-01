@@ -96,6 +96,7 @@ class _Proxy implements DesktopProxyController {
   _Proxy(
       {bool restorePending = false,
       bool tunActive = false,
+      bool tunEnabled = false,
       bool? tunAvailable = false,
       String? tunReason = 'requires_elevation'})
       : latestSnapshot = DesktopProxySnapshot.decode(
@@ -107,6 +108,7 @@ class _Proxy implements DesktopProxyController {
           'system_proxy_active': false,
           'system_proxy_available': true,
           'tun_active': tunActive,
+          'tun_enabled': tunEnabled,
           if (tunAvailable != null) 'tun_available': tunAvailable,
           if (tunReason != null) 'tun_reason': tunReason,
           'owner_epoch': 'session',
@@ -118,6 +120,12 @@ class _Proxy implements DesktopProxyController {
   @override
   Stream<DesktopProxySnapshot> get events => const Stream.empty();
   bool? enabled;
+  bool? tunRequested;
+  @override
+  Future<void> setTunEnabled(bool enabled) async {
+    tunRequested = enabled;
+  }
+
   bool launchAtLogin = false;
   bool rejectLoginChange = false;
   int loginReads = 0;
@@ -496,6 +504,8 @@ void main() {
         (tester) async {
       final routes = <HomeRoute>[];
       var refreshes = 0;
+      var imports = 0;
+      var quits = 0;
       await tester.pumpWidget(_app(
           HomeShell(
             route: HomeRoute.home,
@@ -503,6 +513,8 @@ void main() {
             operation: const UiOperationState.idle(),
             onRouteSelected: routes.add,
             onRefresh: () => refreshes++,
+            onImport: () => imports++,
+            onQuit: () => quits++,
           ),
           platform));
       await tester.pumpAndSettle();
@@ -519,6 +531,8 @@ void main() {
         LogicalKeyboardKey.digit3,
         LogicalKeyboardKey.digit4,
         LogicalKeyboardKey.keyR,
+        LogicalKeyboardKey.keyO,
+        LogicalKeyboardKey.keyQ,
         LogicalKeyboardKey.comma
       ]) {
         await chord(key);
@@ -534,9 +548,15 @@ void main() {
                 ]
               : isEmpty);
       expect(refreshes, desktop ? 1 : 0);
+      expect(imports, desktop ? 1 : 0);
+      expect(quits, desktop ? 1 : 0);
       expect(find.byType(AppSettingsSheet),
           desktop ? findsOneWidget : findsNothing);
       if (desktop) {
+        await chord(LogicalKeyboardKey.keyO);
+        await chord(LogicalKeyboardKey.keyQ);
+        expect(imports, 1);
+        expect(quits, 1);
         Navigator.of(tester.element(find.byType(AppSettingsSheet))).pop();
         await tester.pumpAndSettle();
       }
@@ -547,9 +567,13 @@ void main() {
       await chord(LogicalKeyboardKey.digit2);
       await chord(LogicalKeyboardKey.digit4);
       await chord(LogicalKeyboardKey.keyR);
+      await chord(LogicalKeyboardKey.keyO);
+      await chord(LogicalKeyboardKey.keyQ);
       await chord(LogicalKeyboardKey.comma);
       expect(routes, isEmpty);
       expect(refreshes, 0);
+      expect(imports, desktop ? 1 : 0);
+      expect(quits, desktop ? 1 : 0);
       expect(find.byType(AppSettingsSheet), findsNothing);
     });
 
@@ -665,7 +689,8 @@ void main() {
                   ? '当前模式：本地代理 · TUN 需管理员权限'
                   : 'Mode: Local proxy · TUN requires elevation'),
               button,
-              find.descendant(of: tile, matching: find.byType(Switch))
+              find.byKey(const Key('desktop-system-proxy-toggle')),
+              find.byKey(const Key('desktop-tun-toggle')),
             ]) {
               final rect = tester.getRect(item);
               expect(bounds.contains(rect.center), isTrue);
@@ -730,10 +755,11 @@ void main() {
         expect(
             copied,
             platform == TargetPlatform.linux
-                ? 'export http_proxy=http://127.0.0.1:4781 https_proxy=http://127.0.0.1:4781 all_proxy=socks5://127.0.0.1:4781'
+                ? 'export http_proxy=http://127.0.0.1:4781 https_proxy=http://127.0.0.1:4781 all_proxy=socks5://127.0.0.1:4781 '
+                    'HTTP_PROXY=http://127.0.0.1:4781 HTTPS_PROXY=http://127.0.0.1:4781 ALL_PROXY=socks5://127.0.0.1:4781'
                 : r"$env:HTTP_PROXY='http://127.0.0.1:4781'; $env:HTTPS_PROXY='http://127.0.0.1:4781'; $env:ALL_PROXY='socks5://127.0.0.1:4781'");
         expect(find.text('Proxy command copied'), findsOneWidget);
-        await tester.tap(find.byType(Switch));
+        await tester.tap(find.byKey(const Key('desktop-system-proxy-toggle')));
         await tester.pump();
         expect(proxy.enabled, true);
       });
@@ -948,11 +974,77 @@ void main() {
     await tester.pumpWidget(_app(
         DesktopProxyScope(transport: proxy, child: const DesktopProxyTile()),
         TargetPlatform.linux));
-    expect(find.byType(Switch), findsNothing);
+    expect(find.text('System proxy'), findsNothing);
+    expect(find.byKey(const Key('desktop-tun-toggle')), findsOneWidget);
     await tester.tap(find.text('Retry system proxy restore'));
     await tester.pumpAndSettle();
     expect(proxy.enabled, isFalse);
   });
+
+  for (final platform in [TargetPlatform.linux, TargetPlatform.windows]) {
+    testWidgets('$platform TUN preference, elevation guidance and text scaling',
+        (tester) async {
+      final toggle = find.byKey(const Key('desktop-tun-toggle'));
+      for (final width in [320.0, 800.0]) {
+        for (final scale in [1.0, 1.3]) {
+          for (final language in AppLanguage.values) {
+            Future<void> show(_Proxy proxy) async {
+              await tester.pumpWidget(_app(
+                  Builder(
+                      builder: (context) => MediaQuery(
+                          data: MediaQuery.of(context)
+                              .copyWith(textScaler: TextScaler.linear(scale)),
+                          child: Align(
+                              alignment: Alignment.topLeft,
+                              child: SizedBox(
+                                  width: width,
+                                  child: DesktopProxyScope(
+                                      transport: proxy,
+                                      child: DesktopProxyTile(
+                                          key: ObjectKey(proxy))))))),
+                  platform,
+                  language: language));
+              await tester.pumpAndSettle();
+              expect(tester.takeException(), isNull);
+            }
+
+            await show(_Proxy());
+            expect(tester.widget<SwitchListTile>(toggle).onChanged, isNull);
+            final hint = platform == TargetPlatform.linux
+                ? 'setcap cap_net_admin+ep'
+                : language == AppLanguage.zh
+                    ? '需要管理员权限'
+                    : 'Run as Administrator';
+            expect(find.textContaining(hint), findsOneWidget);
+            final ready = _Proxy(tunAvailable: true, tunReason: 'ready');
+            await show(ready);
+            await tester.tap(toggle);
+            await tester.pumpAndSettle();
+            expect(ready.tunRequested, isTrue);
+          }
+        }
+      }
+      final idle = _Proxy(
+          restorePending: true,
+          tunEnabled: true,
+          tunAvailable: true,
+          tunReason: 'ready');
+      await tester.pumpWidget(_app(
+          DesktopProxyScope(transport: idle, child: const DesktopProxyTile()),
+          platform));
+      expect(tester.widget<SwitchListTile>(toggle).value, isTrue);
+      expect(find.text('TUN ready'), findsOneWidget);
+      final active = _Proxy(tunEnabled: true, tunActive: true);
+      await tester.pumpWidget(_app(
+          DesktopProxyScope(
+              transport: active,
+              child: DesktopProxyTile(key: ObjectKey(active))),
+          platform));
+      await tester.tap(toggle);
+      await tester.pumpAndSettle();
+      expect(active.tunRequested, isFalse);
+    });
+  }
 
   testWidgets(
       'a stopped desktop service offers a retry and clears the obsolete endpoint',

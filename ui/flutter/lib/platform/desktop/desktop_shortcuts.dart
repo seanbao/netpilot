@@ -9,11 +9,15 @@ class DesktopShortcuts extends StatelessWidget {
       required this.onRoute,
       required this.onSettings,
       required this.onRefresh,
+      this.onImport,
+      this.onQuit,
       required this.child});
 
   final ValueChanged<HomeRoute> onRoute;
   final VoidCallback onSettings;
   final VoidCallback onRefresh;
+  final VoidCallback? onImport;
+  final VoidCallback? onQuit;
   final Widget child;
 
   @override
@@ -40,6 +44,10 @@ class DesktopShortcuts extends StatelessWidget {
               onSettings();
             case 'R':
               onRefresh();
+            case 'O' when onImport != null:
+              onImport!();
+            case 'Q' when onQuit != null:
+              onQuit!();
             default:
               return KeyEventResult.ignored;
           }

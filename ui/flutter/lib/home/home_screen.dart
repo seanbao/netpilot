@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:ui' show AppExitType;
 
 import 'package:flutter/material.dart';
 
@@ -359,6 +360,12 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                 _controller.selectDestination(route);
               },
               onOpenSettings: () => presenter.openSettings(context),
+              onImport:
+                  state.operation.busy || state.profileEditor.hasUnsavedChanges
+                      ? null
+                      : () => presenter.pickFile(HomeRoute.advancedProfiles),
+              onQuit: () => WidgetsBinding.instance
+                  .exitApplication(AppExitType.cancelable),
               onBack: _controller.navigateBack,
             ),
           );

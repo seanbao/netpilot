@@ -57,6 +57,10 @@ void main() {
             previous: previous,
             capturedMs: ms);
     final legacy = decode({});
+    expect(legacy.tunEnabled, isFalse);
+    final desired = decode({'tun_enabled': true, 'tun_active': false});
+    expect(desired.tunEnabled, isTrue);
+    expect(desired.tunActive, isFalse);
     expect(legacy.connectionCount, isNull);
     expect(legacy.connections, isEmpty);
     final row = {'id': 'tracker', 'upload_bytes': 12, 'download_bytes': 30};
@@ -87,6 +91,7 @@ void main() {
     expect(switched.telemetry.throughput, isNull);
     expect(switched.telemetry.movingConnections, isEmpty);
     for (final invalid in <Map<String, Object?>>[
+      {'tun_enabled': 'true'},
       {'connection_count': -1},
       {'connection_count': '1'},
       {'connection_count': null},
@@ -175,6 +180,34 @@ void main() {
       }
     });
     tearDownAll(() => build.delete(recursive: true));
+
+    test('authenticated TUN toggle round trips the stopped preference',
+        () async {
+      final dir = await _daemonTestDirectory('np-tun-');
+      final supervisor = DesktopDaemonSupervisor(
+          executable: daemon,
+          useTcp: true,
+          dataDirectory: '${dir.path}/data',
+          runtimeDirectory: '${dir.path}/run',
+          environment: {'XDG_CONFIG_HOME': dir.path, 'LOCALAPPDATA': dir.path});
+      final transport = DesktopControlV1Transport(supervisor);
+      addTearDown(() async {
+        await transport.dispose();
+        await dir.delete(recursive: true);
+      });
+      final ready = await supervisor.ready;
+      await transport.setTunEnabled(false);
+      if (ready.tunReadiness == DesktopTunReadiness.ready) {
+        await transport.setTunEnabled(true);
+        final event = await transport.events.first;
+        expect(event.tunEnabled, isTrue);
+        expect(event.tunActive, isFalse);
+      } else {
+        await expectLater(
+            transport.setTunEnabled(true), throwsA(isA<DesktopTunException>()));
+        expect((await transport.events.first).tunEnabled, isFalse);
+      }
+    });
 
     if (Platform.isLinux) {
       test('login IPC persists the GUI entry and rejects a replacement symlink',

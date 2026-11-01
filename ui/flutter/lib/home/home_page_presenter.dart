@@ -79,6 +79,11 @@ class HomePagePresenter {
   final TargetIdentityView? focusedTarget;
   final ValueChanged<TargetIdentityView>? onFocusTarget;
 
+  Future<void> pickFile(HomeRoute route) => controller.pickProfileFile(
+        tabIndexAfterImport: route.index,
+        confirmPreview: dialogs.confirmProfileImport,
+      );
+
   void openStatusExplanation(BuildContext context, {VoidCallback? onImport}) {
     showCurrentStatusExplanation(
       context,
@@ -680,10 +685,6 @@ class HomePagePresenter {
           onRestoreRouting: restoreObserved);
     }
 
-    Future<void> pickFile(HomeRoute route) => controller.pickProfileFile(
-          tabIndexAfterImport: route.index,
-          confirmPreview: dialogs.confirmProfileImport,
-        );
     Future<void> startTunnel(HomeRoute route) => controller.startTunnel(
           tabIndexAfterStart: route.index,
           confirmRecovery: dialogs.confirmTunnelRecovery,

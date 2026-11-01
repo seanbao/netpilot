@@ -60,6 +60,7 @@ final class DesktopProxySnapshot {
       this.restorePending,
       this.telemetry,
       this.tunReadiness,
+      this.tunEnabled,
       this.tunActive);
   final String? mixedProxy;
   final bool systemProxyActive;
@@ -72,6 +73,7 @@ final class DesktopProxySnapshot {
   int? get connectionCount => telemetry.activeCount;
   Map<String, RuntimeNodeTrafficView> get connections => telemetry.connections;
   final DesktopTunReadiness tunReadiness;
+  final bool tunEnabled;
   final bool tunActive;
 
   static DesktopProxySnapshot decode(Uint8List bytes,
@@ -80,6 +82,7 @@ final class DesktopProxySnapshot {
     if (event is! Map ||
         event['type'] != 'snapshot' ||
         event['status'] is! Map ||
+        (event.containsKey('tun_enabled') && event['tun_enabled'] is! bool) ||
         event['system_proxy_active'] is! bool) {
       throw const FormatException('Invalid desktop event snapshot');
     }
@@ -175,6 +178,7 @@ final class DesktopProxySnapshot {
           movingConnections: Set.unmodifiable(moving),
         ),
         DesktopTunReadiness.fromRecord(event),
+        event['tun_enabled'] == true,
         event['tun_active'] == true);
   }
 }
@@ -185,6 +189,7 @@ abstract interface class DesktopProxyController {
   DesktopDaemonInterruption? get interruption;
   Future<void> retryService();
   Future<void> setSystemProxy(DesktopProxySnapshot source, bool enabled);
+  Future<void> setTunEnabled(bool enabled);
   Future<bool> readLaunchAtLogin();
   Future<bool> setLaunchAtLogin(bool enabled);
 }
@@ -305,6 +310,24 @@ final class DesktopControlV1Transport
   }
 
   @override
+  Future<void> setTunEnabled(bool enabled) async {
+    final reply = await exchangeInspection('T', {'enabled': enabled});
+    if (reply case {'ok': false, 'reason': final String reason}) {
+      throw DesktopTunException(reason);
+    }
+    if (reply
+        case {
+          'ok': true,
+          'tun_enabled': final bool desired,
+          'tun_active': bool(),
+          'restart_required': bool(),
+        } when desired == enabled) {
+      return;
+    }
+    throw const FormatException('Invalid desktop TUN response');
+  }
+
+  @override
   Future<bool> readLaunchAtLogin() => _setting('A', {});
 
   @override
@@ -382,6 +405,11 @@ final class DesktopControlV1Transport
     unawaited(_events.close());
     await supervisor.dispose();
   }
+}
+
+final class DesktopTunException implements Exception {
+  const DesktopTunException(this.reason);
+  final String reason;
 }
 
 // Only public UI operations implemented by the desktop host. In particular,

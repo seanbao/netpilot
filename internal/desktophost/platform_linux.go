@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -411,16 +412,24 @@ func (nativeTun) Readiness() tunCapability {
 
 type nativeProxy struct{}
 
-func proxyAvailable() bool {
-	_, err := exec.LookPath("gsettings")
+// gsettings prints typed GVariant literals. Retain quotes and escapes verbatim
+// so an empty string, a boolean and a number each round-trip in their OS type.
+var gsettingsScalar = regexp.MustCompile(`^(?:'([^'\\\r\n]|\\.)*'|"([^"\\\r\n]|\\.)*"|-?[0-9]+|true|false)$`)
+
+func desktopProxyBackend() (proxyBackend, bool) {
 	desktop := strings.ToLower(os.Getenv("XDG_CURRENT_DESKTOP") + ":" + os.Getenv("DESKTOP_SESSION"))
-	if err != nil || !(strings.Contains(desktop, "gnome") || strings.Contains(desktop, "ubuntu")) || os.Getenv("DBUS_SESSION_BUS_ADDRESS") == "" {
-		return false
+	bus := os.Getenv("DBUS_SESSION_BUS_ADDRESS") != ""
+	if strings.Contains(desktop, "kde") || strings.Contains(desktop, "plasma") {
+		kde, ok := findKDEProxy()
+		return kde, ok && bus
+	}
+	if !bus || !(strings.Contains(desktop, "gnome") || strings.Contains(desktop, "ubuntu")) {
+		return nativeProxy{}, false
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
-	_, err = (nativeProxy{}).read(ctx, "org.gnome.system.proxy mode")
-	return err == nil
+	_, err := (nativeProxy{}).read(ctx, "org.gnome.system.proxy mode")
+	return nativeProxy{}, err == nil
 }
 func (nativeProxy) settings(a *net.TCPAddr) []proxyValue {
 	settings := []proxyValue{}
@@ -435,21 +444,29 @@ func (nativeProxy) read(ctx context.Context, key string) (proxyValue, error) {
 	if !ok {
 		return proxyValue{}, errors.New("invalid GNOME proxy setting")
 	}
-	// The CLI's "get" merges the schema, administrator and user layers.
-	// Ask GIO for the user layer of the same backend used by gsettings.
-	const readUser = `from gi.repository import Gio
-import sys
-value = Gio.Settings.new(sys.argv[1]).get_user_value(sys.argv[2])
-if value is not None:
-    print(value.print_(True))`
-	b, err := exec.CommandContext(ctx, "/usr/bin/python3", "-I", "-c", readUser, s, k).Output()
-	value := strings.TrimSpace(string(b))
-	return proxyValue{Key: key, Value: value, Present: value != ""}, err
+	b, err := exec.CommandContext(ctx, "gsettings", "get", s, k).CombinedOutput()
+	if err != nil {
+		return proxyValue{}, err
+	}
+	// Keep the GVariant literal, including quotes and escapes, for an exact
+	// gsettings set round trip. A schema default alone is never a user value.
+	value := strings.TrimSuffix(string(b), "\n")
+	if !gsettingsScalar.MatchString(value) {
+		return proxyValue{}, errors.New("invalid gsettings scalar")
+	}
+	present, err := gnomeUserValuePresent(ctx, s, k, value)
+	if err != nil || !present {
+		return proxyValue{Key: key}, err
+	}
+	return proxyValue{Key: key, Value: value, Present: true}, nil
 }
 func (nativeProxy) write(ctx context.Context, v proxyValue) error {
 	s, k, _ := strings.Cut(v.Key, " ")
 	args := []string{"reset", s, k}
 	if v.Present {
+		if !gsettingsScalar.MatchString(v.Value) {
+			return errors.New("invalid gsettings scalar")
+		}
 		args = []string{"set", s, k, v.Value}
 	}
 	return exec.CommandContext(ctx, "gsettings", args...).Run()
@@ -457,11 +474,17 @@ func (nativeProxy) write(ctx context.Context, v proxyValue) error {
 func (nativeProxy) notify() error { return nil }
 
 func pickerAvailable() bool {
-	_, err := exec.LookPath("zenity")
-	return err == nil && (os.Getenv("DISPLAY") != "" || os.Getenv("WAYLAND_DISPLAY") != "")
+	_, zenity := exec.LookPath("zenity")
+	_, kdialog := exec.LookPath("kdialog")
+	return (zenity == nil || kdialog == nil) && (os.Getenv("DISPLAY") != "" || os.Getenv("WAYLAND_DISPLAY") != "")
 }
 func pickFile(ctx context.Context) (string, error) {
-	b, err := exec.CommandContext(ctx, "zenity", "--file-selection", "--title=Import NetPilot profile").Output()
+	cmd := exec.CommandContext(ctx, "zenity", "--file-selection", "--title=NetPilot",
+		"--file-filter=YAML (*.yaml *.yml) | *.yaml *.yml", "--file-filter=All files | *")
+	if errors.Is(cmd.Err, exec.ErrNotFound) {
+		cmd = exec.CommandContext(ctx, "kdialog", "--getopenfilename", "", "*.yaml *.yml|YAML profiles\n*|All files", "--title", "NetPilot")
+	}
+	b, err := cmd.Output()
 	var exit *exec.ExitError
 	if errors.As(err, &exit) && exit.ExitCode() == 1 {
 		return "", nil

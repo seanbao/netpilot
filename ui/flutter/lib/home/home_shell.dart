@@ -37,6 +37,8 @@ class HomeShell extends StatelessWidget {
     this.onOpenDiagnostics,
     this.onOpenSettings,
     this.onRefresh,
+    this.onImport,
+    this.onQuit,
     this.onPointerDown,
     this.onPointerUp,
     this.onPointerCancel,
@@ -58,6 +60,8 @@ class HomeShell extends StatelessWidget {
   final VoidCallback? onOpenDiagnostics;
   final VoidCallback? onOpenSettings;
   final VoidCallback? onRefresh;
+  final VoidCallback? onImport;
+  final VoidCallback? onQuit;
   // Explicit diagnostic hooks; the production HomeScreen leaves them unset.
   final VoidCallback? onPointerDown;
   final VoidCallback? onPointerUp;
@@ -391,6 +395,8 @@ class HomeShell extends StatelessWidget {
           onRoute: onRouteSelected,
           onSettings: onOpenSettings ?? openSettings,
           onRefresh: onRefresh!,
+          onImport: onImport,
+          onQuit: onQuit,
           child: shell);
     }
     if (onPointerDown == null &&

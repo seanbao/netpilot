@@ -22,6 +22,7 @@ const (
 )
 
 var errProxyJournalTooLarge = errors.New("system proxy settings exceed the recovery journal limit")
+var errProxyRecoverySetting = errors.New("invalid system proxy recovery setting")
 
 // Each platform preserves the native representation, including absent values.
 type proxyValue struct {
@@ -94,7 +95,7 @@ func (p systemProxy) enable(ctx context.Context, address *net.TCPAddr) error {
 	if p.journal == "" {
 		return errors.New("no system proxy ownership")
 	}
-	previous, err := p.recoveryChanges()
+	previousProxy, previous, err := p.recoveryJournal()
 	if err != nil {
 		return err
 	}
@@ -106,7 +107,7 @@ func (p systemProxy) enable(ctx context.Context, address *net.TCPAddr) error {
 		}
 		// Size the new journal against the settings an owned recovery would
 		// restore. An oversized re-enable must leave that journal and the OS intact.
-		if previous != nil && before == previous[i].Applied {
+		if i < len(previous) && before == previous[i].Applied {
 			before = previous[i].Before
 		}
 		changes = append(changes, proxyChange{before, v})
@@ -118,7 +119,7 @@ func (p systemProxy) enable(ctx context.Context, address *net.TCPAddr) error {
 	if len(data) > maxProxyJournalBytes {
 		return errProxyJournalTooLarge
 	}
-	if err := p.restoreChanges(previous); err != nil {
+	if err := previousProxy.restoreChanges(previous); err != nil {
 		return err
 	}
 	if err := atomicPrivateWrite(p.journal, data); err != nil {
@@ -147,11 +148,22 @@ func (p systemProxy) writeVerified(ctx context.Context, value proxyValue) error 
 }
 
 func (p systemProxy) restore() error {
-	changes, err := p.recoveryChanges()
+	previousProxy, changes, err := p.recoveryJournal()
 	if err != nil {
 		return err
 	}
-	return p.restoreChanges(changes)
+	return previousProxy.restoreChanges(changes)
+}
+
+// A login can switch desktops after a crash. Match the entire legacy or KDE
+// key sequence before restoring with its original backend under the same lock.
+func (p systemProxy) recoveryJournal() (systemProxy, []proxyChange, error) {
+	changes, err := p.recoveryChanges()
+	if other, ok := p.backend.(interface{ alternateDesktop() proxyBackend }); ok && errors.Is(err, errProxyRecoverySetting) {
+		p.backend = other.alternateDesktop()
+		changes, err = p.recoveryChanges()
+	}
+	return p, changes, err
 }
 
 func (p systemProxy) recoveryChanges() ([]proxyChange, error) {
@@ -180,7 +192,7 @@ func (p systemProxy) recoveryChanges() ([]proxyChange, error) {
 		change := changes[i]
 		if change.Applied.Key != keys[i].Key || change.Before.Key != change.Applied.Key ||
 			!change.Applied.Present || change.Applied.Kind != keys[i].Kind {
-			return nil, errors.New("invalid system proxy recovery setting")
+			return nil, errProxyRecoverySetting
 		}
 	}
 	if token, err := decoder.Token(); err != nil || token != json.Delim(']') {
