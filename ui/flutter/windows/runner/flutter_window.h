@@ -21,7 +21,7 @@ class FlutterWindow : public Win32Window {
   bool OnCreate() override;
   void OnDestroy() override;
   bool OnTrayAction(const char* action) override;
-  void OnLaunchHandoff(std::vector<std::string> args) override;
+  bool OnLaunchHandoff(std::vector<std::string> args) override;
   LRESULT MessageHandler(HWND window, UINT const message, WPARAM const wparam,
                          LPARAM const lparam) noexcept override;
 

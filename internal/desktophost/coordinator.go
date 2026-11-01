@@ -75,7 +75,11 @@ func buildVersion() string {
 }
 
 type Coordinator struct {
-	mu                 sync.Mutex
+	mu sync.Mutex
+	// Proxy ownership must remain accessible even if a tracker blocks under mu.
+	proxyMu            sync.Mutex
+	proxyClosing       bool
+	proxyPaused        bool // The Windows GUI is awaiting a UAC decision.
 	requestMu          sync.Mutex
 	pending            map[string]bool
 	completed          []string
@@ -188,19 +192,20 @@ func openCoordinator(o Options) (*Coordinator, error) {
 }
 
 func (h *Coordinator) releaseLocks() {
-	if h.proxyLock != nil {
-		h.proxyLock.Close()
-	}
+	h.proxyMu.Lock()
+	h.releaseProxyLock()
+	h.proxyMu.Unlock()
 	for _, f := range h.locks {
 		f.Close()
 	}
 	processOwner.Unlock()
 }
 func (h *Coordinator) Close() error {
+	proxyErr := h.restoreSystemProxy(true)
 	h.mu.Lock()
 	if h.closed {
 		h.mu.Unlock()
-		return nil
+		return proxyErr
 	}
 	h.closed = true
 	clear(h.quotas)

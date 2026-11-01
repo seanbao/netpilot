@@ -118,15 +118,20 @@ class DesktopWindowChannel {
     this.transport =
         const DesktopWindowTransport(name: 'netpilot/desktop-window'),
     this.beforeQuit,
+    this.beforeEndSession,
+    this.pauseProxyForElevation,
     this.parseHandoff = parseDesktopLaunchHandoff,
   });
 
   final DesktopWindowTransport transport;
   final Future<void> Function()? beforeQuit;
+  final Future<void> Function()? beforeEndSession;
+  final Future<void> Function(bool)? pauseProxyForElevation;
   final Future<AndroidLaunchHandoff?> Function(String) parseHandoff;
   final _arguments = StreamController<List<String>>();
   int _nextId = 0;
   Future<void>? _quitting;
+  Future<bool>? _elevating;
 
   late final Stream<AndroidLaunchDelivery> launchHandoffs =
       _arguments.stream.asyncExpand((args) async* {
@@ -165,11 +170,32 @@ class DesktopWindowChannel {
         'closeToTrayEnabled': state.closeToTrayEnabled,
       });
 
-  Future<void> quitApplication() => _quitting ??= _quit();
+  Future<bool> relaunchElevated() =>
+      _elevating ??= _elevate().whenComplete(() => _elevating = null);
 
-  Future<void> _quit() async {
+  Future<bool> _elevate() async {
+    if (_quitting != null) return false;
+    var approved = false;
     try {
-      await beforeQuit?.call();
+      await pauseProxyForElevation?.call(true);
+      if (_quitting != null) return false;
+      approved = await transport.relaunchElevated();
+      if (approved) await quitApplication();
+      return approved;
+    } finally {
+      if (!approved && _quitting == null) {
+        await pauseProxyForElevation?.call(false);
+      }
+    }
+  }
+
+  Future<void> quitApplication({bool endSession = false}) =>
+      _quitting ??= _quit(endSession);
+
+  Future<void> _quit(bool endSession) async {
+    try {
+      final prepare = endSession ? beforeEndSession ?? beforeQuit : beforeQuit;
+      await prepare?.call();
     } finally {
       await transport.quit();
     }

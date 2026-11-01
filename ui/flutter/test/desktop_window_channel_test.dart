@@ -12,6 +12,43 @@ import 'package:netpilot/platform/desktop/desktop_window_channel.dart';
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
+  test(
+      'UAC prepares the proxy, resumes after cancellation or error, and quits only on approval',
+      () async {
+    const wire = MethodChannel('test/uac-order');
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    final order = <String>[];
+    bool? approved = false;
+    messenger.setMockMethodCallHandler(wire, (call) async {
+      order.add(call.method);
+      if (call.method != 'relaunchElevated') return null;
+      if (approved == null) throw PlatformException(code: 'relaunch_failed');
+      return approved;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(wire, null));
+    final window = DesktopWindowChannel(
+        transport: const DesktopWindowTransport(name: 'test/uac-order'),
+        pauseProxyForElevation: (pause) async =>
+            order.add(pause ? 'prepare' : 'resume'),
+        beforeQuit: () async => order.add('stop daemon'));
+    addTearDown(window.dispose);
+    final prompt = window.relaunchElevated();
+    expect(window.relaunchElevated(), same(prompt));
+    expect(await prompt, false);
+    expect(order, ['prepare', 'relaunchElevated', 'resume']);
+    order.clear();
+    approved = null;
+    await expectLater(
+        window.relaunchElevated(), throwsA(isA<PlatformException>()));
+    expect(order, ['prepare', 'relaunchElevated', 'resume']);
+    order.clear();
+    approved = true;
+    expect(await window.relaunchElevated(), true);
+    expect(order,
+        ['prepare', 'relaunchElevated', 'stop daemon', 'quitApplication']);
+  });
+
   test('native file dialogs distinguish selection, cancellation and fallback',
       () async {
     const wire = MethodChannel('netpilot/desktop-window');

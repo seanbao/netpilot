@@ -11,10 +11,12 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"strconv"
 	"time"
 )
 
 const (
+	connectionFlagsKey   = "WinINetConnectionFlags"
 	maxProxyJournalBytes = 64 << 10
 	// Older hosts admitted unbounded OS strings. Allow recovery of multi-MiB
 	// records, while bounding both input bytes and the number of decoded keys.
@@ -189,8 +191,8 @@ func (p systemProxy) recoveryChanges() ([]proxyChange, error) {
 	}
 	changes := make([]proxyChange, 0, len(keys))
 	for i := 0; i < len(keys); i++ {
-		// Windows journals created before PAC support end after ProxyEnable.
-		if i == len(keys)-1 && keys[i].Key == "AutoConfigURL" && !decoder.More() {
+		// Windows journals predate first PAC ownership, then WPAD ownership.
+		if (keys[i].Key == "AutoConfigURL" || keys[i].Key == connectionFlagsKey) && !decoder.More() {
 			break
 		}
 		var change proxyChange
@@ -206,6 +208,12 @@ func (p systemProxy) recoveryChanges() ([]proxyChange, error) {
 			change.Applied.Present != keys[i].Present || change.Applied.Kind != keys[i].Kind ||
 			(!change.Applied.Present && change.Applied != keys[i]) {
 			return nil, errProxyRecoverySetting
+		}
+		if change.Applied.Key == connectionFlagsKey {
+			if _, err := strconv.ParseUint(change.Before.Value, 10, 32); err != nil ||
+				!change.Before.Present || change.Before.Kind != keys[i].Kind || change.Applied != keys[i] {
+				return nil, errProxyRecoverySetting
+			}
 		}
 		changes = append(changes, change)
 	}
@@ -224,32 +232,125 @@ func (p systemProxy) restoreChanges(changes []proxyChange) error {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
+	// Decide flag ownership before writing any registry mirror. Publish the
+	// final per-connection options only once their strings are back in place.
+	var flags *proxyValue
+	var restoreErr error
+	if n := len(changes); n > 0 && changes[n-1].Applied.Key == connectionFlagsKey {
+		item := changes[n-1]
+		current, err := p.backend.read(ctx, connectionFlagsKey)
+		if err != nil {
+			restoreErr = err
+		} else {
+			if current == item.Applied {
+				current = item.Before
+			}
+			flags = &current
+		}
+		changes = changes[:n-1]
+	}
 	// Disable manual proxy first. Preserve settings the user changed during the session.
 	for i := len(changes) - 1; i >= 0; i-- {
 		item := changes[i]
 		current, err := p.backend.read(ctx, item.Applied.Key)
-		if err != nil {
-			return err
+		if err == nil && current == item.Applied && current != item.Before {
+			err = p.writeVerified(ctx, item.Before)
 		}
-		if current == item.Applied && current != item.Before {
-			if err := p.writeVerified(ctx, item.Before); err != nil {
-				return err
-			}
-		}
+		// A failed PAC or bypass read must not prevent disabling a dead listener.
+		restoreErr = errors.Join(restoreErr, err)
 	}
-	if err := p.backend.notify(); err != nil {
+	if flags != nil {
+		restoreErr = errors.Join(restoreErr, p.writeVerified(ctx, *flags))
+	}
+	if err := errors.Join(restoreErr, p.backend.notify()); err != nil {
 		return err
 	}
 	return removePrivateRecord(p.journal)
 }
 
 func (h *Coordinator) releaseProxyLock() error {
+	h.engine.proxy.journal = ""
 	if h.proxyLock == nil {
 		return nil
 	}
 	err := h.proxyLock.Close()
 	h.proxyLock = nil
-	h.engine.proxy.journal = ""
+	return err
+}
+
+func (h *Coordinator) enableSessionProxy(ctx context.Context, address *net.TCPAddr) error {
+	h.proxyMu.Lock()
+	defer h.proxyMu.Unlock()
+	if h.proxyClosing {
+		return conflict("system proxy is shutting down")
+	}
+	if h.proxyPaused {
+		return nil // A successful relaunch quits. Cancellation reapplies to the live listener.
+	}
+	return h.engine.proxy.enable(ctx, address)
+}
+
+// Prepare reversible shutdown before displaying UAC. Keep the listener and
+// session intact so declining the prompt can resume the same connection.
+func (h *Coordinator) pauseProxyForElevation(ctx context.Context, pause bool) error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.proxyMu.Lock()
+	defer h.proxyMu.Unlock()
+	if h.closed || h.proxyClosing {
+		return conflict("system proxy is shutting down")
+	}
+	if h.proxyPaused == pause {
+		return nil
+	}
+	e := &h.engine
+	if pause {
+		err := e.proxy.restore()
+		e.proxy.restorePending = err != nil
+		if err == nil && !e.options.SystemProxy {
+			err = h.releaseProxyLock()
+		}
+		if err != nil {
+			h.signal()
+			return err
+		}
+	} else if e.options.SystemProxy && e.in != nil {
+		addr, err := net.ResolveTCPAddr("tcp4", e.in.listener.Address())
+		if err == nil {
+			err = e.proxy.enable(ctx, addr)
+		}
+		if err != nil {
+			h.proxyPaused = false
+			e.options.SystemProxy = false
+			_, statErr := os.Lstat(e.proxy.journal)
+			e.proxy.restorePending = !errors.Is(statErr, os.ErrNotExist)
+			if !e.proxy.restorePending {
+				err = errors.Join(err, h.releaseProxyLock())
+			}
+			h.signal()
+			return err
+		}
+	}
+	h.proxyPaused = pause
+	h.signal()
+	return nil
+}
+
+// Shutdown can enter directly from the authenticated quit socket, without
+// acquiring the engine mutex. A later cleanup retries a failed restoration.
+// An ordinary session stop holds the engine mutex and retains its preference.
+func (h *Coordinator) restoreSystemProxy(shutdown bool) error {
+	h.proxyMu.Lock()
+	defer h.proxyMu.Unlock()
+	if shutdown {
+		h.proxyClosing = true
+	}
+	e := &h.engine
+	err := e.proxy.restore()
+	e.proxy.restorePending = err != nil
+	if err == nil && (shutdown || !e.options.SystemProxy) {
+		return h.releaseProxyLock()
+	}
 	return err
 }
 
@@ -258,8 +359,10 @@ func (h *Coordinator) releaseProxyLock() error {
 func (h *Coordinator) setSystemProxy(ctx context.Context, owner string, enabled bool) error {
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	h.proxyMu.Lock()
+	defer h.proxyMu.Unlock()
 	e := &h.engine
-	if h.closed || !h.canProxy || e.epoch != owner || (e.in == nil && (enabled || !e.proxy.restorePending)) {
+	if h.proxyClosing || h.proxyPaused || h.closed || !h.canProxy || e.epoch != owner || (e.in == nil && (enabled || !e.proxy.restorePending)) {
 		return conflict("system proxy session unavailable")
 	}
 	if enabled == e.options.SystemProxy && !e.proxy.restorePending {

@@ -145,6 +145,30 @@ bool FlutterWindow::OnCreate() {
     } else if (method == "showWindow") {
       Present();
       result->Success();
+    } else if (method == "relaunchElevated") {
+      const auto exe = ExecutablePath();
+      if (IsQuitting() || exe.empty()) {
+        result->Error("relaunch_unavailable", "Cannot restart this window");
+        return;
+      }
+      SHELLEXECUTEINFOW launch{};
+      launch.cbSize = sizeof(launch);
+      launch.fMask = SEE_MASK_NOASYNC | SEE_MASK_FLAG_NO_UI;
+      launch.hwnd = GetHandle();
+      launch.lpVerb = L"runas";
+      launch.lpFile = exe.c_str();
+      launch.lpParameters = L"--enable-tun";
+      launch.nShow = SW_SHOWNORMAL;
+      if (ShellExecuteExW(&launch)) {
+        // Dart completes daemon shutdown before quitting. The new runner
+        // waits for our mutex rather than forwarding its startup flag.
+        BeginQuit();
+        result->Success(EncodableValue(true));
+      } else if (GetLastError() == ERROR_CANCELLED) {
+        result->Success(EncodableValue(false));
+      } else {
+        result->Error("relaunch_failed", "Windows could not start NetPilot");
+      }
     } else if (method == "quitApplication") {
       result->Success();
       RequestQuit();
@@ -201,19 +225,23 @@ bool FlutterWindow::OnTrayAction(const char* action) {
   return true;
 }
 
-void FlutterWindow::OnLaunchHandoff(std::vector<std::string> args) {
+bool FlutterWindow::OnLaunchHandoff(std::vector<std::string> args) {
+  if (args.empty() || IsQuitting()) return false;
   if (!dart_ready_) {
-    for (auto& arg : args) {
-      const size_t extra = arg.size() + (pending_args_.empty() ? 0 : 1);
-      if (extra > kMaxLaunchHandoffBytes - pending_bytes_) continue;
-      pending_bytes_ += extra;
-      pending_args_.push_back(std::move(arg));
+    size_t bytes = pending_bytes_;
+    for (const auto& arg : args) {
+      const size_t extra = arg.size() + (bytes == 0 ? 0 : 1);
+      if (extra > kMaxLaunchHandoffBytes - bytes) return false;
+      bytes += extra;
     }
-    return;
+    pending_bytes_ = bytes;
+    for (auto& arg : args) pending_args_.push_back(std::move(arg));
+    return true;
   }
   flutter::EncodableList values;
   for (auto& arg : args) values.emplace_back(std::move(arg));
   channel_->InvokeMethod("launchHandoff", std::make_unique<EncodableValue>(std::move(values)));
+  return true;
 }
 
 LRESULT

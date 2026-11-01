@@ -107,6 +107,12 @@ class DesktopWindowTransport {
     await _invoke('showWindow');
   }
 
+  Future<bool> relaunchElevated() async {
+    final reply = await _send('relaunchElevated');
+    if (reply == null) throw UnsupportedError('Windows elevation unavailable');
+    return _codec.decodeEnvelope(reply) as bool;
+  }
+
   Future<void> quit() async {
     if (!await _invoke('quitApplication')) {
       // Runners without a native tray use Flutter's standard exit path.

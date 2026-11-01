@@ -6,6 +6,7 @@
 
 #include <string>
 #include <vector>
+#include "utils.h"
 
 struct TrayState {
   std::wstring status_label = L"NetPilot";
@@ -79,10 +80,11 @@ class Win32Window {
   // Called when Destroy is called.
   virtual void OnDestroy();
   virtual bool OnTrayAction(const char* action);
-  virtual void OnLaunchHandoff(std::vector<std::string> args);
+  virtual bool OnLaunchHandoff(std::vector<std::string> args);
   virtual void ShowTrayMenu(POINT location);
   void UpdateTrayState(TrayState state, bool close_to_tray);
   void RequestQuit();
+  void BeginQuit() { quitting_ = true; }
   void Present();
   bool IsQuitting() const { return quitting_; }
 
@@ -102,12 +104,14 @@ class Win32Window {
   // Retrieves a class instance pointer for |window|
   static Win32Window* GetThisFromHandle(HWND const window) noexcept;
 
-  // Update the window frame's theme to match the system theme.
+  // Keep the window frame consistent with the light Flutter canvas.
   static void UpdateTheme(HWND const window);
 
   void AddTrayIcon();
   void LoadTrayIcon();
   void CopyTooltip();
+  void DropFiles(HDROP drop);
+  bool ReceiveHandoff(const COPYDATASTRUCT* data);
   void EndSession();
   void RememberNormalBounds(HWND window);
   decltype(&Shell_NotifyIconW) notify_icon_;
@@ -119,6 +123,9 @@ class Win32Window {
   bool hidden_to_tray_ = false;
   bool quitting_ = false;
   bool ending_session_ = false;
+  WinHandle handoff_pipe_;
+  WinHandle handoff_client_;
+  ULONGLONG handoff_deadline_ = 0;
   SIZE normal_size_{};
   POINT normal_origin_{};
   bool maximized_ = false;

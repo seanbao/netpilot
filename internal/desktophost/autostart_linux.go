@@ -15,6 +15,10 @@ import (
 
 const loginEntryName = "app.netpilot.NetPilot.desktop"
 
+func (h *Coordinator) protocolHandlers(*bool) (bool, error) {
+	return false, unsupported()
+}
+
 func checkLoginExecutable(path string) error {
 	dir, err := openDesktopDir(filepath.Dir(path), false, loginExecutableDir)
 	if err != nil {

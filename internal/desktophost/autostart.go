@@ -23,24 +23,12 @@ func (h *Coordinator) launchAtLogin(enabled *bool) (bool, error) {
 	if (enabled != nil && !*enabled) || (enabled == nil && runtime.GOOS != "windows") {
 		return platformLaunchAtLogin("", enabled)
 	}
-	path := h.engine.options.GUIExecutable
-	if path == "" {
-		daemon, err := os.Executable()
-		if err != nil {
-			return false, err
-		}
-		name := "netpilot"
-		if runtime.GOOS == "windows" {
-			name += ".exe"
-		}
-		path = filepath.Join(filepath.Dir(daemon), name)
-	}
-	if !filepath.IsAbs(path) || filepath.Clean(path) != path || filepath.Dir(path) == path ||
-		!utf8.ValidString(path) || strings.IndexFunc(path, unicode.IsControl) >= 0 {
+	path, err := h.guiExecutable()
+	if err != nil {
 		if enabled == nil {
 			return false, nil
 		}
-		return false, errors.New("invalid desktop executable path")
+		return false, err
 	}
 	if enabled != nil {
 		if err := checkLoginExecutable(path); err != nil {
@@ -50,19 +38,46 @@ func (h *Coordinator) launchAtLogin(enabled *bool) (bool, error) {
 	return platformLaunchAtLogin(path, enabled)
 }
 
+func (h *Coordinator) guiExecutable() (string, error) {
+	path := h.engine.options.GUIExecutable
+	if path == "" {
+		daemon, err := os.Executable()
+		if err != nil {
+			return "", err
+		}
+		name := "netpilot"
+		if runtime.GOOS == "windows" {
+			name += ".exe"
+		}
+		path = filepath.Join(filepath.Dir(daemon), name)
+	}
+	if !filepath.IsAbs(path) || filepath.Clean(path) != path || filepath.Dir(path) == path ||
+		!utf8.ValidString(path) || strings.IndexFunc(path, unicode.IsControl) >= 0 {
+		return "", errors.New("invalid desktop executable path")
+	}
+	return path, nil
+}
+
 func matchesWindowsLoginCommand(value, quotedExecutable string) bool {
 	return strings.EqualFold(strings.TrimSuffix(value, " --minimized"), quotedExecutable) &&
 		len(utf16.Encode([]rune(value))) <= 260
 }
 
-func windowsLoginCommand(path string) (string, error) {
+func quotedWindowsExecutable(path string) (string, error) {
 	// HKCU Run passes REG_SZ to CreateProcess as a command line. A Windows
 	// executable name cannot contain quotes or end in a backslash.
 	if !strings.HasSuffix(strings.ToLower(path), ".exe") || strings.ContainsAny(path, `"<>|*?`) ||
 		strings.IndexFunc(path, unicode.IsControl) >= 0 {
 		return "", errors.New("invalid Windows login executable")
 	}
-	command := `"` + path + `"`
+	return `"` + path + `"`, nil
+}
+
+func windowsLoginCommand(path string) (string, error) {
+	command, err := quotedWindowsExecutable(path)
+	if err != nil {
+		return "", err
+	}
 	if len(utf16.Encode([]rune(command))) > 260 {
 		return "", errors.New("login command exceeds the Windows Run limit")
 	}

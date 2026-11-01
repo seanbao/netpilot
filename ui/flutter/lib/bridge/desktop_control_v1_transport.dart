@@ -192,6 +192,8 @@ abstract interface class DesktopProxyController {
   Future<void> setTunEnabled(bool enabled);
   Future<bool> readLaunchAtLogin();
   Future<bool> setLaunchAtLogin(bool enabled);
+  Future<bool> readProtocolHandlers();
+  Future<bool> setProtocolHandlers(bool enabled);
 }
 
 final class DesktopControlV1Transport
@@ -334,6 +336,19 @@ final class DesktopControlV1Transport
   Future<bool> setLaunchAtLogin(bool enabled) =>
       _setting('A', {'enabled': enabled});
 
+  @override
+  Future<bool> readProtocolHandlers() => _setting('H', {});
+
+  @override
+  Future<bool> setProtocolHandlers(bool enabled) =>
+      _setting('H', {'enabled': enabled});
+
+  Future<void> pauseProxyForElevation(bool pause) async {
+    if (!await _setting('P', {'pause_for_elevation': pause})) {
+      throw StateError('Could not prepare or resume the system proxy');
+    }
+  }
+
   Future<bool> _setting(String channel, Map<String, Object?> request) async {
     final result = await exchangeInspection(channel, request);
     if (result is bool) return result;
@@ -394,6 +409,9 @@ final class DesktopControlV1Transport
   }
 
   Future<void> dispose() => _closing ??= _shutdown();
+
+  Future<void> endSession() =>
+      Future.any([dispose(), supervisor.proxyRestored]);
 
   Future<void> _shutdown() async {
     _closed = true;

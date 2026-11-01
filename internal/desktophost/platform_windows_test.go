@@ -4,11 +4,13 @@ package desktophost
 
 import (
 	"encoding/json"
+	"errors"
 	"net"
 	"net/netip"
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"unsafe"
@@ -88,9 +90,20 @@ type testWindowsProxy struct{ nativeProxy }
 
 func (testWindowsProxy) notify() error { return nil }
 
+type testConnection struct {
+	mode                uint32
+	server, bypass, pac string
+}
+
+func (c *testConnection) flags() (uint32, error) { return c.mode, nil }
+func (c *testConnection) set(flags uint32, server, bypass, pac string) error {
+	*c = testConnection{flags, server, bypass, pac}
+	return nil
+}
+
 func TestWindowsProxyPACRecovery(t *testing.T) {
 	const pac = "AutoConfigURL"
-	for _, scenario := range []string{"absent", "url", "expandable", "user-edit", "legacy"} {
+	for _, scenario := range []string{"absent", "url", "expandable", "user-edit", "legacy", "legacy-with-pac"} {
 		t.Run(scenario, func(t *testing.T) {
 			subkey := `Software\NetPilotTest-` + randomHex(10)
 			key, _, err := registry.CreateKey(registry.CURRENT_USER, subkey, registry.ALL_ACCESS)
@@ -100,7 +113,12 @@ func TestWindowsProxyPACRecovery(t *testing.T) {
 			key.Close()
 			t.Cleanup(func() { registry.DeleteKey(registry.CURRENT_USER, subkey) })
 			ctx := t.Context()
-			backend := testWindowsProxy{nativeProxy{subkey}}
+			flags := uint32(1 | 4 | 8) // Direct, explicit PAC and WPAD.
+			if scenario == "absent" {
+				flags = 1 | 8
+			}
+			connection := &testConnection{mode: flags}
+			backend := testWindowsProxy{nativeProxy{subkey, connection}}
 			p := systemProxy{backend: backend, journal: filepath.Join(privateTestDir(t), "journal")}
 			address := &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 8000}
 			before := proxyValue{Key: pac, Value: "https://example.invalid/prior.pac", Kind: registry.SZ, Present: true}
@@ -125,10 +143,14 @@ func TestWindowsProxyPACRecovery(t *testing.T) {
 			write(before)
 			disabled := proxyValue{Key: "ProxyEnable", Value: "0", Kind: registry.DWORD, Present: true}
 			write(disabled)
-			if scenario == "legacy" {
-				// A previous daemon owned exactly these three registry values.
+			if strings.HasPrefix(scenario, "legacy") {
+				// Neither previous journal format owned automatic discovery.
+				n := 3
+				if scenario == "legacy-with-pac" {
+					n = 4
+				}
 				var legacy []proxyChange
-				for _, applied := range backend.settings(address)[:3] {
+				for _, applied := range backend.settings(address)[:n] {
 					original, err := backend.read(ctx, applied.Key)
 					if err != nil {
 						t.Fatal(err)
@@ -143,6 +165,9 @@ func TestWindowsProxyPACRecovery(t *testing.T) {
 				if err := atomicPrivateWrite(p.journal, data); err != nil {
 					t.Fatal(err)
 				}
+				if err := p.restore(); err != nil || connection.mode != flags {
+					t.Fatal("legacy recovery changed unowned flags", err)
+				}
 			}
 			if err := p.enable(ctx, address); err != nil {
 				t.Fatal(err)
@@ -150,10 +175,14 @@ func TestWindowsProxyPACRecovery(t *testing.T) {
 			check(proxyValue{Key: pac})
 			check(proxyValue{Key: "ProxyEnable", Value: "1", Kind: registry.DWORD, Present: true})
 			changes, err := p.recoveryChanges()
-			if err != nil || len(changes) != 4 || changes[3] != (proxyChange{before, proxyValue{Key: pac}}) {
+			if err != nil || len(changes) != 5 || changes[3] != (proxyChange{before, proxyValue{Key: pac}}) ||
+				changes[4].Before.Value != strconv.FormatUint(uint64(flags), 10) ||
+				changes[4].Applied.Value != "3" || connection.mode != 3 || connection.pac != "" || connection.server != address.String() {
 				t.Fatal("PAC was not journaled", changes, err)
 			}
 			if scenario == "user-edit" {
+				flags = 1 | 8
+				connection.mode = flags
 				before.Value = "https://example.invalid/updated.pac"
 				write(before)
 			}
@@ -162,7 +191,82 @@ func TestWindowsProxyPACRecovery(t *testing.T) {
 			}
 			check(before)
 			check(disabled)
+			if connection.mode != flags || connection.pac != before.Value || connection.server != "" {
+				t.Fatal("per-connection settings not restored", connection)
+			}
 		})
+	}
+}
+
+func TestWindowsProtocolRegistrationOwnership(t *testing.T) {
+	classes := `Software\NetPilotTest-` + randomHex(10)
+	exe := filepath.Join(t.TempDir(), "NetPilot 应用.exe")
+	on, off := true, false
+	if _, err := windowsProtocolHandlers(classes, exe, &on); err == nil {
+		t.Fatal("registered a missing executable")
+	}
+	if err := os.WriteFile(exe, nil, 0700); err != nil {
+		t.Fatal(err)
+	}
+	check := func(enable *bool, want bool) {
+		t.Helper()
+		if got, err := windowsProtocolHandlers(classes, exe, enable); err != nil || got != want {
+			t.Fatalf("registered = %v, %v; want %v", got, err, want)
+		}
+	}
+	check(nil, false)
+	unsafePath := filepath.Join(t.TempDir(), "NetPilot-%1.exe")
+	if err := os.WriteFile(unsafePath, nil, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := windowsProtocolHandlers(classes, unsafePath, &on); err == nil {
+		t.Fatal("registered an executable path subject to shell expansion")
+	}
+	check(&on, true)
+	check(nil, true)
+	clash := classes + `\clash`
+	key, err := registry.OpenKey(registry.CURRENT_USER, clash+`\`+protocolCommandKey, registry.READ|registry.SET_VALUE)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		if key != 0 {
+			key.Close()
+		}
+	}()
+	command, _, err := key.GetStringValue("")
+	if err != nil || command != `"`+exe+`" "%1"` {
+		t.Fatal(command, err)
+	}
+	const foreign = `"C:\Other App\app.exe" "%1"`
+	if err := key.SetStringValue("", foreign); err != nil {
+		t.Fatal(err)
+	}
+	check(nil, false)
+	check(&off, false)
+	if current, _, err := key.GetStringValue(""); err != nil || current != foreign {
+		t.Fatal("foreign handler changed", err)
+	}
+	if _, err := windowsProtocolHandlers(classes, exe, &on); err == nil {
+		t.Fatal("foreign registration replaced")
+	}
+	if leftover, err := registry.OpenKey(registry.CURRENT_USER, classes+`\netpilot`, registry.READ); !errors.Is(err, registry.ErrNotExist) {
+		if err == nil {
+			leftover.Close()
+		}
+		t.Fatal("partial scheme registration", err)
+	}
+	// The test owns this isolated key. Restore our command to exercise normal removal.
+	if err := key.SetStringValue("", command); err != nil {
+		t.Fatal(err)
+	}
+	key.Close()
+	key = 0
+	check(&on, true)
+	check(&off, false)
+	check(&off, false)
+	if err := registry.DeleteKey(registry.CURRENT_USER, classes); err != nil {
+		t.Fatal("scheme keys were left behind", err)
 	}
 }
 

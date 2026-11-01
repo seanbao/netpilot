@@ -272,15 +272,18 @@ func (nativeTun) Readiness() tunCapability {
 
 const internetSettings = `Software\Microsoft\Windows\CurrentVersion\Internet Settings`
 
-type nativeProxy struct{ subkey string }
+type nativeProxy struct {
+	subkey     string
+	connection winInetConnection
+}
 
 func desktopProxyBackend() (proxyBackend, bool) {
 	k, err := registry.OpenKey(registry.CURRENT_USER, internetSettings, registry.QUERY_VALUE|registry.SET_VALUE)
 	if err != nil {
-		return nativeProxy{internetSettings}, false
+		return nativeProxy{internetSettings, systemWinInet{}}, false
 	}
 	k.Close()
-	return nativeProxy{internetSettings}, true
+	return nativeProxy{internetSettings, systemWinInet{}}, true
 }
 func (nativeProxy) settings(a *net.TCPAddr) []proxyValue {
 	return []proxyValue{
@@ -288,10 +291,15 @@ func (nativeProxy) settings(a *net.TCPAddr) []proxyValue {
 		{Key: "ProxyOverride", Value: "<local>;localhost;127.*;[::1]", Kind: registry.SZ, Present: true},
 		{Key: "ProxyEnable", Value: "1", Kind: registry.DWORD, Present: true},
 		{Key: "AutoConfigURL"}, // A PAC takes precedence over a manual proxy.
+		{Key: connectionFlagsKey, Value: "3", Kind: registry.DWORD, Present: true}, // DIRECT | PROXY
 	}
 }
 func (p nativeProxy) read(ctx context.Context, name string) (proxyValue, error) {
 	v := proxyValue{Key: name}
+	if name == connectionFlagsKey {
+		flags, err := p.connection.flags()
+		return proxyValue{Key: name, Kind: registry.DWORD, Present: true, Value: strconv.FormatUint(uint64(flags), 10)}, err
+	}
 	k, err := registry.OpenKey(registry.CURRENT_USER, p.subkey, registry.QUERY_VALUE)
 	if err != nil {
 		return v, err
@@ -311,6 +319,40 @@ func (p nativeProxy) read(ctx context.Context, name string) (proxyValue, error) 
 	return v, err
 }
 func (p nativeProxy) write(ctx context.Context, v proxyValue) error {
+	if v.Key == connectionFlagsKey {
+		flags, err := strconv.ParseUint(v.Value, 10, 32)
+		if err != nil || !v.Present || v.Kind != registry.DWORD {
+			return errProxyRecoverySetting
+		}
+		// WinINet also mirrors its connection options into Internet Settings.
+		// Publish the endpoint, bypass and PAC together with the flags, then
+		// preserve native registry types and absences that WinINet normalizes.
+		var raw [4]proxyValue
+		for i, key := range [...]string{"ProxyServer", "ProxyOverride", "AutoConfigURL", "ProxyEnable"} {
+			if raw[i], err = p.read(ctx, key); err != nil {
+				return err
+			}
+		}
+		if err = p.connection.set(uint32(flags), raw[0].Value, raw[1].Value, raw[2].Value); err != nil {
+			return err
+		}
+		for _, want := range raw {
+			got, err := p.read(ctx, want.Key)
+			if err != nil {
+				return err
+			}
+			if got != want {
+				if err = p.writeRegistry(want); err != nil {
+					return err
+				}
+			}
+		}
+		return nil
+	}
+	return p.writeRegistry(v)
+}
+
+func (p nativeProxy) writeRegistry(v proxyValue) error {
 	k, err := registry.OpenKey(registry.CURRENT_USER, p.subkey, registry.SET_VALUE)
 	if err != nil {
 		return err
@@ -342,7 +384,8 @@ func (p nativeProxy) write(ctx context.Context, v proxyValue) error {
 	}
 }
 
-var internetSetOption = windows.NewLazySystemDLL("wininet.dll").NewProc("InternetSetOptionW")
+var winInetDLL = windows.NewLazySystemDLL("wininet.dll")
+var internetSetOption = winInetDLL.NewProc("InternetSetOptionW")
 
 func (nativeProxy) notify() error {
 	const internetOptionSettingsChanged = 39

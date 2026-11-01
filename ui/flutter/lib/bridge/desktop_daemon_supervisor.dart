@@ -140,6 +140,8 @@ final class DesktopDaemonSupervisor {
   final Duration startupTimeout;
   Future<DesktopDaemonReady>? _starting;
   Future<bool>? _closing;
+  final _proxyRestored = Completer<void>();
+  Future<void> get proxyRestored => _proxyRestored.future;
   Process? _child;
   DesktopDaemonReady? _endpoint;
   static const _restartLimit = 2;
@@ -301,7 +303,7 @@ final class DesktopDaemonSupervisor {
   }
 
   Future<Socket> connect(String channel) async {
-    if (!const {'C', 'E', 'P', 'T', 'A', 'S', 'K', 'U', 'L'}
+    if (!const {'C', 'E', 'P', 'T', 'A', 'H', 'S', 'K', 'U', 'L'}
         .contains(channel)) {
       throw ArgumentError.value(channel);
     }
@@ -327,10 +329,16 @@ final class DesktopDaemonSupervisor {
     }
     final child = _child;
     if (child == null) return false;
+    Socket? quit;
     try {
-      final socket = await _endpoint!._connect('Q');
-      await socket.close();
-      socket.destroy();
+      quit = await _endpoint!._connect('Q');
+      quit.listen((bytes) {
+        if (bytes.length == 1 &&
+            bytes.first == 1 &&
+            !_proxyRestored.isCompleted) {
+          _proxyRestored.complete();
+        }
+      }, onError: (Object _) {});
       final code = await child.exitCode.timeout(const Duration(seconds: 5));
       return code == 0;
     } on TimeoutException {
@@ -338,6 +346,7 @@ final class DesktopDaemonSupervisor {
     } on SocketException {
       await _terminate(child);
     } finally {
+      quit?.destroy();
       await child.stdin.close();
     }
     return false;

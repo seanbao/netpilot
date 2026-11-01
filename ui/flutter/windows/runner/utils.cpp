@@ -5,11 +5,137 @@
 #include <stdio.h>
 #include <windows.h>
 #include <shellapi.h>
+#include <sddl.h>
 
 #include <filesystem>
 #include <iostream>
 #include <limits>
 #include <utility>
+
+namespace {
+std::vector<BYTE> ProcessUser(HANDLE process) {
+  HANDLE raw = nullptr;
+  if (!OpenProcessToken(process, TOKEN_QUERY, &raw)) return {};
+  WinHandle token(raw);
+  DWORD bytes = 0;
+  GetTokenInformation(raw, TokenUser, nullptr, 0, &bytes);
+  std::vector<BYTE> buffer(bytes);
+  if (!bytes || !GetTokenInformation(raw, TokenUser, buffer.data(), bytes, &bytes)) return {};
+  PSID sid = reinterpret_cast<TOKEN_USER*>(buffer.data())->User.Sid;
+  std::vector<BYTE> copy(GetLengthSid(sid));
+  if (!CopySid(static_cast<DWORD>(copy.size()), copy.data(), sid)) return {};
+  return copy;
+}
+
+std::wstring ProcessImage(HANDLE process, DWORD flags) {
+  std::wstring path(32768, L'\0');
+  DWORD size = static_cast<DWORD>(path.size());
+  if (!QueryFullProcessImageNameW(process, flags, path.data(), &size)) return {};
+  path.resize(size);
+  return path;
+}
+
+std::wstring NormalizedPath(std::wstring path) {
+  if (path.rfind(L"\\\\?\\UNC\\", 0) == 0) path = L"\\\\" + path.substr(8);
+  else if (path.rfind(L"\\\\?\\", 0) == 0) path.erase(0, 4);
+  return std::filesystem::path(path).lexically_normal().native();
+}
+
+std::wstring HandoffPipeName(DWORD server, DWORD client) {
+  return L"\\\\.\\pipe\\NetPilotDesktopHandoff-" + std::to_wstring(server) + L"-" +
+         std::to_wstring(client);
+}
+
+bool LocalDrivePath(const std::wstring& path) {
+  if (path.size() < 3 || !((path[0] >= L'A' && path[0] <= L'Z') ||
+                           (path[0] >= L'a' && path[0] <= L'z')) ||
+      path[1] != L':' || (path[2] != L'\\' && path[2] != L'/')) return false;
+  const wchar_t root[] = {path[0], L':', L'\\', L'\0'};
+  const UINT type = GetDriveTypeW(root);
+  return type == DRIVE_FIXED || type == DRIVE_REMOVABLE || type == DRIVE_CDROM ||
+         type == DRIVE_RAMDISK;
+}
+
+// GetModuleFileNameW can retain a launch-time alias or different casing.
+// Resolve ambiguous spellings only after comparing the kernel image names.
+bool SameLocalImage(const std::wstring& self, const std::wstring& peer) {
+  auto identify = [](const std::wstring& path, BY_HANDLE_FILE_INFORMATION& info) {
+    if (!LocalDrivePath(path)) return false;
+    HANDLE raw = CreateFileW(path.c_str(), FILE_READ_ATTRIBUTES,
+                             FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                             nullptr, OPEN_EXISTING, 0, nullptr);
+    WinHandle file(raw == INVALID_HANDLE_VALUE ? nullptr : raw);
+    return file && GetFileInformationByHandle(raw, &info) &&
+           (info.nFileIndexHigh != 0 || info.nFileIndexLow != 0);
+  };
+  BY_HANDLE_FILE_INFORMATION a{}, b{};
+  return identify(self, a) && identify(peer, b) && a.dwVolumeSerialNumber == b.dwVolumeSerialNumber &&
+         a.nFileIndexHigh == b.nFileIndexHigh && a.nFileIndexLow == b.nFileIndexLow;
+}
+}  // namespace
+
+WinHandle VerifiedHandoffProcess(DWORD pid) {
+  WinHandle peer(OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid));
+  DWORD own_session, peer_session;
+  if (!peer || !ProcessIdToSessionId(GetCurrentProcessId(), &own_session) ||
+      !ProcessIdToSessionId(pid, &peer_session) || own_session != peer_session) return {};
+  const auto self = NormalizedPath(ExecutablePath());
+  const auto image = NormalizedPath(ProcessImage(peer.get(), 0));
+  const auto native = ProcessImage(GetCurrentProcess(), PROCESS_NAME_NATIVE);
+  const auto peer_native = ProcessImage(peer.get(), PROCESS_NAME_NATIVE);
+  if (self.empty() || image.empty() || native.empty() ||
+      CompareStringOrdinal(native.c_str(), -1, peer_native.c_str(), -1, TRUE) != CSTR_EQUAL)
+    return {};
+  if ((native != peer_native ||
+       CompareStringOrdinal(self.c_str(), -1, image.c_str(), -1, TRUE) != CSTR_EQUAL) &&
+      !SameLocalImage(self, image)) return {};
+  auto own_user = ProcessUser(GetCurrentProcess());
+  auto peer_user = ProcessUser(peer.get());
+  if (own_user.empty() || peer_user.empty() || !EqualSid(own_user.data(), peer_user.data()))
+    return {};
+  return peer;
+}
+
+WinHandle CreateHandoffPipe(DWORD client) {
+  auto user = ProcessUser(GetCurrentProcess());
+  LPWSTR sid = nullptr;
+  if (user.empty() || !ConvertSidToStringSidW(user.data(), &sid)) return {};
+  // Only this user can connect, including their medium-integrity Explorer launch.
+  const std::wstring acl = L"D:P(A;;GA;;;" + std::wstring(sid) + L")S:(ML;;NW;;;ME)";
+  LocalFree(sid);
+  PSECURITY_DESCRIPTOR descriptor = nullptr;
+  if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(acl.c_str(), SDDL_REVISION_1,
+                                                            &descriptor, nullptr)) return {};
+  SECURITY_ATTRIBUTES security{sizeof(SECURITY_ATTRIBUTES), descriptor, FALSE};
+  HANDLE pipe = CreateNamedPipeW(HandoffPipeName(GetCurrentProcessId(), client).c_str(),
+      PIPE_ACCESS_INBOUND | FILE_FLAG_FIRST_PIPE_INSTANCE,
+      PIPE_TYPE_MESSAGE | PIPE_READMODE_MESSAGE | PIPE_NOWAIT | PIPE_REJECT_REMOTE_CLIENTS,
+      1, 0, static_cast<DWORD>(kMaxLaunchHandoffBytes), 0, &security);
+  LocalFree(descriptor);
+  return WinHandle(pipe == INVALID_HANDLE_VALUE ? nullptr : pipe);
+}
+
+WinHandle SendHandoffToPipe(DWORD server, const std::string& payload) {
+  HANDLE raw = CreateFileW(HandoffPipeName(server, GetCurrentProcessId()).c_str(),
+      FILE_WRITE_DATA | FILE_READ_ATTRIBUTES, 0, nullptr, OPEN_EXISTING,
+      SECURITY_SQOS_PRESENT | SECURITY_ANONYMOUS,
+      nullptr);
+  WinHandle pipe(raw == INVALID_HANDLE_VALUE ? nullptr : raw);
+  ULONG actual = 0;
+  DWORD written = 0;
+  if (!pipe || !GetNamedPipeServerProcessId(raw, &actual) || actual != server ||
+      !WriteFile(raw, payload.data(), static_cast<DWORD>(payload.size()), &written, nullptr) ||
+      written != payload.size()) return {};
+  return pipe;
+}
+
+std::wstring ExecutablePath() {
+  std::wstring path(32768, L'\0');
+  const DWORD n = GetModuleFileNameW(nullptr, path.data(), static_cast<DWORD>(path.size()));
+  if (n == 0 || n >= path.size()) return {};
+  path.resize(n);
+  return path;
+}
 
 void CreateAndAttachConsole() {
   if (::AllocConsole()) {
@@ -94,9 +220,14 @@ std::vector<std::string> LaunchHandoffArguments(const std::vector<std::string>& 
       continue;
     const auto wide = Utf16FromUtf8(arg);
     if (wide.empty()) continue;
-    if (arg.rfind("clash://", 0) != 0 && arg.rfind("netpilot://", 0) != 0 &&
-        arg.rfind("file://", 0) != 0) {
-      const std::filesystem::path path(wide);
+    if (arg.rfind("file://", 0) == 0) {
+      // Keep the encoded name for Dart's URI parser. Require a literal local
+      // drive root here, before forwarding, and check again just before open.
+      const size_t drive = wide.rfind(L"file:///", 0) == 0 ? 8 :
+                           wide.rfind(L"file://localhost/", 0) == 0 ? 17 : 0;
+      if (!drive || !LocalDrivePath(wide.substr(drive))) continue;
+    } else if (arg.rfind("clash://", 0) != 0 && arg.rfind("netpilot://", 0) != 0) {
+      std::filesystem::path path(wide);
       const auto extension = path.extension().wstring();
       if (arg.find("://") != std::string::npos ||
           (_wcsicmp(extension.c_str(), L".yaml") != 0 && _wcsicmp(extension.c_str(), L".yml") != 0))
@@ -113,9 +244,11 @@ std::vector<std::string> LaunchHandoffArguments(const std::vector<std::string>& 
         std::error_code error;
         const auto full = std::filesystem::absolute(std::filesystem::path(cwd) / path, error);
         if (error || !full.is_absolute()) continue;
-        arg = Utf8FromUtf16(full.lexically_normal().c_str());
+        path = full.lexically_normal();
+        arg = Utf8FromUtf16(path.c_str());
         if (arg.empty()) continue;
       }
+      if (!LocalDrivePath(path.native())) continue;
     }
     const size_t extra = arg.size() + (result.empty() ? 0 : 1);
     if (extra > kMaxLaunchHandoffBytes - bytes) continue;

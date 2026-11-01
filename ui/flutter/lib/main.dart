@@ -14,7 +14,9 @@ export 'home/home_screen.dart' show HomeScreen;
 
 void main([List<String> args = const []]) {
   if (Platform.isLinux || Platform.isWindows) {
-    runApp(DesktopNetPilotApp(systemProxy: args.contains('--system-proxy')));
+    runApp(DesktopNetPilotApp(
+        systemProxy: args.contains('--system-proxy'),
+        enableTun: Platform.isWindows && args.contains('--enable-tun')));
     return;
   }
   final hostBinding = AndroidControlV1HostBinding.production();
@@ -22,7 +24,8 @@ void main([List<String> args = const []]) {
     NetPilotApp(
       bridge: createNetPilotBridge(hostBinding: hostBinding),
       enableUiHeartbeat: kDebugMode && args.contains('netpilot-ui-heartbeat'),
-      androidLaunchHandoffs: Platform.isAndroid ? androidLaunchHandoffs() : null,
+      androidLaunchHandoffs:
+          Platform.isAndroid ? androidLaunchHandoffs() : null,
     ),
   );
 }

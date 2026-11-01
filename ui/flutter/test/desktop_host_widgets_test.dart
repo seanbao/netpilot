@@ -42,6 +42,7 @@ import 'package:netpilot/design/experience_components.dart';
 import 'package:netpilot/home/home_shell.dart';
 import 'package:netpilot/platform/desktop/desktop_file_dialog.dart';
 import 'package:netpilot/platform/desktop/desktop_window_channel.dart';
+import 'package:netpilot/platform/desktop/desktop_app.dart';
 import 'package:netpilot/platform/desktop/desktop_proxy_tile.dart';
 import 'package:netpilot/widgets/tunnel_presentation.dart';
 
@@ -125,12 +126,29 @@ class _Proxy implements DesktopProxyController {
   Stream<DesktopProxySnapshot> get events => const Stream.empty();
   bool? enabled;
   bool? tunRequested;
+  int tunRequests = 0;
   @override
   Future<void> setTunEnabled(bool enabled) async {
+    tunRequests++;
     tunRequested = enabled;
   }
 
   bool launchAtLogin = false;
+  bool protocols = false;
+  bool rejectProtocolChange = false;
+  int protocolReads = 0;
+  @override
+  Future<bool> readProtocolHandlers() async {
+    protocolReads++;
+    return protocols;
+  }
+
+  @override
+  Future<bool> setProtocolHandlers(bool enabled) async {
+    if (!rejectProtocolChange) protocols = enabled;
+    return protocols;
+  }
+
   bool rejectLoginChange = false;
   int loginReads = 0;
   @override
@@ -159,6 +177,12 @@ class _Proxy implements DesktopProxyController {
   }
 }
 
+class _StartupProxy extends _Proxy {
+  _StartupProxy(this.events);
+  @override
+  final Stream<DesktopProxySnapshot> events;
+}
+
 Widget _app(Widget home, TargetPlatform platform,
         {GlobalKey<NavigatorState>? key,
         AppLanguage language = AppLanguage.en}) =>
@@ -172,6 +196,25 @@ Widget _app(Widget home, TargetPlatform platform,
             home: Scaffold(body: home)));
 
 void main() {
+  test('startup TUN waits through reconnection and consumes one ready snapshot',
+      () async {
+    final events = StreamController<DesktopProxySnapshot>();
+    final proxy = _StartupProxy(events.stream);
+    final sub =
+        enableDesktopTunWhenReady(proxy, () => fail('TUN request failed'));
+    events.add(proxy.latestSnapshot);
+    events.addError(StateError('reconnecting'));
+    await Future<void>.delayed(Duration.zero);
+    expect(proxy.tunRequests, 0);
+    final ready = _Proxy(tunAvailable: true, tunReason: 'ready').latestSnapshot;
+    events
+      ..add(ready)
+      ..add(ready);
+    await events.close();
+    await sub.cancel();
+    expect(proxy.tunRequested, true);
+    expect(proxy.tunRequests, 1);
+  });
   testWidgets(
       'tray follows language, active profile and proxy state, and Ctrl+Q disposes before exit',
       (tester) async {
@@ -923,6 +966,30 @@ void main() {
                     'HTTP_PROXY=http://127.0.0.1:4781 HTTPS_PROXY=http://127.0.0.1:4781 ALL_PROXY=socks5://127.0.0.1:4781'
                 : r"$env:HTTP_PROXY='http://127.0.0.1:4781'; $env:HTTPS_PROXY='http://127.0.0.1:4781'; $env:ALL_PROXY='socks5://127.0.0.1:4781'");
         expect(find.text('Proxy command copied'), findsOneWidget);
+        final menu = find.byKey(const Key('desktop-proxy-shell'));
+        if (platform == TargetPlatform.windows) {
+          const http = 'http://127.0.0.1:4781';
+          const socks = 'socks5://127.0.0.1:4781';
+          for (final (name, command) in [
+            (
+              'CMD',
+              'set "HTTP_PROXY=$http" && set "HTTPS_PROXY=$http" && set "ALL_PROXY=$socks"'
+            ),
+            (
+              'Bash / WSL',
+              'export http_proxy=$http https_proxy=$http all_proxy=$socks HTTP_PROXY=$http HTTPS_PROXY=$http ALL_PROXY=$socks'
+            ),
+            ('PowerShell', copied),
+          ]) {
+            await tester.tap(menu);
+            await tester.pumpAndSettle();
+            await tester.tap(find.text(name));
+            await tester.pumpAndSettle();
+            expect(copied, command);
+          }
+        } else {
+          expect(menu, findsNothing);
+        }
         await tester.tap(find.byKey(const Key('desktop-system-proxy-toggle')));
         await tester.pump();
         expect(proxy.enabled, true);
@@ -1069,6 +1136,32 @@ void main() {
         await tester.pumpAndSettle();
         expect(proxy.launchAtLogin, false);
         expect(selected(), false);
+        final protocolLabel = lang == AppLanguage.zh
+            ? '注册 clash:// 与 netpilot:// 协议链接'
+            : 'Register clash:// & netpilot:// links';
+        final protocolToggle =
+            find.widgetWithText(SwitchListTile, protocolLabel);
+        if (platform == TargetPlatform.windows) {
+          expect(proxy.protocolReads, 2);
+          expect(tester.getTopLeft(protocolToggle).dy,
+              greaterThan(tester.getTopLeft(toggle).dy));
+          await tester.ensureVisible(protocolToggle);
+          expect(tester.widget<SwitchListTile>(protocolToggle).value, false);
+          proxy.rejectProtocolChange = true;
+          await tester.tap(protocolToggle);
+          await tester.pumpAndSettle();
+          expect(tester.widget<SwitchListTile>(protocolToggle).value, false);
+          proxy.rejectProtocolChange = false;
+          for (final value in [true, false]) {
+            await tester.tap(protocolToggle);
+            await tester.pumpAndSettle();
+            expect(proxy.protocols, value);
+            expect(tester.widget<SwitchListTile>(protocolToggle).value, value);
+          }
+        } else {
+          expect(protocolToggle, findsNothing);
+          expect(proxy.protocolReads, 0);
+        }
         expect(tester.takeException(), isNull);
       });
     }
@@ -1093,6 +1186,37 @@ void main() {
                 find.widgetWithText(SwitchListTile, 'Launch at login'))
             .value,
         true);
+  });
+
+  testWidgets(
+      'Windows protocol setting wraps and remains operable at 320 pixels',
+      (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(320, 600);
+    addTearDown(tester.view.reset);
+    for (final scale in [1.0, 1.3]) {
+      for (final lang in AppLanguage.values) {
+        final proxy = _Proxy();
+        await tester.pumpWidget(_app(
+            Builder(
+                builder: (context) => MediaQuery(
+                    data: MediaQuery.of(context)
+                        .copyWith(textScaler: TextScaler.linear(scale)),
+                    child: DesktopProxyScope(
+                        transport: proxy, child: const AppSettingsSheet()))),
+            TargetPlatform.windows,
+            language: lang));
+        await tester.pumpAndSettle();
+        final toggle = find.descendant(
+            of: find.byType(DesktopProtocolHandlersTile),
+            matching: find.byType(SwitchListTile));
+        await tester.ensureVisible(toggle);
+        await tester.tap(toggle);
+        await tester.pumpAndSettle();
+        expect(proxy.protocols, true);
+        expect(tester.takeException(), isNull);
+      }
+    }
   });
 
   testWidgets('mode and TUN readiness reflect separate daemon observations',
@@ -1149,6 +1273,19 @@ void main() {
     testWidgets('$platform TUN preference, elevation guidance and text scaling',
         (tester) async {
       final toggle = find.byKey(const Key('desktop-tun-toggle'));
+      int prompts = 0;
+      const channel = MethodChannel('test/elevation');
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        expect(call.method, 'relaunchElevated');
+        prompts++;
+        return false;
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+      final window = DesktopWindowChannel(
+          transport: const DesktopWindowTransport(name: 'test/elevation'));
+      addTearDown(window.dispose);
       for (final width in [320.0, 800.0]) {
         for (final scale in [1.0, 1.3]) {
           for (final language in AppLanguage.values) {
@@ -1164,6 +1301,7 @@ void main() {
                                   width: width,
                                   child: DesktopProxyScope(
                                       transport: proxy,
+                                      window: window,
                                       child: DesktopProxyTile(
                                           key: ObjectKey(proxy))))))),
                   platform,
@@ -1174,6 +1312,28 @@ void main() {
 
             await show(_Proxy());
             expect(tester.widget<SwitchListTile>(toggle).onChanged, isNull);
+            final restart = find.byKey(const Key('desktop-tun-relaunch-admin'));
+            if (platform == TargetPlatform.windows) {
+              expect(
+                  find.descendant(
+                      of: restart,
+                      matching: find.text(language == AppLanguage.zh
+                          ? '以管理员重启'
+                          : 'Restart as Administrator')),
+                  findsOneWidget);
+              final before = prompts;
+              await tester.tap(restart);
+              await tester.pumpAndSettle();
+              expect(prompts, before + 1);
+              await tester.tap(find.byKey(const Key('desktop-proxy-shell')));
+              await tester.pumpAndSettle();
+              expect(find.text('Bash / WSL').hitTestable(), findsOneWidget);
+              expect(tester.takeException(), isNull);
+              await tester.tapAt(const Offset(1, 1));
+              await tester.pumpAndSettle();
+            } else {
+              expect(restart, findsNothing);
+            }
             final copy = find.byKey(const Key('desktop-tun-copy-command'));
             expect(
                 copy,
@@ -1206,6 +1366,7 @@ void main() {
             expect(find.textContaining(hint), findsOneWidget);
             final ready = _Proxy(tunAvailable: true, tunReason: 'ready');
             await show(ready);
+            expect(restart, findsNothing);
             await tester.tap(toggle);
             await tester.pumpAndSettle();
             expect(ready.tunRequested, isTrue);

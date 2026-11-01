@@ -27,6 +27,9 @@ constexpr UINT kTrayMessage = WM_APP + 1;
 constexpr UINT kActivateMessage = WM_APP + 2;
 constexpr UINT kQuitMessage = WM_APP + 3;
 constexpr ULONG_PTR kLaunchHandoffCopyDataId = 0x4E504844;  // NPHD
+constexpr ULONG_PTR kPrepareHandoff = 0x4E504850;
+constexpr ULONG_PTR kDeliverHandoff = 0x4E504851;
+constexpr UINT kCopyGlobalData = 0x0049;
 const UINT kTaskbarCreated = RegisterWindowMessageW(L"TaskbarCreated");
 enum TrayCommand : UINT { kShow = 1, kToggleConnection, kToggleProxy, kQuit };
 
@@ -44,14 +47,6 @@ LONG WindowExtent(LONG logical, LONG minimum, LONG available, UINT dpi) {
   logical = std::clamp(logical, std::min(minimum, maximum), maximum);
   return std::min(available, static_cast<LONG>(MulDiv(logical, dpi, 96)));
 }
-
-/// Registry key for app theme preference.
-///
-/// A value of 0 indicates apps should use dark mode. A non-zero or missing
-/// value indicates apps should use light mode.
-constexpr const wchar_t kGetPreferredBrightnessRegKey[] =
-  L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize";
-constexpr const wchar_t kGetPreferredBrightnessRegValue[] = L"AppsUseLightTheme";
 
 // The number of Win32Window objects that currently exist.
 static int g_active_window_count = 0;
@@ -187,6 +182,9 @@ bool Win32Window::Create(const std::wstring& title,
   }
   ChangeWindowMessageFilterEx(window, kActivateMessage, MSGFLT_ALLOW, nullptr);
   ChangeWindowMessageFilterEx(window, WM_COPYDATA, MSGFLT_ALLOW, nullptr);
+  DragAcceptFiles(window, TRUE);
+  ChangeWindowMessageFilterEx(window, WM_DROPFILES, MSGFLT_ALLOW, nullptr);
+  ChangeWindowMessageFilterEx(window, kCopyGlobalData, MSGFLT_ALLOW, nullptr);
   if (kTaskbarCreated) {
     ChangeWindowMessageFilterEx(window, kTaskbarCreated, MSGFLT_ALLOW, nullptr);
   }
@@ -219,25 +217,109 @@ void Win32Window::Present() {
 }
 
 bool Win32Window::RaiseExisting(const std::vector<std::string>& args) {
-  HWND window = FindWindowW(kWindowClassName, L"NetPilot");
-  if (!window) return false;
-  DWORD pid = 0;
-  GetWindowThreadProcessId(window, &pid);
-  AllowSetForegroundWindow(pid);
   std::string payload;
   for (const auto& arg : LaunchHandoffArguments(args, true)) {
     if (!payload.empty()) payload += '\n';
     payload += arg;
   }
-  bool delivered = true;
-  if (!payload.empty()) {
-    COPYDATASTRUCT cds{kLaunchHandoffCopyDataId, static_cast<DWORD>(payload.size()),
-                       payload.data()};
-    delivered = SendMessageTimeoutW(window, WM_COPYDATA, 0, reinterpret_cast<LPARAM>(&cds),
-                                    SMTO_ABORTIFHUNG, 2000, nullptr) != 0;
+  HWND window = nullptr;
+  while ((window = FindWindowExW(nullptr, window, kWindowClassName, L"NetPilot")) != nullptr) {
+    DWORD pid = 0;
+    GetWindowThreadProcessId(window, &pid);
+    auto peer = VerifiedHandoffProcess(pid);
+    if (!peer) continue;
+    const auto send = [&](UINT message, LPARAM param) {
+      DWORD current = 0;
+      DWORD_PTR result = 0;
+      return GetWindowThreadProcessId(window, &current) && current == pid &&
+             SendMessageTimeoutW(window, message, 0, param, SMTO_ABORTIFHUNG | SMTO_ERRORONEXIT,
+                                 2000, &result) != 0 && result != 0;
+    };
+    AllowSetForegroundWindow(pid);
+    if (payload.empty()) {
+      if (send(kActivateMessage, 0)) return true;
+      continue;
+    }
+    // An HWND can be recycled after validation. Only a PID travels through
+    // the window manager. The connected pipe pins the verified recipient.
+    DWORD client = GetCurrentProcessId();
+    COPYDATASTRUCT cds{kPrepareHandoff, sizeof(client), &client};
+    if (!send(WM_COPYDATA, reinterpret_cast<LPARAM>(&cds))) continue;
+    auto pipe = SendHandoffToPipe(pid, payload);
+    cds.dwData = kDeliverHandoff;
+    if (pipe && send(WM_COPYDATA, reinterpret_cast<LPARAM>(&cds))) return true;
   }
-  const bool activated = PostMessageW(window, kActivateMessage, 0, 0) != FALSE;
-  return delivered && activated;
+  return false;
+}
+
+void Win32Window::DropFiles(HDROP drop) {
+  std::vector<std::string> files;
+  const UINT count = DragQueryFileW(drop, 0xffffffff, nullptr, 0);
+  size_t bytes = 0;
+  for (UINT i = 0; !quitting_ && i < count && bytes < kMaxLaunchHandoffBytes; ++i) {
+    const UINT length = DragQueryFileW(drop, i, nullptr, 0);
+    if (!length || length >= 32768) continue;
+    std::wstring path(length + 1, L'\0');
+    if (DragQueryFileW(drop, i, path.data(), length + 1) != length) continue;
+    auto arg = Utf8FromUtf16(path.c_str());
+    if (arg.find("://") != std::string::npos) continue;
+    auto valid = LaunchHandoffArguments({arg}, false);
+    if (valid.empty()) continue;
+    const size_t extra = arg.size() + (files.empty() ? 0 : 1);
+    if (extra > kMaxLaunchHandoffBytes - bytes) continue;
+    bytes += extra;
+    files.push_back(std::move(arg));
+  }
+  DragFinish(drop);
+  if (!files.empty() && OnLaunchHandoff(std::move(files))) Present();
+}
+
+bool Win32Window::ReceiveHandoff(const COPYDATASTRUCT* cds) {
+  if (quitting_ || !cds || !cds->lpData ||
+      cds->cbData == 0 || cds->cbData > kMaxLaunchHandoffBytes)
+    return false;
+  std::string payload;
+  if (cds->dwData == kLaunchHandoffCopyDataId) {
+    payload.assign(static_cast<const char*>(cds->lpData), cds->cbData);
+  } else {
+    if (cds->cbData != sizeof(DWORD)) return false;
+    DWORD client;
+    memcpy(&client, cds->lpData, sizeof(client));
+    if (cds->dwData == kPrepareHandoff) {
+      if (handoff_pipe_ && GetTickCount64() < handoff_deadline_) return false;
+      auto peer = VerifiedHandoffProcess(client);
+      if (!peer) return false;
+      handoff_pipe_.reset();
+      handoff_pipe_ = CreateHandoffPipe(client);
+      handoff_client_ = std::move(peer);
+      handoff_deadline_ = GetTickCount64() + 2500;
+      return static_cast<bool>(handoff_pipe_);
+    }
+    ULONG actual = 0;
+    if (cds->dwData != kDeliverHandoff || !handoff_pipe_ ||
+        client != GetProcessId(handoff_client_.get()) ||
+        !GetNamedPipeClientProcessId(handoff_pipe_.get(), &actual) || actual != client)
+      return false;
+    auto pipe = std::move(handoff_pipe_);
+    handoff_client_.reset();
+    DWORD bytes = 0;
+    payload.resize(kMaxLaunchHandoffBytes);
+    if (!ReadFile(pipe.get(), payload.data(), static_cast<DWORD>(payload.size()), &bytes,
+                  nullptr) || !bytes) return false;
+    payload.resize(bytes);
+  }
+  if (payload.find('\0') != std::string::npos) return false;
+  std::vector<std::string> lines;
+  for (size_t start = 0; start < payload.size();) {
+    const size_t end = payload.find('\n', start);
+    if (end != start) lines.push_back(payload.substr(start, end - start));
+    if (end == std::string::npos) break;
+    start = end + 1;
+  }
+  auto args = LaunchHandoffArguments(lines, false);
+  if (args.empty() || !OnLaunchHandoff(std::move(args))) return false;
+  Present();
+  return true;
 }
 
 void Win32Window::CopyTooltip() {
@@ -358,7 +440,8 @@ LRESULT CALLBACK Win32Window::WndProc(HWND const window,
       that->window_handle_ = nullptr;
       return DefWindowProc(window, message, wparam, lparam);
     }
-    if (message == WM_COPYDATA || message == WM_QUERYENDSESSION || message == WM_ENDSESSION) {
+    if (message == WM_COPYDATA || message == WM_DROPFILES || message == kActivateMessage ||
+        message == WM_QUERYENDSESSION || message == WM_ENDSESSION) {
       return that->Win32Window::MessageHandler(window, message, wparam, lparam);
     }
     return that->MessageHandler(window, message, wparam, lparam);
@@ -378,8 +461,9 @@ Win32Window::MessageHandler(HWND hwnd,
   }
   switch (message) {
     case kActivateMessage:
+      if (quitting_) return FALSE;
       Present();
-      return 0;
+      return TRUE;
     case kQuitMessage:
       Destroy();
       return 0;
@@ -388,25 +472,11 @@ Win32Window::MessageHandler(HWND hwnd,
     case WM_ENDSESSION:
       if (wparam != FALSE && !ending_session_) EndSession();
       return 0;
-    case WM_COPYDATA: {
-      const auto* cds = reinterpret_cast<const COPYDATASTRUCT*>(lparam);
-      if (quitting_ || !cds || cds->dwData != kLaunchHandoffCopyDataId || !cds->lpData ||
-          cds->cbData == 0 || cds->cbData > kMaxLaunchHandoffBytes)
-        return FALSE;
-      const std::string payload(static_cast<const char*>(cds->lpData), cds->cbData);
-      if (payload.find('\0') != std::string::npos) return FALSE;
-      std::vector<std::string> lines;
-      for (size_t start = 0; start < payload.size();) {
-        const size_t end = payload.find('\n', start);
-        if (end != start) lines.push_back(payload.substr(start, end - start));
-        if (end == std::string::npos) break;
-        start = end + 1;
-      }
-      auto args = LaunchHandoffArguments(lines, false);
-      if (args.empty()) return FALSE;
-      OnLaunchHandoff(std::move(args));
-      return TRUE;
-    }
+    case WM_DROPFILES:
+      DropFiles(reinterpret_cast<HDROP>(wparam));
+      return 0;
+    case WM_COPYDATA:
+      return ReceiveHandoff(reinterpret_cast<const COPYDATASTRUCT*>(lparam)) ? TRUE : FALSE;
     case kTrayMessage:
       if (!tray_added_ || quitting_) return 0;
       switch (LOWORD(lparam)) {
@@ -487,11 +557,11 @@ void Win32Window::RememberNormalBounds(HWND window) {
 }
 
 bool Win32Window::OnTrayAction(const char*) { return false; }
-void Win32Window::OnLaunchHandoff(std::vector<std::string>) {}
+bool Win32Window::OnLaunchHandoff(std::vector<std::string>) { return false; }
 
 void Win32Window::RequestQuit() {
   if (!window_handle_) return;
-  quitting_ = true;
+  BeginQuit();
   // Unwind the Flutter channel callback before tearing down its engine.
   PostMessageW(window_handle_, kQuitMessage, 0, 0);
 }
@@ -570,6 +640,8 @@ bool Win32Window::OnCreate() {
 }
 
 void Win32Window::OnDestroy() {
+  handoff_pipe_.reset();
+  handoff_client_.reset();
   if (tray_.hWnd) {
     if (tray_added_) notify_icon_(NIM_DELETE, &tray_);
     tray_added_ = false;
@@ -589,16 +661,7 @@ void Win32Window::OnDestroy() {
 }
 
 void Win32Window::UpdateTheme(HWND const window) {
-  DWORD light_mode;
-  DWORD light_mode_size = sizeof(light_mode);
-  LSTATUS result = RegGetValue(HKEY_CURRENT_USER, kGetPreferredBrightnessRegKey,
-                               kGetPreferredBrightnessRegValue,
-                               RRF_RT_REG_DWORD, nullptr, &light_mode,
-                               &light_mode_size);
-
-  if (result == ERROR_SUCCESS) {
-    BOOL enable_dark_mode = light_mode == 0;
-    DwmSetWindowAttribute(window, DWMWA_USE_IMMERSIVE_DARK_MODE,
-                          &enable_dark_mode, sizeof(enable_dark_mode));
-  }
+  BOOL enable_dark_mode = FALSE;
+  DwmSetWindowAttribute(window, DWMWA_USE_IMMERSIVE_DARK_MODE,
+                        &enable_dark_mode, sizeof(enable_dark_mode));
 }

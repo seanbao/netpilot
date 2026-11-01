@@ -1,7 +1,9 @@
 #ifndef RUNNER_UTILS_H_
 #define RUNNER_UTILS_H_
 
+#include <windows.h>
 #include <cstddef>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -13,6 +15,16 @@ void CreateAndAttachConsole();
 // encoded in UTF-8. Returns an empty std::string on failure.
 std::string Utf8FromUtf16(const wchar_t* utf16_string);
 std::wstring Utf16FromUtf8(const std::string& text);
+std::wstring ExecutablePath();
+
+struct CloseWinHandle {
+  void operator()(HANDLE handle) const { CloseHandle(handle); }
+};
+using WinHandle = std::unique_ptr<void, CloseWinHandle>;
+
+WinHandle VerifiedHandoffProcess(DWORD pid);
+WinHandle CreateHandoffPipe(DWORD client);
+WinHandle SendHandoffToPipe(DWORD server, const std::string& payload);
 
 constexpr std::size_t kMaxLaunchHandoffBytes = 32 * 1024;
 // Only the launching process may resolve paths against its working directory.

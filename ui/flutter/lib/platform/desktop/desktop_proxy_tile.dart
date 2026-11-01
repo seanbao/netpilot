@@ -9,15 +9,17 @@ import '../../design/experience_components.dart';
 import '../../bridge/desktop_control_v1_transport.dart';
 import '../../bridge/desktop_daemon_supervisor.dart' show DesktopTunReadiness;
 import '../../bridge/models/tunnel_models.dart' show RuntimeNodeTrafficView;
+import 'desktop_window_channel.dart';
 
 class DesktopProxyScope extends InheritedWidget {
   const DesktopProxyScope(
-      {super.key, required this.transport, required super.child});
+      {super.key, required this.transport, this.window, required super.child});
   final DesktopProxyController transport;
+  final DesktopWindowChannel? window;
 
   @override
   bool updateShouldNotify(DesktopProxyScope oldWidget) =>
-      transport != oldWidget.transport;
+      transport != oldWidget.transport || window != oldWidget.window;
 }
 
 class DesktopSessionTraffic extends StatelessWidget {
@@ -44,14 +46,24 @@ class DesktopSessionTraffic extends StatelessWidget {
   }
 }
 
-String desktopProxyCommand(String address, TargetPlatform platform) {
+enum DesktopProxyShell { powerShell, cmd, bash }
+
+String desktopProxyCommand(String address, TargetPlatform platform,
+    {DesktopProxyShell? shell}) {
   final http = 'http://$address';
   final socks = 'socks5://$address';
-  if (platform == TargetPlatform.windows) {
-    return "\$env:HTTP_PROXY='$http'; \$env:HTTPS_PROXY='$http'; \$env:ALL_PROXY='$socks'";
+  switch (shell ??
+      (platform == TargetPlatform.windows
+          ? DesktopProxyShell.powerShell
+          : DesktopProxyShell.bash)) {
+    case DesktopProxyShell.powerShell:
+      return "\$env:HTTP_PROXY='$http'; \$env:HTTPS_PROXY='$http'; \$env:ALL_PROXY='$socks'";
+    case DesktopProxyShell.cmd:
+      return 'set "HTTP_PROXY=$http" && set "HTTPS_PROXY=$http" && set "ALL_PROXY=$socks"';
+    case DesktopProxyShell.bash:
+      return 'export http_proxy=$http https_proxy=$http all_proxy=$socks '
+          'HTTP_PROXY=$http HTTPS_PROXY=$http ALL_PROXY=$socks';
   }
-  return 'export http_proxy=$http https_proxy=$http all_proxy=$socks '
-      'HTTP_PROXY=$http HTTPS_PROXY=$http ALL_PROXY=$socks';
 }
 
 class DesktopProxyTile extends StatefulWidget {
@@ -61,15 +73,32 @@ class DesktopProxyTile extends StatefulWidget {
   State<DesktopProxyTile> createState() => _DesktopProxyTileState();
 }
 
-class DesktopLaunchAtLoginTile extends StatefulWidget {
+class DesktopLaunchAtLoginTile extends StatelessWidget {
   const DesktopLaunchAtLoginTile({super.key});
 
   @override
-  State<DesktopLaunchAtLoginTile> createState() =>
-      _DesktopLaunchAtLoginTileState();
+  Widget build(BuildContext context) =>
+      const _DesktopRegistrationTile(protocols: false);
 }
 
-class _DesktopLaunchAtLoginTileState extends State<DesktopLaunchAtLoginTile> {
+class DesktopProtocolHandlersTile extends StatelessWidget {
+  const DesktopProtocolHandlersTile({super.key});
+
+  @override
+  Widget build(BuildContext context) =>
+      const _DesktopRegistrationTile(protocols: true);
+}
+
+class _DesktopRegistrationTile extends StatefulWidget {
+  const _DesktopRegistrationTile({required this.protocols});
+  final bool protocols;
+
+  @override
+  State<_DesktopRegistrationTile> createState() =>
+      _DesktopRegistrationTileState();
+}
+
+class _DesktopRegistrationTileState extends State<_DesktopRegistrationTile> {
   DesktopProxyController? _host;
   bool? _enabled;
   bool _pending = false;
@@ -91,9 +120,11 @@ class _DesktopLaunchAtLoginTileState extends State<DesktopLaunchAtLoginTile> {
   Future<void> _readback(DesktopProxyController host, [bool? desired]) async {
     bool? observed;
     try {
-      observed = desired == null
-          ? await host.readLaunchAtLogin()
-          : await host.setLaunchAtLogin(desired);
+      final read =
+          widget.protocols ? host.readProtocolHandlers : host.readLaunchAtLogin;
+      final write =
+          widget.protocols ? host.setProtocolHandlers : host.setLaunchAtLogin;
+      observed = desired == null ? await read() : await write(desired);
     } catch (_) {
       // An unknown OS value offers a fresh read before another toggle.
     }
@@ -112,13 +143,18 @@ class _DesktopLaunchAtLoginTileState extends State<DesktopLaunchAtLoginTile> {
   @override
   Widget build(BuildContext context) {
     final zh = context.t.isZh;
-    final title = Text(zh ? '开机自启' : 'Launch at login');
+    final title = Text(widget.protocols
+        ? (zh
+            ? '注册 clash:// 与 netpilot:// 协议链接'
+            : 'Register clash:// & netpilot:// links')
+        : (zh ? '开机自启' : 'Launch at login'));
     final host = _host;
     if (host != null && !_pending && _enabled == null) {
       return ListTile(
         title: title,
-        subtitle:
-            Text(zh ? '无法读取或更改自启设置' : 'Could not read or change this setting'),
+        subtitle: Text(zh
+            ? (widget.protocols ? '无法读取或更改协议设置' : '无法读取或更改自启设置')
+            : 'Could not read or change this setting'),
         trailing: TextButton(
           onPressed: () => _request(host),
           child: Text(zh ? '重试' : 'Retry'),
@@ -128,7 +164,9 @@ class _DesktopLaunchAtLoginTileState extends State<DesktopLaunchAtLoginTile> {
     return SwitchListTile(
       dense: true,
       title: title,
-      secondary: const ExperienceIconTile(Icons.power_settings_new, size: 32),
+      secondary: ExperienceIconTile(
+          widget.protocols ? Icons.link : Icons.power_settings_new,
+          size: 32),
       value: _enabled ?? false,
       onChanged: host == null || _pending
           ? null
@@ -173,6 +211,29 @@ class _DesktopProxyTileState extends State<DesktopProxyTile> {
     ScaffoldMessenger.of(context)
       ..hideCurrentSnackBar()
       ..showSnackBar(SnackBar(content: Text(text)));
+  }
+
+  Future<void> _copy(String address, {DesktopProxyShell? shell}) async {
+    final t = context.t;
+    try {
+      await writePlatformClipboardText(
+          desktopProxyCommand(address, t.desktopPlatform!, shell: shell));
+      _feedback(t.isZh ? '代理命令已复制' : 'Proxy command copied');
+    } catch (_) {
+      _feedback(t.isZh ? '无法访问剪贴板' : 'Clipboard unavailable');
+    }
+  }
+
+  Future<void> _relaunch(DesktopWindowChannel window) async {
+    final zh = context.t.isZh;
+    setState(() => _changing = true);
+    try {
+      await window.relaunchElevated();
+    } catch (_) {
+      _feedback(zh ? '无法以管理员身份重启' : 'Could not restart as Administrator');
+    } finally {
+      if (mounted) setState(() => _changing = false);
+    }
   }
 
   Future<void> _setProxy(DesktopProxyController transport,
@@ -221,9 +282,10 @@ class _DesktopProxyTileState extends State<DesktopProxyTile> {
   Widget build(BuildContext context) {
     final t = context.t;
     final zh = t.isZh;
-    final transport = context
-        .dependOnInheritedWidgetOfExactType<DesktopProxyScope>()
-        ?.transport;
+    final scope =
+        context.dependOnInheritedWidgetOfExactType<DesktopProxyScope>();
+    final transport = scope?.transport;
+    final windows = t.desktopPlatform == TargetPlatform.windows;
     return StreamBuilder<DesktopProxySnapshot>(
       stream: transport?.events,
       initialData: transport?.latestSnapshot,
@@ -307,15 +369,24 @@ class _DesktopProxyTileState extends State<DesktopProxyTile> {
               TextButton.icon(
                   icon: const Icon(Icons.copy, size: 18),
                   label: Text(zh ? '复制代理命令' : 'Copy proxy command'),
-                  onPressed: () async {
-                    try {
-                      await writePlatformClipboardText(
-                          desktopProxyCommand(address, t.desktopPlatform!));
-                      _feedback(zh ? '代理命令已复制' : 'Proxy command copied');
-                    } catch (_) {
-                      _feedback(zh ? '无法访问剪贴板' : 'Clipboard unavailable');
-                    }
-                  }),
+                  onPressed: () => _copy(address)),
+              if (windows)
+                PopupMenuButton<DesktopProxyShell>(
+                  key: const Key('desktop-proxy-shell'),
+                  tooltip: zh ? '选择命令行' : 'Choose shell',
+                  icon: const Icon(Icons.arrow_drop_down),
+                  onSelected: (shell) => _copy(address, shell: shell),
+                  itemBuilder: (_) => const [
+                    PopupMenuItem(
+                        value: DesktopProxyShell.powerShell,
+                        child: Text('PowerShell')),
+                    PopupMenuItem(
+                        value: DesktopProxyShell.cmd, child: Text('CMD')),
+                    PopupMenuItem(
+                        value: DesktopProxyShell.bash,
+                        child: Text('Bash / WSL')),
+                  ],
+                ),
             ],
           );
         }
@@ -358,8 +429,9 @@ class _DesktopProxyTileState extends State<DesktopProxyTile> {
                     contentPadding: EdgeInsets.zero,
                     dense: true,
                     title: Text(zh ? 'TUN 透明代理' : 'TUN mode'),
-                    subtitle: event.tunReadiness ==
-                            DesktopTunReadiness.requiresElevation
+                    subtitle: !windows &&
+                            event.tunReadiness ==
+                                DesktopTunReadiness.requiresElevation
                         ? Text(_tunElevationHint(zh, t.desktopPlatform))
                         : null,
                     value: event.tunEnabled,
@@ -389,6 +461,27 @@ class _DesktopProxyTileState extends State<DesktopProxyTile> {
                       },
                     ),
                 ]),
+              if (windows &&
+                  event?.tunReadiness ==
+                      DesktopTunReadiness.requiresElevation &&
+                  issue == null &&
+                  !state.hasError)
+                Wrap(
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    spacing: NetPilotSpacing.sm,
+                    children: [
+                      Text(_tunElevationHint(zh, t.desktopPlatform),
+                          style: styles.bodySmall),
+                      TextButton.icon(
+                        key: const Key('desktop-tun-relaunch-admin'),
+                        icon: const Icon(Icons.admin_panel_settings_outlined,
+                            size: 18),
+                        label: Text(zh ? '以管理员重启' : 'Restart as Administrator'),
+                        onPressed: _changing || scope?.window == null
+                            ? null
+                            : () => _relaunch(scope!.window!),
+                      )
+                    ]),
             ],
           ),
         );

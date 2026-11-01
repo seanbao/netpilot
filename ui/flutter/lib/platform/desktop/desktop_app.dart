@@ -5,6 +5,7 @@ import 'dart:ui' show AppExitResponse;
 import 'package:flutter/material.dart';
 
 import '../../app/netpilot_app.dart';
+import '../../app_strings.dart';
 import '../../bridge/control_v1_client.dart';
 import '../../bridge/desktop_control_v1_transport.dart';
 import '../../bridge/desktop_daemon_supervisor.dart';
@@ -15,8 +16,10 @@ import 'desktop_proxy_tile.dart';
 import 'desktop_window_channel.dart';
 
 class DesktopNetPilotApp extends StatefulWidget {
-  const DesktopNetPilotApp({super.key, this.systemProxy = false});
+  const DesktopNetPilotApp(
+      {super.key, this.systemProxy = false, this.enableTun = false});
   final bool systemProxy;
+  final bool enableTun;
 
   @override
   State<DesktopNetPilotApp> createState() => _DesktopNetPilotAppState();
@@ -26,7 +29,11 @@ class _DesktopNetPilotAppState extends State<DesktopNetPilotApp> {
   final _navigator = GlobalKey<NavigatorState>();
   late final _transport = DesktopControlV1Transport(
       DesktopDaemonSupervisor(systemProxy: widget.systemProxy));
-  late final _window = DesktopWindowChannel(beforeQuit: _transport.dispose);
+  late final _window = DesktopWindowChannel(
+      beforeQuit: _transport.dispose,
+      beforeEndSession: _transport.endSession,
+      pauseProxyForElevation: _transport.pauseProxyForElevation);
+  StreamSubscription<DesktopProxySnapshot>? _startupTun;
   late final _binding = _transport.hostBinding;
   late final _bridge = createNetPilotBridge(
     hostBinding: _binding,
@@ -39,6 +46,15 @@ class _DesktopNetPilotAppState extends State<DesktopNetPilotApp> {
   @override
   void initState() {
     super.initState();
+    if (widget.enableTun) {
+      _startupTun = enableDesktopTunWhenReady(_transport, () {
+        final context = _navigator.currentContext;
+        if (context == null) return;
+        ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(
+            content: Text(
+                context.t.isZh ? '无法启用 TUN 模式' : 'Could not enable TUN mode')));
+      });
+    }
     _lifecycle = AppLifecycleListener(
         onExitRequested: () async {
           await _transport.dispose();
@@ -49,6 +65,7 @@ class _DesktopNetPilotAppState extends State<DesktopNetPilotApp> {
 
   @override
   void dispose() {
+    unawaited(_startupTun?.cancel());
     _lifecycle.dispose();
     _window.dispose();
     unawaited(_transport.dispose());
@@ -58,6 +75,7 @@ class _DesktopNetPilotAppState extends State<DesktopNetPilotApp> {
   @override
   Widget build(BuildContext context) => DesktopProxyScope(
         transport: _transport,
+        window: _window,
         child: NetPilotApp(
             bridge: _bridge,
             desktopWindow: _window,
@@ -66,6 +84,24 @@ class _DesktopNetPilotAppState extends State<DesktopNetPilotApp> {
                 ? TargetPlatform.windows
                 : TargetPlatform.linux),
       );
+}
+
+StreamSubscription<DesktopProxySnapshot> enableDesktopTunWhenReady(
+    DesktopProxyController host, VoidCallback onFailure) {
+  return host.events
+      .where((s) => s.tunReadiness == DesktopTunReadiness.ready)
+      .take(1)
+      .listen((snapshot) async {
+    if (!snapshot.tunEnabled) {
+      try {
+        await host.setTunEnabled(true);
+      } catch (_) {
+        onFailure();
+      }
+    }
+  }, onError: (Object _) {
+    // The supervisor may reconnect before the first authoritative snapshot.
+  });
 }
 
 class _DesktopClient extends NetPilotControlV1Client {

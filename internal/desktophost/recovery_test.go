@@ -7,13 +7,16 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
+	"github.com/metacubex/mihomo/tunnel/statistic"
 	pb "github.com/seanbao/netpilot/internal/contract/gen/netpilot/v1"
 	"google.golang.org/protobuf/proto"
 )
@@ -68,6 +71,124 @@ func TestUnknownCommandRecoveryAndFailedSettlement(t *testing.T) {
 				t.Fatal("invalid snapshot receipt", got)
 			}
 		})
+	}
+}
+
+type blockingTracker struct {
+	statistic.Tracker
+	closing chan struct{}
+	release chan struct{}
+	once    sync.Once
+}
+
+func (t *blockingTracker) Close() error {
+	t.once.Do(func() { close(t.closing) })
+	<-t.release
+	return t.Tracker.Close()
+}
+
+type observedProxy struct {
+	memoryProxy
+	restored chan struct{}
+}
+
+func (p observedProxy) write(ctx context.Context, value proxyValue) error {
+	err := p.memoryProxy.write(ctx, value)
+	if value.Key == "server" && !value.Present {
+		close(p.restored)
+	}
+	return err
+}
+
+func TestProxyRestoredBeforeBlockedTracker(t *testing.T) {
+	for _, mode := range []string{"stop", "close", "quit"} {
+		t.Run(mode, func(t *testing.T) {
+			o := isolated(t)
+			s := startTest(t, o)
+			h := s.host
+			proxy := observedProxy{memoryProxy{map[string]proxyValue{}}, make(chan struct{})}
+			h.mu.Lock()
+			h.engine.proxy = systemProxy{backend: proxy, journal: filepath.Join(o.DataDir, "proxy.json")}
+			h.engine.options.SystemProxy = true
+			h.mu.Unlock()
+			control := connect(t, s.Ready(), 'C')
+			profile := saveProfile(t, control)
+			session := startProfile(t, control, profile)
+			tracker, _ := trackedPipe(t)
+			blocked := &blockingTracker{Tracker: tracker, closing: make(chan struct{}), release: make(chan struct{})}
+			statistic.DefaultManager.Join(blocked)
+			release := sync.OnceFunc(func() { close(blocked.release) })
+			defer release()
+			wait := func(ch <-chan struct{}, label string) {
+				t.Helper()
+				select {
+				case <-ch:
+				case <-time.After(2 * time.Second):
+					t.Fatalf("timed out waiting for %s", label)
+				}
+			}
+			done := make(chan error, 1)
+			if mode == "stop" {
+				go func() {
+					h.mu.Lock()
+					defer h.mu.Unlock()
+					done <- h.stop(t.Context())
+				}()
+			} else {
+				conn := connect(t, s.Ready(), 'K')
+				request, _ := json.Marshal(map[string]string{"owner_epoch": session.Runtime.Monitor.RouteAuthoritySource.OwnerEpoch, "profile_id": profile, "id": tracker.ID()})
+				if err := writeFrame(conn, request); err != nil {
+					t.Fatal(err)
+				}
+				wait(blocked.closing, "active IPC tracker close")
+				if mode == "quit" {
+					quit := connect(t, s.Ready(), 'Q')
+					quit.SetReadDeadline(time.Now().Add(2 * time.Second))
+					var ack [1]byte
+					if _, err := io.ReadFull(quit, ack[:]); err != nil || ack[0] != 1 {
+						t.Fatal("missing proxy restoration acknowledgement", err)
+					}
+				}
+				go func() { done <- s.Close() }()
+			}
+			wait(blocked.closing, "tracker teardown")
+			wait(proxy.restored, "system proxy restoration")
+			select {
+			case <-done:
+				t.Fatal("teardown returned before tracker release")
+			default:
+			}
+			release()
+			if err := <-done; err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
+func TestCancelledElevationResumesLiveProxy(t *testing.T) {
+	o := isolated(t)
+	s := startTest(t, o)
+	h := s.host
+	h.mu.Lock()
+	h.engine.proxy = systemProxy{backend: memoryProxy{map[string]proxyValue{}}, journal: filepath.Join(o.DataDir, "proxy.json")}
+	h.engine.options.SystemProxy = true
+	h.mu.Unlock()
+	c := connect(t, s.Ready(), 'C')
+	startProfile(t, c, saveProfile(t, c))
+	before, _ := h.event()
+	for _, pause := range []bool{true, true, false, false} {
+		if !inspection[bool](t, s, 'P', map[string]bool{"pause_for_elevation": pause}) {
+			t.Fatal("elevation preparation failed")
+		}
+		after, _ := h.event()
+		if after.Mixed != before.Mixed || after.Owner != before.Owner || after.SystemProxy == pause {
+			t.Fatal("elevation changed the running session", pause, after)
+		}
+		v, err := h.engine.proxy.backend.read(t.Context(), "server")
+		if err != nil || v.Present == pause || !pause && v.Value != before.Mixed {
+			t.Fatal("unexpected OS proxy", v, err)
+		}
 	}
 }
 

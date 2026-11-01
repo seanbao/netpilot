@@ -120,6 +120,9 @@ func (s *Server) Done() <-chan struct{} { return s.ctx.Done() }
 func (s *Server) Close() error {
 	s.closeOnce.Do(func() {
 		s.cancel()
+		// A client can hold the engine mutex inside a slow transport close.
+		// Restore the account settings before waiting for any client.
+		_ = s.host.restoreSystemProxy(true) // Coordinator.Close retries any journal.
 		s.closeErr = s.listener.Close()
 		s.mu.Lock()
 		for conn := range s.clients {
@@ -211,7 +214,12 @@ func (s *Server) serve(c net.Conn) {
 	c.SetDeadline(time.Time{})
 	switch mode[0] {
 	case 'Q':
-		s.cancel()
+		defer s.cancel()
+		restored := s.host.restoreSystemProxy(true) == nil
+		c.SetWriteDeadline(time.Now().Add(time.Second))
+		if restored {
+			_, _ = c.Write([]byte{1})
+		}
 	case 'E':
 		s.events(c)
 	case 'S', 'K', 'U', 'L':
@@ -236,7 +244,7 @@ func (s *Server) serve(c net.Conn) {
 			c.SetWriteDeadline(time.Now().Add(4 * time.Second))
 			_ = writeFrame(c, reply)
 		}
-	case 'A':
+	case 'A', 'H':
 		// An empty object reads the OS entry. A boolean requests a change
 		// and returns its readback. A null reply means the operation failed.
 		c.SetDeadline(time.Now().Add(10 * time.Second))
@@ -249,7 +257,11 @@ func (s *Server) serve(c net.Conn) {
 		}
 		reply := []byte("null")
 		if json.Unmarshal(data, &q) == nil && q != nil {
-			if active, err := s.host.launchAtLogin(q.Enabled); err == nil {
+			setting := s.host.launchAtLogin
+			if mode[0] == 'H' {
+				setting = s.host.protocolHandlers
+			}
+			if active, err := setting(q.Enabled); err == nil {
 				reply, _ = json.Marshal(active)
 			}
 		}
@@ -262,10 +274,19 @@ func (s *Server) serve(c net.Conn) {
 			return
 		}
 		var q struct {
-			Owner   string `json:"owner_epoch"`
-			Enabled *bool  `json:"enabled"`
+			Owner             string `json:"owner_epoch"`
+			Enabled           *bool  `json:"enabled"`
+			PauseForElevation *bool  `json:"pause_for_elevation"`
 		}
-		ok := json.Unmarshal(data, &q) == nil && q.Enabled != nil && s.host.setSystemProxy(s.ctx, q.Owner, *q.Enabled) == nil
+		ok := false
+		if json.Unmarshal(data, &q) == nil {
+			switch {
+			case q.PauseForElevation != nil && q.Enabled == nil && q.Owner == "":
+				ok = s.host.pauseProxyForElevation(s.ctx, *q.PauseForElevation) == nil
+			case q.Enabled != nil && q.PauseForElevation == nil:
+				ok = s.host.setSystemProxy(s.ctx, q.Owner, *q.Enabled) == nil
+			}
+		}
 		reply, _ := json.Marshal(ok)
 		_ = writeFrame(c, reply)
 	case 'T':
@@ -366,13 +387,16 @@ type desktopEvent struct {
 func (h *Coordinator) event() (desktopEvent, <-chan struct{}) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	event := desktopEvent{Type: "snapshot", tunCapability: h.engine.tunAdapter.Readiness(), TUNEnabled: h.engine.options.TUN, ProxyAvailable: h.canProxy, RestorePending: h.engine.proxy.restorePending, Connections: []connectionSample{}}
+	h.proxyMu.Lock()
+	pending := h.engine.proxy.restorePending
+	h.proxyMu.Unlock()
+	event := desktopEvent{Type: "snapshot", tunCapability: h.engine.tunAdapter.Readiness(), TUNEnabled: h.engine.options.TUN, ProxyAvailable: h.canProxy, RestorePending: pending, Connections: []connectionSample{}}
 	event.Status, _ = (protojson.MarshalOptions{UseProtoNames: true}).Marshal(h.status())
 	if e := &h.engine; e.in != nil {
 		event.Mixed = e.in.listener.Address()
 		event.TUN = e.tun != nil
 		event.Owner = e.epoch
-		event.SystemProxy = e.options.SystemProxy
+		event.SystemProxy = e.options.SystemProxy && !h.proxyPaused
 		event.Upload, event.Download = statistic.DefaultManager.Total()
 		statistic.DefaultManager.Range(func(t statistic.Tracker) bool {
 			event.ConnectionCount++

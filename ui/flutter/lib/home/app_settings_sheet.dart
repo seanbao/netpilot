@@ -164,6 +164,12 @@ class AppSettingsSheet extends StatelessWidget {
                                 const Divider(
                                     height: 1, indent: 16, endIndent: 16),
                                 const DesktopLaunchAtLoginTile(),
+                                if (t.desktopPlatform ==
+                                    TargetPlatform.windows) ...[
+                                  const Divider(
+                                      height: 1, indent: 16, endIndent: 16),
+                                  const DesktopProtocolHandlersTile(),
+                                ],
                               ] else
                                 Semantics(
                                   identifier:

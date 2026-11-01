@@ -241,7 +241,7 @@ func (h *Coordinator) load(ctx context.Context, id string, smart *bool, policy s
 		if err != nil {
 			return err
 		}
-		if err = e.proxy.enable(ctx, addr); err != nil {
+		if err = h.enableSessionProxy(ctx, addr); err != nil {
 			return err
 		}
 	}
@@ -280,14 +280,8 @@ func (e *engine) openTUN() error {
 }
 
 func (h *Coordinator) stop(ctx context.Context) error {
-	err := h.retireSession(ctx)
-	e := &h.engine
-	proxyErr := e.proxy.restore()
-	e.proxy.restorePending = proxyErr != nil
-	if proxyErr == nil && !e.options.SystemProxy {
-		proxyErr = h.releaseProxyLock()
-	}
-	return errors.Join(err, proxyErr)
+	proxyErr := h.restoreSystemProxy(false)
+	return errors.Join(proxyErr, h.retireSession(ctx))
 }
 
 func (h *Coordinator) retireSession(ctx context.Context) error {

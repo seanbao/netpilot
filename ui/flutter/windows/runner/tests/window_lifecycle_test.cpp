@@ -4,6 +4,7 @@
 #include <cstdlib>
 #include <filesystem>
 #include <iostream>
+#include <shlobj.h>
 #include <utility>
 
 namespace {
@@ -27,11 +28,16 @@ class TestWindow : public Win32Window {
   int menus = 0;
   int quit_actions = 0;
   bool dart_ready = false;
+  bool accept_handoff = true;
   std::vector<std::string> handoff;
 
  protected:
   void ShowTrayMenu(POINT) override { ++menus; }
-  void OnLaunchHandoff(std::vector<std::string> args) override { handoff = std::move(args); }
+  bool OnLaunchHandoff(std::vector<std::string> args) override {
+    if (!accept_handoff) return false;
+    handoff = std::move(args);
+    return true;
+  }
   bool OnTrayAction(const char* action) override {
     if (!dart_ready || std::string(action) != "quit") return false;
     ++quit_actions;
@@ -160,10 +166,38 @@ bool TestTrayAndSession() {
 
 bool TestLaunchHandoff() {
   TestWindow window;
-  if (!window.Create(L"NetPilot handoff test", {0, 0}, {800, 600})) return false;
+  if (!window.Create(L"NetPilot", {0, 0}, {800, 600})) return false;
   const std::string uri = "netpilot://install-config?url=https%3A%2F%2Fexample.invalid";
   const std::string file = Utf8FromUtf16(std::filesystem::absolute(L"local.YmL").c_str());
   const std::vector<std::string> expected{uri, file};
+  if (!VerifiedHandoffProcess(GetCurrentProcessId()) || VerifiedHandoffProcess(0)) return false;
+  if (!Win32Window::RaiseExisting(expected) || window.handoff != expected) return false;
+  window.accept_handoff = false;
+  if (Win32Window::RaiseExisting(expected)) return false;
+  window.accept_handoff = true;
+  if (!LaunchHandoffArguments({R"(\\\\host.invalid\share\external.yaml)", "file://host.invalid/x.yml"}, true).empty())
+    return false;
+  for (wchar_t letter = L'A'; letter <= L'Z'; ++letter) {
+    const std::wstring drive = std::wstring(1, letter) + L":\\";
+    const UINT type = GetDriveTypeW(drive.c_str());
+    if (type != DRIVE_REMOTE && type != DRIVE_NO_ROOT_DIR && type != DRIVE_UNKNOWN) continue;
+    const auto path = Utf8FromUtf16((drive + L"external.yaml").c_str());
+    if (!LaunchHandoffArguments({path, "file:///" + path}, false).empty()) return false;
+  }
+  std::wstring names = Utf16FromUtf8(file);
+  names.push_back(L'\0');
+  names += L"C:\\ignored.txt";
+  names.push_back(L'\0');  // c_str() supplies the second terminating NUL.
+  auto block = GlobalAlloc(GHND, sizeof(DROPFILES) + (names.size() + 1) * sizeof(wchar_t));
+  if (!block) return false;
+  auto drop = static_cast<DROPFILES*>(GlobalLock(block));
+  if (!drop) { GlobalFree(block); return false; }
+  drop->pFiles = sizeof(DROPFILES);
+  drop->fWide = TRUE;
+  memcpy(drop + 1, names.c_str(), (names.size() + 1) * sizeof(wchar_t));
+  GlobalUnlock(block);
+  SendMessageW(window.GetHandle(), WM_DROPFILES, reinterpret_cast<WPARAM>(block), 0);
+  if (window.handoff != std::vector<std::string>{file}) return false;
   if (LaunchHandoffArguments({"--minimized", uri, "local.YmL", "a\nb.yaml", "-x.yaml", "x.txt"},
                              true) != expected)
     return false;

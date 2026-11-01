@@ -89,6 +89,18 @@ String? _readWindows(File file, Arena arena) {
     return null;
   }
   final kernel = DynamicLibrary.open('kernel32.dll');
+  final driveType = kernel.lookupFunction<Uint32 Function(Pointer<Utf16>),
+      int Function(Pointer<Utf16>)>('GetDriveTypeW');
+  // Fixed, removable, optical or RAM disk. Reject mapped and unresolved
+  // roots before CreateFileW can initiate SMB or WebDAV authentication.
+  if (!const {
+    2,
+    3,
+    5,
+    6
+  }.contains(driveType(path.substring(0, 3).toNativeUtf16(allocator: arena)))) {
+    return null;
+  }
   final open = kernel.lookupFunction<
       IntPtr Function(Pointer<Utf16>, Uint32, Uint32, Pointer<Void>, Uint32,
           Uint32, IntPtr),

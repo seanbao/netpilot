@@ -152,7 +152,7 @@ class _DesktopTrayState extends State<DesktopTray> {
       }
       _quitting = true;
       _publish();
-      await widget.window.quitApplication();
+      await widget.window.quitApplication(endSession: action == 'end_session');
       return;
     }
     final state = _state;
