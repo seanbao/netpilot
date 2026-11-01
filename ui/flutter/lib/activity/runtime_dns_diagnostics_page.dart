@@ -41,6 +41,7 @@ class _RuntimeDnsDiagnosticsPageState extends State<RuntimeDnsDiagnosticsPage>
   late final String _revision = widget.configurationRevision;
   DnsEvidencePageView? _page;
   final _records = <DnsRetainedRecordView>[];
+  final _search = TextEditingController();
   DnsRecoveryCommandView? _command;
   DnsRecoveryReceiptView? _receipt;
   bool _reading = false,
@@ -103,6 +104,7 @@ class _RuntimeDnsDiagnosticsPageState extends State<RuntimeDnsDiagnosticsPage>
   void dispose() {
     _readEpoch++;
     _boundary?.cancel();
+    _search.dispose();
     widget.authority?.removeListener(_authorityChanged);
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
@@ -422,6 +424,27 @@ class _RuntimeDnsDiagnosticsPageState extends State<RuntimeDnsDiagnosticsPage>
         _ => text('缓存状态未记录', 'Cache state not recorded'),
       };
 
+  bool _matchesSearch(DnsRetainedRecordView record, String query) {
+    if (query == 'a') return record.queryType == 1;
+    if (query == 'aaaa') return record.queryType == 28;
+    final event = record.facts.event;
+    return [
+      if (!event.identityOmitted) record.host,
+      _query(record.queryType),
+      record.queryType.toString(),
+      if (!event.addressesOmitted) ...event.addresses,
+      record.failureKind,
+      record.outcome,
+      event.stage,
+      event.contextState,
+      event.cacheState,
+      _cache(event.cacheState),
+      _eventTitle(record),
+    ].any((field) => field.toLowerCase().contains(query));
+  }
+
+  void _clearSearch() => setState(_search.clear);
+
   String _reason(String value) => switch (value) {
         'native_cache_cas' => text('已更新原配置缓存；后续真实请求仍待验证。',
             'The original configuration cache was updated; later real requests still need verification.'),
@@ -646,8 +669,13 @@ class _RuntimeDnsDiagnosticsPageState extends State<RuntimeDnsDiagnosticsPage>
     final page = _page;
     final empty =
         page != null && _records.isEmpty && !_reading && _readError == null;
+    final query = _search.text.trim().toLowerCase();
+    final matches = [
+      for (final (i, record) in _records.indexed)
+        if (query.isEmpty || _matchesSearch(record, query)) i,
+    ];
     final reviewable = <int>{
-      for (var i = 0; i < _records.length; i++)
+      for (final i in matches)
         if (_reviewEligible(_records[i])) i,
     };
     return Scaffold(
@@ -716,12 +744,42 @@ class _RuntimeDnsDiagnosticsPageState extends State<RuntimeDnsDiagnosticsPage>
                       ],
                       if (page != null) ...[
                         const SizedBox(height: 12),
-                        if (!empty || page.totalRetainedRecords > 0)
+                        if (_records.isNotEmpty)
+                          TextField(
+                            key: const Key('dns-diagnostics-search'),
+                            controller: _search,
+                            onChanged: (_) => setState(() {}),
+                            textInputAction: TextInputAction.search,
+                            autocorrect: false,
+                            enableSuggestions: false,
+                            enableIMEPersonalizedLearning: false,
+                            decoration: InputDecoration(
+                              isDense: true,
+                              labelText:
+                                  text('筛选 DNS 记录', 'Filter DNS records'),
+                              prefixIcon: const Icon(Icons.search),
+                              suffixIcon: _search.text.isEmpty
+                                  ? null
+                                  : IconButton(
+                                      tooltip: text('清除筛选', 'Clear filter'),
+                                      onPressed: _clearSearch,
+                                      icon: const Icon(Icons.clear)),
+                            ),
+                          ),
+                        if (!empty || page.totalRetainedRecords > 0) ...[
+                          const SizedBox(height: 6),
+                          Text(text(
+                              '显示 ${matches.length} / 共 ${page.totalRetainedRecords} 条',
+                              'Showing ${matches.length} of ${page.totalRetainedRecords} records')),
                           Text(
-                              text(
-                                  '${_records.length} / ${page.totalRetainedRecords} 条记录 · ${targetTimestamp(context, page.snapshotUnixMs)}',
-                                  '${_records.length} / ${page.totalRetainedRecords} records · ${targetTimestamp(context, page.snapshotUnixMs)}'),
+                              [
+                                if (!page.complete)
+                                  text('已读取 ${_records.length} 条',
+                                      '${_records.length} loaded'),
+                                targetTimestamp(context, page.snapshotUnixMs),
+                              ].join(' · '),
                               style: Theme.of(context).textTheme.bodySmall),
+                        ],
                         if (page.facts.retentionSaturated ||
                             page.facts.bufferSnapshotsPartial)
                           Text(text('记录可能因容量或采集范围而不完整，缺失不代表没有问题。',
@@ -736,6 +794,16 @@ class _RuntimeDnsDiagnosticsPageState extends State<RuntimeDnsDiagnosticsPage>
                                       'Use the original app, then reload the records.')
                                   : text('核对 VPN 连接并在原应用访问后，再打开本页。',
                                       'Check the VPN, use the original app, then reopen this page.')),
+                        if (_records.isNotEmpty && matches.isEmpty)
+                          ExperienceMessage(
+                            icon: Icons.search_off,
+                            title:
+                                text('没有匹配的 DNS 记录', 'No matching DNS records'),
+                            action: TextButton(
+                              onPressed: _clearSearch,
+                              child: Text(text('清除筛选', 'Clear filter')),
+                            ),
+                          ),
                       ],
                       if (reviewable.isNotEmpty) ...[
                         const SizedBox(height: 12),
@@ -743,13 +811,13 @@ class _RuntimeDnsDiagnosticsPageState extends State<RuntimeDnsDiagnosticsPage>
                             'Recent failures available for review')),
                         for (final i in reviewable)
                           _record(_records[i], i, compact: true),
-                        if (reviewable.length < _records.length) ...[
+                        if (reviewable.length < matches.length) ...[
                           const SizedBox(height: 12),
                           ExperienceSectionHeading(
                               text('其他保留记录', 'Other retained records')),
                         ],
                       ],
-                      for (var i = 0; i < _records.length; i++)
+                      for (final i in matches)
                         if (!reviewable.contains(i)) _record(_records[i], i),
                       if (page != null && page.nextPageToken.isNotEmpty)
                         TextButton(

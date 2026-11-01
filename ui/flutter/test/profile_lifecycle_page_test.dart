@@ -32,6 +32,7 @@ import 'package:netpilot/bridge/models.dart';
 import 'package:netpilot/bridge/netpilot_bridge.dart';
 import 'package:netpilot/bridge/target_operation_intent_models.dart';
 import 'package:netpilot/config/config_widgets.dart';
+import 'package:netpilot/design/netpilot_qr_code.dart';
 import 'package:netpilot/profile/profile_lifecycle_page.dart';
 
 import 'package:netpilot/bridge/mock_bridge.dart';
@@ -52,6 +53,174 @@ import 'support/product_test_fonts.dart';
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   setUpAll(loadProductTestFonts);
+
+  testWidgets(
+      'raw YAML export reads the confirmed saved bytes through the presenter',
+      (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(360, 640);
+    tester.platformDispatcher.textScaleFactorTestValue = 1.3;
+    addTearDown(tester.view.reset);
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    MockBridge.reset();
+    final h = _Harness();
+    final host = _YamlExportHost(h.client);
+    final bridge = testNetPilotBridge(controlV1Client: host);
+    final yaml = '# 已保存\r\n${sampleConfig.trimRight()}\r\n\r\n';
+    await bridge.saveProfile(yaml, sourceName: '../Daily:工作?.YML');
+    final controller = HomeController(bridge: bridge);
+    await controller.start();
+    await tester.pumpWidget(TestControllerOwner(
+        controller: controller,
+        child: AppStringsScope(
+            language: AppLanguage.en,
+            onLanguageChanged: (_) {},
+            child: MaterialApp(
+                theme: NetPilotTheme.data(),
+                home: Builder(
+                    builder: (context) => Scaffold(
+                        body: TextButton(
+                            onPressed: () => HomePagePresenter(
+                                    controller: controller,
+                                    dialogs: HomeDialogs(context))
+                                .openProfileMaintenance(context),
+                            child: const Text('Open profile'))))))));
+    await tester.tap(find.text('Open profile'));
+    await _frame(tester);
+    await h.openTask(tester, 'backups');
+    final export = find.byKey(const Key('profile-export-raw-yaml'));
+    Future<void> request() async {
+      await h.reveal(tester, export);
+      await tester.tap(export);
+      await _frame(tester);
+      expect(find.textContaining('proxy server addresses and credentials'),
+          findsOneWidget);
+    }
+
+    final initialReads = host.contentReads;
+    await request();
+    await tester.tap(find.text('Cancel'));
+    await _frame(tester);
+    expect(host.contentReads, initialReads);
+    expect(host.exports, isEmpty);
+
+    for (final (outcome, feedback) in [
+      ('saved', 'Raw YAML exported.'),
+      ('cancelled', 'YAML export cancelled.'),
+      ('error', 'YAML export could not be confirmed.'),
+    ]) {
+      host.outcome = outcome;
+      await request();
+      await tester.tap(find.text('Choose location'));
+      await _frame(tester);
+      await h.reveal(tester, find.textContaining(feedback));
+      expect(host.exports.last, ('Daily_工作_.yaml', yaml));
+      expect(tester.takeException(), isNull);
+    }
+    expect(host.contentReads, initialReads + 3);
+    expect(host.exports, hasLength(3));
+    expect(h.client.backups, isEmpty);
+    await request();
+    controller.contentController.text += '# unsaved draft';
+    await _frame(tester);
+    await tester.tap(find.text('Choose location'));
+    await _frame(tester);
+    await h.reveal(tester, export);
+    expect(tester.widget<OutlinedButton>(export).onPressed, isNull);
+    expect(host.exports, hasLength(3));
+    expect(host.contentReads, initialReads + 3);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  for (final language in AppLanguage.values) {
+    for (final scale in [1.0, 1.3]) {
+      testWidgets(
+          'subscription QR shares the exact entered HTTPS URL at $scale / ${language.name}',
+          (tester) async {
+        tester.view.devicePixelRatio = 1;
+        tester.view.physicalSize = const Size(360, 640);
+        addTearDown(tester.view.reset);
+        final zh = language == AppLanguage.zh;
+        final url = 'https://feed.example/订阅?key=${'a1%2B' * 32}';
+        final writes = <String>[];
+        _mockClipboard(() async => null, onWrite: writes.add);
+        final h = _Harness(language: language);
+        await h.mount(tester,
+            creationSource: ProfileCreationSource.subscription, scale: scale);
+        final field = find.byKey(const Key('subscription-import-url'));
+        final show = find.byKey(const Key('subscription-show-qr'));
+        await tester.enterText(field, 'http://feed.example/invalid');
+        await _frame(tester);
+        expect(show, findsNothing);
+        await tester.enterText(field, url);
+        await _frame(tester);
+        await h.reveal(tester, show);
+        await tester.tap(show);
+        await tester.pumpAndSettle();
+        expect(
+            find.text(zh
+                ? '二维码包含完整订阅链接，请仅在可信设备扫码'
+                : 'This QR code contains the full subscription URL. Only scan it on a trusted device.'),
+            findsOneWidget);
+        final qr = tester.widget<NetPilotQrCode>(find.byType(NetPilotQrCode));
+        final expected = NetPilotQrMatrix.encode(url);
+        expect(qr.matrix.size, expected.size);
+        for (var y = 0; y < expected.size; y++) {
+          expect(
+              [for (var x = 0; x < expected.size; x++) qr.matrix.isDark(x, y)],
+              [for (var x = 0; x < expected.size; x++) expected.isDark(x, y)]);
+        }
+        expect(qr.semanticLabel, isNot(contains('key=')));
+        expect(writes, isEmpty);
+        await tester.tap(find.text(zh ? '复制链接' : 'Copy URL'));
+        await tester.pumpAndSettle();
+        expect(writes, [url]);
+        expect(h.client.downloads, isEmpty);
+        expect(h.client.subscriptions, isEmpty);
+        expect(tester.takeException(), isNull);
+      });
+    }
+  }
+
+  testWidgets(
+      'saved sharing uses the exact URL and editing can copy an oversized link',
+      (tester) async {
+    final h = _Harness();
+    const saved = 'https://example.com/private?key=fixture%2Btoken';
+    h.client.subscriptionUrl = saved;
+    final writes = <String>[];
+    _mockClipboard(() async => null, onWrite: writes.add);
+    await h.mount(tester);
+    expect(find.textContaining('fixture%2Btoken'), findsNothing);
+    final show = find.byKey(const Key('subscription-show-qr'));
+    await h.reveal(tester, show);
+    await tester.tap(show);
+    await tester.pumpAndSettle();
+    expect(find.byType(NetPilotQrCode), findsOneWidget);
+    await tester.tap(find.text('Copy URL'));
+    await tester.pumpAndSettle();
+    expect(writes, [saved]);
+    final edit = find.text('Edit URL');
+    await h.reveal(tester, edit);
+    await tester.tap(edit);
+    await _frame(tester);
+    final edited = 'https://example.com/?key=${'a' * 3000}';
+    await tester.enterText(find.byType(TextField), edited);
+    await tester.pumpAndSettle();
+    final editShare =
+        find.descendant(of: find.byType(AlertDialog), matching: show);
+    await tester.ensureVisible(editShare);
+    await tester.tap(editShare);
+    await tester.pumpAndSettle();
+    expect(
+        find.textContaining('too long for a single QR code'), findsOneWidget);
+    expect(find.byType(NetPilotQrCode), findsNothing);
+    await tester.tap(find.text('Copy URL'));
+    await tester.pumpAndSettle();
+    expect(writes, [saved, edited]);
+    expect(h.client.subscriptions, isEmpty);
+    expect(h.client.downloads, isEmpty);
+  });
 
   for (final language in AppLanguage.values) {
     for (final scale in [1.0, 1.2, 1.3]) {
@@ -2745,9 +2914,14 @@ void main() {
   });
 }
 
-void _mockClipboard(Future<Object?> Function() read) {
-  final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+void _mockClipboard(Future<Object?> Function() read,
+    {ValueChanged<String>? onWrite}) {
+  final messenger =
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
   messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+    if (call.method == 'Clipboard.setData') {
+      onWrite?.call(call.arguments['text'] as String);
+    }
     return call.method == 'Clipboard.getData' ? await read() : null;
   });
   addTearDown(
@@ -2998,6 +3172,32 @@ class _MaintenanceHost extends MockNetPilotControlV1Client {
   final DailyUseClientPort dailyUse;
 }
 
+class _YamlExportHost extends _MaintenanceHost {
+  _YamlExportHost(super.dailyUse);
+  final exports = <(String, String)>[];
+  var contentReads = 0;
+  var outcome = 'saved';
+
+  @override
+  Future<ProfileContentView> getProfileContent(String profileId,
+      {required String expectedContentSha256}) {
+    contentReads++;
+    return super.getProfileContent(profileId,
+        expectedContentSha256: expectedContentSha256);
+  }
+
+  @override
+  Future<ExportDiagnosticsResultView> exportDiagnostics(String text,
+      {required String fileName}) async {
+    exports.add((fileName, text));
+    if (outcome == 'error') throw StateError('Save unavailable');
+    return ExportDiagnosticsResultView(
+        exported: outcome == 'saved',
+        fileName: fileName,
+        uri: outcome == 'saved' ? 'content://test/save' : '');
+  }
+}
+
 class _BackgroundCheckClient extends _Client
     implements ProfileSubscriptionCheckClientPort {
   final changes = <bool>[];
@@ -3109,6 +3309,7 @@ class _Client implements DailyUseClientPort {
   ProfileUpdateSettingsSummaryView? currentSettings;
   ProfileUpdateSettingsSummaryView? candidateSettings;
   SubscriptionQuotaView? quota;
+  String? subscriptionUrl;
   bool overlayRulesChanged = false;
   bool appScopeSelectionChanged = false;
   int previewRuleCount = 1;
@@ -3121,7 +3322,7 @@ class _Client implements DailyUseClientPort {
         configurationRevision: 'revision-$id',
         revisions: revisions,
         subscription: ProfileSubscriptionView(
-            url: 'https://example.com/$id',
+            url: subscriptionUrl ?? 'https://example.com/$id',
             displayUrl: 'example.com',
             urlSha256: 'url-$id',
             sourceId: quota == null ? '' : 'source-$id',

@@ -9,7 +9,6 @@ import '../activity/target_diagnosis.dart';
 import '../activity/target_evidence_presentation.dart';
 import '../activity/target_recent_result.dart';
 import '../app/netpilot_theme.dart';
-import '../bridge/control_v1_transport.dart' show writePlatformClipboardText;
 import '../bridge/live_connection_telemetry.dart';
 import '../bridge/models/diagnostic_models.dart';
 import '../bridge/models/runtime_models.dart';
@@ -597,24 +596,6 @@ class HomeLineDetails extends StatelessWidget {
   final ValueChanged<HomeNetworkConnection>? onRestoreRouting;
   final NetPilotHaptics haptics;
 
-  Future<void> _copy(BuildContext context, String endpoint) async {
-    unawaited(haptics.selection());
-    var copied = false;
-    try {
-      await writePlatformClipboardText(endpoint);
-      copied = true;
-    } catch (_) {
-      // Some platforms restrict clipboard access when the app loses focus.
-    }
-    if (!context.mounted) return;
-    final message = copied
-        ? targetText(context, '已复制目标', 'Destination copied')
-        : targetText(context, '未能复制目标', 'Could not copy destination');
-    ScaffoldMessenger.of(context)
-      ..hideCurrentSnackBar()
-      ..showSnackBar(SnackBar(content: Text(message)));
-  }
-
   @override
   Widget build(BuildContext context) {
     final target = line.target;
@@ -726,7 +707,8 @@ class HomeLineDetails extends StatelessWidget {
                       openRecords: onOpen == null
                           ? null
                           : () => open(() => onOpen!(target)),
-                      copyTarget: () => _copy(context, endpoint),
+                      copyTarget: () =>
+                          copyTargetEndpoint(context, target, haptics: haptics),
                     ),
                     const SizedBox(height: 8),
                     Wrap(spacing: 8, runSpacing: 4, children: [
@@ -744,11 +726,12 @@ class HomeLineDetails extends StatelessWidget {
                         ),
                       if (canInvestigate)
                         OutlinedButton.icon(
-                          key: const Key('network-line-copy'),
-                          onPressed: () => _copy(context, endpoint),
+                          key: const Key('target-copy-endpoint'),
+                          onPressed: () => copyTargetEndpoint(context, target,
+                              haptics: haptics),
                           style: style,
                           icon: const Icon(Icons.copy_rounded),
-                          label: Text(text('复制目标', 'Copy destination')),
+                          label: Text(text('复制目标', 'Copy target')),
                         ),
                       if (scope != null && check != null)
                         OutlinedButton.icon(

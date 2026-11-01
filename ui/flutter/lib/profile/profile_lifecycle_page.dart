@@ -23,6 +23,7 @@ import 'profile_import_presentation.dart';
 import 'profile_name_presentation.dart';
 import 'profile_update_changes.dart';
 import 'profile_update_settings_review.dart';
+import 'subscription_share_button.dart';
 
 enum ProfileMaintenanceSection { updates, backups, history }
 
@@ -36,6 +37,7 @@ enum _ProfileOperation {
   editSubscription,
   subscriptionChecks,
   exportBackup,
+  exportRawYaml,
   restoreBackup,
   restoreRevision,
   querySave,
@@ -66,6 +68,7 @@ class ProfileLifecyclePage extends StatefulWidget {
       required this.pickFile,
       required this.releaseContent,
       required this.exportBackup,
+      this.readSavedYaml,
       required this.onSaved,
       this.initialSection,
       this.reviewSubscriptionUpdate,
@@ -92,6 +95,7 @@ class ProfileLifecyclePage extends StatefulWidget {
   final Future<PickedProfileView?> Function() pickFile;
   final Future<void> Function(ProfileContentLeaseView) releaseContent;
   final ProfileBackupExporter exportBackup;
+  final Future<String> Function(ProfileView profile)? readSavedYaml;
   final Future<void> Function(RuntimeMutationCommit) onSaved;
   final Future<void> Function(ProfileView profile)? onConnectProfile;
 
@@ -581,6 +585,10 @@ class _ProfileLifecyclePageState extends State<ProfileLifecyclePage>
       return _t('未能确认备份已导出。请检查保存位置后重试，当前配置不受影响。',
           'The backup export could not be confirmed. Check the save location and try again; the current configuration is unaffected.');
     }
+    if (operation == _ProfileOperation.exportRawYaml) {
+      return _t('未能确认原 YAML 已导出。请检查当前配置和保存位置。',
+          'YAML export could not be confirmed. Check the current profile and save location.');
+    }
     if (_profileUnavailable) {
       return _t('目标配置已不存在，本次保存未应用。可以返回并重新选择配置；不要重新提交原操作。',
           'The target configuration no longer exists. This save was not applied. Return and choose a configuration; do not submit the original operation anew.');
@@ -665,12 +673,10 @@ class _ProfileLifecyclePageState extends State<ProfileLifecyclePage>
       } else if (_pendingHandle == null) {
         _clearPending();
       }
-      // Backup export has no configuration commit to reconcile for a changed
-      // owner. Keep pending mutation handling intact, but do not describe an
-      // old export failure as a failure of the current configuration.
-      if (mounted &&
-          (operation != _ProfileOperation.exportBackup ||
-              epoch == _ownerEpoch)) {
+      // A file export has no configuration commit to reconcile for a new owner.
+      final exporting = operation == _ProfileOperation.exportBackup ||
+          operation == _ProfileOperation.exportRawYaml;
+      if (mounted && (!exporting || epoch == _ownerEpoch)) {
         setState(() {
           _failed = true;
           _message = _failureMessage(error, operation);
@@ -1095,6 +1101,34 @@ class _ProfileLifecyclePageState extends State<ProfileLifecyclePage>
     }
   }
 
+  Future<void> _exportRawYaml() async {
+    final profile = widget.profile;
+    final read = widget.readSavedYaml;
+    if (profile == null || read == null) return;
+    final epoch = _ownerEpoch;
+    bool current() =>
+        mounted &&
+        epoch == _ownerEpoch &&
+        widget.readSavedYaml != null &&
+        widget.profile?.contentSha256 == profile.contentSha256 &&
+        widget.profile?.sourceName == profile.sourceName;
+
+    final confirmed = await _confirm(
+        title: _t('导出原 YAML', 'Export raw YAML'),
+        content: Text(_t('原 YAML 文件包含代理服务器地址和凭据。文件未加密，请选择可信的保存位置。',
+            'The raw YAML file contains proxy server addresses and credentials. It is unencrypted. Choose a trusted save location.')),
+        confirmLabel: _t('选择保存位置', 'Choose location'));
+    if (!confirmed || !current()) return;
+    final yaml = await read(profile);
+    if (!current()) return;
+    final result = await widget.exportBackup(
+        yaml, profileYamlFileName(profile.sourceName));
+    if (!current()) return;
+    setState(() => _message = result.exported
+        ? _t('原 YAML 已导出。', 'Raw YAML exported.')
+        : _t('已取消导出原 YAML。', 'YAML export cancelled.'));
+  }
+
   Future<void> _restoreBackup() async {
     if (_createdProfileName != null || _profileMutationBlocked) return;
     final epoch = _ownerEpoch;
@@ -1143,6 +1177,7 @@ class _ProfileLifecyclePageState extends State<ProfileLifecyclePage>
         context: context,
         builder: (_) => _SubscriptionUrlDialog(
             initialUrl: source?.url ?? '',
+            connectionControlsBuilder: widget.connectionControlsBuilder,
             initialTrustedLanHttps: source?.trustedLanHttps ?? false));
     if (!mounted) return;
     if (choice == null) {
@@ -1504,6 +1539,11 @@ class _ProfileLifecyclePageState extends State<ProfileLifecyclePage>
               counterText: '',
               labelText: _t('HTTPS 订阅地址', 'HTTPS subscription URL')),
         ),
+        SubscriptionShareButton(
+          url: _importUrl.text.trim(),
+          enabled: !blocked,
+          connectionControlsBuilder: widget.connectionControlsBuilder,
+        ),
         if (_clipboardSubscription case final suggestion? when !blocked) ...[
           const SizedBox(height: 6),
           Align(
@@ -1800,6 +1840,13 @@ class _ProfileLifecyclePageState extends State<ProfileLifecyclePage>
                     ? _t('查看订阅更新', 'Review subscription update')
                     : _t('检查更新', 'Check for updates')),
               ),
+            if (state.subscription case final source?
+                when source.url != source.displayUrl)
+              SubscriptionShareButton(
+                url: source.url,
+                enabled: !blocked,
+                connectionControlsBuilder: widget.connectionControlsBuilder,
+              ),
             TextButton(
                 onPressed: blocked || _profileMutationBlocked
                     ? null
@@ -1821,14 +1868,30 @@ class _ProfileLifecyclePageState extends State<ProfileLifecyclePage>
           title: _t('保存一份备份', 'Keep a backup'),
           body: _t('每份备份包含一份已保存配置及其策略、规则和应用范围。',
               'Each backup contains one saved configuration, its policies, rules, and application scope.'),
-          action: OutlinedButton.icon(
-            onPressed: blocked || state == null
-                ? null
-                : () =>
-                    _run(_backup, operation: _ProfileOperation.exportBackup),
-            icon: const Icon(Icons.file_upload_outlined),
-            label: Text(_t('导出备份', 'Export backup')),
-          ),
+          action: Wrap(
+              alignment: WrapAlignment.end,
+              spacing: 8,
+              runSpacing: 4,
+              children: [
+                OutlinedButton.icon(
+                  onPressed: blocked || state == null
+                      ? null
+                      : () => _run(_backup,
+                          operation: _ProfileOperation.exportBackup),
+                  icon: const Icon(Icons.file_upload_outlined),
+                  label: Text(_t('导出备份', 'Export backup')),
+                ),
+                if (widget.profile != null)
+                  OutlinedButton.icon(
+                    key: const Key('profile-export-raw-yaml'),
+                    onPressed: blocked || widget.readSavedYaml == null
+                        ? null
+                        : () => _run(_exportRawYaml,
+                            operation: _ProfileOperation.exportRawYaml),
+                    icon: const Icon(Icons.file_download_outlined),
+                    label: Text(_t('导出原 YAML', 'Export raw YAML')),
+                  ),
+              ]),
         ),
         const SizedBox(height: 16),
         ExperienceMessage(
@@ -1945,9 +2008,12 @@ Uri? _subscriptionUri(String url) {
 /// the exit transition while a pending-save or tunnel status update rebuilds.
 class _SubscriptionUrlDialog extends StatefulWidget {
   const _SubscriptionUrlDialog(
-      {required this.initialUrl, required this.initialTrustedLanHttps});
+      {required this.initialUrl,
+      required this.initialTrustedLanHttps,
+      this.connectionControlsBuilder});
   final String initialUrl;
   final bool initialTrustedLanHttps;
+  final ConnectionControlsBuilder? connectionControlsBuilder;
 
   @override
   State<_SubscriptionUrlDialog> createState() => _SubscriptionUrlDialogState();
@@ -2004,6 +2070,10 @@ class _SubscriptionUrlDialogState extends State<_SubscriptionUrlDialog> {
                     errorText: _addressError),
                 minLines: 1,
                 maxLines: 4),
+            SubscriptionShareButton(
+              url: _controller.text.trim(),
+              connectionControlsBuilder: widget.connectionControlsBuilder,
+            ),
             _TrustedLanSubscriptionChoice(
                 value: _trustedLanHttps,
                 onChanged: _controller.text.trim().isEmpty

@@ -278,6 +278,100 @@ List<pb.RuntimeDNSRetainedRecord> recordsWithObscuredFailure(DnsHost host) => [
 
 void main() {
   setUpAll(loadProductTestFonts);
+  for (final size in [const Size(360, 640), const Size(1070, 760)]) {
+    for (final scale in [1.0, 1.3]) {
+      for (final language in AppLanguage.values) {
+        testWidgets(
+            'filters retained DNS records at $size / $scale / ${language.name}',
+            (tester) async {
+          tester.view.devicePixelRatio = 1;
+          tester.view.physicalSize = size;
+          tester.platformDispatcher.textScaleFactorTestValue = scale;
+          addTearDown(tester.view.reset);
+          addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+          final zh = language == AppLanguage.zh;
+          final host = DnsHost();
+          final resolved = record(host.now,
+              host: 'cache.example',
+              query: 28,
+              outcome: 'resolved',
+              failure: '',
+              operation: 'dns:2');
+          resolved.event.addresses.add('2001:db8::42');
+          final failed = record(host.now, host: 'edge.example');
+          failed.event
+            ..addressesOmitted = true
+            ..addresses.add('192.0.2.123');
+          host.records = [failed, resolved];
+          await open(tester, host, language: language);
+          final field = find.byKey(const Key('dns-diagnostics-search'));
+          Finder count(int n) =>
+              find.text(zh ? '显示 $n / 共 2 条' : 'Showing $n of 2 records');
+          final clearLabel = zh ? '清除筛选' : 'Clear filter';
+          expect(count(2), findsOneWidget);
+          for (final (term, expected) in [
+            (' EDGe ', 0),
+            ('DB8::42', 1),
+            ('A', 0),
+            ('aaaa', 1),
+            ('TimeOut', 0),
+            ('RESOLVED', 1),
+            (zh ? '未在期限内' : 'within its deadline', 0),
+          ]) {
+            await tester.enterText(field, term);
+            await tester.pumpAndSettle();
+            expect(count(1), findsOneWidget);
+            expect(
+                find.byKey(ValueKey('dns-record-$expected')), findsOneWidget);
+            expect(find.byKey(ValueKey('dns-record-${1 - expected}')),
+                findsNothing);
+          }
+          await tester.tap(find.byTooltip(clearLabel));
+          await tester.pumpAndSettle();
+          expect(count(2), findsOneWidget);
+          await tester.enterText(field, '192.0.2.123');
+          await tester.pumpAndSettle();
+          expect(count(0), findsOneWidget);
+          expect(find.text(zh ? '没有匹配的 DNS 记录' : 'No matching DNS records'),
+              findsOneWidget);
+          await tester.ensureVisible(find.text(clearLabel));
+          await tester.tap(find.text(clearLabel));
+          await tester.pumpAndSettle();
+          expect(tester.widget<TextField>(field).controller!.text, isEmpty);
+          expect(count(2), findsOneWidget);
+          expect(host.reads, [null]);
+          expect(host.prepares, 0);
+          expect(host.begins, 0);
+          expect(tester.takeException(), isNull);
+        });
+      }
+    }
+  }
+
+  testWidgets(
+      'a filter with no loaded matches still allows reading the next page',
+      (tester) async {
+    final host = DnsHost()..readReply = Completer();
+    host.records = [
+      record(host.now, host: 'first.example'),
+      record(host.now, host: 'second.example', operation: 'dns:2'),
+    ];
+    host.readReply!
+        .complete(host.page(next: 'next', items: [host.records.first]));
+    await open(tester, host);
+    await tester.enterText(
+        find.byKey(const Key('dns-diagnostics-search')), 'second');
+    await tester.pumpAndSettle();
+    expect(find.text('Showing 0 of 2 records'), findsOneWidget);
+    expect(find.textContaining('1 loaded'), findsOneWidget);
+    host.readReply = Completer()
+      ..complete(host.page(offset: 1, items: [host.records.last]));
+    await tap(tester, const Key('dns-records-more'));
+    expect(find.text('Showing 1 of 2 records'), findsOneWidget);
+    expect(find.text('second.example'), findsOneWidget);
+    expect(host.reads, [null, 'next']);
+  });
+
   for (final language in AppLanguage.values) {
     testWidgets(
         'eligible fourth failure is visible before newer context records in ${language.name}',

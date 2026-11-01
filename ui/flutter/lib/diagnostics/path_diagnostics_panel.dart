@@ -65,6 +65,8 @@ class PathDiagnosticsPanel extends StatelessWidget {
       exportingDiagnostics: exportingDiagnostics,
     );
     final action = panel.action;
+    final probing =
+        panel.primaryAction == PathDiagnosticsPrimaryActionKind.probePaths;
     final timings = panel.resultItems
         .where((item) => item.ok && item.delayMs >= 0)
         .map((item) => item.delayMs);
@@ -115,24 +117,21 @@ class PathDiagnosticsPanel extends StatelessWidget {
                           : const Icon(Icons.ios_share_outlined),
                       label: Text(t.exportDiagnostics),
                     ),
-                  if (panel.primaryAction ==
-                      PathDiagnosticsPrimaryActionKind.probePaths)
+                  if (probing || showTunnelActions)
                     FilledButton.icon(
-                      onPressed: panel.primaryActionEnabled ? onProbe : null,
-                      icon: const Icon(Icons.speed_outlined),
-                      label: Text(t.probePaths),
-                    )
-                  else if (showTunnelActions)
-                    FilledButton.icon(
-                      onPressed:
-                          panel.primaryActionEnabled ? onStartTunnel : null,
+                      onPressed: panel.primaryActionEnabled
+                          ? (probing ? onProbe : onStartTunnel)
+                          : null,
                       icon: panel.primaryActionShowsProgress
                           ? const SizedBox.square(
                               dimension: 18,
                               child: CircularProgressIndicator(strokeWidth: 2),
                             )
-                          : Icon(startTunnelIcon(action)),
-                      label: Text(startTunnelLabel(t, action)),
+                          : Icon(probing
+                              ? Icons.speed_outlined
+                              : startTunnelIcon(action)),
+                      label: Text(
+                          probing ? t.probePaths : startTunnelLabel(t, action)),
                     ),
                   if (showTunnelActions && panel.showSecondaryAction)
                     OutlinedButton.icon(
@@ -189,6 +188,10 @@ class PathDiagnosticsPanel extends StatelessWidget {
               border: const OutlineInputBorder(),
             ),
             keyboardType: TextInputType.url,
+            textInputAction: TextInputAction.go,
+            onSubmitted: (_) {
+              if (probing && panel.primaryActionEnabled) onProbe();
+            },
           ),
           const SizedBox(height: 8),
           Wrap(

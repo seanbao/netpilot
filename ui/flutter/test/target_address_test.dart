@@ -9,6 +9,16 @@ import 'package:netpilot/bridge/target_evidence_models.dart';
 import 'support/product_test_fonts.dart';
 
 void main() {
+  test('copyable endpoints preserve IPv6 brackets only with a port', () {
+    String endpoint(String host, int port) => targetEndpoint(TargetIdentityView(
+        value: host,
+        port: port,
+        kind: 'ipv6',
+        protocol: 'tcp',
+        family: 'ipv6'));
+    expect(endpoint('2001:db8::1', 8443), '[2001:db8::1]:8443');
+    expect(endpoint('2001:db8::1', 0), '2001:db8::1');
+  });
   TestWidgetsFlutterBinding.ensureInitialized();
   setUpAll(loadProductTestFonts);
   for (final language in AppLanguage.values) {

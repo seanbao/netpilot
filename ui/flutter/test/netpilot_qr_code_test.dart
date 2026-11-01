@@ -75,7 +75,9 @@ void main() {
       expect(
           NetPilotQrMatrix.encode('a' * (maxBytes[i - 1] + 1)).version, i + 1);
     }
-    expect(() => NetPilotQrMatrix.encode('a' * 107), throwsArgumentError);
+    expect(NetPilotQrMatrix.encode('a' * 107).version, 7);
+    expect(NetPilotQrMatrix.encode('a' * 2331).version, 40);
+    expect(NetPilotQrMatrix.tryEncode('a' * 2332), isNull);
   });
 
   test('UTF-8 ECI 26 preserves byte counts and capacity at every version', () {
@@ -83,15 +85,13 @@ void main() {
     for (final (index, capacity) in maxBytes.indexed) {
       final text = 'é${'a' * (capacity - 2)}';
       expect(NetPilotQrMatrix.encode(text).version, index + 1);
-      if (index < 5) {
-        expect(NetPilotQrMatrix.encode('${text}a').version, index + 2);
-      } else {
-        expect(() => NetPilotQrMatrix.encode('${text}a'), throwsArgumentError);
-      }
+      expect(NetPilotQrMatrix.encode('${text}a').version, index + 2);
     }
+    expect(NetPilotQrMatrix.tryEncode('é${'a' * 2329}'), isNull);
   });
 
-  test('all versions agree module-for-module with independent byte-M vectors',
+  test(
+      'short and long payloads agree module-for-module with independent byte-M vectors',
       () {
     final payloads = [
       'a' * 14,
@@ -103,6 +103,9 @@ void main() {
       'http://a.co/é',
       'é☕',
       '你好🌐',
+      for (final bytes in [122, 152, 213, 360, 1538, 2331]) 'a' * bytes,
+      'é${'a' * 210}',
+      'é${'a' * 2328}',
     ];
     final actual = payloads.map((payload) {
       final qr = NetPilotQrMatrix.encode(payload);
@@ -193,4 +196,14 @@ const _referenceMatrices = [
   'f11fd626bd3c86ce1a1978e3ef584b938443e73be34022962692cd109af8b70c',
   '7d57eeb8e09c418a6775cc6bde834ae3d830236de569d9beee76a5ca55e81ce3',
   '82a56a42b7834fee2cbb5be5a3ef0910aa049b9a68080bb0fce6a0e49beacc50',
+  // Longer subscription payloads cover mixed block sizes, version bits,
+  // 16-bit byte counts, and the special alignment spacing of version 32.
+  'ff238b99270cdf407447ef40e96034ea3adb798a82087853bdb59ca428765098',
+  'c31dd29aaa269e297428b204be38772647f351f9a6304f7e8723be49db27fd96',
+  '468f60ed6bdfcb471de5b8f34a516ccd0c26e917944ebd05aa2af8bfd9d18abe',
+  '54324bd58952729868127c07aae1c8e87d17235ff7a77838a5011b082031ad76',
+  'b368b5dd41f4bd1a00e374b5b39ee7b05a1f4134b75762a1703fda1018e0aefe',
+  '4e5ed25872e62d04f38fcf43b93fe9266d287c1b5d69f9b6c42c610e4bf10a6e',
+  '7f3df6709b8a4e4c4ce17b64904062626fba5a597cef27b432e8365753c6d637',
+  '104cc8c1719bb9dd52e8685da6dcc030fd3da25feea1a32abb6b167680e3dab5',
 ];

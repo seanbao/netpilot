@@ -109,7 +109,7 @@ Finder _row(String endpoint) => find.descendant(
 const _detailKey = Key('live-connection-master-detail');
 const _routeKey = Key('network-line-adjust-routing');
 const _manageKey = Key('network-line-app-scope');
-const _copyKey = Key('network-line-copy');
+const _copyKey = Key('target-copy-endpoint');
 final _sheet = find.byType(BottomSheet);
 
 void main() {
@@ -681,7 +681,7 @@ void main() {
             .single
             .arguments,
         {'text': 'download.example:443'});
-    expect(find.text('Destination copied').hitTestable(), findsOneWidget);
+    expect(find.text('Target copied').hitTestable(), findsOneWidget);
     expect(_sheet, findsOneWidget);
     expect(tester.takeException(), isNull);
   });

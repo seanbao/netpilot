@@ -1,13 +1,36 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../app_strings.dart';
+import '../bridge/control_v1_transport.dart' show writePlatformClipboardText;
 import '../bridge/target_evidence_models.dart';
+import '../design/netpilot_haptics.dart';
 
 String targetText(BuildContext context, String zh, String en) =>
     context.appLanguage == AppLanguage.zh ? zh : en;
 
 String targetEndpoint(TargetIdentityView target) =>
-    formatHostPort(target.value, target.port);
+    target.port == 0 ? target.value : formatHostPort(target.value, target.port);
+
+Future<void> copyTargetEndpoint(BuildContext context, TargetIdentityView target,
+    {NetPilotHaptics haptics = const NetPilotHaptics()}) async {
+  unawaited(haptics.selection());
+  var copied = false;
+  try {
+    await writePlatformClipboardText(targetEndpoint(target));
+    copied = true;
+  } catch (_) {
+    // The platform may refuse a clipboard write when the app loses focus.
+  }
+  if (!context.mounted) return;
+  final message = copied
+      ? targetText(context, '已复制目标地址', 'Target copied')
+      : targetText(context, '未能复制目标地址', 'Could not copy target');
+  ScaffoldMessenger.of(context)
+    ..hideCurrentSnackBar()
+    ..showSnackBar(SnackBar(content: Text(message)));
+}
 
 String formatHostPort(String host, int port) =>
     '${host.contains(':') ? '[$host]' : host}:$port';

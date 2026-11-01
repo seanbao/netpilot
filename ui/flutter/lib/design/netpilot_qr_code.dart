@@ -5,7 +5,7 @@ import 'package:flutter/material.dart';
 
 import '../app/netpilot_theme.dart';
 
-/// QR Code Model 2, byte mode, error correction M, versions 1–6.
+/// QR Code Model 2, byte mode, error correction M.
 class NetPilotQrMatrix {
   NetPilotQrMatrix._(this.version, this._modules);
 
@@ -15,53 +15,88 @@ class NetPilotQrMatrix {
   int get size => _modules.length;
   bool isDark(int x, int y) => _modules[y][x];
 
-  factory NetPilotQrMatrix.encode(String text) {
+  factory NetPilotQrMatrix.encode(String text) =>
+      tryEncode(text) ?? (throw ArgumentError('Text exceeds QR capacity'));
+
+  static NetPilotQrMatrix? tryEncode(String text) {
     final bytes = utf8.encode(text);
     final utf8Eci = bytes.any((byte) => byte >= 0x80);
-    final headerBytes = utf8Eci ? 3 : 2;
-    final index = _blockLayouts.indexWhere(
-      (layout) =>
-          bytes.length + headerBytes <= layout.blocks * layout.dataPerBlock,
-    );
-    if (index == -1) throw ArgumentError('QR data exceeds version 6 capacity');
-    final (
-      blocks: blocks,
-      dataPerBlock: dataPerBlock,
-      eccPerBlock: eccPerBlock
-    ) = _blockLayouts[index];
-    final version = index + 1;
-    final codewords =
-        _encodeCodewords(bytes, blocks, dataPerBlock, eccPerBlock, utf8Eci);
-    final pattern = _QrPattern(version);
-    return NetPilotQrMatrix._(version, pattern.placeData(codewords));
+    for (final (index, layout) in _blockLayouts.indexed) {
+      final version = index + 1;
+      final longCount = version >= 10;
+      final headerBytes = (utf8Eci ? 3 : 2) + (longCount ? 1 : 0);
+      final (blocks, capacity, eccPerBlock) = layout;
+      if (bytes.length + headerBytes > capacity) continue;
+      final codewords = _encodeCodewords(bytes, blocks, capacity, eccPerBlock,
+          utf8Eci: utf8Eci, longCount: longCount);
+      return NetPilotQrMatrix._(
+          version, _QrPattern(version).placeData(codewords));
+    }
+    return null;
   }
 }
 
-// All blocks within one of these M-level versions have the same length.
-const _blockLayouts = [
-  (blocks: 1, dataPerBlock: 16, eccPerBlock: 10),
-  (blocks: 1, dataPerBlock: 28, eccPerBlock: 16),
-  (blocks: 1, dataPerBlock: 44, eccPerBlock: 26),
-  (blocks: 2, dataPerBlock: 32, eccPerBlock: 18),
-  (blocks: 2, dataPerBlock: 43, eccPerBlock: 24),
-  (blocks: 4, dataPerBlock: 27, eccPerBlock: 16),
+// Level-M Reed–Solomon layout by version: blocks, total data bytes, ECC bytes per block.
+const _blockLayouts = <(int, int, int)>[
+  (1, 16, 10),
+  (1, 28, 16),
+  (1, 44, 26),
+  (2, 64, 18),
+  (2, 86, 24),
+  (4, 108, 16),
+  (4, 124, 18),
+  (4, 154, 22),
+  (5, 182, 22),
+  (5, 216, 26),
+  (5, 254, 30),
+  (8, 290, 22),
+  (9, 334, 22),
+  (9, 365, 24),
+  (10, 415, 24),
+  (10, 453, 28),
+  (11, 507, 28),
+  (13, 563, 26),
+  (14, 627, 26),
+  (16, 669, 26),
+  (17, 714, 26),
+  (17, 782, 28),
+  (18, 860, 28),
+  (20, 914, 28),
+  (21, 1000, 28),
+  (23, 1062, 28),
+  (25, 1128, 28),
+  (26, 1193, 28),
+  (28, 1267, 28),
+  (29, 1373, 28),
+  (31, 1455, 28),
+  (33, 1541, 28),
+  (35, 1631, 28),
+  (37, 1725, 28),
+  (38, 1812, 28),
+  (40, 1914, 28),
+  (43, 1992, 28),
+  (45, 2102, 28),
+  (47, 2216, 28),
+  (49, 2334, 28),
 ];
 
 List<int> _encodeCodewords(
-  List<int> bytes,
-  int blocks,
-  int dataPerBlock,
-  int eccPerBlock,
-  bool utf8Eci,
-) {
-  final capacity = blocks * dataPerBlock;
+    List<int> bytes, int blocks, int capacity, int eccPerBlock,
+    {required bool utf8Eci, required bool longCount}) {
   final data = <int>[];
   if (utf8Eci) {
     // ECI (0111), assignment 26 (00011010), byte mode (0100), then the byte count.
-    data.addAll([0x71, 0xa4, bytes.length, ...bytes]);
+    data.addAll([
+      0x71,
+      0xa4,
+      if (longCount) bytes.length >> 8,
+      bytes.length & 0xff,
+      ...bytes
+    ]);
     if (data.length < capacity) data.add(0); // Terminator and byte alignment.
   } else {
-    data.add(0x40 | (bytes.length >> 4));
+    data.add(0x40 | (bytes.length >> (longCount ? 12 : 4)));
+    if (longCount) data.add((bytes.length >> 4) & 0xff);
     var highNibble = (bytes.length & 15) << 4;
     for (final byte in bytes) {
       data.add(highNibble | (byte >> 4));
@@ -74,15 +109,22 @@ List<int> _encodeCodewords(
   }
 
   final generator = _reedSolomonGenerator(eccPerBlock);
-  final errorCorrection = [
-    for (var i = 0; i < blocks; i++)
-      _reedSolomonRemainder(
-          data.sublist(i * dataPerBlock, (i + 1) * dataPerBlock), generator),
-  ];
+  final shortLength = capacity ~/ blocks;
+  final shortBlocks = blocks - capacity % blocks;
+  final dataBlocks = <List<int>>[];
+  final errorCorrection = <List<int>>[];
+  var offset = 0;
+  for (var i = 0; i < blocks; i++) {
+    final length = shortLength + (i < shortBlocks ? 0 : 1);
+    final block = data.sublist(offset, offset + length);
+    dataBlocks.add(block);
+    errorCorrection.add(_reedSolomonRemainder(block, generator));
+    offset += length;
+  }
   return [
-    for (var i = 0; i < dataPerBlock; i++)
-      for (var block = 0; block < blocks; block++)
-        data[block * dataPerBlock + i],
+    for (var i = 0; i < dataBlocks.last.length; i++)
+      for (final block in dataBlocks)
+        if (i < block.length) block[i],
     for (var i = 0; i < eccPerBlock; i++)
       for (final block in errorCorrection) block[i],
   ];
@@ -138,12 +180,38 @@ class _QrPattern {
     _finder(size - 4, 3);
     _finder(3, size - 4);
     if (version > 1) {
-      final center = size - 7;
-      for (var dy = -2; dy <= 2; dy++) {
-        for (var dx = -2; dx <= 2; dx++) {
-          _function(
-              center + dx, center + dy, math.max(dx.abs(), dy.abs()) != 1);
+      final count = version ~/ 7 + 2;
+      final step =
+          version == 32 ? 26 : ((size - 13) / (2 * (count - 1))).ceil() * 2;
+      final centers = [
+        6,
+        for (var i = count - 2; i >= 0; i--) size - 7 - i * step
+      ];
+      for (final y in centers) {
+        for (final x in centers) {
+          if (x == 6 && (y == 6 || y == centers.last) ||
+              y == 6 && x == centers.last) {
+            continue;
+          }
+          for (var dy = -2; dy <= 2; dy++) {
+            for (var dx = -2; dx <= 2; dx++) {
+              _function(x + dx, y + dy, math.max(dx.abs(), dy.abs()) != 1);
+            }
+          }
         }
+      }
+    }
+    if (version >= 7) {
+      // BCH(18,6) version information appears beside both outer finders.
+      var remainder = version << 12;
+      for (var bit = 17; bit >= 12; bit--) {
+        if ((remainder >> bit).isOdd) remainder ^= 0x1f25 << (bit - 12);
+      }
+      final word = (version << 12) | remainder;
+      for (var i = 0; i < 18; i++) {
+        final x = size - 11 + i % 3, y = i ~/ 3;
+        _function(x, y, (word >> i).isOdd);
+        _function(y, x, (word >> i).isOdd);
       }
     }
     _format(0, _function);

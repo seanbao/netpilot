@@ -70,9 +70,9 @@ class TargetDiagnosisCard extends StatelessWidget {
         ),
       _ => (
           copyTarget,
-          text('复制目标', 'Copy destination'),
+          text('复制目标', 'Copy target'),
           Icons.copy_rounded,
-          const Key('network-line-copy')
+          const Key('target-copy-endpoint')
         ),
     };
     final path = exitPath;

@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import '../bridge/models.dart';
 import '../diagnostics/value_formatters.dart';
 
@@ -35,6 +37,35 @@ String profilePresentationName(String sourceName) {
     presented = candidate;
   }
   return presented;
+}
+
+/// A portable document name for the platform save dialog.
+String profileYamlFileName(String sourceName) {
+  final uri = Uri.tryParse(sourceName);
+  final leaf =
+      uri != null && uri.hasAuthority && {'http', 'https'}.contains(uri.scheme)
+          ? uri.host
+          : sourceName.split(RegExp(r'[/\\]')).last;
+  var stem = profilePresentationName(leaf)
+      .replaceAll(RegExp(r'[^\p{L}\p{M}\p{N} ._-]+', unicode: true), '_')
+      .replaceFirst(RegExp(r'^[. ]+'), '');
+  if (RegExp(r'^(con|prn|aux|nul|(?:com|lpt)[1-9¹²³])(?:\.|$)',
+          caseSensitive: false)
+      .hasMatch(stem)) {
+    stem = '_$stem';
+  }
+  // The save broker allows 255 UTF-8 bytes, including ".yaml".
+  final bytes = utf8.encode(stem);
+  if (bytes.length > 250) {
+    var end = 250;
+    while ((bytes[end] & 0xc0) == 0x80) {
+      end--;
+    }
+    stem = utf8.decode(bytes.sublist(0, end));
+  }
+  stem = stem.replaceFirst(RegExp(r'[. ]+$'), '');
+  if (stem.isEmpty) stem = 'profile';
+  return '$stem.yaml';
 }
 
 /// Only ambiguous menu labels need a second line. Identical imports can even

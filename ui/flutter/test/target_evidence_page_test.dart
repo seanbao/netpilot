@@ -9,6 +9,7 @@ import 'package:netpilot/bridge/control_v1_enhancement_target_cache.dart';
 import 'support/enhancement_cache_fixtures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/semantics.dart';
+import 'package:flutter/services.dart' show PlatformException, SystemChannels;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:netpilot/activity/target_evidence_page.dart';
 import 'package:netpilot/activity/target_details_page.dart';
@@ -47,6 +48,58 @@ import 'ordinary_target_observation_page_test.dart'
     show ordinaryDetails, ordinaryEvent;
 
 void main() {
+  testWidgets(
+      'target details copies the endpoint and reports clipboard refusal',
+      (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(360, 640);
+    addTearDown(tester.view.reset);
+    final writes = <String>[];
+    var denied = false;
+    final messenger = tester.binding.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+      if (call.method == 'Clipboard.setData') {
+        if (denied) throw PlatformException(code: 'denied');
+        writes.add(call.arguments['text'] as String);
+      }
+      return null;
+    });
+    addTearDown(() =>
+        messenger.setMockMethodCallHandler(SystemChannels.platform, null));
+    await tester.pumpWidget(
+        _app(TargetEvidenceFixtureClient(), details: true, scale: 1.3));
+    await tester.pumpAndSettle();
+    final button = find.byKey(const Key('target-copy-endpoint'));
+    expect(find.byTooltip('Copy target'), findsOneWidget);
+    expect(tester.getSize(button).shortestSide, greaterThanOrEqualTo(48));
+    await tester.tap(button);
+    await tester.pumpAndSettle();
+    expect(writes, ['example.test:443']);
+    expect(find.text('Target copied'), findsOneWidget);
+    denied = true;
+    await tester.tap(button);
+    await tester.pumpAndSettle();
+    expect(find.text('Could not copy target'), findsOneWidget);
+    expect(writes, hasLength(1));
+    denied = false;
+    tester.view.physicalSize = const Size(1070, 760);
+    await tester.pumpWidget(
+        _app(TargetEvidenceFixtureClient(), inlineDetails: true, scale: 1.3));
+    await tester.pumpAndSettle();
+    expect(
+        tester
+            .widget<TargetDetailsPage>(find.byType(TargetDetailsPage))
+            .embedded,
+        isTrue);
+    await _tap(tester, find.byKey(const Key('target-troubleshoot')));
+    await _reveal(tester, button);
+    expect(tester.getSize(button).shortestSide, greaterThanOrEqualTo(48));
+    await tester.tap(button);
+    await tester.pumpAndSettle();
+    expect(writes, ['example.test:443', 'example.test:443']);
+    expect(tester.takeException(), isNull);
+  });
+
   for (final language in AppLanguage.values) {
     for (final scale in [1.0, 1.2, 1.3]) {
       testWidgets(

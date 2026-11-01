@@ -1160,6 +1160,13 @@ class _TargetDetailsPageState extends State<TargetDetailsPage> {
                 ),
               )
             : null;
+    final copyButton = IconButton(
+        key: const Key('target-copy-endpoint'),
+        constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
+        visualDensity: VisualDensity.standard,
+        tooltip: text('复制目标', 'Copy target'),
+        onPressed: () => copyTargetEndpoint(context, widget.target),
+        icon: const Icon(Icons.copy_rounded, size: 20));
     final refreshButton = IconButton(
         key: const Key('target-details-refresh'),
         tooltip: text('重新读取记录', 'Reload records'),
@@ -1250,7 +1257,7 @@ class _TargetDetailsPageState extends State<TargetDetailsPage> {
                       ? 104
                       : 56,
                   title: Text(text('目标详情', 'Target details')),
-                  actions: [refreshButton],
+                  actions: [copyButton, refreshButton],
                 ),
           body: SafeArea(
             child: ConnectionPageBody(
@@ -1474,6 +1481,18 @@ class _TargetDetailsPageState extends State<TargetDetailsPage> {
                                     '这里管理这个目标的保留记录。需要检查线路时，请使用“检查访问”。',
                                     'Manage this target’s retained records here. Use Check access to inspect available routes.')),
                               ),
+                              if (widget.embedded)
+                                TextButton.icon(
+                                  key: const Key('target-copy-endpoint'),
+                                  style: TextButton.styleFrom(
+                                      minimumSize: const Size(48, 48),
+                                      visualDensity: VisualDensity.standard),
+                                  onPressed: () => copyTargetEndpoint(
+                                      context, widget.target),
+                                  icon:
+                                      const Icon(Icons.copy_rounded, size: 20),
+                                  label: Text(text('复制目标', 'Copy target')),
+                                ),
                               const SizedBox(height: 12),
                               OutlinedButton(
                                   key: const Key('target-clear'),

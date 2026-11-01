@@ -15,6 +15,22 @@ extension HomeProfileActions on HomeController {
           String content, String fileName) =>
       _bridge.exportDiagnostics(content, fileName: fileName);
 
+  bool get canExportProfileYaml =>
+      isActive && !_operation.busy && !_profileEditor.hasUnsavedChanges;
+
+  Future<String> readSavedProfileYaml(ProfileView profile) async {
+    final saved = await _bridge.getProfileContent(profile.id,
+        expectedContentSha256: profile.contentSha256);
+    final current = _workspace.profile;
+    if (!canExportProfileYaml ||
+        current?.id != profile.id ||
+        current?.contentSha256 != profile.contentSha256 ||
+        current?.sourceName != profile.sourceName) {
+      throw StateError('The selected saved profile changed during export.');
+    }
+    return saved.content;
+  }
+
   Future<void> synchronizeProfileMaintenanceCommit(
       RuntimeMutationCommit commit) async {
     if (!isActive) return;

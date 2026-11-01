@@ -189,6 +189,9 @@ class HomePagePresenter {
           pickFile: controller.pickProfileBackupFile,
           releaseContent: controller.releaseProfileBackupContent,
           exportBackup: controller.exportProfileBackup,
+          readSavedYaml: controller.canExportProfileYaml
+              ? controller.readSavedProfileYaml
+              : null,
           onSaved: controller.synchronizeProfileMaintenanceCommit,
           onConnectProfile: (created) async {
             final selected = controller.state.profile;

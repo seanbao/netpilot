@@ -85,8 +85,7 @@ PathDiagnosticsPanelModel pathDiagnosticsPanelModel({
     primaryAction: primaryAction,
     primaryActionEnabled: action.isRunning ? !busy : action.canStart,
     primaryActionShowsProgress:
-        primaryAction == PathDiagnosticsPrimaryActionKind.startTunnel &&
-            (action.isPending || action.isPreparingStart),
+        action.isRunning ? busy : action.isPending || action.isPreparingStart,
     exportDiagnosticsEnabled: !busy && !exportingDiagnostics,
     exportDiagnosticsInProgress: exportingDiagnostics,
     showSecondaryAction: action.hasCancelableStart || action.isError,

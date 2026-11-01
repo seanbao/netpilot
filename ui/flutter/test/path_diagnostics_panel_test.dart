@@ -7,6 +7,61 @@ import 'package:netpilot/diagnostics/path_diagnostics_panel.dart';
 import 'support/tunnel_status_fixtures.dart';
 
 void main() {
+  testWidgets('Go submits only an enabled probe and busy probes show progress',
+      (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(360, 640);
+    tester.platformDispatcher.textScaleFactorTestValue = 1.3;
+    addTearDown(tester.view.reset);
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    final controller = TextEditingController();
+    addTearDown(controller.dispose);
+    final submitted = <String>[];
+    Widget panel({required bool busy, required bool running}) =>
+        _wrap(PathDiagnosticsPanel(
+          profile: _profile(),
+          busy: busy,
+          tunnelStatus: tunnelStatusFixture(
+              state: running
+                  ? TunnelLifecycleStateView.running
+                  : TunnelLifecycleStateView.stopped,
+              controlEndpointActive: running),
+          hostDiagnostics: null,
+          probeUrlController: controller,
+          result: null,
+          onProbe: () => submitted.add(controller.text),
+          onStartTunnel: () => fail('Keyboard submit started the tunnel'),
+          onStopTunnel: () {},
+          exportingDiagnostics: false,
+          onExportDiagnostics: () {},
+          onOpenAppSettings: () {},
+          onOpenBatterySettings: () {},
+        ));
+
+    final field = find.byType(TextField);
+    const url = 'https://probe.example/path';
+    await tester.pumpWidget(panel(busy: false, running: true));
+    await tester.ensureVisible(field);
+    await tester.enterText(field, url);
+    expect(tester.widget<TextField>(field).textInputAction, TextInputAction.go);
+    await tester.testTextInput.receiveAction(TextInputAction.go);
+    expect(submitted, [url]);
+
+    await tester.pumpWidget(panel(busy: true, running: true));
+    final button = find.ancestor(
+        of: find.text('探测路径'), matching: find.bySubtype<FilledButton>());
+    final spinner = find.descendant(
+        of: button, matching: find.byType(CircularProgressIndicator));
+    expect(tester.getSize(spinner), const Size.square(18));
+    expect(tester.widget<FilledButton>(button).onPressed, isNull);
+    tester.widget<TextField>(field).onSubmitted!(url);
+    await tester.pumpWidget(panel(busy: false, running: false));
+    await tester.showKeyboard(field);
+    await tester.testTextInput.receiveAction(TextInputAction.go);
+    expect(submitted, [url]);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('path measurements keep their animation across a reordered read',
       (tester) async {
     final controller = TextEditingController(text: 'https://example.com');
