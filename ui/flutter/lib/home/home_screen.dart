@@ -32,6 +32,8 @@ class HomeScreen extends StatefulWidget {
     this.controllerFactory,
     this.enableDevelopmentSampleProfile = false,
     this.androidLaunchHandoffs,
+    this.desktopLaunchHandoffs,
+    this.onQuit,
   })  : controller = null,
         assert((bridge == null) != (controllerFactory == null));
 
@@ -39,7 +41,9 @@ class HomeScreen extends StatefulWidget {
       {super.key,
       required HomeController this.controller,
       this.enableDevelopmentSampleProfile = false,
-      this.androidLaunchHandoffs})
+      this.androidLaunchHandoffs,
+      this.desktopLaunchHandoffs,
+      this.onQuit})
       : bridge = null,
         controllerFactory = null;
 
@@ -48,6 +52,8 @@ class HomeScreen extends StatefulWidget {
   final HomeController? controller;
   final bool enableDevelopmentSampleProfile;
   final Stream<AndroidLaunchDelivery>? androidLaunchHandoffs;
+  final Stream<AndroidLaunchDelivery>? desktopLaunchHandoffs;
+  final VoidCallback? onQuit;
 
   @override
   State<HomeScreen> createState() => _HomeScreenState();
@@ -55,10 +61,10 @@ class HomeScreen extends StatefulWidget {
 
 class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   late final HomeController _controller;
-  StreamSubscription<AndroidLaunchDelivery>? _androidLaunchSubscription;
-  int _latestAndroidLaunchId = 0;
-  int _presentedAndroidLaunchId = 0;
-  Future<void>? _androidYamlImport;
+  StreamSubscription<AndroidLaunchDelivery>? _launchSubscription;
+  int _latestLaunchId = 0;
+  int _presentedLaunchId = 0;
+  Future<void>? _yamlImport;
   final _activityBrowseStorage = PageStorageBucket();
   PageStorageBucket? _recentProblemsBrowseStorage;
   bool _spatialAccess = false;
@@ -104,34 +110,37 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
             route.popDisposition == RoutePopDisposition.doNotPop,
       );
 
-  bool _currentAndroidLaunch(int id) => mounted && id == _latestAndroidLaunchId;
+  bool _currentLaunch(int id) => mounted && id == _latestLaunchId;
 
   Future<void> _acknowledgeAfterPresentation(int id) async {
-    if (!_currentAndroidLaunch(id) || _presentedAndroidLaunchId == id) return;
+    if (widget.androidLaunchHandoffs == null ||
+        !_currentLaunch(id) ||
+        _presentedLaunchId == id) {
+      return;
+    }
     await WidgetsBinding.instance.endOfFrame;
-    if (!_currentAndroidLaunch(id) || _presentedAndroidLaunchId == id) return;
-    _presentedAndroidLaunchId = id;
+    if (!_currentLaunch(id) || _presentedLaunchId == id) return;
+    _presentedLaunchId = id;
     await acknowledgeAndroidLaunchHandoff(id);
   }
 
-  Future<void> _receiveAndroidLaunch(AndroidLaunchDelivery delivery) async {
+  Future<void> _receiveLaunch(AndroidLaunchDelivery delivery) async {
     final id = delivery.handoffId;
-    if (!mounted || id < _latestAndroidLaunchId) return;
-    if (id == _latestAndroidLaunchId) {
+    if (!mounted || id < _latestLaunchId) return;
+    if (id == _latestLaunchId) {
       // A replay to the same Flutter instance may only need its receipt resent.
-      if (id == _presentedAndroidLaunchId) {
+      if (id == _presentedLaunchId && widget.androidLaunchHandoffs != null) {
         await acknowledgeAndroidLaunchHandoff(id);
       }
       return;
     }
-    _latestAndroidLaunchId = id;
-    await _presentAndroidLaunch(delivery.handoff, id);
+    _latestLaunchId = id;
+    await _presentLaunch(delivery.handoff, id);
     // Also consumes a rejected import whose staging never reached a preview.
     await _acknowledgeAfterPresentation(id);
   }
 
-  Future<void> _presentAndroidLaunch(
-      AndroidLaunchHandoff handoff, int id) async {
+  Future<void> _presentLaunch(AndroidLaunchHandoff handoff, int id) async {
     if (handoff case AndroidShortcutHandoff(:final destination)) {
       final route = switch (destination) {
         AndroidShortcutDestination.profiles => HomeRoute.advancedProfiles,
@@ -161,11 +170,11 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     }
 
     if (handoff is AndroidYamlHandoff) {
-      if (_androidYamlImport case final previous?) {
+      if (_yamlImport case final previous?) {
         // Dismiss an older preview so its import can release the staged file.
         _returnToWorkspace();
         await previous;
-        if (!mounted || id != _latestAndroidLaunchId) return;
+        if (!mounted || id != _latestLaunchId) return;
       }
     }
     final t = context.t;
@@ -200,25 +209,25 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     } else if (handoff case AndroidYamlHandoff(:final name, :final content)) {
       final importing = _controller.pickProfileFile(
         openedFile: (name: name, content: content),
-        handoffCurrent: () => _currentAndroidLaunch(id),
+        handoffCurrent: () => _currentLaunch(id),
         tabIndexAfterImport: HomeRoute.advancedProfiles.index,
         confirmPreview: (preview) async {
-          if (!_currentAndroidLaunch(id)) return null;
+          if (!_currentLaunch(id)) return null;
           final decision = dialogs.confirmProfileImport(preview,
               authority: _controller.profileMaintenanceChanges,
               canConfirm: () =>
-                  _currentAndroidLaunch(id) &&
+                  _currentLaunch(id) &&
                   _controller.externalProfileActionsReady &&
                   !_controller.state.operation.busy);
           unawaited(_acknowledgeAfterPresentation(id));
           return decision;
         },
       );
-      _androidYamlImport = importing;
+      _yamlImport = importing;
       try {
         await importing;
       } finally {
-        if (identical(_androidYamlImport, importing)) _androidYamlImport = null;
+        if (identical(_yamlImport, importing)) _yamlImport = null;
       }
     }
   }
@@ -237,15 +246,16 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) {
         unawaited(_controller.start());
-        _androidLaunchSubscription =
-            widget.androidLaunchHandoffs?.listen(_receiveAndroidLaunch);
+        _launchSubscription =
+            (widget.desktopLaunchHandoffs ?? widget.androidLaunchHandoffs)
+                ?.listen(_receiveLaunch);
       }
     });
   }
 
   @override
   void dispose() {
-    unawaited(_androidLaunchSubscription?.cancel());
+    unawaited(_launchSubscription?.cancel());
     WidgetsBinding.instance.removeObserver(this);
     if (widget.controller == null) _controller.dispose();
     super.dispose();
@@ -364,8 +374,9 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                   state.operation.busy || state.profileEditor.hasUnsavedChanges
                       ? null
                       : () => presenter.pickFile(HomeRoute.advancedProfiles),
-              onQuit: () => WidgetsBinding.instance
-                  .exitApplication(AppExitType.cancelable),
+              onQuit: widget.onQuit ??
+                  () => WidgetsBinding.instance
+                      .exitApplication(AppExitType.cancelable),
               onBack: _controller.navigateBack,
             ),
           );

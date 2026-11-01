@@ -10,6 +10,7 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart'
     show
         BasicMessageChannel,
+        MethodCall,
         MethodChannel,
         PlatformException,
         StandardMessageCodec,
@@ -24,6 +25,7 @@ import 'package:netpilot/bridge/android_launch_handoff.dart'
     show AndroidSubscriptionHandoff;
 import 'package:netpilot/bridge/control_v1_transport.dart'
     show androidLaunchHandoffs, scanAndroidSubscriptionQr;
+import 'package:netpilot/platform/desktop/desktop_window_channel.dart';
 import 'package:netpilot/bridge/daily_use_models.dart';
 import 'package:netpilot/bridge/gen/netpilot/v1/common.pb.dart' as common;
 import 'package:netpilot/bridge/models.dart';
@@ -286,6 +288,77 @@ void main() {
         .text(subtitle(matches.singleWhere((p) => p.id == chosen.profileId))));
     await tester.pumpAndSettle();
     expect((await bridge.listProfiles()).activeProfileId, chosen.profileId);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+      'desktop install links and YAML require separate user confirmation',
+      (tester) async {
+    MockBridge.reset();
+    final client = _Client();
+    final bridge = _LaunchBridge(client: _MaintenanceHost(client));
+    final fixture = File.fromUri(Directory.systemTemp
+        .createTempSync('np-review-')
+        .uri
+        .resolve('Review.yml'));
+    addTearDown(() => fixture.parent.deleteSync(recursive: true));
+    fixture.writeAsStringSync(sampleConfig);
+    // Parse once with real I/O, then drive Flutter frames on the widget test clock.
+    final yaml =
+        await tester.runAsync(() => parseDesktopLaunchHandoff(fixture.path));
+    final window = DesktopWindowChannel(parseHandoff: (arg) async {
+      if (arg == fixture.path) return yaml;
+      return parseDesktopLaunchHandoff(arg);
+    });
+    addTearDown(window.dispose);
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    const wire = MethodChannel('netpilot/desktop-window');
+    messenger.setMockMethodCallHandler(wire, (_) async => null);
+    addTearDown(() => messenger.setMockMethodCallHandler(wire, null));
+    Future<void> launch(String arg) async {
+      await messenger.handlePlatformMessage(
+          wire.name,
+          wire.codec.encodeMethodCall(MethodCall('launchHandoff', [arg])),
+          null);
+      await _frame(tester);
+    }
+
+    await tester.pumpWidget(NetPilotApp(
+        bridge: bridge,
+        desktopPlatform: TargetPlatform.linux,
+        desktopWindow: window));
+    await _frame(tester);
+    for (final scheme in ['clash', 'netpilot']) {
+      final url = 'https://example.invalid/$scheme';
+      await launch('$scheme://install-config?url=$url&name=Travel');
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('subscription-import-url')), findsOneWidget, reason: scheme);
+      expect(
+          tester
+              .widget<TextField>(
+                  find.byKey(const Key('subscription-import-url')))
+              .controller!
+              .text,
+          url);
+      expect(client.downloads, isEmpty);
+    }
+    await launch(fixture.path);
+    await tester.pumpAndSettle();
+    final preview = find.byType(ImportProfilePreviewDialog);
+    expect(
+        tester.widget<ImportProfilePreviewDialog>(preview).profile.sourceName,
+        'Review.yml');
+    expect((await bridge.listProfiles()).profiles, isEmpty);
+    await tester.tap(find
+        .bySemanticsIdentifier(importProfilePreviewCancelSemanticsIdentifier));
+    await tester.pumpAndSettle();
+    expect(preview, findsNothing);
+    expect((await bridge.listProfiles()).profiles, isEmpty);
+    expect((await bridge.tunnelStatus()).lifecycle.state,
+        TunnelLifecycleStateView.stopped);
+    expect(client.downloads, isEmpty);
+    expect(client.applies, isEmpty);
     expect(tester.takeException(), isNull);
   });
 

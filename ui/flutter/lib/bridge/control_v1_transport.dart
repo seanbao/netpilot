@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:ui' show AppExitType;
 
 import 'package:flutter/services.dart';
 
@@ -42,6 +43,58 @@ String? desktopControlKey(KeyEvent event) {
     return null;
   }
   return event.logicalKey.keyLabel;
+}
+
+/// Native desktop windows use Flutter's standard method-call/envelope wire
+/// format. This presentation channel is independent of the binary Core bridge.
+class DesktopWindowTransport {
+  const DesktopWindowTransport({required this.name, this.messenger});
+  final String name;
+  final BinaryMessenger? messenger;
+  static const _codec = StandardMethodCodec();
+  BinaryMessenger get _messages =>
+      messenger ?? ServicesBinding.instance.defaultBinaryMessenger;
+
+  void listen(Future<void> Function(String method, Object? args)? handler) {
+    _messages.setMessageHandler(
+        name,
+        handler == null
+            ? null
+            : (bytes) async {
+                if (bytes == null) return null;
+                try {
+                  final call = _codec.decodeMethodCall(bytes);
+                  if (call.method != 'trayAction' &&
+                      call.method != 'launchHandoff') {
+                    return null;
+                  }
+                  await handler(call.method, call.arguments);
+                  return _codec.encodeSuccessEnvelope(null);
+                } catch (_) {
+                  return _codec.encodeErrorEnvelope(
+                      code: 'desktop_window_action_failed');
+                }
+              });
+  }
+
+  Future<bool> _invoke(String method, [Object? args]) async {
+    final reply = await _messages.send(
+        name, _codec.encodeMethodCall(MethodCall(method, args)));
+    if (reply == null) return false;
+    _codec.decodeEnvelope(reply);
+    return true;
+  }
+
+  Future<void> update(Map<String, Object> state) async {
+    await _invoke('updateTrayState', state);
+  }
+
+  Future<void> quit() async {
+    if (!await _invoke('quitApplication')) {
+      // Runners without a native tray use Flutter's standard exit path.
+      await ServicesBinding.instance.exitApplication(AppExitType.required);
+    }
+  }
 }
 
 const netPilotControlV1Channel = 'netpilot/control.v1';

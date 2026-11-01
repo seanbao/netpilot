@@ -11,6 +11,8 @@ import '../design/foldable_workspace.dart';
 import '../home/fold_connection_overview.dart';
 import '../home/home_controller.dart';
 import '../home/home_screen.dart';
+import '../platform/desktop/desktop_window_channel.dart';
+import '../platform/desktop/desktop_tray.dart';
 import 'app_language_controller.dart';
 import 'netpilot_theme.dart';
 import 'module_root_license_entries.dart';
@@ -32,9 +34,11 @@ class NetPilotApp extends StatefulWidget {
     this.navigatorKey,
     this.desktopPlatform,
     this.androidLaunchHandoffs,
+    this.desktopWindow,
   });
 
   final NetPilotBridge bridge;
+  final DesktopWindowChannel? desktopWindow;
   final GlobalKey<NavigatorState>? navigatorKey;
   final TargetPlatform? desktopPlatform;
   final bool enableDevelopmentSampleProfile;
@@ -77,6 +81,14 @@ class _NetPilotAppState extends State<NetPilotApp> {
   @override
   Widget build(BuildContext context) {
     _registerNetPilotLicenses(DefaultAssetBundle.of(context).loadString);
+    final window = widget.desktopWindow;
+    Widget home(VoidCallback? onQuit) => HomeScreen.withController(
+          controller: _home,
+          androidLaunchHandoffs: widget.androidLaunchHandoffs,
+          desktopLaunchHandoffs: window?.launchHandoffs,
+          onQuit: onQuit,
+          enableDevelopmentSampleProfile: widget.enableDevelopmentSampleProfile,
+        );
     return ListenableBuilder(
       listenable: _language,
       builder: (context, _) {
@@ -104,12 +116,9 @@ class _NetPilotAppState extends State<NetPilotApp> {
               companion: FoldConnectionOverview(controller: _home),
               child: navigator!,
             ),
-            home: HomeScreen.withController(
-              controller: _home,
-              androidLaunchHandoffs: widget.androidLaunchHandoffs,
-              enableDevelopmentSampleProfile:
-                  widget.enableDevelopmentSampleProfile,
-            ),
+            home: window == null
+                ? home(null)
+                : DesktopTray(home: _home, window: window, buildHome: home),
           ),
         );
       },

@@ -1,0 +1,222 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:netpilot/bridge/android_launch_handoff.dart';
+import 'package:netpilot/bridge/control_v1_profile_file_adapter.dart';
+import 'package:netpilot/bridge/control_v1_transport.dart';
+import 'package:netpilot/platform/desktop/desktop_window_channel.dart';
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
+  test('both install schemes preserve one HTTPS form value and a bounded name',
+      () async {
+    const url = 'https://example.invalid/feed?key=a+b&group=1';
+    for (final scheme in ['clash', 'netpilot']) {
+      final prefix =
+          '$scheme://install-config/?url=${Uri.encodeQueryComponent(url)}';
+      final handoff = await parseDesktopLaunchHandoff('$prefix&name=Aero+Grid')
+          as AndroidSubscriptionHandoff;
+      expect(handoff.url, url);
+      expect(handoff.name, 'Aero Grid');
+      for (final extra in [
+        '&name=A&name=B',
+        '&name=%00A',
+        '&name=%FF',
+        '&name=${'界' * 86}'
+      ]) {
+        expect(
+            (await parseDesktopLaunchHandoff(prefix + extra)
+                    as AndroidSubscriptionHandoff)
+                .name,
+            isNull);
+      }
+    }
+  });
+
+  test('malformed, unsupported and ambiguous launch arguments are dropped',
+      () async {
+    const prefix = 'clash://install-config?url=';
+    for (final arg in [
+      '',
+      '/',
+      '--minimized',
+      'relative.yaml',
+      'https://example.invalid/feed.yaml',
+      'file://remote.invalid/feed.yml',
+      'file:///tmp/a.yml?edit=true',
+      'file:///tmp/a.yml#frag',
+      'netpilot://install-config@other?url=https://example.invalid',
+      'clash://install-config/x?url=https://example.invalid',
+      'clash://install-config?name=only',
+      '$prefix%GG',
+      '$prefix%FF',
+      'clash://install-config?url=https://one.invalid&url=https://two.invalid',
+      '${prefix}https://example.invalid#fragment',
+      '${prefix}https://example.invalid&extra=${'a' * 16384}',
+      for (final url in [
+        'http://example.invalid',
+        'file:///tmp/a.yaml',
+        'https:///no-host',
+        'https://host..invalid',
+        'https://user@host.invalid',
+        'https://@host.invalid',
+        'https://host.invalid:0/a',
+        'https://host.invalid:65536',
+        'https://host.invalid:/a',
+        'https://host.invalid/f#frag',
+        'https://host.invalid/\n',
+        'https://host.invalid/%GH',
+        'https://host.invalid/${'a' * 4096}',
+      ])
+        prefix + Uri.encodeQueryComponent(url),
+    ]) {
+      expect(await parseDesktopLaunchHandoff(arg), isNull);
+    }
+  });
+
+  test('local YAML uses a regular file, strict UTF-8 and the Core byte limit',
+      () async {
+    final dir = await Directory.systemTemp.createTemp('np-handoff-');
+    addTearDown(() => dir.delete(recursive: true));
+    File file(String name) =>
+        File.fromUri(dir.uri.resolve(Uri.encodeComponent(name)));
+    final yaml = file('清单 1.YML');
+    const text = '\ufeffproxies: []\r\n# 中文\n';
+    await yaml.writeAsString(text);
+    for (final arg in [
+      yaml.path,
+      yaml.uri.toString(),
+      yaml.uri.replace(host: 'localhost').toString()
+    ]) {
+      final handoff =
+          await parseDesktopLaunchHandoff(arg) as AndroidYamlHandoff;
+      expect(handoff.name, '清单 1.YML');
+      expect(handoff.content, text);
+    }
+    if (!Platform.isWindows) {
+      final link = await Link(file('link.yml').path).create(yaml.path);
+      final parent = await Link(file('parent').path).create(dir.path);
+      final device = await Link(file('device.yaml').path).create('/dev/null');
+      final fifo = file('pipe.yml');
+      expect((await Process.run('mkfifo', [fifo.path])).exitCode, 0);
+      for (final path in [
+        link.path,
+        '${parent.path}/清单 1.YML',
+        device.path,
+        fifo.path
+      ]) {
+        expect(await parseDesktopLaunchHandoff(path), isNull);
+      }
+    }
+    for (final name in [
+      '.yaml',
+      'missing.yaml',
+      'bad:name.yaml',
+      'other.txt'
+    ]) {
+      expect(await parseDesktopLaunchHandoff(file(name).path), isNull);
+    }
+    await Directory(file('directory.yml').path).create();
+    expect(await parseDesktopLaunchHandoff(file('directory.yml').path), isNull);
+    for (final bytes in [
+      <int>[],
+      [0xff],
+      utf8.encode('\ufeff \n'),
+      [65, 0],
+      utf8.encode('x\uffff')
+    ]) {
+      await yaml.writeAsBytes(bytes);
+      expect(await parseDesktopLaunchHandoff(yaml.path), isNull);
+    }
+    await yaml.writeAsString('a' * controlV1ProfileContentMaxBytes);
+    expect(
+        (await parseDesktopLaunchHandoff(yaml.path) as AndroidYamlHandoff)
+            .content
+            .length,
+        controlV1ProfileContentMaxBytes);
+    await yaml.writeAsString('x', mode: FileMode.append);
+    expect(await parseDesktopLaunchHandoff(yaml.path), isNull);
+  }, skip: !(Platform.isLinux || Platform.isWindows));
+
+  test(
+      'flat channel contract, buffered cold delivery and ordered, idempotent quit',
+      () async {
+    const wire = MethodChannel('test/desktop-window');
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    final calls = <MethodCall>[];
+    final order = <String>[];
+    final release = Completer<void>();
+    messenger.setMockMethodCallHandler(wire, (call) async {
+      calls.add(call);
+      order.add(call.method);
+      return null;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(wire, null));
+    final window = DesktopWindowChannel(
+        transport: const DesktopWindowTransport(name: 'test/desktop-window'),
+        beforeQuit: () async {
+          order.add('dispose');
+          await release.future;
+        });
+    addTearDown(window.dispose);
+    final actions = <String>[];
+    window.listen((action) async => actions.add(action));
+    Future<void> send(String method, Object args) =>
+        messenger.handlePlatformMessage(wire.name,
+            wire.codec.encodeMethodCall(MethodCall(method, args)), null);
+    await send('launchHandoff',
+        ['clash://install-config?url=https://cold.invalid', 'invalid']);
+    final delivered = window.launchHandoffs.take(2).toList();
+    await send('launchHandoff', ['discard', 1]);
+    await send('launchHandoff',
+        ['netpilot://install-config?url=https://warm.invalid']);
+    expect(
+        (await delivered).map((d) =>
+            (d.handoffId, (d.handoff as AndroidSubscriptionHandoff).url)),
+        [(1, 'https://cold.invalid'), (2, 'https://warm.invalid')]);
+    for (final action in [
+      'toggle_connection',
+      'unknown',
+      'toggle_system_proxy',
+      'quit'
+    ]) {
+      await send('trayAction', action);
+    }
+    expect(actions, ['toggle_connection', 'toggle_system_proxy', 'quit']);
+    await window.updateTrayState((
+      statusLabel: 'status',
+      tooltip: 'tip',
+      showLabel: 'show',
+      toggleConnectionLabel: 'toggle',
+      toggleConnectionEnabled: true,
+      systemProxyLabel: 'proxy',
+      systemProxyChecked: false,
+      systemProxyEnabled: true,
+      quitLabel: 'quit',
+      closeToTrayEnabled: true
+    ));
+    expect(calls.single.arguments, {
+      'statusLabel': 'status',
+      'tooltip': 'tip',
+      'showLabel': 'show',
+      'toggleConnectionLabel': 'toggle',
+      'toggleConnectionEnabled': true,
+      'systemProxyLabel': 'proxy',
+      'systemProxyChecked': false,
+      'systemProxyEnabled': true,
+      'quitLabel': 'quit',
+      'closeToTrayEnabled': true,
+    });
+    final quitting = window.quitApplication();
+    expect(window.quitApplication(), same(quitting));
+    expect(order, ['updateTrayState', 'dispose']);
+    release.complete();
+    await quitting;
+    expect(order, ['updateTrayState', 'dispose', 'quitApplication']);
+  });
+}

@@ -1,8 +1,14 @@
 import 'dart:convert';
 
-final _invalidUrlCharacter = RegExp(r'[\s\x00-\x1f\x7f\\]|%(?![\da-fA-F]{2})');
-final _safeHost = RegExp(r'^[a-zA-Z0-9.-]+$');
+final _invalidUrlCharacter =
+    RegExp(r'[\s\x00-\x1f\x7f-\x9f\\"<>^`{|}]|%(?![\da-fA-F]{2})');
+final _authority = RegExp(r'^https?://([^/?#]+)', caseSensitive: false);
+final _safeHost = RegExp(
+    r'^[a-zA-Z0-9](?:[a-zA-Z0-9-]*[a-zA-Z0-9])?(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9-]*[a-zA-Z0-9])?)*\.?$');
 final _safeIpv6Host = RegExp(r'^[a-fA-F0-9:.]+$');
+
+bool hasInvalidHandoffUriCharacters(String value) =>
+    _invalidUrlCharacter.hasMatch(value);
 
 /// Validates a proposed form value. Fetching still uses the subscription
 /// client's HTTPS and network policy when the user taps Download.
@@ -11,6 +17,15 @@ Uri? subscriptionPrefillUri(String text) {
   if (text.length > maxBytes ||
       utf8.encode(text).length > maxBytes ||
       _invalidUrlCharacter.hasMatch(text)) {
+    return null;
+  }
+  // Uri normalizes empty user info and ports. Check the original authority
+  // before that normalization, as the Android install-link parser does.
+  final authority = _authority.firstMatch(text)?.group(1);
+  if (authority == null ||
+      authority.contains('@') ||
+      authority.contains('%') ||
+      authority.endsWith(':')) {
     return null;
   }
   final uri = Uri.tryParse(text);

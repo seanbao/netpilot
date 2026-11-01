@@ -340,7 +340,7 @@ ControlV1PickedProfileFile _parseCompleted(
       'picked profile file omitted required field presence',
     );
   }
-  _validateSourceName(value.sourceName);
+  validateProfileSourceName(value.sourceName);
   return ControlV1PickedProfileFile(
     sourceName: value.sourceName,
     contentLease: controlV1ProfileContentLease(
@@ -491,7 +491,7 @@ ControlV1ActivityRequestState _state(pb.ActivityRequestState state) =>
         ),
     };
 
-void _validateSourceName(String value) {
+void validateProfileSourceName(String value) {
   _requireWellFormedUtf16(value, 'picked profile source name');
   final bytes = Uint8List.fromList(utf8.encode(value));
   try {

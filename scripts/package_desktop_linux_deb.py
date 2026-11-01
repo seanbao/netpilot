@@ -14,7 +14,8 @@ OUTPUT = ROOT / "build"
 LAUNCHER = """[Desktop Entry]
 Type=Application
 Name=NetPilot
-Exec=/usr/bin/netpilot
+Exec=/usr/bin/netpilot %U
+MimeType=x-scheme-handler/clash;x-scheme-handler/netpilot;application/x-yaml;text/yaml;
 Icon=netpilot
 Terminal=false
 Categories=Network;
@@ -111,7 +112,7 @@ def main() -> None:
             f"Package: netpilot\nVersion: {version}\nArchitecture: amd64\n"
             "Section: net\nPriority: optional\nMaintainer: NetPilot contributors\n"
             f"Depends: {depends}\n"
-            "Recommends: zenity | kdialog, python3-gi\n"
+            "Recommends: zenity | kdialog\n"
             "Description: NetPilot desktop proxy and routing diagnostics\n"
         )
         for hook in ("postinst", "postrm"):

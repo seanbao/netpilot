@@ -12,6 +12,7 @@ import '../../bridge/factory.dart';
 import '../../bridge/models.dart';
 import 'desktop_file_dialog.dart';
 import 'desktop_proxy_tile.dart';
+import 'desktop_window_channel.dart';
 
 class DesktopNetPilotApp extends StatefulWidget {
   const DesktopNetPilotApp({super.key, this.systemProxy = false});
@@ -25,6 +26,7 @@ class _DesktopNetPilotAppState extends State<DesktopNetPilotApp> {
   final _navigator = GlobalKey<NavigatorState>();
   late final _transport = DesktopControlV1Transport(
       DesktopDaemonSupervisor(systemProxy: widget.systemProxy));
+  late final _window = DesktopWindowChannel(beforeQuit: _transport.dispose);
   late final _binding = _transport.hostBinding;
   late final _bridge = createNetPilotBridge(
     hostBinding: _binding,
@@ -48,6 +50,7 @@ class _DesktopNetPilotAppState extends State<DesktopNetPilotApp> {
   @override
   void dispose() {
     _lifecycle.dispose();
+    _window.dispose();
     unawaited(_transport.dispose());
     super.dispose();
   }
@@ -57,6 +60,7 @@ class _DesktopNetPilotAppState extends State<DesktopNetPilotApp> {
         transport: _transport,
         child: NetPilotApp(
             bridge: _bridge,
+            desktopWindow: _window,
             navigatorKey: _navigator,
             desktopPlatform: Platform.isWindows
                 ? TargetPlatform.windows

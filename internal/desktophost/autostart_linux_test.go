@@ -203,3 +203,27 @@ func TestXDGLoginCanDisablePreviousInstallation(t *testing.T) {
 		t.Fatal("previous login entry survived removal", err)
 	}
 }
+
+func TestXDGLoginPreservesMinimizedEntry(t *testing.T) {
+	base := privateTestDir(t)
+	t.Setenv("XDG_CONFIG_HOME", base)
+	exe := filepath.Join(base, "netpilot")
+	if err := os.WriteFile(exe, nil, 0700); err != nil {
+		t.Fatal(err)
+	}
+	on := true
+	if _, err := platformLaunchAtLogin(exe, &on); err != nil {
+		t.Fatal(err)
+	}
+	entry := filepath.Join(base, "autostart", loginEntryName)
+	custom := "[Desktop Entry]\nType=Application\nExec=" + exe + " --minimized\n"
+	if err := os.WriteFile(entry, []byte(custom), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if active, err := platformLaunchAtLogin(exe, &on); err != nil || !active {
+		t.Fatalf("re-enable minimized login = %v, %v", active, err)
+	}
+	if data, err := os.ReadFile(entry); err != nil || string(data) != custom {
+		t.Fatalf("minimized login entry changed: %q, %v", data, err)
+	}
+}

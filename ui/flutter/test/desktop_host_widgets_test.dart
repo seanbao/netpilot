@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:netpilot/activity/access_path_map.dart';
 import 'package:netpilot/app/netpilot_theme.dart';
+import 'package:netpilot/app/netpilot_app.dart';
 import 'package:netpilot/app_operation_state.dart';
 import 'package:netpilot/app_route.dart';
 import 'package:netpilot/app_scope/app_vpn_scope_page.dart';
@@ -38,6 +39,7 @@ import 'package:netpilot/home/home_screen.dart';
 import 'package:netpilot/design/experience_components.dart';
 import 'package:netpilot/home/home_shell.dart';
 import 'package:netpilot/platform/desktop/desktop_file_dialog.dart';
+import 'package:netpilot/platform/desktop/desktop_window_channel.dart';
 import 'package:netpilot/platform/desktop/desktop_proxy_tile.dart';
 import 'package:netpilot/widgets/tunnel_presentation.dart';
 
@@ -168,6 +170,70 @@ Widget _app(Widget home, TargetPlatform platform,
             home: Scaffold(body: home)));
 
 void main() {
+  testWidgets(
+      'tray follows language, active profile and proxy state, and Ctrl+Q disposes before exit',
+      (tester) async {
+    disableMotion(tester);
+    MockBridge.reset();
+    final proxy = _Proxy();
+    final bridge = testNetPilotBridge();
+    await bridge.saveProfile(sampleConfig, sourceName: 'Tray.yaml');
+    final calls = <String>[];
+    final window =
+        DesktopWindowChannel(beforeQuit: () async => calls.add('dispose'));
+    addTearDown(window.dispose);
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    const wire = MethodChannel('netpilot/desktop-window');
+    Map<Object?, Object?> state = {};
+    messenger.setMockMethodCallHandler(wire, (call) async {
+      if (call.method == 'updateTrayState') {
+        state = call.arguments as Map<Object?, Object?>;
+      } else {
+        calls.add(call.method);
+      }
+      return null;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(wire, null));
+    Future<void> click(String action) async {
+      await messenger.handlePlatformMessage(wire.name,
+          wire.codec.encodeMethodCall(MethodCall('trayAction', action)), null);
+      await tester.pumpAndSettle();
+    }
+
+    await tester.pumpWidget(DesktopProxyScope(
+        transport: proxy,
+        child: NetPilotApp(
+            bridge: bridge,
+            desktopPlatform: TargetPlatform.linux,
+            desktopWindow: window)));
+    await tester.pumpAndSettle();
+    final context = tester.element(find.byType(HomeScreen));
+    context.setAppLanguage(AppLanguage.zh);
+    await tester.pumpAndSettle();
+    expect(state['showLabel'], '显示主窗口');
+    context.setAppLanguage(AppLanguage.en);
+    await tester.pumpAndSettle();
+    expect(state['showLabel'], 'Show NetPilot');
+    expect(state['toggleConnectionEnabled'], true);
+    await click('toggle_connection');
+    expect((await bridge.tunnelStatus()).lifecycle.state,
+        TunnelLifecycleStateView.running);
+    expect(state['toggleConnectionLabel'], 'Disconnect');
+    await click('toggle_system_proxy');
+    expect(proxy.enabled, true);
+    await click('toggle_connection');
+    expect((await bridge.tunnelStatus()).lifecycle.state,
+        TunnelLifecycleStateView.stopped);
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyQ);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    await tester.pumpAndSettle();
+    expect(calls, ['dispose', 'quitApplication']);
+    expect(state['closeToTrayEnabled'], false);
+    expect(tester.takeException(), isNull);
+  });
+
   test('desktop selector failures use the bounded batch socket timeout',
       () async {
     for (final (count, budget, seconds, error) in [

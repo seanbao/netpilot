@@ -78,7 +78,7 @@ func platformLaunchAtLogin(path string, enabled *bool) (bool, error) {
 	}
 	defer dir.Close()
 	active, existing, err := readLoginEntry(dir, command)
-	if err != nil || enabled == nil {
+	if err != nil || enabled == nil || (enabling && active) {
 		return active, err
 	}
 	if *enabled {
@@ -123,8 +123,10 @@ func readLoginEntry(dir *privateDir, command string) (bool, os.FileInfo, error) 
 			keys[strings.TrimSpace(key)] = strings.TrimSpace(value)
 		}
 	}
-	matches := keys["Exec"] != "" && (command == "" || keys["Exec"] == command ||
-		(!strings.ContainsAny(command, ` "`) && keys["Exec"] == `"`+command+`"`))
+	// Preserve an existing minimized login for this executable when re-enabled.
+	exec := strings.TrimSuffix(keys["Exec"], " --minimized")
+	matches := exec != "" && (command == "" || exec == command ||
+		(!strings.ContainsAny(command, ` "`) && exec == `"`+command+`"`))
 	return keys["Type"] == "Application" && matches &&
 		keys["Hidden"] != "true" && keys["X-GNOME-Autostart-enabled"] != "false", info, nil
 }
