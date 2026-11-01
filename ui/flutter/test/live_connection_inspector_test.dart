@@ -226,12 +226,93 @@ void main() {
     expect(telemetry.owners['connection-${'b' * 64}'],
         (uid: 10425, packageName: null, label: null));
     expect(telemetry.throughput, (upBytesPerSec: 10, downBytesPerSec: 20));
+    expect(telemetry.sessionTraffic, isNull);
+    expect(
+        AndroidLiveConnectionTelemetry.decode({
+          ...payload,
+          'sessionUpload': 0,
+          'sessionDownload': 0,
+        })?.sessionTraffic,
+        (upload: 0, download: 0));
+    expect(
+        AndroidLiveConnectionTelemetry.decode({
+          ...payload,
+          'sessionUpload': 12,
+          'sessionDownload': -1,
+        })?.sessionTraffic,
+        isNull);
     expect(AndroidLiveConnectionTelemetry.decode({...payload, 'upload': -1}),
         isNull);
     expect(
         AndroidLiveConnectionTelemetry.decode({...payload, 'hasTraffic': false})
             ?.throughput,
         isNull);
+  });
+
+  testWidgets(
+      'three credited hops display one session total and fall back to active bytes',
+      (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(1140, 760);
+    addTearDown(tester.view.reset);
+    disableMotion(tester);
+    const mb = 1024 * 1024;
+    const perHop = (upload: 0, download: 100 * mb);
+    final owner = trafficOwner('7');
+    final snapshot = trafficSnapshot(owner, const [
+      (
+        host: 'example.test',
+        exit: 'Node1',
+        sent: 5,
+        received: 10,
+        concern: false,
+        probe: false
+      ),
+    ]);
+    int? sessionBytes = 100 * mb;
+    await tester.pumpWidget(_panel(
+        AppLanguage.en,
+        1,
+        Scaffold(
+            body: ListView(children: [
+          HomeTrafficOverview(
+            owner: owner,
+            minimumStateVersion: targetFixtureVersion,
+            liveWorkspace: true,
+            sessionNodeTraffic: const AlwaysStoppedAnimation({
+              'Proxy': perHop,
+              'HK': perHop,
+              'Node1': perHop,
+            }),
+            read: (_) async => snapshot,
+            readLiveConnectionTelemetry: (_) async => sessionBytes == null
+                ? null
+                : AndroidLiveConnectionTelemetry.decode({
+                    'producerEpoch': _producer,
+                    'capturedMs': 1,
+                    'hasTraffic': true,
+                    'upload': 0,
+                    'download': 0,
+                    'owners': {},
+                    'sessionUpload': 0,
+                    'sessionDownload': sessionBytes,
+                  }),
+          ),
+        ]))));
+    await tester.pumpAndSettle();
+    final strip = find.byKey(const Key('live-connections-session-traffic'));
+    Finder displayed(String text) =>
+        find.descendant(of: strip, matching: find.text(text));
+    expect(displayed('↑0 B  ↓100.0 MB'), findsOneWidget);
+    sessionBytes = 101 * mb;
+    await tester.pump(const Duration(seconds: 8));
+    await tester.pumpAndSettle();
+    expect(displayed('↑0 B  ↓101.0 MB'), findsOneWidget);
+    sessionBytes = null;
+    await tester.pump(const Duration(seconds: 8));
+    await tester.pumpAndSettle();
+    expect(displayed('↑5 B  ↓10 B'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
   });
 
   testWidgets('a shared UID shows no unique app and offers no app scope action',

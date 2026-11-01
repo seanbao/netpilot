@@ -4,6 +4,7 @@ import '../app/netpilot_theme.dart';
 import '../app_strings.dart';
 import '../platform/desktop/desktop_proxy_tile.dart';
 import '../bridge/models.dart';
+import '../bridge/daily_use_models.dart';
 import '../diagnostics/connection_readiness.dart';
 import '../design/connection_controls.dart';
 import '../design/experience_components.dart';
@@ -137,7 +138,8 @@ class SimpleHomePage extends StatelessWidget {
   final bool introduceProfile;
   final bool introducedProfileRoutingAvailable;
   final VoidCallback? onConfigureIntroducedProfileRouting;
-  final String? currentPolicyLabel, introducedProfileAppScopeSummary;
+  final String? currentPolicyLabel;
+  final Future<AppVpnScopeView> Function()? introducedProfileAppScopeSummary;
   final VoidCallback? onOpenIntroducedProfileAppScope;
   final VoidCallback? onDismissProfileIntroduction;
   final VoidCallback? onOpenQuickSettingsGuide;
@@ -327,6 +329,12 @@ class SimpleHomePage extends StatelessWidget {
                   !healthNeedsAction &&
                   !statusReadUnconfirmed
               ? _BeforeConnectSettings(
+                  key: ValueKey((
+                    profile?.id,
+                    profile?.contentSha256,
+                    runtimeConfig!.configurationRevision,
+                    profileHydration.attempt
+                  )),
                   policyLabel: policyLabel,
                   onPolicy: onOpenPolicy,
                   onAppScope: appScope,
@@ -809,18 +817,26 @@ class SimpleHomePage extends StatelessWidget {
   }
 }
 
-class _BeforeConnectSettings extends StatelessWidget {
+class _BeforeConnectSettings extends StatefulWidget {
   const _BeforeConnectSettings(
-      {required this.policyLabel,
+      {super.key,
+      required this.policyLabel,
       required this.onPolicy,
       required this.onAppScope,
       required this.appScopeSummary,
       required this.guideIncludesRouting});
   final String policyLabel;
-  final String? appScopeSummary;
+  final Future<AppVpnScopeView> Function()? appScopeSummary;
   final VoidCallback onPolicy;
   final VoidCallback? onAppScope;
   final bool guideIncludesRouting;
+
+  @override
+  State<_BeforeConnectSettings> createState() => _BeforeConnectSettingsState();
+}
+
+class _BeforeConnectSettingsState extends State<_BeforeConnectSettings> {
+  late final _scope = widget.appScopeSummary?.call();
 
   @override
   Widget build(BuildContext context) {
@@ -855,17 +871,37 @@ class _BeforeConnectSettings extends StatelessWidget {
           child: Column(children: [
             row(
                 const Key('home-import-setup-policy'),
-                '${t.rankingPreference} · $policyLabel',
+                '${t.rankingPreference} · ${widget.policyLabel}',
                 t.isZh ? '更改' : 'Change',
-                onPolicy),
-            if (onAppScope != null)
-              row(
-                  const Key('home-import-setup-app-scope'),
-                  '${t.appScopeTitle} · ${appScopeSummary ?? (t.isZh ? '选择走 VPN 或绕过的应用' : 'Choose apps to use or bypass the VPN')}',
-                  t.isZh ? '设置' : 'Set up',
-                  onAppScope!),
+                widget.onPolicy),
+            if (widget.onAppScope != null)
+              FutureBuilder<AppVpnScopeView>(
+                future: _scope,
+                builder: (context, snapshot) {
+                  final scope = snapshot.data;
+                  final count = scope?.packages.length;
+                  final appCount = count == 1 ? '1 app' : '$count apps';
+                  final summary = switch (scope?.mode) {
+                    'all' => t.isZh ? '全部应用走 VPN' : 'All apps use the VPN',
+                    'exclude' => t.isZh
+                        ? '已绕过 $count 个应用'
+                        : '$appCount excluded from the VPN',
+                    'include' => t.isZh
+                        ? '仅代理 $count 个应用'
+                        : 'VPN limited to $appCount',
+                    _ => t.isZh
+                        ? '选择走 VPN 或绕过的应用'
+                        : 'Choose apps to use or bypass the VPN',
+                  };
+                  return row(
+                      const Key('home-import-setup-app-scope'),
+                      '${t.appScopeTitle} · $summary',
+                      t.isZh ? '设置' : 'Set up',
+                      widget.onAppScope!);
+                },
+              ),
           ])),
-      if (guideIncludesRouting)
+      if (widget.guideIncludesRouting)
         Padding(
             padding: const EdgeInsets.only(top: 4),
             child: Text(

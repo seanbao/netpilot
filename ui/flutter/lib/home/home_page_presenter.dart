@@ -900,6 +900,9 @@ class HomePagePresenter {
         stoppedSelectorGroups: stoppedSelectors ?? const [],
         selectorOverrides: selectorOverrides,
         introduceProfile: introduceProfile,
+        introducedProfileAppScopeSummary: introduceProfile && hasAppScope
+            ? () => controller.dailyUseClient!.appVpnScope(profile.id)
+            : null,
         introducedProfileRoutingAvailable: canGuideRouting,
         onConfigureIntroducedProfileRouting: canGuideRouting &&
                 introduceProfile &&
@@ -1031,6 +1034,7 @@ class HomePagePresenter {
             onOpen: openGrants,
           );
 
+    final authorizationSummary = routingAuthorization();
     final advancedChild = switch (route) {
       HomeRoute.advancedProfiles => ConfigPage(
           policyPresets: profile == null
@@ -1047,7 +1051,7 @@ class HomePagePresenter {
                   onOpen: openSmartRouting,
                   onOpenGrants: openGrants,
                 ),
-          authorizationSummary: routingAuthorization(),
+          authorizationSummary: authorizationSummary,
           onViewNodeConnections: liveOwner == null || liveVersion == null
               ? null
               : openConfiguredNodeTraffic,
@@ -1152,7 +1156,7 @@ class HomePagePresenter {
         ),
       HomeRoute.advancedPolicy || HomeRoute.advancedRules => RulesPage(
           authorizationSummary:
-              route == HomeRoute.advancedPolicy ? routingAuthorization() : null,
+              route == HomeRoute.advancedPolicy ? authorizationSummary : null,
           onOpenSmartRouting: openSmartRouting,
           routingStatus: workspace.runtimeConfig == null
               ? null
@@ -1169,6 +1173,13 @@ class HomePagePresenter {
                   onSelect: selectPolicy,
                   onOpenGrants: openGrants,
                   onOpenCustom: openCustomPolicy,
+                  onResumeSmartRouting: state.smartRouting
+                      ? null
+                      : () => controller.setSmartRoutingFromAdvanced(true,
+                          confirmCreateCustomPolicy:
+                              dialogs.confirmCreateCustomPolicy),
+                  showBoundaryPills: route != HomeRoute.advancedPolicy ||
+                      authorizationSummary == null,
                 ),
           onOpenEnhancementLearning:
               controller.enhancementTargetCache == null ||

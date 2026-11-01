@@ -40,13 +40,13 @@ func TestBoundedSelectorDelayChecksTheRosterBeforeProbing(t *testing.T) {
 	second := &selectorDelayMember{name: "Second"}
 	selector := &Selector{GroupBase: &GroupBase{providerProxies: []C.Proxy{first, first, second}}}
 	ctx := context.Background()
-	if _, err := selector.BoundedURLTest(ctx, "", nil, 1); !errors.Is(err, ErrSelectorDelayMemberLimit) {
+	if _, err := selector.BoundedURLTest(ctx, "", nil, 1, time.Second); !errors.Is(err, ErrSelectorDelayMemberLimit) {
 		t.Fatalf("oversized roster error = %v", err)
 	}
 	if first.calls.Load() != 0 || second.calls.Load() != 0 {
 		t.Fatal("admission must precede every probe")
 	}
-	delays, err := selector.BoundedURLTest(ctx, "", nil, 2)
+	delays, err := selector.BoundedURLTest(ctx, "", nil, 2, time.Second)
 	if err != nil || len(delays) != 2 || first.calls.Load() != 1 || second.calls.Load() != 1 {
 		t.Fatalf("each unique member should be tested once: %v, %v", delays, err)
 	}
@@ -94,7 +94,7 @@ func TestManualSelectorDelayEnforcesStatusAndPreservesAutomaticHealth(t *testing
 	s := &Selector{GroupBase: &GroupBase{providerProxies: members}, expectedStatus: expected}
 	broad, _ := utils.NewUnsignedRanges[uint16]("200-599")
 	for _, policy := range []utils.IntRanges[uint16]{expected, nil, broad} {
-		results, err := s.BoundedURLTest(context.Background(), url, policy, 512)
+		results, err := s.BoundedURLTest(context.Background(), url, policy, 512, time.Second)
 		if err != nil || len(results) != 1 || results["204"] == 0 {
 			t.Fatalf("eligible fastest candidates = %v, %v", results, err)
 		}
@@ -129,7 +129,7 @@ func TestManualSelectorDelayBoundsConcurrentDialsAcrossRequests(t *testing.T) {
 	defer cancel()
 	done := make(chan map[string]uint16, 2)
 	for i := 0; i < 2; i++ {
-		go func() { r, _ := s.BoundedURLTest(ctx, "", nil, 512); done <- r }()
+		go func() { r, _ := s.BoundedURLTest(ctx, "", nil, 512, time.Second); done <- r }()
 	}
 	for i := 0; i < manualProbeConcurrency; i++ {
 		select {
@@ -150,7 +150,7 @@ func TestManualSelectorDelayBoundsConcurrentDialsAcrossRequests(t *testing.T) {
 		}
 	}
 	close(release)
-	results, err := s.BoundedURLTest(context.Background(), "", nil, 512)
+	results, err := s.BoundedURLTest(context.Background(), "", nil, 512, time.Second)
 	if err != nil || len(results) != len(members) || peak.Load() != manualProbeConcurrency || active.Load() != 0 {
 		t.Fatalf("results=%d peak=%d active=%d err=%v", len(results), peak.Load(), active.Load(), err)
 	}
@@ -168,7 +168,7 @@ func TestManualSelectorDelayCancellationDoesNotWaitForSlowAdapter(t *testing.T) 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	done := make(chan map[string]uint16, 1)
-	go func() { results, _ := s.BoundedURLTest(ctx, "", nil, 512); done <- results }()
+	go func() { results, _ := s.BoundedURLTest(ctx, "", nil, 512, time.Second); done <- results }()
 	select {
 	case <-entered:
 	case <-time.After(3 * time.Second):
@@ -182,5 +182,21 @@ func TestManualSelectorDelayCancellationDoesNotWaitForSlowAdapter(t *testing.T) 
 		}
 	case <-time.After(time.Second):
 		t.Fatal("group probe waited for the adapter after its context ended")
+	}
+}
+
+func TestManualSelectorDelaySlowFirstWaveLeavesTimeForQueuedMembers(t *testing.T) {
+	var members []C.Proxy
+	for i := 0; i < manualProbeConcurrency; i++ {
+		members = append(members, &selectorDelayMember{name: fmt.Sprint(i), run: func(ctx context.Context) (uint16, error) {
+			<-ctx.Done()
+			return 0, ctx.Err()
+		}})
+	}
+	members = append(members, &selectorDelayMember{name: "healthy"})
+	s := &Selector{GroupBase: &GroupBase{providerProxies: members}}
+	results, err := s.BoundedURLTest(context.Background(), "", nil, len(members), 100*time.Millisecond)
+	if err != nil || len(results) != 1 || results["healthy"] != 10 {
+		t.Fatalf("queued healthy member lost its probe budget: %v, %v", results, err)
 	}
 }

@@ -8,6 +8,7 @@ import 'package:netpilot/app_operation_state.dart';
 import 'package:netpilot/app_route.dart';
 import 'package:netpilot/app_strings.dart';
 import 'package:netpilot/bridge/mock_bridge.dart';
+import 'package:netpilot/bridge/live_connection_telemetry.dart';
 import 'package:netpilot/bridge/models.dart';
 import 'package:netpilot/bridge/target_evidence_models.dart';
 import 'package:netpilot/design/connection_controls.dart';
@@ -1212,6 +1213,11 @@ void main() {
                         'Edge Japan': (upload: 488, download: 183424),
                         'Edge West': (upload: 536, download: 2048),
                       }),
+                      readLiveConnectionTelemetry: (_) async =>
+                          AndroidLiveConnectionTelemetry(
+                              producerEpoch: 'rm1:${'d' * 32}:1',
+                              capturedMs: 1,
+                              sessionTraffic: (upload: 1024, download: 185472)),
                       pathProbeResult: sample,
                       onProbePaths: () {},
                       read: (_) async => snapshot,

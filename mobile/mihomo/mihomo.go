@@ -25,6 +25,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -65,6 +66,7 @@ type runtimeState struct {
 	homeDir      string
 	tempDir      string
 	platform     Platform
+	owners       *androidOwnerCache
 	tun          io.Closer
 	underlay     *underlaySession
 	controller   controllerIdentity
@@ -145,6 +147,7 @@ func Init(homeDir string, tempDir string, platform Platform) error {
 		}
 		state.mu.Lock()
 		state.platform = platform
+		state.owners = nil
 		state.mu.Unlock()
 		tunnel.SetRouteResolutionSelector(selectInstalledRoutePlan)
 		return nil
@@ -172,6 +175,7 @@ func Init(homeDir string, tempDir string, platform Platform) error {
 	state.homeDir = homeDir
 	state.tempDir = tempDir
 	state.platform = platform
+	state.owners = nil
 	state.controller = controllerIdentity{}
 	state.routeConfig = ""
 	state.mu.Unlock()
@@ -216,10 +220,15 @@ func LoadConfig(yaml string) error {
 func ReloadConfig(yaml string) error {
 	operations.Lock()
 	defer operations.Unlock()
-	return applyConfig(yaml, true)
+	if err := applyConfig(yaml, true); err != nil {
+		return err
+	}
+	reclaimStartupMemory()
+	return nil
 }
 
 func applyConfig(yaml string, requireExisting bool) error {
+	ClearConnectionOwnerCache()
 	state.mu.RLock()
 	initialized := state.initialized
 	configLoaded := state.configLoaded
@@ -285,6 +294,7 @@ func applyConfig(yaml string, requireExisting bool) error {
 	}
 	state.mu.Lock()
 	state.configLoaded = true
+	state.owners = nil
 	state.controller = controller
 	state.routeConfig = routeConfig
 	state.mu.Unlock()
@@ -397,6 +407,7 @@ func startTunLocked(fd int32, stack, gateway, dnsHijack string, mtu int32, creat
 	// A plain TUN listener may dispatch as soon as its factory starts.
 	state.mu.Lock()
 	state.underlay = &underlaySession{first: statistic.AdvanceUnderlayGeneration()}
+	state.owners = nil
 	state.mu.Unlock()
 	started := false
 	defer func() {
@@ -528,6 +539,7 @@ func StopTun() {
 }
 
 func stopTunLocked() {
+	ClearConnectionOwnerCache()
 	// Retire dispatch before withdrawing any exact source. Release and Abort
 	// share the gate's linearization point; a concurrent startup can never
 	// open dispatch after Stop has withdrawn its owner/DNS/binding.
@@ -569,6 +581,7 @@ func stopTunLocked() {
 func Shutdown() error {
 	operations.Lock()
 	defer operations.Unlock()
+	ClearConnectionOwnerCache()
 	invalidateDNSCaptureLocked()
 	dnsLoadedArtifactSHA256 = ""
 	dnsSystemDNSPublicationToken = ""
@@ -621,6 +634,29 @@ func Shutdown() error {
 	runtime.GC()
 	debug.FreeOSMemory()
 	return shutdownErr
+}
+
+// ConfigureMemoryBudget sets the Android host's soft Go heap budget in MiB.
+func ConfigureMemoryBudget(softLimitMiB int32) {
+	if softLimitMiB <= 0 {
+		return
+	}
+	debug.SetMemoryLimit(int64(min(max(softLimitMiB, 32), 192)) << 20)
+	debug.SetGCPercent(60)
+}
+
+var lastMemoryTrim atomic.Pointer[time.Time]
+
+// TrimMemory schedules a GC and page release without blocking Android's callback.
+func TrimMemory() {
+	if claimMemoryTrim(&lastMemoryTrim, time.Now()) {
+		go debug.FreeOSMemory() // Includes a full GC.
+	}
+}
+
+func claimMemoryTrim(last *atomic.Pointer[time.Time], now time.Time) bool {
+	previous := last.Load()
+	return (previous == nil || now.Sub(*previous) >= 5*time.Second) && last.CompareAndSwap(previous, &now)
 }
 
 // UpdateSystemDNS replaces Mihomo's CMFA system resolver with the DNS servers
@@ -912,18 +948,21 @@ func connectionsJSON(sampleMemory bool) (string, error) {
 	return string(payload), err
 }
 
-// TrafficJSON returns the current one-second rates and lifetime byte totals.
+// TrafficJSON returns one-second rates, lifetime totals and current TUN totals.
 func TrafficJSON() (string, error) {
 	if err := requireInitialized(); err != nil {
 		return "", err
 	}
 	upload, download := statistic.DefaultManager.Now()
 	uploadTotal, downloadTotal := statistic.DefaultManager.Total()
+	session := statistic.DefaultManager.SessionTraffic()
 	payload, err := json.Marshal(map[string]int64{
-		"upload":        upload,
-		"download":      download,
-		"uploadTotal":   uploadTotal,
-		"downloadTotal": downloadTotal,
+		"upload":          upload,
+		"download":        download,
+		"uploadTotal":     uploadTotal,
+		"downloadTotal":   downloadTotal,
+		"sessionUpload":   session.Upload,
+		"sessionDownload": session.Download,
 	})
 	return string(payload), err
 }

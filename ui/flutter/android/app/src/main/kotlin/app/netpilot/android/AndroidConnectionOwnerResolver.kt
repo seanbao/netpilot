@@ -4,6 +4,7 @@ import android.content.Context
 import android.net.ConnectivityManager
 import android.net.InetAddresses
 import android.os.Build
+import android.os.SystemClock
 import java.net.InetSocketAddress
 
 internal data class AndroidConnectionOwnerQuery(
@@ -27,11 +28,36 @@ internal interface AndroidConnectionOwnerProvider {
     fun packageNamesForUid(uid: Int): List<String>
 }
 
+internal class AndroidUidPackageCache(private val clockMs: () -> Long = SystemClock::elapsedRealtime) {
+    private class CachedPackages(var names: List<String>? = null, var expiresAt: Long = 0)
+    private val entries = object : LinkedHashMap<Int, CachedPackages>(16, 0.75f, true) {
+        override fun removeEldestEntry(eldest: Map.Entry<Int, CachedPackages>) = size > 128
+    }
+
+    fun clear() = synchronized(entries) { entries.clear() }
+
+    fun get(uid: Int, list: (Int) -> Array<String>?, verified: (String, Int) -> Boolean): List<String> {
+        val entry = synchronized(entries) { entries.getOrPut(uid) { CachedPackages() } }
+        // Serialize Binder reads for the same UID only. Invalidation never waits for Binder.
+        val names = synchronized(entry) {
+            entry.names?.takeIf { clockMs() < entry.expiresAt } ?: run {
+                val name = list(uid)?.singleOrNull()?.takeIf { verified(it, uid) }
+                listOfNotNull(name).also {
+                    entry.names = it
+                    entry.expiresAt = clockMs() + 30_000L
+                }
+            }
+        }
+        return synchronized(entries) { if (entries[uid] === entry) names else emptyList() }
+    }
+}
+
 internal class AndroidSystemConnectionOwnerProvider(
     context: Context,
 ) : AndroidConnectionOwnerProvider {
     private val connectivity = context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
     private val packageManager = context.packageManager
+    private val packageCache = AndroidInstalledAppsProvider.production(context).ownerPackages
 
     override fun lookupUid(query: AndroidConnectionOwnerQuery): Int {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
@@ -44,8 +70,12 @@ internal class AndroidSystemConnectionOwnerProvider(
         )
     }
 
-    override fun packageNamesForUid(uid: Int): List<String> {
-        val packageName = packageManager.getPackagesForUid(uid)?.singleOrNull() ?: return emptyList()
+    fun clearPackageCache() = packageCache.clear()
+
+    override fun packageNamesForUid(uid: Int): List<String> =
+        packageCache.get(uid, packageManager::getPackagesForUid, ::isUniquePackage)
+
+    private fun isUniquePackage(packageName: String, uid: Int): Boolean {
         // Package visibility can hide another member of a shared UID. A lone
         // visible name does not establish a unique application on its own.
         @Suppress("DEPRECATION")
@@ -53,9 +83,9 @@ internal class AndroidSystemConnectionOwnerProvider(
         @Suppress("DEPRECATION")
         val shared = !application.sharedUserId.isNullOrEmpty()
         if (shared || application.applicationInfo?.uid != uid || application.packageName != packageName) {
-            return emptyList()
+            return false
         }
-        return listOf(packageName)
+        return true
     }
 }
 

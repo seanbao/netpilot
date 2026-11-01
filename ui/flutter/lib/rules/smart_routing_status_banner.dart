@@ -19,6 +19,8 @@ class SmartRoutingStatusBanner extends StatelessWidget {
     required this.onSelect,
     required this.onOpenGrants,
     required this.onOpenCustom,
+    this.onResumeSmartRouting,
+    this.showBoundaryPills = true,
   });
 
   final RuntimeConfigView config;
@@ -29,6 +31,8 @@ class SmartRoutingStatusBanner extends StatelessWidget {
   final ValueChanged<BuiltInPolicyResolutionView> onSelect;
   final VoidCallback? onOpenGrants;
   final VoidCallback onOpenCustom;
+  final VoidCallback? onResumeSmartRouting;
+  final bool showBoundaryPills;
 
   @override
   Widget build(BuildContext context) {
@@ -42,8 +46,9 @@ class SmartRoutingStatusBanner extends StatelessWidget {
             r.permissions.directToProxy || r.permissions.proxyToDirect) ??
         false;
     final races = active?.any((r) => r.permissions.hedge) ?? false;
-    final mismatch =
-        (crosses || races) && isConservativeRoutingPolicy(policy.builtInId);
+    final mismatch = !paused &&
+        (crosses || races) &&
+        isConservativeRoutingPolicy(policy.builtInId);
     final recommendations = catalog?.policies.where(
         (p) => p.compatibility == RoutingPolicyCompatibilityView.applicable);
     final suggested = recommendations
@@ -51,19 +56,21 @@ class SmartRoutingStatusBanner extends StatelessWidget {
             .firstOrNull ??
         recommendations?.where((p) => p.ref.id == 'low-latency-v1').firstOrNull;
     final native = execution;
-    final contextStale = native != null &&
-        (!native.installed ||
-            !native.current ||
-            native.scopeCount == 0 ||
-            native.validUntilUnixMs <= DateTime.now().millisecondsSinceEpoch);
+    final pending = native == null ||
+        !native.installed ||
+        !native.current ||
+        native.scopeCount == 0 ||
+        native.validUntilUnixMs <= DateTime.now().millisecondsSinceEpoch;
     final String summary;
     Widget? action;
     if (paused) {
       summary = s('智能选路已暂停 · 当前 100% 按原 YAML 规则执行',
           'Smart routing is paused · Original YAML routing is in effect');
       action = TextButton(
-          onPressed: busy ? null : onOpenCustom,
-          child: Text(s('前往高级自定义恢复', 'Resume in advanced customization')));
+          onPressed: busy ? null : onResumeSmartRouting ?? onOpenCustom,
+          child: Text(onResumeSmartRouting != null
+              ? s('开启智能选路', 'Enable smart routing')
+              : s('前往高级自定义恢复', 'Resume in advanced customization')));
     } else if (count == null) {
       summary = s('换线授权状态暂未确认', 'Rerouting permissions are unconfirmed');
     } else if (count == 0) {
@@ -81,7 +88,7 @@ class SmartRoutingStatusBanner extends StatelessWidget {
     } else if (!connected) {
       summary = s('已保存 $count 条换线授权 · 连接这份配置后按「$name」排序',
           '$count rerouting scopes saved · Connect this profile to rank by “$name”');
-    } else if (contextStale) {
+    } else if (pending) {
       summary = s('已保存 $count 条换线授权 · 等待当前 VPN 会话加载',
           '$count rerouting scopes saved · Waiting for the current VPN session to apply them');
     } else if (policy.kind == RoutingPolicyPresentationKind.unavailable ||
@@ -93,10 +100,12 @@ class SmartRoutingStatusBanner extends StatelessWidget {
           'Smart routing is active · $count scopes authorized · Ranked by “$name”');
     }
     final boundaries = [
-      if (active?.any((r) => r.permissions.withinOriginalGroup) ?? false)
+      if (showBoundaryPills &&
+          (active?.any((r) => r.permissions.withinOriginalGroup) ?? false))
         s('组内优选', 'Within group'),
-      if (active?.any(permitsOtherGroups) ?? false) s('跨组', 'Across groups'),
-      if (crosses) s('跨直连代理', 'DIRECT / proxy'),
+      if (showBoundaryPills && (active?.any(permitsOtherGroups) ?? false))
+        s('跨组', 'Across groups'),
+      if (showBoundaryPills && crosses) s('跨直连代理', 'DIRECT / proxy'),
       if (races) s('握手竞速', 'Handshake racing'),
     ];
     return ExperienceMessage(

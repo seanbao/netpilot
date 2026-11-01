@@ -506,11 +506,14 @@ class _HomeTrafficOverviewState extends State<HomeTrafficOverview>
           mapEquals(previous.selectorOverrides.selections,
               snapshot.selectorOverrides.selections);
       final hadChart = _throughput.length >= 2;
+      final totalsChanged =
+          _liveTelemetry?.sessionTraffic != telemetry?.sessionTraffic;
       final ownersChanged = _updateLiveTelemetry(telemetry);
       if (sameRows &&
           sameConfig &&
           wasFresh &&
           !ownersChanged &&
+          !totalsChanged &&
           (hadChart == (_throughput.length >= 2) ||
               _currentProjection.scene.connections.isNotEmpty)) {
         return;

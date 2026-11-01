@@ -425,6 +425,9 @@ func TestControllerApplyLifecycleOrdering(t *testing.T) {
 	})
 
 	t.Run("same controller reload applies only engine state", func(t *testing.T) {
+		previousReclaim := reclaimStartupMemory
+		reclaimStartupMemory = func() { events = append(events, "reclaim") }
+		t.Cleanup(func() { reclaimStartupMemory = previousReclaim })
 		resetRuntimeStateForTest()
 		setInitializedRuntimeStateForTest()
 		events = nil
@@ -436,7 +439,10 @@ func TestControllerApplyLifecycleOrdering(t *testing.T) {
 		if err := ReloadConfig(testConfigWithController(controllerA, "debug")); err != nil {
 			t.Fatalf("ReloadConfig: %v", err)
 		}
-		want := []string{"engine:" + controllerA}
+		if err := ReloadConfig(""); err == nil {
+			t.Fatal("invalid reload succeeded")
+		}
+		want := []string{"engine:" + controllerA, "reclaim"}
 		if !reflect.DeepEqual(events, want) {
 			t.Fatalf("same-controller reload events = %#v, want %#v", events, want)
 		}
@@ -648,7 +654,7 @@ func TestTrafficJSONHasStableCounters(t *testing.T) {
 	if err := json.Unmarshal([]byte(payload), &counters); err != nil {
 		t.Fatal(err)
 	}
-	for _, key := range []string{"upload", "download", "uploadTotal", "downloadTotal"} {
+	for _, key := range []string{"upload", "download", "uploadTotal", "downloadTotal", "sessionUpload", "sessionDownload"} {
 		if _, ok := counters[key]; !ok {
 			t.Fatalf("TrafficJSON omitted %q: %s", key, payload)
 		}

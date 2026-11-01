@@ -412,9 +412,6 @@ class _HomeLiveConnectionsState extends State<HomeLiveConnections> {
               ? widget.onConfigureAdaptiveRouting
               : null;
       final showTotals = current && textScale <= 1 && (wide || book);
-      final traffic = widget.sessionTraffic ??
-          const AlwaysStoppedAnimation<Map<String, RuntimeNodeTrafficView>?>(
-              null);
       Widget buildPilot(RuntimeNodeTrafficView? aggregate,
           {bool sessionTotal = true}) {
         return current &&
@@ -505,23 +502,16 @@ class _HomeLiveConnectionsState extends State<HomeLiveConnections> {
         pilot = DesktopSessionTraffic(
             owner: widget.desktopOwnerEpoch, builder: buildPilot);
       } else {
-        pilot = ValueListenableBuilder(
-            valueListenable: traffic,
-            builder: (_, totals, __) => buildPilot(
-                totals == null
-                    ? active == 0
-                        ? null
-                        : (
-                            upload: projection.activeUpload,
-                            download: projection.activeDownload
-                          )
-                    : totals.values.fold<RuntimeNodeTrafficView>(
-                        (upload: 0, download: 0),
-                        (sum, part) => (
-                              upload: sum.upload + part.upload,
-                              download: sum.download + part.download
-                            )),
-                sessionTotal: totals != null));
+        final total = telemetry?.sessionTraffic;
+        pilot = buildPilot(
+            total ??
+                (active == 0
+                    ? null
+                    : (
+                        upload: projection.activeUpload,
+                        download: projection.activeDownload
+                      )),
+            sessionTotal: total != null);
       }
       final telemetryBadge = current && (!slim || reroutedCount > 0)
           ? Container(

@@ -28,6 +28,7 @@ internal class AndroidInstalledAppsProvider(
 ) {
     private data class Snapshot(val locale: String, val atMs: Long, val apps: List<AndroidInstalledApp>)
     private var snapshot: Snapshot? = null
+    val ownerPackages = AndroidUidPackageCache()
 
     fun listInstalledApps(refresh: Boolean = false): ListInstalledAppsResponse {
         return ListInstalledAppsResponse.newBuilder().addAllApps(installedApps(refresh).map { app ->
@@ -105,11 +106,16 @@ internal class AndroidInstalledAppsProvider(
             val filter = IntentFilter().apply {
                 addAction(Intent.ACTION_PACKAGE_ADDED)
                 addAction(Intent.ACTION_PACKAGE_REMOVED)
+                addAction(Intent.ACTION_PACKAGE_REPLACED)
                 addAction(Intent.ACTION_PACKAGE_CHANGED)
                 addDataScheme("package")
             }
             application.registerReceiver(object : BroadcastReceiver() {
-                override fun onReceive(context: Context, intent: Intent) = provider.invalidate()
+                override fun onReceive(context: Context, intent: Intent) {
+                    provider.ownerPackages.clear()
+                    NetpilotRuntime.clearConnectionOwnersIfLoaded()
+                    provider.invalidate()
+                }
             }, filter)
             return provider
         }

@@ -62,12 +62,21 @@ func TestNodeTrafficSurvivesConnectionExpirationAndExcludesPreviousSession(t *te
 		expired.NodeTraffic["Office"] != (NodeTraffic{Upload: 7, Download: 11}) {
 		t.Fatalf("node totals after connection expired: %#v", expired.NodeTraffic)
 	}
+	if got := manager.SessionTraffic(); got != (NodeTraffic{Upload: 7, Download: 11}) {
+		t.Fatalf("multi-hop transfer counted more than once: %#v", got)
+	}
 	manager.ResetNodeTraffic()
 	flow.downloaded(100)
+	if got := manager.SessionTraffic(); got != (NodeTraffic{}) {
+		t.Fatalf("retired tracker credited next session: %#v", got)
+	}
 	next := manager.trackTraffic([]string{"Edge"}, true, manager.monitor.epoch.Load())
 	next.downloaded(3)
 	manager.trackTraffic([]string{"Edge"}, false, manager.monitor.epoch.Load()).downloaded(110)
 	got := manager.nodeTrafficSnapshot()
+	if total := manager.SessionTraffic(); total != (NodeTraffic{Download: 3}) {
+		t.Fatalf("session total = %#v", total)
+	}
 	if len(got) != 1 || got["Edge"] != (NodeTraffic{Download: 3}) {
 		t.Fatalf("node totals for the next runtime: %#v", got)
 	}

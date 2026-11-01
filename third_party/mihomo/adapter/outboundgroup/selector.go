@@ -164,9 +164,7 @@ var manualProbeSlots = make(chan struct{}, manualProbeConcurrency)
 var ErrSelectorDelayMemberLimit = errors.New("selector delay member limit exceeded")
 
 // Test one captured provider roster so an update cannot expand the batch after admission.
-func (s *Selector) BoundedURLTest(ctx context.Context, url string, expected utils.IntRanges[uint16], limit int) (map[string]uint16, error) {
-	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
-	defer cancel()
+func (s *Selector) BoundedURLTest(ctx context.Context, url string, expected utils.IntRanges[uint16], limit int, timeout time.Duration) (map[string]uint16, error) {
 	var members []C.Proxy
 	seen := make(map[string]struct{})
 	for _, proxy := range s.Proxies() {
@@ -181,6 +179,17 @@ func (s *Selector) BoundedURLTest(ctx context.Context, url string, expected util
 		members = append(members, proxy)
 	}
 	results := make(map[string]uint16)
+	if len(members) == 0 || timeout <= 0 {
+		return results, nil
+	}
+	const batchCap = 30 * time.Second
+	waves := 1 + (len(members)-1)/manualProbeConcurrency
+	budget := batchCap
+	if timeout <= batchCap/time.Duration(waves) {
+		budget = time.Duration(waves) * timeout
+	}
+	ctx, cancel := context.WithTimeout(ctx, budget)
+	defer cancel()
 	type result struct {
 		name  string
 		delay uint16
@@ -206,7 +215,12 @@ func (s *Selector) BoundedURLTest(ctx context.Context, url string, expected util
 				if ctx.Err() != nil {
 					return
 				}
-				delay, err := member.URLTestNoHistory(ctx, url, expected, s.expectedStatus)
+				probe, cancel := context.WithTimeout(ctx, timeout)
+				defer cancel()
+				delay, err := member.URLTestNoHistory(probe, url, expected, s.expectedStatus)
+				if probe.Err() != nil {
+					err = probe.Err()
+				}
 				finished <- result{member.Name(), delay, err}
 			}()
 		case r := <-finished:

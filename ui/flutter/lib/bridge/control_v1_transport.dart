@@ -383,7 +383,7 @@ class NetPilotAndroidInspections implements NetPilotRuntimeInspections {
       url,
       timeoutMs,
       expected,
-    ]).timeout(Duration(milliseconds: timeoutMs + 5000));
+    ]).timeout(const Duration(seconds: 35));
     if (response
         case {
           'profileId': final String profileId,

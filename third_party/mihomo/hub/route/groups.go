@@ -63,18 +63,13 @@ func getGroupDelay(w http.ResponseWriter, r *http.Request) {
 	}
 
 	query := r.URL.Query()
-	test := group.URLTest
 	selector, isSelector := group.(*outboundgroup.Selector)
-	if isSelector || query.Get("selector-only") == "true" {
-		if !isSelector {
-			render.Status(r, http.StatusConflict)
-			render.JSON(w, r, newError("selector group is no longer available"))
-			return
-		}
-		test = func(ctx context.Context, url string, expected utils.IntRanges[uint16]) (map[string]uint16, error) {
-			return selector.BoundedURLTest(ctx, url, expected, maxSelectorDelayMembers)
-		}
-	} else if selectAble, ok := proxy.Adapter().(outboundgroup.SelectAble); ok && proxy.Type() != C.Selector {
+	if !isSelector && query.Get("selector-only") == "true" {
+		render.Status(r, http.StatusConflict)
+		render.JSON(w, r, newError("selector group is no longer available"))
+		return
+	}
+	if selectAble, ok := proxy.Adapter().(outboundgroup.SelectAble); !isSelector && ok && proxy.Type() != C.Selector {
 		selectAble.ForceSet("")
 		cachefile.Cache().SetSelected(proxy.Name(), "")
 	}
@@ -94,10 +89,15 @@ func getGroupDelay(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	ctx, cancel := context.WithTimeout(r.Context(), time.Millisecond*time.Duration(timeout))
-	defer cancel()
-
-	dm, err := test(ctx, url, expectedStatus)
+	perMember := time.Millisecond * time.Duration(timeout)
+	var dm map[string]uint16
+	if isSelector {
+		dm, err = selector.BoundedURLTest(r.Context(), url, expectedStatus, maxSelectorDelayMembers, perMember)
+	} else {
+		ctx, cancel := context.WithTimeout(r.Context(), perMember)
+		defer cancel()
+		dm, err = group.URLTest(ctx, url, expectedStatus)
+	}
 	if errors.Is(err, outboundgroup.ErrSelectorDelayMemberLimit) {
 		render.Status(r, http.StatusRequestEntityTooLarge)
 		render.JSON(w, r, newError(err.Error()))

@@ -22,6 +22,18 @@ type nodeTrafficCounter struct {
 type nodeTrafficBook struct {
 	mu    sync.RWMutex
 	nodes map[string]*nodeTrafficCounter
+	total *nodeTrafficCounter
+}
+
+// SessionTraffic counts a transfer once regardless of its number of hops.
+func (m *Manager) SessionTraffic() NodeTraffic {
+	book := &m.nodeTraffic
+	book.mu.RLock()
+	defer book.mu.RUnlock()
+	if book.total == nil {
+		return NodeTraffic{}
+	}
+	return NodeTraffic{Upload: book.total.upload.Load(), Download: book.total.download.Load()}
 }
 
 func (m *Manager) nodeTrafficSnapshot() map[string]NodeTraffic {
@@ -47,6 +59,7 @@ func (m *Manager) ResetNodeTraffic() {
 	defer m.monitor.mu.Unlock()
 	m.nodeTraffic.mu.Lock()
 	m.nodeTraffic.nodes = nil
+	m.nodeTraffic.total = nil
 	m.monitor.startsAt = time.Now()
 	m.monitor.epoch.Add(1)
 	m.monitor.cursor = ""
@@ -57,8 +70,8 @@ func (m *Manager) ResetNodeTraffic() {
 }
 
 type trackerTraffic struct {
-	manager *Manager
-	nodes   []*nodeTrafficCounter
+	manager  *Manager
+	counters []*nodeTrafficCounter
 }
 
 func (m *Manager) trackTraffic(chain C.Chain, enabled bool, epoch uint64) trackerTraffic {
@@ -74,7 +87,9 @@ func (m *Manager) trackTraffic(chain C.Chain, enabled bool, epoch uint64) tracke
 	}
 	if book.nodes == nil {
 		book.nodes = make(map[string]*nodeTrafficCounter)
+		book.total = &nodeTrafficCounter{}
 	}
+	traffic.counters = append(traffic.counters, book.total)
 	seen := make(map[string]bool, len(chain))
 	for _, hop := range chain {
 		name := strings.TrimSpace(hop)
@@ -88,7 +103,7 @@ func (m *Manager) trackTraffic(chain C.Chain, enabled bool, epoch uint64) tracke
 			book.nodes[name] = counter
 			m.monitor.signalActivity()
 		}
-		traffic.nodes = append(traffic.nodes, counter)
+		traffic.counters = append(traffic.counters, counter)
 	}
 	return traffic
 }
@@ -98,8 +113,8 @@ func (t trackerTraffic) uploaded(bytes int64) {
 		return
 	}
 	t.manager.PushUploaded(bytes)
-	for _, node := range t.nodes {
-		node.upload.Add(bytes)
+	for _, counter := range t.counters {
+		counter.upload.Add(bytes)
 	}
 	t.manager.monitor.signalActivity()
 }
@@ -109,8 +124,8 @@ func (t trackerTraffic) downloaded(bytes int64) {
 		return
 	}
 	t.manager.PushDownloaded(bytes)
-	for _, node := range t.nodes {
-		node.download.Add(bytes)
+	for _, counter := range t.counters {
+		counter.download.Add(bytes)
 	}
 	t.manager.monitor.signalActivity()
 }

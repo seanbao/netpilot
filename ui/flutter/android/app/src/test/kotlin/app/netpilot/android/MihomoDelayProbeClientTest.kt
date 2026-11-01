@@ -81,6 +81,7 @@ class MihomoDelayProbeClientTest {
             "http://127.0.0.1:39100/group/Edge%20%2F%20%E4%B8%BB/delay?",
         ))
         assertTrue(connection.url.query.endsWith("&selector-only=true"))
+        assertTrue(connection.readTimeout > 30_000)
         assertEquals("Bearer ${"a".repeat(64)}", connection.getRequestProperty("Authorization"))
         assertFalse(connection.instanceFollowRedirects)
     }

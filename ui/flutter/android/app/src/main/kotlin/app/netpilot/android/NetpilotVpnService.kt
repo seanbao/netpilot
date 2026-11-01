@@ -1780,6 +1780,7 @@ class NetpilotVpnService : VpnService() {
             AndroidMihomoEngineRuntimeHandle(
                 platformOwner = this,
                 attachPlatform = { token ->
+                    ownerProvider.clearPackageCache()
                     AndroidMihomoPlatformBridge.attach(
                         token,
                         { fd -> physicalUnderlayRuntime.protectSocket(fd) },
@@ -1787,6 +1788,10 @@ class NetpilotVpnService : VpnService() {
                     )
                 },
                 detachPlatform = AndroidMihomoPlatformBridge::detach,
+                stopTun = {
+                    ownerProvider.clearPackageCache()
+                    Mihomo.stopTun()
+                },
                 openTun = { physicalUnderlayRuntime.openTunAndCommit() },
                 startTun = { fd ->
                     val tun = AndroidMihomoTunSpec.parameters()

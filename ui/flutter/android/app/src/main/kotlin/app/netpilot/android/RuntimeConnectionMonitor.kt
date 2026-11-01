@@ -889,7 +889,8 @@ internal class RuntimeConnectionMonitor(
             capturedMs = SystemClock.elapsedRealtime(),
             upload = traffic.getLong("upload"),
             download = traffic.getLong("download"),
-            hasTraffic = traffic.getLong("uploadTotal") > 0 || traffic.getLong("downloadTotal") > 0,
+            sessionUpload = traffic.getLong("sessionUpload"),
+            sessionDownload = traffic.getLong("sessionDownload"),
             owners = owners,
         ).takeIf { active }
     }

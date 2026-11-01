@@ -1,7 +1,9 @@
 package app.netpilot.android
 
 import android.app.Application
+import android.content.ComponentCallbacks2
 import androidx.work.Configuration
+import io.nekohasekai.mihomo.Mihomo
 
 /**
  * Process root with an explicit, lazy WorkManager configuration.
@@ -17,9 +19,25 @@ class NetpilotApplication : Application(), Configuration.Provider {
         AndroidNetpilotApplicationStorageRuntime.prepareForApplication(noBackupFilesDir)
     }
 
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        trimLoadedMihomo(level, NetpilotRuntime.initialized) { Mihomo.trimMemory() }
+    }
+
     override val workManagerConfiguration: Configuration by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
         netpilotWorkManagerConfiguration()
     }
+}
+
+internal fun androidMemoryBudgetMiB(totalBytes: Long): Int = when {
+    totalBytes <= (4L shl 30) -> 48
+    totalBytes <= (8L shl 30) -> 64
+    else -> 96
+}
+
+@Suppress("DEPRECATION")
+internal fun trimLoadedMihomo(level: Int, initialized: Boolean, trim: () -> Unit) {
+    if (initialized && level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) runCatching(trim)
 }
 
 /** Migration and secret-store publication must finish before either durable authority opens. */

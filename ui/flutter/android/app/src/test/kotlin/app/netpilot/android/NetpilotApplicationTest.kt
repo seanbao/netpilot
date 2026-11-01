@@ -12,6 +12,29 @@ import org.junit.Test
 import org.junit.rules.TemporaryFolder
 
 class NetpilotApplicationTest {
+    @Test
+    fun nativeBudgetUsesPhysicalMemoryTiers() {
+        val gib = 1L shl 30
+        assertEquals(48, androidMemoryBudgetMiB(4 * gib))
+        assertEquals(64, androidMemoryBudgetMiB(4 * gib + 1))
+        assertEquals(64, androidMemoryBudgetMiB(8 * gib))
+        assertEquals(96, androidMemoryBudgetMiB(8 * gib + 1))
+    }
+
+    @Test
+    fun memoryPressureOnlyCallsAnAlreadyLoadedRuntime() {
+        var calls = 0
+        trimLoadedMihomo(80, false) { calls++ }
+        trimLoadedMihomo(5, true) { calls++ }
+        assertEquals(0, calls)
+        trimLoadedMihomo(10, true) { calls++ }
+        trimLoadedMihomo(80, true) {
+            calls++
+            error("native trim unavailable")
+        }
+        assertEquals(2, calls)
+    }
+
     @get:Rule
     val temporaryFolder = TemporaryFolder()
 

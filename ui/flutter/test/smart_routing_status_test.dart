@@ -77,10 +77,13 @@ void main() {
     final runtime = config();
     final grant = record('group')..permissions.directToProxy = true;
     var resumes = 0;
+    var enables = 0;
     Future<void> show(String id,
         {bool paused = false,
         bool connected = true,
         bool busy = false,
+        bool disabled = false,
+        bool showBoundaryPills = true,
         ScopedEnhancementExecutionStatusView? execution,
         RoutingPolicyCompatibilityView compatibility =
             RoutingPolicyCompatibilityView.applicable}) async {
@@ -117,6 +120,9 @@ void main() {
                           paused: paused,
                           connected: connected,
                           execution: execution,
+                          onResumeSmartRouting:
+                              disabled ? () => enables++ : null,
+                          showBoundaryPills: showBoundaryPills,
                           busy: busy,
                           catalog: BuiltInPolicyCatalogView(
                               profileId: 'p',
@@ -133,7 +139,21 @@ void main() {
     expect(find.textContaining('Smart routing is paused'), findsOneWidget);
     await tester.tap(find.text('Resume in advanced customization'));
     expect(resumes, 1);
+    expect(find.byKey(const Key('smart-routing-mismatch')), findsNothing);
     expect(find.byKey(const Key('smart-routing-authorize-cta')), findsNothing);
+    await show('stable-v1', paused: true, disabled: true);
+    expect(enables, 0);
+    await tester.tap(find.text('Enable smart routing'));
+    expect(enables, 1);
+    expect(resumes, 1);
+    expect(find.text('Resume in advanced customization'), findsNothing);
+    await show('stable-v1', showBoundaryPills: false);
+    expect(find.text('DIRECT / proxy'), findsNothing);
+    expect(find.textContaining('Waiting for the current VPN session'),
+        findsOneWidget);
+    await show('stable-v1',
+        execution: status(DateTime.now().millisecondsSinceEpoch + 60000));
+    expect(find.textContaining('Smart routing is active'), findsOneWidget);
     await show('stable-v1', connected: false);
     expect(find.textContaining('Connect this profile'), findsOneWidget);
     await show('stable-v1', execution: status(1));

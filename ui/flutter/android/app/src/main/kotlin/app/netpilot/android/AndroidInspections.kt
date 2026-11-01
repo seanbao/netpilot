@@ -21,7 +21,8 @@ internal data class AndroidLiveConnectionTelemetry(
     val capturedMs: Long,
     val upload: Long,
     val download: Long,
-    val hasTraffic: Boolean,
+    val sessionUpload: Long,
+    val sessionDownload: Long,
     val owners: Map<String, AndroidLiveConnectionOwner>,
 )
 
@@ -150,7 +151,9 @@ internal object AndroidInspections {
         return mapOf(
             "producerEpoch" to snapshot.producerEpoch,
             "capturedMs" to snapshot.capturedMs,
-            "hasTraffic" to snapshot.hasTraffic,
+            "hasTraffic" to (snapshot.sessionUpload > 0 || snapshot.sessionDownload > 0),
+            "sessionUpload" to snapshot.sessionUpload,
+            "sessionDownload" to snapshot.sessionDownload,
             "upload" to snapshot.upload,
             "download" to snapshot.download,
             "owners" to owners,

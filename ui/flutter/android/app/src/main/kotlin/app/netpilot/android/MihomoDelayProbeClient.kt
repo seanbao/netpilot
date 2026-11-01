@@ -110,7 +110,8 @@ internal class MihomoDelayProbeClient(
         return try {
             connection = openConnection(URL(delayEndpoint(request, "group") + "&selector-only=true"))
             connection.connectTimeout = 2000
-            connection.readTimeout = request.timeoutMS + 1500
+            // The selector admits several waves within a 30-second batch deadline.
+            connection.readTimeout = 30_000 + 1_500
             connection.instanceFollowRedirects = false
             connection.requestMethod = "GET"
             connection.setRequestProperty("Authorization", "Bearer ${request.controllerSecret}")

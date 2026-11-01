@@ -24,12 +24,14 @@ final class AndroidLiveConnectionTelemetry {
     required this.producerEpoch,
     required this.capturedMs,
     this.throughput,
+    this.sessionTraffic,
     this.owners = const {},
   });
 
   final String producerEpoch;
   final int capturedMs;
   final LiveThroughputSample? throughput;
+  final ({int upload, int download})? sessionTraffic;
   final Map<String, AndroidConnectionOwnerView> owners;
 
   AndroidConnectionOwnerView? ownerFor(RuntimeObservationView observation) {
@@ -84,6 +86,12 @@ final class AndroidLiveConnectionTelemetry {
       return AndroidLiveConnectionTelemetry(
         producerEpoch: epoch,
         capturedMs: captured,
+        sessionTraffic: switch (message) {
+          {'sessionUpload': final int up, 'sessionDownload': final int down}
+              when up >= 0 && down >= 0 =>
+            (upload: up, download: down),
+          _ => null,
+        },
         throughput: hasTraffic
             ? (upBytesPerSec: upload, downBytesPerSec: download)
             : null,

@@ -7,6 +7,7 @@ import 'package:netpilot/bridge/gen/netpilot/v1/common.pb.dart' as common;
 
 import 'package:netpilot/app_strings.dart';
 import 'package:netpilot/bridge/control_v1_client.dart';
+import 'package:netpilot/bridge/daily_use_models.dart';
 import 'package:netpilot/bridge/factory.dart';
 import 'package:netpilot/bridge/mock_bridge.dart';
 import 'package:netpilot/bridge/mock_control_v1_client.dart';
@@ -629,6 +630,45 @@ void main() {
   });
 
   testWidgets(
+      'post-import guide reads the saved Android VPN scope after each edit',
+      (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(820, 1100);
+    addTearDown(tester.view.reset);
+    final host = _ScopeHost();
+    await tester.pumpWidget(
+        NetPilotApp(bridge: testNetPilotBridge(controlV1Client: host)));
+    await tester.pumpAndSettle();
+    expect(host.dailyUse.reads, 0);
+    await pickProfileFile(tester);
+    expect(find.text('应用分流 · 全部应用走 VPN'), findsOneWidget);
+
+    Future<void> tap(Key key) async {
+      final item = find.byKey(key);
+      await tester.ensureVisible(item);
+      await tester.tap(item);
+      await tester.pumpAndSettle();
+    }
+
+    for (final mode in ['exclude', 'include']) {
+      await tap(const Key('home-import-setup-app-scope'));
+      await tap(ValueKey('app-scope-mode-$mode'));
+      final app = tester.widget<CheckboxListTile>(
+          find.byKey(const ValueKey('app-scope-test.reader')));
+      if (app.value != true) await tap(app.key!);
+      await tap(const Key('app-scope-save'));
+      await tap(const Key('app-scope-confirm'));
+      expect(host.dailyUse.scope.mode, mode);
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(
+          find.text(
+              mode == 'exclude' ? '应用分流 · 已绕过 1 个应用' : '应用分流 · 仅代理 1 个应用'),
+          findsOneWidget);
+    }
+  });
+
+  testWidgets(
       'Smart routing uses confirmed scopes and reviews a suggested ranking change',
       (tester) async {
     tester.view.devicePixelRatio = 1;
@@ -686,7 +726,7 @@ void main() {
     host.enhancementGrants.saved = true;
     await tester.binding.handlePopRoute();
     await tester.pumpAndSettle();
-    expect(find.text('智能选路生效中 · 已授权 1 条范围 · 按「稳定优先」排序'), findsOneWidget);
+    expect(find.text('已保存 1 条换线授权 · 等待当前 VPN 会话加载'), findsOneWidget);
     expect(find.text('握手竞速'), findsOneWidget);
     expect(find.byKey(const Key('smart-routing-mismatch')), findsOneWidget);
     final switchRanking =
@@ -4937,6 +4977,42 @@ final class _ProfileFileReadFailureClient extends MockNetPilotControlV1Client {
         origin: common.ErrorOrigin.ERROR_ORIGIN_PLATFORM_HOST,
         activityRequestBrokerCode: 'PROFILE_FILE_READ_FAILED',
       );
+}
+
+final class _ScopeHost extends MockNetPilotControlV1Client {
+  _ScopeHost() : super(hostBinding: testControlV1HostBinding());
+  @override
+  late final _SavedAppScope dailyUse =
+      _SavedAppScope(() async => (await listProfiles()).stateVersion);
+}
+
+final class _SavedAppScope extends Fake implements DailyUseClientPort {
+  _SavedAppScope(this.version);
+  final Future<CoreStateVersionView> Function() version;
+  var scope = AppVpnScopeView(
+      mode: 'all', packages: [], configurationRevision: 'initial');
+  var reads = 0;
+
+  @override
+  Future<AppVpnScopeView> appVpnScope(String profileId) async {
+    reads++;
+    return scope;
+  }
+
+  @override
+  Future<List<InstalledAppView>> installedApps() async =>
+      const [InstalledAppView(packageName: 'test.reader', label: 'Reader')];
+
+  @override
+  Future<RuntimeMutationCommit> updateAppVpnScope(
+      String profileId, AppVpnScopeView selection,
+      {NetPilotMutationHandle? resumeHandle}) async {
+    scope = selection;
+    return RuntimeMutationCommit(
+        profileId: profileId,
+        stateVersion: await version(),
+        handle: NetPilotMutationHandle(common.MutationRef()));
+  }
 }
 
 final class _HubPolicyClient extends _WidgetRoutingPolicyClient {
