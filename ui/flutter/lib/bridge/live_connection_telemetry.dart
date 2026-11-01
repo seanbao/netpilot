@@ -2,6 +2,8 @@ import 'models/runtime_models.dart';
 
 enum LiveConnectionCloseResult { closed, alreadyClosed, failed }
 
+enum LiveConnectionsCloseResult { closed, partial, error }
+
 bool matchesConnectionProducer(
     RuntimeObservationView observation, String epoch) {
   final provenance = observation.provenance;

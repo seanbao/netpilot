@@ -11,6 +11,21 @@ import org.junit.Test
 import java.util.concurrent.Executor
 
 class AndroidAppWidgetControlTest {
+    @Test fun `OP105 summaries are reused only for a matching transitional profile`() {
+        val cache = AndroidWidgetProfileCache()
+        var reads = 0
+        fun read(phase: AndroidQuickSettingsTilePhase, id: String) = cache.read(phase, id) {
+            reads++
+            ProfileSummary.newBuilder().setId(id).setSourceName("Revision $reads").build()
+        }.getOrThrow()!!.sourceName
+        assertEquals("Revision 1", read(AndroidQuickSettingsTilePhase.Off, "a"))
+        assertEquals("Revision 1", read(AndroidQuickSettingsTilePhase.Starting, "a"))
+        assertEquals("Revision 2", read(AndroidQuickSettingsTilePhase.On, "a"))
+        assertEquals("Revision 2", read(AndroidQuickSettingsTilePhase.Stopping, "a"))
+        assertEquals("Revision 3", read(AndroidQuickSettingsTilePhase.Starting, "b"))
+        assertEquals("Revision 4", read(AndroidQuickSettingsTilePhase.NeedsAttention, "b"))
+    }
+
     @Test
     fun `wide profile label routes through the launcher profiles shortcut and hints open Home`() {
         for (view in listOf(present(on()), present(off()), AndroidAppWidgetPresentation())) {

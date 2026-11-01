@@ -28,6 +28,12 @@ internal class AndroidQuickSettingsTileRuntimeControl(private val context: Conte
 
     fun snapshot(): AndroidQuickSettingsTileActionSnapshot = snapshots.snapshot()
 
+    fun widgetSnapshot(): Pair<AndroidQuickSettingsTileActionSnapshot, String?> {
+        val authority = composition.repository.snapshotAuthority()
+        val session = authority.tunnelSession?.takeUnless { it.phase == AndroidTunnelSessionPhase.Stopped }
+        return AndroidQuickSettingsTileActionSnapshot.from(authority) to session?.profileID
+    }
+
     fun activeProfileSummary() = activeProfile.activeProfileSummary()
 
     fun readiness(): AndroidQuickSettingsTileStartReadiness = when {

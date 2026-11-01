@@ -61,22 +61,17 @@ class MihomoConnectionsSnapshotClientTest {
         }
     }
 
-    @Test fun `bulk delete uses authenticated loopback and only confirms a no-content response`() {
-        for (code in listOf(204, 200, 302, 401, 404, 500, -1)) {
-            lateinit var response: CloseResponse
-            val client = MihomoConnectionsSnapshotClient(8765, CLOSE_SECRET) {
-                CloseResponse(it, code).also { connection -> response = connection }
-            }
-            assertEquals(if (code == 204) AndroidCloseAllConnectionsResult.Closed else AndroidCloseAllConnectionsResult.Error,
-                client.closeAllConnections())
-            assertEquals("http://127.0.0.1:8765/connections", response.url.toExternalForm())
-            assertEquals("DELETE", response.requestMethod)
-            assertEquals("Bearer $CLOSE_SECRET", response.getRequestProperty("Authorization"))
-            assertFalse(response.instanceFollowRedirects)
-            assertTrue(response.disconnected)
+    @Test fun `bulk close preserves native counts and rejects inconsistent results`() {
+        fun decode(status: String, closed: Int, failed: Int) = AndroidCloseAllConnectionsResult.decode(
+            JSONObject().put("status", status).put("closedCount", closed).put("failedCount", failed).toString(),
+        )
+        for (result in listOf(AndroidCloseAllConnectionsResult("closed", 0, 0),
+            AndroidCloseAllConnectionsResult("partial", 2, 3), AndroidCloseAllConnectionsResult("error", 0, 2))) {
+            assertEquals(result, decode(result.status, result.closedCount, result.failedCount))
         }
-        assertEquals(AndroidCloseAllConnectionsResult.Error,
-            MihomoConnectionsSnapshotClient(8765, "") { error("unauthorized DELETE") }.closeAllConnections())
+        assertEquals(AndroidCloseAllConnectionsResult.Error, decode("closed", 2, 1))
+        assertEquals(AndroidCloseAllConnectionsResult.Error, decode("partial", 0, 1))
+        assertEquals(AndroidCloseAllConnectionsResult.Error, AndroidCloseAllConnectionsResult.decode("{}"))
     }
 
     private class CloseResponse(url: URL, private val status: Int) : HttpURLConnection(url) {

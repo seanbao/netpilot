@@ -43,3 +43,17 @@ func TestSingleConnectionCloseResult(t *testing.T) {
 	check(http.StatusNoContent, 2)
 	check(http.StatusNotFound, 2)
 }
+
+func TestBulkConnectionCloseReportsErrors(t *testing.T) {
+	c := &closeTestTracker{err: errors.New("socket close failed")}
+	statistic.DefaultManager.Join(c)
+	t.Cleanup(func() { statistic.DefaultManager.Leave(c) })
+	for _, status := range []int{http.StatusInternalServerError, http.StatusNoContent} {
+		w := httptest.NewRecorder()
+		connectionRouter().ServeHTTP(w, httptest.NewRequest(http.MethodDelete, "/", nil))
+		if w.Code != status {
+			t.Fatalf("bulk close status %d, want %d", w.Code, status)
+		}
+		c.err = nil
+	}
+}

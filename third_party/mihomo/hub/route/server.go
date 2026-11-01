@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"runtime/debug"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -34,15 +35,15 @@ import (
 var (
 	uiPath = ""
 
-	httpServer *http.Server
-	tlsServer  *http.Server
-	unixServer *http.Server
-	pipeServer *http.Server
+	controllerMu                          sync.Mutex
+	stopHTTP, stopTLS, stopUnix, stopPipe func()
 
 	embedMode = false
 )
 
 func SetEmbedMode(embed bool) {
+	controllerMu.Lock()
+	defer controllerMu.Unlock()
 	embedMode = embed
 }
 
@@ -91,15 +92,19 @@ func (c Cors) Apply(r chi.Router) {
 }
 
 func ReCreateServer(cfg *Config) {
-	go start(cfg)
-	go startTLS(cfg)
-	go startUnix(cfg)
+	controllerMu.Lock()
+	defer controllerMu.Unlock()
+	start(cfg)
+	startTLS(cfg)
+	startUnix(cfg)
 	if inbound.SupportNamedPipe {
-		go startPipe(cfg)
+		startPipe(cfg)
 	}
 }
 
 func SetUIPath(path string) {
+	controllerMu.Lock()
+	defer controllerMu.Unlock()
 	uiPath = C.Path.Resolve(path)
 }
 
@@ -168,11 +173,25 @@ func serveController(server *http.Server, listener net.Listener) error {
 	return err
 }
 
+// Publish the listener under controllerMu; only the serving loop is asynchronous.
+func launchController(server *http.Server, listener net.Listener, name string) func() {
+	go func() {
+		if err := serveController(server, listener); err != nil {
+			log.Errorln("%s serve error: %s", name, err)
+		}
+	}()
+	return func() {
+		_ = server.Close()
+		// A replacement may arrive before Serve registers its listener.
+		_ = listener.Close()
+	}
+}
+
 func start(cfg *Config) {
 	// first stop existing server
-	if httpServer != nil {
-		_ = httpServer.Close()
-		httpServer = nil
+	if stopHTTP != nil {
+		stopHTTP()
+		stopHTTP = nil
 	}
 
 	// handle addr
@@ -189,18 +208,15 @@ func start(cfg *Config) {
 		server := &http.Server{
 			Handler: router(cfg.IsDebug, cfg.Secret, cfg.DohServer, cfg.Cors),
 		}
-		httpServer = server
-		if err = serveController(server, l); err != nil {
-			log.Errorln("External controller serve error: %s", err)
-		}
+		stopHTTP = launchController(server, l, "External controller")
 	}
 }
 
 func startTLS(cfg *Config) {
 	// first stop existing server
-	if tlsServer != nil {
-		_ = tlsServer.Close()
-		tlsServer = nil
+	if stopTLS != nil {
+		stopTLS()
+		stopTLS = nil
 	}
 
 	// handle tlsAddr
@@ -250,18 +266,15 @@ func startTLS(cfg *Config) {
 		server := &http.Server{
 			Handler: router(cfg.IsDebug, cfg.Secret, cfg.DohServer, cfg.Cors),
 		}
-		tlsServer = server
-		if err = serveController(server, tls.NewListener(l, tlsConfig)); err != nil {
-			log.Errorln("External controller tls serve error: %s", err)
-		}
+		stopTLS = launchController(server, tls.NewListener(l, tlsConfig), "External controller tls")
 	}
 }
 
 func startUnix(cfg *Config) {
 	// first stop existing server
-	if unixServer != nil {
-		_ = unixServer.Close()
-		unixServer = nil
+	if stopUnix != nil {
+		stopUnix()
+		stopUnix = nil
 	}
 
 	// handle addr
@@ -298,18 +311,15 @@ func startUnix(cfg *Config) {
 		server := &http.Server{
 			Handler: router(cfg.IsDebug, "", cfg.DohServer, cfg.Cors),
 		}
-		unixServer = server
-		if err = serveController(server, l); err != nil {
-			log.Errorln("External controller unix serve error: %s", err)
-		}
+		stopUnix = launchController(server, l, "External controller unix")
 	}
 }
 
 func startPipe(cfg *Config) {
 	// first stop existing server
-	if pipeServer != nil {
-		_ = pipeServer.Close()
-		pipeServer = nil
+	if stopPipe != nil {
+		stopPipe()
+		stopPipe = nil
 	}
 
 	// handle addr
@@ -329,10 +339,7 @@ func startPipe(cfg *Config) {
 		server := &http.Server{
 			Handler: router(cfg.IsDebug, "", cfg.DohServer, cfg.Cors),
 		}
-		pipeServer = server
-		if err = serveController(server, l); err != nil {
-			log.Errorln("External controller pipe serve error: %s", err)
-		}
+		stopPipe = launchController(server, l, "External controller pipe")
 	}
 }
 

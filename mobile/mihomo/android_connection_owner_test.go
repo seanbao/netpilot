@@ -6,7 +6,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
-	"time"
+	"testing/synctest"
 
 	C "github.com/metacubex/mihomo/constant"
 )
@@ -42,60 +42,43 @@ func lookupTestOwner(network C.NetWork, port uint16) (uint32, string) {
 		netip.AddrPortFrom(netip.MustParseAddr("192.0.2.1"), port), netip.MustParseAddrPort("198.51.100.1:443"))
 }
 
-func TestUDPOwnerSharedBurstExpiryAndTCP(t *testing.T) {
-	started, release := make(chan struct{}), make(chan struct{})
-	var once sync.Once
-	p := installOwnerTestPlatform(t, func() *ConnectionOwner {
-		once.Do(func() { close(started) })
-		<-release
-		return &ConnectionOwner{UID: 42, PackageName: "app.example"}
-	})
-	var workers sync.WaitGroup
-	for i := 0; i < 64; i++ {
-		workers.Add(1)
-		go func() {
-			defer workers.Done()
-			if uid, name := lookupTestOwner(C.UDP, 1000); uid != 42 || name != "app.example" {
-				t.Errorf("burst owner = %d %q", uid, name)
+func TestOwnerCoalescesOnlyConcurrentIdenticalLookups(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		release := make(chan struct{})
+		p := installOwnerTestPlatform(t, func() *ConnectionOwner {
+			<-release
+			return &ConnectionOwner{UID: 42}
+		})
+		var workers sync.WaitGroup
+		for _, network := range []C.NetWork{C.UDP, C.TCP} {
+			for range 64 {
+				workers.Go(func() {
+					if uid, _ := lookupTestOwner(network, 1000); uid != 42 {
+						t.Errorf("%s burst owner = %d", network, uid)
+					}
+				})
 			}
-		}()
-	}
-	<-started
-	close(release)
-	workers.Wait()
-	if p.calls.Load() != 1 {
-		t.Fatalf("one UDP tuple issued %d lookups", p.calls.Load())
-	}
-	time.Sleep(udpOwnerTTL)
-	lookupTestOwner(C.UDP, 1000)
-	lookupTestOwner(C.TCP, 1000)
-	lookupTestOwner(C.TCP, 1000)
-	if p.calls.Load() != 4 {
-		t.Fatalf("expiry and two TCP dials: %d lookups", p.calls.Load())
-	}
+		}
+		synctest.Wait() // Every caller has joined its still-blocked Binder lookup.
+		if calls := p.calls.Load(); calls != 2 {
+			t.Errorf("concurrent lookups issued %d calls, want one per protocol", calls)
+		}
+		close(release)
+		workers.Wait()
+	})
 }
 
-func TestUDPOwnerRetriesFailuresAndBoundsPositiveCache(t *testing.T) {
-	var attempts atomic.Int32
-	p := installOwnerTestPlatform(t, func() *ConnectionOwner {
-		if attempts.Add(1) == 1 {
-			return nil
-		}
-		return &ConnectionOwner{UID: 17} // Known UID without a unique package.
-	})
-	if uid, _ := lookupTestOwner(C.UDP, 1); uid != 0 {
-		t.Fatal("unknown owner accepted")
-	}
-	for port := 1; port <= udpOwnerCapacity+1; port++ {
-		if uid, name := lookupTestOwner(C.UDP, uint16(port)); uid != 17 || name != "" {
-			t.Fatalf("lookup %d = %d %q", port, uid, name)
+func TestUDPOwnerAlwaysRechecksReassignedTuple(t *testing.T) {
+	var next *ConnectionOwner
+	p := installOwnerTestPlatform(t, func() *ConnectionOwner { return next })
+	for _, owner := range []ConnectionOwner{{UID: 42, PackageName: "app.first"}, {UID: 73, PackageName: "app.second"}, {}, {UID: 17}} {
+		next = &owner
+		if uid, name := lookupTestOwner(C.UDP, 1000); uid != uint32(owner.UID) || name != owner.PackageName {
+			t.Fatalf("reused tuple owner = %d %q, want %+v", uid, name, owner)
 		}
 	}
-	before := p.calls.Load()
-	lookupTestOwner(C.UDP, udpOwnerCapacity+1)
-	lookupTestOwner(C.UDP, 1)
-	if p.calls.Load() != before+1 {
-		t.Fatal("expected only the evicted tuple to be queried again")
+	if p.calls.Load() != 4 {
+		t.Fatal("completed lookup was reused")
 	}
 }
 
@@ -119,7 +102,7 @@ func TestUDPOwnerInvalidationRejectsInflightResult(t *testing.T) {
 	if old := <-result; old != 0 || uid != 101 {
 		t.Fatalf("retired owner = %d, new owner = %d", old, uid)
 	}
-	if uid, _ := lookupTestOwner(C.UDP, 1000); uid != 101 || p.calls.Load() != 2 {
+	if uid, _ := lookupTestOwner(C.UDP, 1000); uid != 101 || p.calls.Load() != 3 {
 		t.Fatal("retired lookup replaced the current result")
 	}
 }

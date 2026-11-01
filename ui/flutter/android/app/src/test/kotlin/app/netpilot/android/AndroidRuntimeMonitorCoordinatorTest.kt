@@ -19,20 +19,21 @@ class AndroidRuntimeMonitorCoordinatorTest {
         val artifact = requireNotNull(request.artifactOwner)
         val owner = AndroidLiveConnectionRequest(request.profileID, artifact.sessionCursor.ref,
             artifact.sessionCursor.revision, artifact.artifact.configSHA256)
-        var deletes = 0
+        val epochs = mutableListOf<String>()
+        val partial = AndroidCloseAllConnectionsResult("partial", 1, 1)
         fun close(epoch: String) = coordinator.closeAllConnections(owner, epoch) {
-            deletes++
-            AndroidCloseAllConnectionsResult.Closed
+            epochs += it
+            partial
         }
         assertEquals(AndroidCloseAllConnectionsResult.Error, close("monitor-1"))
         coordinator.startOrReplace(request)
-        assertEquals(AndroidCloseAllConnectionsResult.Closed, close("monitor-1"))
+        assertEquals(partial, close("monitor-1"))
         coordinator.startOrReplace(request)
         assertEquals(AndroidCloseAllConnectionsResult.Error, close("monitor-1"))
-        assertEquals(AndroidCloseAllConnectionsResult.Closed, close("monitor-2"))
+        assertEquals(partial, close("monitor-2"))
         coordinator.stop()
         assertEquals(AndroidCloseAllConnectionsResult.Error, close("monitor-2"))
-        assertEquals(2, deletes)
+        assertEquals(listOf("monitor-1", "monitor-2"), epochs)
     }
 
     @Test

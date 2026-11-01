@@ -20,6 +20,28 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class AndroidQuickSettingsTileControlTest {
+    @Test fun `tile delayed refreshes coalesce and terminal publications cancel them`() {
+        val queued = mutableListOf<Runnable>()
+        val wakeups = AndroidTileWakeups({ task, _ -> queued += task }, { task -> queued.removeAll { it === task } })
+        for (settled in listOf(AndroidQuickSettingsTilePhase.On, AndroidQuickSettingsTilePhase.Off,
+            AndroidQuickSettingsTilePhase.NeedsAttention)) {
+            wakeups.observe(AndroidQuickSettingsTilePhase.Starting)
+            wakeups.schedule {}
+            val first = queued.toList()
+            assertEquals(4, first.size)
+            wakeups.schedule {}
+            assertEquals(4, queued.size)
+            assertTrue(queued.none { it in first })
+            wakeups.cancel()
+            assertTrue(queued.isEmpty())
+            wakeups.schedule {}
+            wakeups.observe(settled)
+            assertTrue(queued.isEmpty())
+            wakeups.schedule {}
+            assertTrue(queued.isEmpty())
+        }
+    }
+
     @Test
     fun `tile is unavailable until a fenced read supplies the displayed phase`() {
         assertEquals(Tile.STATE_UNAVAILABLE, null.systemTileState())

@@ -4,6 +4,7 @@ import app.netpilot.contract.v1.ErrorCode
 import app.netpilot.contract.v1.ErrorOrigin
 import app.netpilot.contract.v1.ReadLiveSelectorGroupsResponse
 import app.netpilot.contract.v1.SetSelectorGroupSelectionRequest
+import io.nekohasekai.mihomo.Mihomo
 
 internal data class AndroidRuntimeMonitorRequest(
     val profileID: String,
@@ -212,14 +213,16 @@ internal class AndroidRuntimeMonitorCoordinator(
     fun readLiveConnectionTelemetry(request: AndroidLiveConnectionRequest): AndroidLiveConnectionTelemetry? =
         inspectLiveConnectionMonitor(request) { it.readLiveConnectionTelemetry() }
 
-    // Keep monitor replacement behind the bounded DELETE, even across a same-session reload.
     fun closeAllConnections(
-        request: AndroidLiveConnectionRequest, ownerEpoch: String, close: () -> AndroidCloseAllConnectionsResult,
-    ): AndroidCloseAllConnectionsResult = synchronized(operationLock) {
+        request: AndroidLiveConnectionRequest,
+        ownerEpoch: String,
+        close: (String) -> AndroidCloseAllConnectionsResult = {
+            AndroidCloseAllConnectionsResult.decode(Mihomo.closeActiveConnectionsJSON(it))
+        },
+    ): AndroidCloseAllConnectionsResult =
         inspectLiveConnectionMonitor(request) { monitor ->
-            if (monitor.connectionOwnerEpoch == ownerEpoch) close() else null
+            if (monitor.connectionOwnerEpoch == ownerEpoch) close(ownerEpoch) else null
         } ?: AndroidCloseAllConnectionsResult.Error
-    }
 
     fun resolveLiveConnectionId(
         request: AndroidLiveConnectionRequest,

@@ -16,6 +16,8 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.ScheduledThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 
+internal typealias AndroidLanLinks = Map<Long, Set<Triple<String, String, Int>>>
+
 internal data class AndroidLanProxyEndpoint(val ip: String, val port: Int)
 
 internal interface AndroidLanAddressObservation : AutoCloseable {
@@ -211,27 +213,41 @@ internal object AndroidLanProxySharing {
                 AndroidLanProxyEndpoint(endpoint.bindIP, endpoint.port)
             },
             stopProxy = Mihomo::stopLanProxyForSession,
-            observeAddresses = { changed -> ObservedLinks(application, changed) },
+            observeAddresses = { changed ->
+                ObservedLinks(changed, { watchLinks(application, it) }, { currentLinks(application) },
+                    if (Build.VERSION.SDK_INT >= 36) { callback -> watchTethering(application, callback) } else null)
+            },
         ).also { instance = it }
     }
 
-    private class ObservedLinks(context: Context, changed: (AndroidLanAddressLoss) -> Unit) : AndroidLanAddressObservation {
+    internal class ObservedLinks(
+        changed: (AndroidLanAddressLoss) -> Unit,
+        registerLinks: ((AndroidLanAddressLoss) -> Unit) -> AutoCloseable?,
+        currentLinks: () -> AndroidLanLinks,
+        registerTethering: (((Set<String>) -> Unit) -> AutoCloseable?)?,
+        private val resolve: (AndroidLanLinks, Set<String>) -> List<AndroidLanAddress> = AndroidLanAddressResolver::addresses,
+    ) : AndroidLanAddressObservation {
         private val networks = mutableMapOf<Long, Set<Triple<String, String, Int>>>()
         private var tethered = emptySet<String>()
         private val initialLink = CountDownLatch(1)
-        private val linkWatcher = watchLinks(context) { event ->
-            synchronized(this) {
-                event.lostNetwork?.let(networks::remove)
-                event.changedNetwork?.let { networks[it] = event.currentLinks }
+        private val linkWatcher = synchronized(this) {
+            val watcher = registerLinks { event ->
+                synchronized(this) {
+                    event.lostNetwork?.let(networks::remove)
+                    event.changedNetwork?.let { networks[it] = event.currentLinks }
+                }
+                signalInitialLink()
+                changed(event)
             }
-            signalInitialLink()
-            changed(event)
+            // Register first. Queued callbacks apply after the seed, including loss during enumeration.
+            if (watcher != null) networks.putAll(currentLinks())
+            watcher
         }
-        private val tetherWatcher = if (Build.VERSION.SDK_INT >= 36) watchTethering(context) { names ->
+        private val tetherWatcher = registerTethering?.invoke { names ->
             val removed = synchronized(this) { (tethered - names).also { tethered = names } }
             signalInitialLink()
             changed(AndroidLanAddressLoss(interfaces = removed))
-        } else null
+        }
 
         private fun signalInitialLink() {
             if (initialLink.count > 0 && AndroidLanAddressResolver.select(addresses()) != null) initialLink.countDown()
@@ -252,7 +268,7 @@ internal object AndroidLanProxySharing {
 
         override fun addresses(): List<AndroidLanAddress> {
             val (links, names) = synchronized(this) { networks.toMap() to tethered }
-            return AndroidLanAddressResolver.addresses(links, names)
+            return resolve(links, names)
         }
 
         override fun watchFallback(address: AndroidLanAddress, poll: () -> Unit): AutoCloseable? {
@@ -269,6 +285,33 @@ internal object AndroidLanProxySharing {
         }
     }
 
+    private fun LinkProperties.ipv4Links(): Set<Triple<String, String, Int>> {
+        val name = interfaceName ?: return emptySet()
+        return linkAddresses.mapNotNull { link ->
+            (link.address as? Inet4Address)?.hostAddress?.let { Triple(name, it, link.prefixLength) }
+        }.toSet()
+    }
+
+    private val linkRequest by lazy {
+        NetworkRequest.Builder()
+            .addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
+            .addTransportType(NetworkCapabilities.TRANSPORT_ETHERNET)
+            .addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
+            .build()
+    }
+
+    private fun currentLinks(context: Context): AndroidLanLinks = runCatching {
+        val connectivity = context.getSystemService(ConnectivityManager::class.java) ?: return emptyMap()
+        connectivity.snapshotVisibleNetworks { network, caps ->
+            val matches = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) linkRequest.canBeSatisfiedBy(caps)
+            else caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN) &&
+                caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_TRUSTED) &&
+                caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_RESTRICTED) &&
+                (caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) || caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET))
+            if (matches) connectivity.getLinkProperties(network)?.ipv4Links() else null
+        }
+    }.getOrDefault(emptyMap())
+
     private fun watchLinks(context: Context, changed: (AndroidLanAddressLoss) -> Unit): AutoCloseable? = runCatching {
         val manager = context.getSystemService(ConnectivityManager::class.java) ?: return null
         val callback = object : ConnectivityManager.NetworkCallback() {
@@ -282,19 +325,10 @@ internal object AndroidLanProxySharing {
             }
 
             override fun onLinkPropertiesChanged(network: Network, properties: LinkProperties) {
-                val name = properties.interfaceName
-                val fresh = if (name == null) emptySet() else properties.linkAddresses.mapNotNull { link ->
-                    (link.address as? Inet4Address)?.hostAddress?.let { Triple(name, it, link.prefixLength) }
-                }.toSet()
-                changed(AndroidLanAddressLoss(changedNetwork = network.networkHandle, currentLinks = fresh))
+                changed(AndroidLanAddressLoss(changedNetwork = network.networkHandle, currentLinks = properties.ipv4Links()))
             }
         }
-        val request = NetworkRequest.Builder()
-            .addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
-            .addTransportType(NetworkCapabilities.TRANSPORT_ETHERNET)
-            .addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
-            .build()
-        manager.registerNetworkCallback(request, callback)
+        manager.registerNetworkCallback(linkRequest, callback)
         AutoCloseable { runCatching { manager.unregisterNetworkCallback(callback) } }
     }.getOrNull()
 

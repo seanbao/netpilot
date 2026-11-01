@@ -26,10 +26,44 @@ class AndroidInstalledAppsProviderTest {
         assertEquals("zh 2", provider.listInstalledApps().appsList.single().label)
         now += 5_000
         assertEquals(true, provider.installedAppKinds()["org.test.browser"])
-        provider.invalidate()
+        provider.clearCaches()
         assertEquals(false, provider.installedAppKinds()["org.test.browser"])
         assertEquals("zh 5", provider.listInstalledApps(refresh = true).appsList.single().label)
         assertEquals(5, scans)
+    }
+
+    @Test fun packageChangesInvalidateBothLabelsAndIconsIncludingUidMetadata() {
+        val name = "example.package"
+        var uid = 12
+        var labelReads = 0
+        var iconReads = 0
+        var locale = "en"
+        val provider = AndroidInstalledAppsProvider("app.netpilot.android", locale = { locale },
+            readLabel = { labelReads++; uid to locale }) { emptyList() }
+        fun icon(expected: Int?) = provider.iconCache.get(name, expected) {
+            iconReads++
+            uid to byteArrayOf(1)
+        }
+        assertEquals("en", provider.appLabelForPackage(name))
+        assertEquals("en", provider.appLabelForPackage(name, uid))
+        assertEquals(null, provider.appLabelForPackage(name, 99))
+        assertEquals(1, icon(null)?.size)
+        assertEquals(1, icon(uid)?.size)
+        assertEquals(null, icon(99))
+        assertEquals(1, iconReads)
+        assertEquals(1, labelReads)
+
+        uid = 99
+        provider.clearCaches()
+        assertEquals(null, provider.appLabelForPackage(name, 12))
+        assertEquals(null, icon(12))
+        assertEquals("en", provider.appLabelForPackage(name, uid))
+        assertEquals(1, icon(uid)?.size)
+        assertEquals(2, labelReads)
+        assertEquals(2, iconReads)
+        locale = "zh"
+        assertEquals("zh", provider.appLabelForPackage(name, uid))
+        assertEquals(3, labelReads)
     }
 
     @Test fun inventoryIsDeduplicatedBoundedAndExcludesNetpilot() {

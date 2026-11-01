@@ -7,6 +7,31 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class AndroidLanProxyControllerTest {
+    @Test fun `initial WLAN seed enables sharing before the first network callback`() {
+        val address = AndroidLanAddress("wlan0", "192.168.1.20", 24, 7)
+        val link = Triple(address.interfaceName, address.ip, address.prefixLength)
+        var registrations = 0
+        var seeds = 0
+        var releases = 0
+        val fake = Fixture { changed ->
+            AndroidLanProxySharing.ObservedLinks(changed,
+                registerLinks = { registrations++; AutoCloseable { releases++ } },
+                currentLinks = { seeds++; mapOf(101L to setOf(link)) },
+                registerTethering = null,
+                resolve = { networks, _ ->
+                    listOf(address.copy(networkHandle = networks.entries.singleOrNull { link in it.value }?.key))
+                })
+        }
+        fake.running()
+        assertEquals(0, registrations)
+        assertEquals(0, seeds)
+        assertEquals(AndroidLanProxyEndpoint(address.ip, 42200), fake.controller.setEnabled(true).endpoint)
+        assertEquals(1, registrations)
+        assertEquals(1, seeds)
+        fake.controller.setEnabled(false)
+        assertEquals(1, releases)
+    }
+
     @Test fun `selects only Wi-Fi hotspot and Ethernet private IPv4 addresses`() {
         val wifi = AndroidLanAddress("wlan0", "192.168.1.20", 24, 7, 101)
         val hotspot = AndroidLanAddress("ap0", "192.168.43.1", 24, 7)
@@ -217,7 +242,7 @@ class AndroidLanProxyControllerTest {
         assertNull(fake.tick)
     }
 
-    private class Fixture {
+    private class Fixture(observe: (((AndroidLanAddressLoss) -> Unit) -> AndroidLanAddressObservation)? = null) {
         val owner = Any()
         var nativeSession = 0L
         var nativeEndpoint: AndroidLanProxyEndpoint? = null
@@ -244,7 +269,7 @@ class AndroidLanProxyControllerTest {
                 events += "stop:$session"
                 nativeEndpoint = null
             },
-            observeAddresses = { changed ->
+            observeAddresses = observe ?: { changed ->
                 registrations++
                 callback = changed
                 object : AndroidLanAddressObservation {

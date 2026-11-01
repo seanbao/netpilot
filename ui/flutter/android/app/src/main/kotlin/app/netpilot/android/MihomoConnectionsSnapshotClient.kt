@@ -20,8 +20,27 @@ internal enum class AndroidConnectionCloseResult(val wireValue: String) {
     Closed("closed"), AlreadyClosed("already_closed"), Failed("failed"),
 }
 
-internal enum class AndroidCloseAllConnectionsResult(val status: String) {
-    Closed("closed"), Error("error"),
+internal data class AndroidCloseAllConnectionsResult(val status: String, val closedCount: Int, val failedCount: Int) {
+    fun toWire() = mapOf("status" to status, "closedCount" to closedCount, "failedCount" to failedCount)
+
+    companion object {
+        val Error = AndroidCloseAllConnectionsResult("error", 0, 0)
+
+        fun decode(encoded: String): AndroidCloseAllConnectionsResult {
+            val result = JSONObject(encoded)
+            val closed = result.opt("closedCount") as? Int ?: return Error
+            val failed = result.opt("failedCount") as? Int ?: return Error
+            if (closed < 0 || failed < 0) return Error
+            val status = result.optString("status")
+            val valid = when (status) {
+                "closed" -> failed == 0
+                "partial" -> closed > 0 && failed > 0
+                "error" -> closed == 0
+                else -> false
+            }
+            return if (valid) AndroidCloseAllConnectionsResult(status, closed, failed) else Error
+        }
+    }
 }
 
 /** Connection mutations use only the authenticated, session-local controller. */
@@ -41,10 +60,6 @@ internal class MihomoConnectionsSnapshotClient(
             else -> AndroidConnectionCloseResult.Failed
         }
     }
-
-    fun closeAllConnections(): AndroidCloseAllConnectionsResult =
-        if (delete("/connections") == HttpURLConnection.HTTP_NO_CONTENT) AndroidCloseAllConnectionsResult.Closed
-        else AndroidCloseAllConnectionsResult.Error
 
     private fun delete(path: String): Int? {
         if (clashPort !in 1..65535 || !secret.matches(controllerSecret)) return null

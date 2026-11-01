@@ -7,6 +7,7 @@ import android.content.Intent
 import android.os.Build
 import android.util.SizeF
 import android.widget.RemoteViews
+import app.netpilot.contract.v1.ProfileSummary
 import java.util.concurrent.Executors
 
 /** Event-driven presentation. No executor or authority read is needed without a placed widget. */
@@ -15,6 +16,7 @@ internal object AndroidAppWidgetUpdater {
         Executors.newSingleThreadExecutor(AndroidPlatformStateProcessNamedThreadFactory("netpilot-widget"))
     }
     private val updates by lazy { AndroidAppWidgetUpdates() }
+    private val profiles = AndroidWidgetProfileCache()
 
     fun request(context: Context, force: Boolean = false, finish: () -> Unit = {}): Boolean = runCatching {
         val manager = AppWidgetManager.getInstance(context)
@@ -66,14 +68,11 @@ internal object AndroidAppWidgetUpdater {
 
     private fun readPresentation(context: Context): AndroidAppWidgetPresentation = runCatching {
         val control = AndroidQuickSettingsTileRuntimeControl(context)
-        val snapshot = control.snapshot()
-        if (snapshot.phase == AndroidQuickSettingsTilePhase.NeedsAttention) {
-            return AndroidAppWidgetPresentation()
-        }
+        val (snapshot, profileID) = control.widgetSnapshot()
         val readiness = if (snapshot.phase == AndroidQuickSettingsTilePhase.Off) control.readiness()
         else AndroidQuickSettingsTileStartReadiness.Ready
         val profile = if (readiness == AndroidQuickSettingsTileStartReadiness.Ready) {
-            runCatching(control::activeProfileSummary)
+            profiles.read(snapshot.phase, profileID, control::activeProfileSummary)
         } else {
             Result.success(null)
         }
@@ -158,6 +157,19 @@ internal object AndroidAppWidgetUpdater {
     private const val COMPACT_WIDTH_DP = 140f
     private const val WIDE_WIDTH_DP = 200f
     private const val HEIGHT_DP = 48f
+}
+
+/** Confined to the widget publication executor. */
+internal class AndroidWidgetProfileCache {
+    private var summary: ProfileSummary? = null
+
+    fun read(phase: AndroidQuickSettingsTilePhase, profileID: String?, load: () -> ProfileSummary?): Result<ProfileSummary?> {
+        val cached = summary
+        if ((phase == AndroidQuickSettingsTilePhase.Starting || phase == AndroidQuickSettingsTilePhase.Stopping) &&
+            cached != null && cached.id == profileID
+        ) return Result.success(cached)
+        return runCatching(load).also { summary = it.getOrNull() }
+    }
 }
 
 internal fun logWidgetFailure(operation: String, failure: Throwable) {

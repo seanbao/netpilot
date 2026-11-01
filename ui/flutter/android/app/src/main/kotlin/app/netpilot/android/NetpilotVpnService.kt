@@ -4727,13 +4727,11 @@ class NetpilotVpnService : VpnService() {
 
     internal fun closeAllConnectionsFromProcess(
         expectedLease: AndroidVpnServiceOwnerLease, request: AndroidLiveConnectionRequest,
-        ownerEpoch: String, close: () -> AndroidCloseAllConnectionsResult,
+        ownerEpoch: String,
     ): AndroidCloseAllConnectionsResult {
         fun current() = processController.mayFinalize(this, expectedLease.generation) && activeService === this
         if (!current()) return AndroidCloseAllConnectionsResult.Error
-        val result = runtimeMonitorCoordinator.closeAllConnections(request, ownerEpoch) {
-            if (current()) close() else AndroidCloseAllConnectionsResult.Error
-        }
+        val result = runtimeMonitorCoordinator.closeAllConnections(request, ownerEpoch)
         return if (current()) result else AndroidCloseAllConnectionsResult.Error
     }
 

@@ -14,7 +14,6 @@ import android.media.Image
 import android.media.ImageReader
 import android.os.Handler
 import android.os.SystemClock
-import android.util.Size
 import android.view.Surface
 import android.view.TextureView
 import java.nio.ByteBuffer
@@ -36,8 +35,7 @@ internal class AndroidQrCamera(
     private var session: CameraCaptureSession? = null
     private var preview: Surface? = null
     private var reader: ImageReader? = null
-    private var previewSize: Size? = null
-    private var sensorRotation = 0
+    private var previewGeometry: QrPreviewGeometry? = null
     private var torch: QrPreviewTorch? = null
     private val displayListener = object : DisplayManager.DisplayListener {
         override fun onDisplayAdded(displayId: Int) = Unit
@@ -68,8 +66,10 @@ internal class AndroidQrCamera(
                     val aspectError = abs(it.width.toDouble() / it.height - frame.width.toDouble() / frame.height)
                     aspectError * 1_000 + abs(maxOf(it.width, it.height) - maxOf(frame.width, frame.height))
                 } ?: return unavailable()
-            previewSize = display
-            sensorRotation = camera.get(CameraCharacteristics.SENSOR_ORIENTATION) ?: 0
+            previewGeometry = QrPreviewGeometry(display.width, display.height,
+                camera.get(CameraCharacteristics.SENSOR_ORIENTATION) ?: 0) {
+                manager.getCameraCharacteristics(id).get(CameraCharacteristics.SENSOR_ORIENTATION)
+            }
             val flashAvailable = camera.get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true
             val continuousFocus = camera.get(CameraCharacteristics.CONTROL_AF_AVAILABLE_MODES)
                 ?.contains(CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_PICTURE) == true
@@ -153,7 +153,7 @@ internal class AndroidQrCamera(
     fun setTorchEnabled(enabled: Boolean): Boolean = torch?.setEnabled(enabled) == true
 
     fun updateTransform() {
-        val size = previewSize ?: return
+        val geometry = previewGeometry ?: return
         val width = view.width.toFloat()
         val height = view.height.toFloat()
         if (width <= 0 || height <= 0) return
@@ -165,16 +165,11 @@ internal class AndroidQrCamera(
         }
         // The preview buffer already includes sensor orientation. Undo the TextureView's
         // stretch, compensate for display rotation, and then uniformly center-crop.
-        val (naturalWidth, naturalHeight) =
-            if (sensorRotation % 180 == 0) size.width to size.height else size.height to size.width
-        val (rotatedWidth, rotatedHeight) =
-            if (degrees % 180 == 0) naturalWidth to naturalHeight else naturalHeight to naturalWidth
-        val scale = maxOf(width / rotatedWidth, height / rotatedHeight)
+        val (scaleX, scaleY) = geometry.previewScale(width, height, degrees)
         view.setTransform(Matrix().apply {
             setTranslate(-width / 2, -height / 2)
-            postScale(naturalWidth / width, naturalHeight / height)
+            postScale(scaleX, scaleY)
             postRotate(-degrees.toFloat())
-            postScale(scale, scale)
             postTranslate(width / 2, height / 2)
         })
     }
@@ -224,6 +219,24 @@ internal class AndroidQrCamera(
         device = null
         reader = null
         preview = null
+        previewGeometry = null
+    }
+}
+
+/** Logical camera orientation can change when a foldable switches posture. */
+internal class QrPreviewGeometry(
+    private val width: Int,
+    private val height: Int,
+    private var sensorRotation: Int,
+    private val readOrientation: () -> Int?,
+) {
+    fun previewScale(viewWidth: Float, viewHeight: Float, displayDegrees: Int): Pair<Float, Float> {
+        sensorRotation = runCatching(readOrientation).getOrNull() ?: sensorRotation
+        val (naturalWidth, naturalHeight) = if (sensorRotation % 180 == 0) width to height else height to width
+        val (rotatedWidth, rotatedHeight) =
+            if (displayDegrees % 180 == 0) naturalWidth to naturalHeight else naturalHeight to naturalWidth
+        val crop = maxOf(viewWidth / rotatedWidth, viewHeight / rotatedHeight)
+        return crop * naturalWidth / viewWidth to crop * naturalHeight / viewHeight
     }
 }
 

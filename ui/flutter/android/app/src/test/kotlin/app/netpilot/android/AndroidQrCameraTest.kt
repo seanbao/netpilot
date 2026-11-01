@@ -13,6 +13,18 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class AndroidQrCameraTest {
+    @Test fun `preview transform refreshes logical sensor axes and retains the last known orientation`() {
+        var orientation: Int? = null
+        val preview = QrPreviewGeometry(1200, 600, 90) { orientation }
+        assertEquals(1f to 4f, preview.previewScale(1200f, 600f, 0))
+        orientation = 0
+        assertEquals(1f to 1f, preview.previewScale(1200f, 600f, 0))
+        orientation = null
+        assertEquals(1f to 1f, preview.previewScale(1200f, 600f, 0))
+        orientation = 270
+        assertEquals(0.5f to 2f, preview.previewScale(1200f, 600f, 90))
+    }
+
     @Test fun `equal sized frames overwrite the same array including strided planes`() {
         val first = copyQrLuminance(ByteBuffer.wrap(byteArrayOf(1, 2, 0, 3, 4)), 2, 2, 3, 1, null)!!
         assertArrayEquals(byteArrayOf(1, 2, 3, 4), first)

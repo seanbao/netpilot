@@ -126,16 +126,18 @@ mixin DesktopRuntimeInspections implements NetPilotRuntimeInspections {
   }
 
   @override
-  Future<bool> closeAllConnections(String ownerEpoch) async {
+  Future<LiveConnectionsCloseResult> closeAllConnections(
+      String ownerEpoch) async {
     try {
       final reply = await exchangeInspection(
           'K', {'owner_epoch': ownerEpoch, 'all': true});
       return switch (reply) {
-        {'status': 'closed', 'closed_count': final int count} => count >= 0,
-        _ => false,
+        {'status': 'closed', 'closed_count': final int count} when count >= 0 =>
+          LiveConnectionsCloseResult.closed,
+        _ => LiveConnectionsCloseResult.error,
       };
     } catch (_) {
-      return false;
+      return LiveConnectionsCloseResult.error;
     }
   }
 

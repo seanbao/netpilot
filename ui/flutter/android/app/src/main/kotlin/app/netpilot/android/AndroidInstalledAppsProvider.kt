@@ -5,9 +5,9 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.ApplicationInfo
+import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.Canvas
-import android.util.LruCache
 import app.netpilot.contract.v1.InstalledApp
 import app.netpilot.contract.v1.ListInstalledAppsResponse
 import java.io.ByteArrayOutputStream
@@ -19,16 +19,54 @@ internal data class AndroidInstalledApp(
     val isSystem: Boolean = false,
 )
 
+/** Entries are scoped to one Android user and retired together on package broadcasts. */
+internal class AndroidPackageCache<T>(capacity: Int) {
+    private val entries = object : LinkedHashMap<String, Pair<Int, T>?>(16, 0.75f, true) {
+        override fun removeEldestEntry(eldest: Map.Entry<String, Pair<Int, T>?>) = size > capacity
+    }
+
+    @Synchronized
+    fun get(packageName: String, expectedUid: Int?, read: (String) -> Pair<Int, T>?): T? {
+        if (!AndroidInstalledAppsProvider.validPackageName(packageName)) return null
+        if (packageName !in entries) {
+            entries[packageName] = try {
+                read(packageName)
+            } catch (_: PackageManager.NameNotFoundException) {
+                null
+            }
+        }
+        val (uid, value) = entries[packageName] ?: return null
+        return value.takeIf { expectedUid == null || expectedUid == uid }
+    }
+
+    @Synchronized
+    fun clear() = entries.clear()
+}
+
 /** A bounded launcher inventory shared by the two local app-list readers. */
 internal class AndroidInstalledAppsProvider(
     private val ownPackageName: String,
     private val locale: () -> String = { Locale.getDefault().toLanguageTag() },
     private val nowMs: () -> Long = { System.nanoTime() / 1_000_000 },
+    private val readLabel: (String) -> Pair<Int, String>? = { null },
     private val query: () -> List<AndroidInstalledApp>,
 ) {
     private data class Snapshot(val locale: String, val atMs: Long, val apps: List<AndroidInstalledApp>)
     private var snapshot: Snapshot? = null
     val ownerPackages = AndroidUidPackageCache()
+    val iconCache = AndroidPackageCache<ByteArray>(64)
+    private val labels = AndroidPackageCache<String>(MAX_APPS)
+    private var labelLocale: String? = null
+
+    @Synchronized
+    fun appLabelForPackage(packageName: String, expectedUid: Int? = null): String? {
+        val language = locale()
+        if (labelLocale != language) {
+            labels.clear()
+            labelLocale = language
+        }
+        return labels.get(packageName, expectedUid, readLabel)
+    }
 
     fun listInstalledApps(refresh: Boolean = false): ListInstalledAppsResponse {
         return ListInstalledAppsResponse.newBuilder().addAllApps(installedApps(refresh).map { app ->
@@ -40,7 +78,11 @@ internal class AndroidInstalledAppsProvider(
         installedApps().associate { it.packageName to it.isSystem }
 
     @Synchronized
-    fun invalidate() { snapshot = null }
+    fun clearCaches() {
+        snapshot = null
+        labels.clear()
+        iconCache.clear()
+    }
 
     @Synchronized
     private fun installedApps(refresh: Boolean = false): List<AndroidInstalledApp> {
@@ -87,9 +129,14 @@ internal class AndroidInstalledAppsProvider(
             providers.getOrPut(applicationUid, create)
 
         private fun create(application: Context): AndroidInstalledAppsProvider {
+            val manager = application.packageManager
             val provider = AndroidInstalledAppsProvider(application.packageName,
-                locale = { application.resources.configuration.locales.toLanguageTags() }) {
-                val manager = application.packageManager
+                locale = { application.resources.configuration.locales.toLanguageTags() },
+                readLabel = { name ->
+                    @Suppress("DEPRECATION")
+                    val info = manager.getApplicationInfo(name, 0)
+                    info.uid to manager.getApplicationLabel(info).toString().filterNot(Char::isISOControl).trim().take(MAX_LABEL)
+                }) {
                 val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
                 @Suppress("DEPRECATION")
                 manager.queryIntentActivities(intent, 0).mapNotNull { result ->
@@ -114,7 +161,7 @@ internal class AndroidInstalledAppsProvider(
                 override fun onReceive(context: Context, intent: Intent) {
                     provider.ownerPackages.clear()
                     NetpilotRuntime.clearConnectionOwnersIfLoaded()
-                    provider.invalidate()
+                    provider.clearCaches()
                 }
             }, filter)
             return provider
@@ -123,19 +170,15 @@ internal class AndroidInstalledAppsProvider(
 }
 
 /** Used only on the inspection worker. Retains encoded thumbnails, never Drawables or Bitmaps. */
-internal class AndroidLauncherIcons(context: Context) {
+internal class AndroidLauncherIcons(context: Context, private val cache: AndroidPackageCache<ByteArray>) {
     private val manager = context.applicationContext.packageManager
-    private val cache = LruCache<IconKey, ByteArray>(64)
 
-    @Synchronized
+    fun load(packageName: String, expectedUid: Int?): ByteArray? = cache.get(packageName, expectedUid, ::read)
+
     @Suppress("DEPRECATION")
-    fun load(packageName: String, expectedUid: Int?): ByteArray? {
-        if (!AndroidInstalledAppsProvider.validPackageName(packageName)) return null
+    private fun read(packageName: String): Pair<Int, ByteArray>? {
         val info = manager.getApplicationInfo(packageName, 0)
-        if (!info.enabled || expectedUid != null && info.uid != expectedUid) return null
-        val updated = manager.getPackageInfo(packageName, 0).lastUpdateTime
-        val key = IconKey(packageName, info.uid, updated)
-        cache.get(key)?.let { return it }
+        if (!info.enabled) return null
         val component = manager.getLaunchIntentForPackage(packageName)?.component
         val icon = component?.let { runCatching { manager.getActivityIcon(it) }.getOrNull() }
             ?: manager.getApplicationIcon(info)
@@ -145,11 +188,9 @@ internal class AndroidLauncherIcons(context: Context) {
             icon.draw(Canvas(bitmap))
             val output = ByteArrayOutputStream()
             if (!bitmap.compress(Bitmap.CompressFormat.PNG, 100, output)) return null
-            output.toByteArray().also { cache.put(key, it) }
+            info.uid to output.toByteArray()
         } finally {
             bitmap.recycle()
         }
     }
-
-    private data class IconKey(val packageName: String, val uid: Int, val updated: Long)
 }

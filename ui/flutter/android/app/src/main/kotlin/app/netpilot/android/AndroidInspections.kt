@@ -36,7 +36,7 @@ internal object AndroidInspections {
 
     fun register(messenger: BinaryMessenger, context: Context): AutoCloseable {
         val apps = AndroidInstalledAppsProvider.production(context)
-        val icons = AndroidLauncherIcons(context)
+        val icons = AndroidLauncherIcons(context, apps.iconCache)
         val lanProxy by lazy { AndroidLanProxySharing.controller(context) }
         fun lanRequest(request: List<*>): Map<String, Any?>? = when (request.firstOrNull()) {
             "lanProxyStatus" -> if (request.size == 1) lanProxy.status().toWire() else null
@@ -77,9 +77,9 @@ internal object AndroidInspections {
                     } else null
                     "probeSelectorGroup" -> probeSelectorGroup(request)
                     "selectorProbeNetwork" -> if (request.size == 1) selectorProbeNetwork() else null
-                    "liveConnectionTelemetry" -> liveConnectionTelemetry(context, request)
+                    "liveConnectionTelemetry" -> liveConnectionTelemetry(apps, request)
                     "closeConnection" -> closeConnection(request).wireValue
-                    "closeAllConnections" -> mapOf("status" to closeAllConnections(request).status)
+                    "closeAllConnections" -> closeAllConnections(request).toWire()
                     "notificationLiveSpeed" -> if (request.size == 1) {
                         AndroidVpnNotificationSpeedPreference.enabled(context)
                     } else null
@@ -143,8 +143,7 @@ internal object AndroidInspections {
             val cursor = artifact.sessionCursor
             val owner = AndroidLiveConnectionRequest(access.defaultProfileID, cursor.ref, cursor.revision,
                 artifact.artifact.configSHA256)
-            val client = MihomoConnectionsSnapshotClient(access.clashPort, AndroidMihomoControllerSecrets.secretFor(cursor.ref))
-            return AndroidVpnProcessController.closeAllConnections(owner, epoch, client::closeAllConnections)
+            return AndroidVpnProcessController.closeAllConnections(owner, epoch)
         } catch (_: Exception) {
             return failed
         } finally {
@@ -152,22 +151,13 @@ internal object AndroidInspections {
         }
     }
 
-    private fun liveConnectionTelemetry(context: Context, request: List<*>): Map<String, Any>? {
+    private fun liveConnectionTelemetry(apps: AndroidInstalledAppsProvider, request: List<*>): Map<String, Any>? {
         if (request.size != 6) return null
         val owner = liveConnectionOwner(request) ?: return null
         val snapshot = AndroidVpnProcessController.readLiveConnectionTelemetry(owner) ?: return null
-        val manager = context.packageManager
-        val labels = mutableMapOf<AndroidLiveConnectionOwner, String>()
         val owners = snapshot.owners.mapValues { (_, owner) ->
             val name = owner.packageName.orEmpty()
-            val label = labels.getOrPut(owner) {
-                if (name.isEmpty()) "" else runCatching {
-                    @Suppress("DEPRECATION")
-                    val app = manager.getApplicationInfo(name, 0)
-                    if (app.uid != owner.uid) "" else manager.getApplicationLabel(app).toString()
-                        .filterNot(Char::isISOControl).trim().take(AndroidInstalledAppsProvider.MAX_LABEL)
-                }.getOrDefault("")
-            }
+            val label = runCatching { apps.appLabelForPackage(name, owner.uid) }.getOrNull().orEmpty()
             listOf(owner.uid, name, label)
         }
         return mapOf(

@@ -114,7 +114,8 @@ class HomeTrafficOverview extends StatefulWidget {
   final AppLauncherIconLoader? loadAppIcon;
   final Future<LiveConnectionCloseResult> Function(
       RuntimeEvidenceOwner, String epoch, String id)? closeConnection;
-  final Future<bool> Function(String ownerEpoch)? closeAllConnections;
+  final Future<LiveConnectionsCloseResult> Function(String ownerEpoch)?
+      closeAllConnections;
   final ClearTargetMemory? onClearTargetMemory;
   final ValueChanged<String>? onManageAppScope;
   final ValueChanged<TargetIdentityView>? onCheck;
@@ -211,7 +212,7 @@ class _HomeTrafficRoutes {
   int mostRecentObservation = 0, directCount = 0, viaNodeCount = 0;
 }
 
-typedef _CloseAllConnections = Future<bool> Function();
+typedef _CloseAllConnections = Future<LiveConnectionsCloseResult> Function();
 
 class _HomeTrafficOverviewState extends State<HomeTrafficOverview>
     with WidgetsBindingObserver {
@@ -219,7 +220,9 @@ class _HomeTrafficOverviewState extends State<HomeTrafficOverview>
   LiveConnectionTelemetrySnapshot? _liveTelemetry;
   StreamSubscription<void>? _telemetryEvents;
   final _throughput = ThroughputHistory();
-  Timer? _refresh;
+  final _sessionTraffic = ValueNotifier<RuntimeNodeTrafficView?>(null);
+  Timer? _refresh, _telemetryTimer;
+  bool _samplingTelemetry = false, _telemetryEventPending = false;
   int _generation = 0;
   bool _visible = false, _foreground = true, _reading = false, _failed = false;
   bool _needsFreshRead = true;
@@ -361,6 +364,7 @@ class _HomeTrafficOverviewState extends State<HomeTrafficOverview>
     final wasActive = _active;
     _visible = visible;
     if (wasActive != _active) _restart();
+    _syncTelemetryTimer();
   }
 
   @override
@@ -389,11 +393,18 @@ class _HomeTrafficOverviewState extends State<HomeTrafficOverview>
       _invalidateSelectorRead();
       _needsFreshRead = true;
       _restart();
+    } else if (oldWidget.liveWorkspace != widget.liveWorkspace ||
+        oldWidget.liveTelemetryChanges != widget.liveTelemetryChanges ||
+        (oldWidget.readLiveConnectionTelemetry == null) !=
+            (widget.readLiveConnectionTelemetry == null)) {
+      _updateLiveTelemetry(null);
+      _restart();
     } else if (oldWidget.minimumStateVersion != widget.minimumStateVersion &&
         !_reading &&
         _snapshot?.stateVersion.covers(widget.minimumStateVersion) == false) {
       _restart();
     }
+    _syncTelemetryTimer();
     if (ownerChanged || authorityChanged) unawaited(_readLiveSelectors());
     final version = _snapshot?.stateVersion;
     if (ownerChanged ||
@@ -436,6 +447,8 @@ class _HomeTrafficOverviewState extends State<HomeTrafficOverview>
   void _restart({bool clear = false}) {
     _generation++;
     _refresh?.cancel();
+    _telemetryTimer?.cancel();
+    _telemetryTimer = null;
     _reading = false;
     if (clear) {
       _snapshot = null;
@@ -458,33 +471,54 @@ class _HomeTrafficOverviewState extends State<HomeTrafficOverview>
     );
   }
 
-  Future<void> _refreshEventTelemetry() async {
-    if (!_active || !_hasFreshSnapshot) return;
-    final generation = _generation;
-    final sample = await _readLiveTelemetry();
-    if (!_active ||
-        !_hasFreshSnapshot ||
-        generation != _generation ||
-        identical(sample, _liveTelemetry)) {
-      return;
+  void _syncTelemetryTimer() {
+    if (_active &&
+        _visible &&
+        _hasFreshSnapshot &&
+        widget.liveWorkspace &&
+        widget.liveTelemetryChanges == null &&
+        widget.readLiveConnectionTelemetry != null) {
+      _telemetryTimer ??= Timer.periodic(const Duration(seconds: 2),
+          (_) => unawaited(_refreshEventTelemetry()));
+    } else {
+      _telemetryTimer?.cancel();
+      _telemetryTimer = null;
     }
-    final hadChart = _throughput.length >= 2;
-    final totalsChanged =
-        _liveTelemetry?.sessionTraffic != sample?.sessionTraffic;
-    final rowsChanged = _updateLiveTelemetry(sample);
-    if (rowsChanged || totalsChanged || hadChart != (_throughput.length >= 2)) {
-      setState(() {});
-    }
-    if (_inspectionOpen && rowsChanged) _connectionChanges.value++;
   }
 
-  Future<LiveConnectionTelemetrySnapshot?> _readLiveTelemetry() async {
-    if (!widget.liveWorkspace) return null;
+  Future<void> _refreshEventTelemetry() async {
+    if (!_active || !_hasFreshSnapshot || !widget.liveWorkspace) return;
+    final read = widget.readLiveConnectionTelemetry;
+    if (read == null) return;
+    if (_samplingTelemetry) {
+      if (widget.liveTelemetryChanges != null) _telemetryEventPending = true;
+      return;
+    }
+    _samplingTelemetry = true;
+    final generation = _generation;
     try {
-      return await widget.readLiveConnectionTelemetry?.call(widget.owner);
-    } catch (_) {
-      // Connection rows remain available if a native sample cannot be read.
-      return null;
+      LiveConnectionTelemetrySnapshot? sample;
+      try {
+        sample = await read(widget.owner);
+      } catch (_) {
+        // Retained connection rows remain available without a live sample.
+      }
+      if (!_active ||
+          !_hasFreshSnapshot ||
+          generation != _generation ||
+          identical(sample, _liveTelemetry)) {
+        return;
+      }
+      final hadChart = _throughput.length >= 2;
+      final rowsChanged = _updateLiveTelemetry(sample);
+      if (rowsChanged || hadChart != (_throughput.length >= 2)) setState(() {});
+      if (_inspectionOpen && rowsChanged) _connectionChanges.value++;
+    } finally {
+      _samplingTelemetry = false;
+      if (_telemetryEventPending || generation != _generation) {
+        _telemetryEventPending = false;
+        if (mounted) unawaited(_refreshEventTelemetry());
+      }
     }
   }
 
@@ -504,6 +538,7 @@ class _HomeTrafficOverviewState extends State<HomeTrafficOverview>
       _throughput.add(sample);
     }
     _liveTelemetry = telemetry;
+    _sessionTraffic.value = telemetry?.sessionTraffic;
     return changedOwners ||
         previous?.activeCount != telemetry?.activeCount ||
         !mapEquals(previous?.connections, telemetry?.connections) ||
@@ -515,16 +550,11 @@ class _HomeTrafficOverviewState extends State<HomeTrafficOverview>
     _reading = true;
     final generation = _generation;
     bool current() => _active && generation == _generation;
+    final sampleOnRead = _telemetryTimer == null;
     try {
-      // Desktop frames keep arriving during the Core read. Use the latest
-      // cached frame when it completes; Android can start its native read now.
-      final nativeRead =
-          widget.liveTelemetryChanges == null ? _readLiveTelemetry() : null;
       final snapshot = await widget
           .read(widget.owner.profileId)
           .timeout(const Duration(seconds: 5));
-      if (!current()) return;
-      final telemetry = await (nativeRead ?? _readLiveTelemetry());
       if (!current()) return;
       final wasFresh = _hasFreshSnapshot;
       final minimum = widget.minimumStateVersion;
@@ -558,19 +588,7 @@ class _HomeTrafficOverviewState extends State<HomeTrafficOverview>
               snapshot.selectorOverrides.controlRevision &&
           mapEquals(previous.selectorOverrides.selections,
               snapshot.selectorOverrides.selections);
-      final hadChart = _throughput.length >= 2;
-      final totalsChanged =
-          _liveTelemetry?.sessionTraffic != telemetry?.sessionTraffic;
-      final liveRowsChanged = _updateLiveTelemetry(telemetry);
-      if (sameRows &&
-          sameConfig &&
-          wasFresh &&
-          !liveRowsChanged &&
-          !totalsChanged &&
-          (hadChart == (_throughput.length >= 2) ||
-              _currentProjection.scene.connections.isNotEmpty)) {
-        return;
-      }
+      if (sameRows && sameConfig && wasFresh) return;
       final previousControlRevision = _selectorOverrides.controlRevision;
       setState(() {
         if (!sameRows) _rowRevision++;
@@ -585,7 +603,7 @@ class _HomeTrafficOverviewState extends State<HomeTrafficOverview>
         _failed = false;
         _needsFreshRead = false;
       });
-      if (_inspectionOpen && (!sameRows || !wasFresh || liveRowsChanged)) {
+      if (_inspectionOpen && (!sameRows || !wasFresh)) {
         _connectionChanges.value++;
       }
       if (_selectorOverrides.controlRevision != previousControlRevision) {
@@ -604,6 +622,10 @@ class _HomeTrafficOverviewState extends State<HomeTrafficOverview>
     } finally {
       if (current()) {
         _reading = false;
+        if (sampleOnRead && _hasFreshSnapshot) {
+          unawaited(_refreshEventTelemetry());
+        }
+        _syncTelemetryTimer();
         _refresh?.cancel();
         _refresh = Timer(const Duration(seconds: 8), () => unawaited(_read()));
       }
@@ -613,6 +635,8 @@ class _HomeTrafficOverviewState extends State<HomeTrafficOverview>
   @override
   void dispose() {
     _refresh?.cancel();
+    _telemetryTimer?.cancel();
+    _sessionTraffic.dispose();
     unawaited(_telemetryEvents?.cancel());
     _throughput.dispose();
     _invalidateSelectorRead();
@@ -651,17 +675,29 @@ class _HomeTrafficOverviewState extends State<HomeTrafficOverview>
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) =>
+      _buildTrafficView(context, _currentProjection);
+
+  Widget _buildTrafficView(
+      BuildContext context, _HomeTrafficProjection projection,
+      {Widget? mapCloseButton}) {
     final t = context.t;
     String text(String zh, String en) => t.isZh ? zh : en;
     final snapshot = _snapshot;
-    final projection = _currentProjection;
     final rerouted = projection.rerouted;
     final routes =
         _onlyRerouted ? projection.reroutedRoutes : projection.allRoutes;
     final connections = routes.connections;
     final targets = routes.targets;
     final ordered = routes.ordered;
+    if (mapCloseButton != null && ordered.isEmpty) {
+      return ExperienceMessage(
+          icon: Icons.hub_outlined,
+          title: text('等待本次连接的访问记录', 'Waiting for access records'),
+          body: text('打开常用应用访问一次，记录会出现在这里。',
+              'Use one of your apps to see its observed connection here.'),
+          action: mapCloseButton);
+    }
     final filter = rerouted.isEmpty && !_onlyRerouted
         ? null
         : FilterChip(
@@ -672,7 +708,10 @@ class _HomeTrafficOverviewState extends State<HomeTrafficOverview>
             tooltip: text('本次会话保留的近期换线记录',
                 'Recent rerouted connections retained for this session'),
             selected: _onlyRerouted,
-            onSelected: (value) => setState(() => _onlyRerouted = value),
+            onSelected: (value) {
+              setState(() => _onlyRerouted = value);
+              if (_viewingLiveMap) _connectionChanges.value++;
+            },
           );
     if (ordered.isEmpty && _onlyRerouted && _hasFreshSnapshot) {
       return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -870,14 +909,16 @@ class _HomeTrafficOverviewState extends State<HomeTrafficOverview>
       if (!current()) return null;
       return () async {
         try {
-          if (!current()) return false;
           final close = widget.closeAllConnections;
-          if (close == null) return false;
-          final closed = await close(epoch);
-          return closed &&
-              sameSceneOwner() &&
-              _hasFreshSnapshot &&
-              connectionEpoch() == epoch;
+          if (!current() || close == null) {
+            return LiveConnectionsCloseResult.error;
+          }
+          final result = await close(epoch);
+          return sameSceneOwner() &&
+                  _hasFreshSnapshot &&
+                  connectionEpoch() == epoch
+              ? result
+              : LiveConnectionsCloseResult.error;
         } finally {
           if (sameSceneOwner()) _restart();
         }
@@ -1426,6 +1467,9 @@ class _HomeTrafficOverviewState extends State<HomeTrafficOverview>
                 ),
             ],
           );
+      if (mapCloseButton != null) {
+        return graph(context, closeButton: mapCloseButton);
+      }
       if (widget.liveWorkspace) {
         return HomeLiveConnections(
           key: ValueKey(mapScope),
@@ -1434,6 +1478,7 @@ class _HomeTrafficOverviewState extends State<HomeTrafficOverview>
               _hasFreshSnapshot ? widget.desktopOwnerEpoch : null,
           sessionTraffic: _hasFreshSnapshot ? widget.sessionNodeTraffic : null,
           telemetry: telemetry,
+          sessionTotals: _hasFreshSnapshot ? _sessionTraffic : null,
           loadAppIcon: widget.loadAppIcon,
           onClearTargetMemory: widget.onClearTargetMemory,
           throughput: _hasFreshSnapshot ? _throughput : null,
@@ -1467,7 +1512,7 @@ class _HomeTrafficOverviewState extends State<HomeTrafficOverview>
           onOpenTarget: widget.onOpenWorkspaceTarget ?? open,
           onOpenProfile: widget.onOpenConfiguration,
           onOpenMap: () async {
-            _viewingLiveMap = widget.liveTelemetryChanges != null;
+            _viewingLiveMap = true;
             try {
               await showHomeNetworkInspectionSheet<void>(
                 context,
@@ -1476,33 +1521,22 @@ class _HomeTrafficOverviewState extends State<HomeTrafficOverview>
                   final close = HomeNetworkInspectionCloseButton(
                     label: text('关闭完整图', 'Close full map'),
                   );
-                  Widget mapBody() {
-                    if (!sameSceneOwner() ||
-                        _viewingLiveMap && !_hasFreshSnapshot) {
-                      return ExperienceMessage(
-                          icon: Icons.hub_outlined,
-                          title: text('VPN 会话暂不可用', 'VPN session unavailable'),
-                          action: close);
-                    }
-                    if (ordered.isEmpty) {
-                      return ExperienceMessage(
-                          icon: Icons.hub_outlined,
-                          title:
-                              text('等待本次连接的访问记录', 'Waiting for access records'),
-                          body: text('打开常用应用访问一次，记录会出现在这里。',
-                              'Use one of your apps to see its observed connection here.'),
-                          action: close);
-                    }
-                    return graph(context, closeButton: close);
-                  }
-
                   return SingleChildScrollView(
                     padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
-                    child: _viewingLiveMap
-                        ? ListenableBuilder(
-                            listenable: _connectionChanges,
-                            builder: (_, __) => mapBody())
-                        : mapBody(),
+                    child: ListenableBuilder(
+                      listenable: _connectionChanges,
+                      builder: (context, _) {
+                        if (!sameSceneOwner() || !_hasFreshSnapshot) {
+                          return ExperienceMessage(
+                              icon: Icons.hub_outlined,
+                              title:
+                                  text('VPN 会话暂不可用', 'VPN session unavailable'),
+                              action: close);
+                        }
+                        return _buildTrafficView(context, _currentProjection,
+                            mapCloseButton: close);
+                      },
+                    ),
                   );
                 },
               );

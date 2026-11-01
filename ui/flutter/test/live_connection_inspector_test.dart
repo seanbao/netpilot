@@ -1,8 +1,10 @@
+import 'dart:async';
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:netpilot/activity/access_path_map.dart';
 import 'package:netpilot/app/netpilot_theme.dart';
 import 'package:netpilot/app_scope/app_vpn_scope_page.dart';
 import 'package:netpilot/app_strings.dart';
@@ -131,6 +133,9 @@ void main() {
     messenger.setMockDecodedMessageHandler(channel, (request) async {
       requests.add(request);
       if (requests.length == 1) return {'status': 'error'};
+      if (requests.length == 2) {
+        return {'status': 'partial', 'closedCount': 1, 'failedCount': 1};
+      }
       snapshot = trafficSnapshot(owner, const []);
       return {'status': 'closed'};
     });
@@ -193,10 +198,15 @@ void main() {
     ]);
     expect(find.text('Could not close active connections'), findsOneWidget);
     expect(find.byType(HomeLineDetails), findsOneWidget);
+    await openConfirmation();
+    await answer('Close all');
+    expect(find.text('Closed some connections. Others could not be closed.'),
+        findsOneWidget);
+    expect(find.byType(HomeLineDetails), findsOneWidget);
     final before = reads;
     await openConfirmation();
     await answer('Close all');
-    expect(requests, List.filled(2, ['closeAllConnections', _producer]));
+    expect(requests, List.filled(3, ['closeAllConnections', _producer]));
     expect(reads, greaterThan(before));
     expect(find.text('Closed active connections'), findsOneWidget);
     expect(button, findsNothing);
@@ -926,19 +936,124 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
+  testWidgets('an open empty full map follows the current observations',
+      (tester) async {
+    disableMotion(tester);
+    final owner = trafficOwner('7');
+    var snapshot = trafficSnapshot(owner, const []);
+    await tester.pumpWidget(_panel(
+        AppLanguage.en,
+        1,
+        Scaffold(
+            body: ListView(children: [
+          HomeTrafficOverview(
+              owner: owner,
+              minimumStateVersion: targetFixtureVersion,
+              liveWorkspace: true,
+              onProbePaths: () {},
+              read: (_) async => snapshot),
+        ]))));
+    await tester.pumpAndSettle();
+    final button = find.text('Full map');
+    await tester.ensureVisible(button);
+    await tester.tap(button);
+    await tester.pumpAndSettle();
+    final sheet = find.byType(BottomSheet);
+    expect(
+        find.descendant(
+            of: sheet, matching: find.text('Waiting for access records')),
+        findsOneWidget);
+    snapshot = _snapshot(owner);
+    await tester.pump(const Duration(seconds: 8));
+    await tester.pumpAndSettle();
+    final map = tester.widget<AccessPathMap>(
+        find.descendant(of: sheet, matching: find.byType(AccessPathMap)));
+    expect(map.targets.map((row) => row.identity.value),
+        unorderedEquals(['download.example', 'stream.example']));
+    expect(map.trafficTotals?.connections, 2);
+    expect(map.trafficTotals?.direct, 1);
+    expect(
+        find.descendant(
+            of: sheet, matching: find.text('Waiting for access records')),
+        findsNothing);
+    snapshot = trafficSnapshot(owner, const []);
+    await tester.pump(const Duration(seconds: 8));
+    await tester.pumpAndSettle();
+    expect(
+        find.descendant(
+            of: sheet, matching: find.text('Waiting for access records')),
+        findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets(
+      'a slow telemetry poll does not overlap or block OP110 and a covered route stops polling',
+      (tester) async {
+    disableMotion(tester);
+    final owner = trafficOwner('7');
+    final snapshot = _snapshot(owner);
+    final pending = Completer<LiveConnectionTelemetrySnapshot?>();
+    var reads = 0, polls = 0;
+    await tester.pumpWidget(_panel(
+        AppLanguage.en,
+        1,
+        Scaffold(
+            body: ListView(children: [
+          HomeTrafficOverview(
+              owner: owner,
+              minimumStateVersion: targetFixtureVersion,
+              liveWorkspace: true,
+              read: (_) async {
+                reads++;
+                return snapshot;
+              },
+              readLiveConnectionTelemetry: (_) {
+                polls++;
+                return polls == 2
+                    ? pending.future
+                    : Future.value(AndroidLiveConnectionTelemetry(
+                        producerEpoch: _producer, capturedMs: polls));
+              }),
+        ]))));
+    await tester.pumpAndSettle();
+    expect((reads, polls), (1, 1));
+    await tester.pump(const Duration(seconds: 2));
+    expect((reads, polls), (1, 2));
+    await tester.pump(const Duration(seconds: 6));
+    expect((reads, polls), (2, 2));
+    final navigator =
+        Navigator.of(tester.element(find.byType(HomeTrafficOverview)));
+    unawaited(navigator
+        .push<void>(MaterialPageRoute(builder: (_) => const Scaffold())));
+    await tester.pumpAndSettle();
+    pending.complete(null);
+    await tester.pump(const Duration(seconds: 16));
+    expect((reads, polls), (2, 2));
+    navigator.pop();
+    await tester.pumpAndSettle();
+    expect((reads, polls), (3, 3));
+    await tester.pump(const Duration(seconds: 2));
+    expect((reads, polls), (3, 4));
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   testWidgets(
       'home samples only fresh foreground telemetry and resets when authority is lost',
       (tester) async {
     disableMotion(tester);
     final owner = trafficOwner('7');
     final snapshot = _snapshot(owner, learned: true);
-    var reads = 0;
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(1070, 900);
+    addTearDown(tester.view.reset);
+    var reads = 0, coreReads = 0;
     String producer = _producer;
     Future<AndroidLiveConnectionTelemetry> telemetry(
             RuntimeEvidenceOwner _) async =>
         AndroidLiveConnectionTelemetry(
           producerEpoch: producer,
           capturedMs: ++reads,
+          sessionTraffic: (upload: reads * 1000, download: reads * 2000),
           throughput: (upBytesPerSec: reads, downBytesPerSec: 1000 * reads),
           owners: const {'activity-0': _browser},
         );
@@ -953,7 +1068,10 @@ void main() {
               minimumStateVersion: targetFixtureVersion,
               liveWorkspace: true,
               snapshotAuthorityConfirmed: connected,
-              read: (_) async => snapshot,
+              read: (_) async {
+                coreReads++;
+                return snapshot;
+              },
               readLiveConnectionTelemetry: telemetry,
             ),
           ]))));
@@ -967,16 +1085,36 @@ void main() {
     expect(find.byType(FastestRouteInsightsCard), findsOneWidget);
     expect(find.textContaining('Download measurements favored Edge West'),
         findsOneWidget);
-    await tester.pump(const Duration(seconds: 8));
+    await tester.pump(const Duration(seconds: 2));
     await tester.pumpAndSettle();
     expect(tester.widget<ThroughputSparkline>(graph).samples.length, 2);
+    final home =
+        tester.widget<HomeLiveConnections>(find.byType(HomeLiveConnections));
+    final pilot = find.byTooltip('Session traffic total');
+    expect(pilot, findsOneWidget);
+    final priorText = tester
+        .widget<Text>(
+            find.descendant(of: pilot, matching: find.byType(Text)).first)
+        .data;
+    await tester.pump(const Duration(seconds: 2));
+    await tester.pumpAndSettle();
+    expect(tester.widget<HomeLiveConnections>(find.byType(HomeLiveConnections)),
+        same(home));
+    expect(
+        tester
+            .widget<Text>(
+                find.descendant(of: pilot, matching: find.byType(Text)).first)
+            .data,
+        isNot(priorText));
+    expect(tester.widget<ThroughputSparkline>(graph).samples.length, 3);
+    expect(coreReads, 1);
     producer = 'rm1:${'c' * 32}:1';
-    await tester.pump(const Duration(seconds: 8));
+    await tester.pump(const Duration(seconds: 2));
     await tester.pumpAndSettle();
     expect(graph, findsNothing);
     expect(find.byType(HomeConnectionOwnerBadge), findsNothing);
     expect(find.byType(FastestRouteInsightsCard), findsNothing);
-    await tester.pump(const Duration(seconds: 8));
+    await tester.pump(const Duration(seconds: 2));
     await tester.pumpAndSettle();
     expect(tester.widget<ThroughputSparkline>(graph).samples.length, 2);
     await show(false);

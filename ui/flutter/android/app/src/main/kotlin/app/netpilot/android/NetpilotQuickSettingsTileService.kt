@@ -315,6 +315,7 @@ internal class AndroidQuickSettingsTileAuthorityObserver(
 
     override fun published(authority: AndroidPlatformStateAuthority) {
         val phase = AndroidQuickSettingsTileStateProjector.project(authority)
+        AndroidQuickSettingsTileRefresh.observe(phase)
         phaseChanges.observe(phase)
         widgetPhaseChanges.observe(phase)
     }
@@ -322,14 +323,23 @@ internal class AndroidQuickSettingsTileAuthorityObserver(
 
 /** Requests fresh SystemUI state now and after the bounded asynchronous Start/Stop stages. */
 internal object AndroidQuickSettingsTileRefresh {
-    private val delaysMs = longArrayOf(0L, 250L, 1_000L, 3_000L, 10_000L)
+    private val handler by lazy { Handler(Looper.getMainLooper()) }
+    private val wakeups = AndroidTileWakeups({ task, delay -> handler.postDelayed(task, delay) },
+        { task -> handler.removeCallbacks(task) })
     private val listeners = CopyOnWriteArraySet<() -> Unit>()
+
+    fun observe(phase: AndroidQuickSettingsTilePhase) = wakeups.observe(phase)
 
     fun addListener(listener: () -> Unit) { listeners.add(listener) }
 
     fun removeListener(listener: () -> Unit) { listeners.remove(listener) }
 
-    fun request(context: Context): Boolean = runCatching {
+    fun request(context: Context): Boolean {
+        wakeups.cancel()
+        return requestNow(context)
+    }
+
+    private fun requestNow(context: Context): Boolean = runCatching {
         listeners.forEach { it() }
         TileService.requestListeningState(
             context.applicationContext,
@@ -346,9 +356,39 @@ internal object AndroidQuickSettingsTileRefresh {
 
     fun schedule(context: Context) {
         val applicationContext = context.applicationContext
-        val handler = Handler(Looper.getMainLooper())
-        delaysMs.forEach { delayMs ->
-            handler.postDelayed({ request(applicationContext) }, delayMs)
-        }
+        wakeups.schedule { requestNow(applicationContext) }
+        requestNow(applicationContext)
+    }
+}
+
+internal class AndroidTileWakeups(
+    private val post: (Runnable, Long) -> Unit,
+    private val remove: (Runnable) -> Unit,
+) {
+    private var phase: AndroidQuickSettingsTilePhase? = null
+    private var pending: Runnable? = null
+
+    @Synchronized
+    fun observe(current: AndroidQuickSettingsTilePhase) {
+        phase = current
+        if (!needsFollowup()) cancel()
+    }
+
+    @Synchronized
+    fun schedule(wake: () -> Unit) {
+        cancel()
+        if (!needsFollowup()) return
+        val task = Runnable(wake)
+        pending = task
+        for (delay in longArrayOf(250L, 1_000L, 3_000L, 10_000L)) post(task, delay)
+    }
+
+    private fun needsFollowup() = phase == null || phase == AndroidQuickSettingsTilePhase.Starting ||
+        phase == AndroidQuickSettingsTilePhase.Stopping
+
+    @Synchronized
+    fun cancel() {
+        pending?.let(remove)
+        pending = null
     }
 }

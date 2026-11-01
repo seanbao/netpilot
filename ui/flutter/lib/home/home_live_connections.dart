@@ -20,8 +20,8 @@ import 'throughput_sparkline.dart';
 
 enum _ConnectionFilter { all, rerouted, attention }
 
-Future<bool> confirmCloseAllLiveConnections(
-    BuildContext context, Future<bool> Function() close) async {
+Future<bool> confirmCloseAllLiveConnections(BuildContext context,
+    Future<LiveConnectionsCloseResult> Function() close) async {
   final zh = context.t.isZh;
   final messenger = ScaffoldMessenger.of(context);
   final confirmed = await showDialog<bool>(
@@ -38,9 +38,9 @@ Future<bool> confirmCloseAllLiveConnections(
             ],
           ));
   if (confirmed != true || !context.mounted) return false;
-  var closed = false;
+  var result = LiveConnectionsCloseResult.error;
   try {
-    closed = await close();
+    result = await close();
   } catch (_) {
     // A missing transport receipt cannot confirm that the connections closed.
   }
@@ -48,11 +48,17 @@ Future<bool> confirmCloseAllLiveConnections(
     messenger
       ..hideCurrentSnackBar()
       ..showSnackBar(SnackBar(
-          content: Text(closed
-              ? (zh ? '已断开当前活跃连接' : 'Closed active connections')
-              : (zh ? '未能断开活跃连接' : 'Could not close active connections'))));
+          content: Text(switch (result) {
+        LiveConnectionsCloseResult.closed =>
+          zh ? '已断开当前活跃连接' : 'Closed active connections',
+        LiveConnectionsCloseResult.partial => zh
+            ? '已断开部分连接，其余连接未能断开'
+            : 'Closed some connections. Others could not be closed.',
+        LiveConnectionsCloseResult.error =>
+          zh ? '未能断开活跃连接' : 'Could not close active connections',
+      })));
   }
-  return closed;
+  return result == LiveConnectionsCloseResult.closed;
 }
 
 bool _rerouted(HomeNetworkConnection line) =>
@@ -173,6 +179,7 @@ class HomeLiveConnections extends StatefulWidget {
     super.key,
     required this.scene,
     required this.sessionTraffic,
+    this.sessionTotals,
     this.telemetry,
     this.loadAppIcon,
     this.onClearTargetMemory,
@@ -201,6 +208,7 @@ class HomeLiveConnections extends StatefulWidget {
   final HomeNetworkScene scene;
   final String? desktopOwnerEpoch;
   final ValueListenable<Map<String, RuntimeNodeTrafficView>?>? sessionTraffic;
+  final ValueListenable<RuntimeNodeTrafficView?>? sessionTotals;
   final LiveConnectionTelemetrySnapshot? telemetry;
   final AppLauncherIconLoader? loadAppIcon;
   final ClearTargetMemory? onClearTargetMemory;
@@ -528,18 +536,14 @@ class _HomeLiveConnectionsState extends State<HomeLiveConnections> {
             : const SizedBox.shrink();
       }
 
-      final Widget pilot;
-      if (!showTotals) {
-        pilot = buildPilot(null);
-      } else if (telemetry?.sessionTraffic case final total?) {
-        pilot = buildPilot(total);
-      } else if (context.t.isDesktop) {
-        // The native per-node map credits each hop in the chain. The desktop
-        // event carries the independently measured total for the whole session.
-        pilot = DesktopSessionTraffic(
-            owner: widget.desktopOwnerEpoch, builder: buildPilot);
-      } else {
-        pilot = buildPilot(
+      Widget pilotWithTotals(RuntimeNodeTrafficView? total) {
+        if (total != null) return buildPilot(total);
+        if (context.t.isDesktop) {
+          // The per-node map credits every hop. Desktop measures the session independently.
+          return DesktopSessionTraffic(
+              owner: widget.desktopOwnerEpoch, builder: buildPilot);
+        }
+        return buildPilot(
             active == 0
                 ? null
                 : (
@@ -548,6 +552,16 @@ class _HomeLiveConnectionsState extends State<HomeLiveConnections> {
                   ),
             sessionTotal: false);
       }
+
+      final totals = widget.sessionTotals;
+      final pilot = !showTotals
+          ? buildPilot(null)
+          : totals == null
+              ? pilotWithTotals(telemetry?.sessionTraffic)
+              : ValueListenableBuilder<RuntimeNodeTrafficView?>(
+                  valueListenable: totals,
+                  builder: (_, total, __) => pilotWithTotals(total),
+                );
       final telemetryBadge = current && (!slim || reroutedCount > 0)
           ? Container(
               padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2.5),

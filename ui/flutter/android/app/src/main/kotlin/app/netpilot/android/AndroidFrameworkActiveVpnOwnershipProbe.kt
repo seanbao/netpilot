@@ -2,9 +2,21 @@ package app.netpilot.android
 
 import android.content.Context
 import android.net.ConnectivityManager
+import android.net.Network
 import android.net.NetworkCapabilities
 import android.os.Build
 import android.os.Process
+
+/** Read-only inventory keyed by Android network handle; enumeration order has no meaning. */
+@Suppress("DEPRECATION")
+internal fun <T : Any> ConnectivityManager.snapshotVisibleNetworks(
+    observe: (Network, NetworkCapabilities) -> T?,
+): Map<Long, T> = buildMap {
+    for (network in allNetworks) {
+        val capabilities = getNetworkCapabilities(network) ?: continue
+        observe(network, capabilities)?.let { put(network.networkHandle, it) }
+    }
+}
 
 internal data class AndroidActiveVpnOwnershipObservation(
     val isVpn: Boolean,
@@ -43,7 +55,6 @@ internal class AndroidFrameworkActiveVpnOwnershipProbe(
         "Android ConnectivityManager is unavailable"
     }
 
-    @Suppress("DEPRECATION") // A cold exact-owner snapshot cannot wait for a future callback edge.
     fun ownsActiveVpn(): Boolean {
         // Keep the real platform guard visible to Android lint. The injectable value is an
         // additional fail-closed test seam; it must never be able to opt an older device into an
@@ -52,14 +63,12 @@ internal class AndroidFrameworkActiveVpnOwnershipProbe(
             return false
         }
         val observations = try {
-            connectivityManager.allNetworks.mapNotNull { network ->
-                connectivityManager.getNetworkCapabilities(network)?.let { capabilities ->
-                    AndroidActiveVpnOwnershipObservation(
-                        isVpn = capabilities.hasTransport(NetworkCapabilities.TRANSPORT_VPN),
-                        ownerUid = capabilities.ownerUid,
-                    )
-                }
-            }
+            connectivityManager.snapshotVisibleNetworks { _, capabilities ->
+                AndroidActiveVpnOwnershipObservation(
+                    isVpn = capabilities.hasTransport(NetworkCapabilities.TRANSPORT_VPN),
+                    ownerUid = capabilities.ownerUid,
+                )
+            }.values
         } catch (_: SecurityException) {
             return false
         }

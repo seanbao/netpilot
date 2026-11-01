@@ -81,8 +81,10 @@ rules:
 	t.Cleanup(func() { _ = client.Close(); _ = ingress.Close() })
 	metadata := &C.Metadata{Type: C.INNER, NetWork: C.TCP, DstIP: address, DstPort: 443,
 		SrcIP: netip.MustParseAddr("127.0.0.1"), SrcPort: 32177}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
 	done := make(chan struct{})
-	go func() { tunnel.Tunnel.HandleTCPConn(ingress, metadata); close(done) }()
+	go func() { tunnel.Tunnel.HandleTCPConnContext(ctx, ingress, metadata); close(done) }()
 	// Wait on the actual admission map populated only by Native's returned
 	// socket constructor. Reading it supplies no witness, source or health.
 	admitted := false
@@ -110,6 +112,7 @@ rules:
 		}
 	}
 	_ = client.Close() // No Write/GET/TLS/probe payload was sent.
+	cancel()           // The public peer may keep its half of the socket open.
 	select {
 	case <-done:
 	case <-time.After(4 * time.Second):
@@ -156,10 +159,9 @@ rules:
 		}
 	}
 	result, err := learner.Ingest(context.Background(), rows)
-	// The truthful UNKNOWN prior and the verified connect share the exact
-	// original dial attempt/key. The reducer must not rewrite that attempt into
-	// a second event merely to accept its weaker later stage.
-	if err != nil || result.Accepted != 2 || result.Ignored != 1 {
+	// The verified connect, lazy adapter return and zero-byte close are
+	// distinct facts about the same physical attempt.
+	if err != nil || result.Accepted != 3 || result.Ignored != 0 {
 		t.Fatal("actual Native queue/mobile witness was not accepted by Core", result, err)
 	}
 	target := connected.Facts().Query.Target.Identity
@@ -171,19 +173,26 @@ rules:
 	want := uint32(max(int64(1), measured.Elapsed.Milliseconds()))
 	dials, closes := 0, 0
 	for _, record := range read.Entries[0].Evidence.Records {
-		if len(record.Events) != 1 || record.Events[0].RequestID != measured.AttemptID {
-			t.Fatal("old UNKNOWN stage fabricated another native attempt", record)
-		}
 		if record.Key.Level == routing.TargetEvidenceDial {
 			dials++
-			event := record.Events[0]
-			if event.AttemptID != measured.AttemptID || event.Outcome != routing.TargetEvidenceSuccess || event.LatencyMS != want || event.StartedAtUnixMS != measured.StartedAtUnixMS ||
-				event.ObservedAtUnixMS != measured.FinishedAtUnixMS || record.Summary.SuccessCount != 1 {
+			events := make(map[string]routing.TargetObservation)
+			for _, event := range record.Events {
+				events[event.RequestID] = event
+			}
+			event := events[measured.AttemptID+":target_tcp_connected"]
+			prior := events[measured.AttemptID]
+			if len(record.Events) != 2 || prior.AttemptID != measured.AttemptID || prior.Outcome != routing.TargetEvidenceUnknown ||
+				record.Summary.UnknownCount != 1 || record.Summary.SuccessCount != 1 {
+				t.Fatal("lazy adapter return lost its separate unknown fact", record)
+			}
+			if event.AttemptID != measured.AttemptID || event.Outcome != routing.TargetEvidenceSuccess || event.LatencyMS != want ||
+				event.StartedAtUnixMS != measured.StartedAtUnixMS || event.ObservedAtUnixMS != measured.FinishedAtUnixMS {
 				t.Fatal("the accepted dial was not the exact independently measured socket", event, measured)
 			}
 		} else if record.Key.Level == routing.TargetEvidenceBidirectional {
 			closes++
-			if record.Events[0].AttemptID != measured.AttemptID+":1" || record.Events[0].Outcome != routing.TargetEvidenceUnknown || record.Summary.SuccessCount != 0 {
+			if len(record.Events) != 1 || record.Events[0].RequestID != measured.AttemptID || record.Events[0].AttemptID != measured.AttemptID+":1" ||
+				record.Events[0].Outcome != routing.TargetEvidenceUnknown || record.Summary.SuccessCount != 0 {
 				t.Fatal("zero-byte close became bidirectional/application success", record)
 			}
 		} else {

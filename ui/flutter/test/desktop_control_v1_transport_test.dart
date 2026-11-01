@@ -528,7 +528,8 @@ void main() {
           expect(sample.activeCount, greaterThan(0));
           expect(sample.connections[tracker]!.upload, greaterThan(0));
           expect(sample.connections[tracker]!.download, greaterThan(0));
-          expect(await inspections.closeAllConnections('stale'), isFalse);
+          expect(await inspections.closeAllConnections('stale'),
+              LiveConnectionsCloseResult.error);
           expect(await inspections.closeConnection(owner, 'stale', tracker!),
               LiveConnectionCloseResult.failed);
           expect(
@@ -539,8 +540,8 @@ void main() {
               await inspections.closeConnection(
                   owner, live.ownerEpoch, tracker),
               LiveConnectionCloseResult.alreadyClosed);
-          expect(
-              await inspections.closeAllConnections(live.ownerEpoch), isTrue);
+          expect(await inspections.closeAllConnections(live.ownerEpoch),
+              LiveConnectionsCloseResult.closed);
         } finally {
           conn.destroy();
           await stream.cancel();

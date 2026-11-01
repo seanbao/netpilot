@@ -75,6 +75,27 @@ func (m *Manager) Range(f func(c Tracker) bool) {
 	})
 }
 
+// ActiveTrackers captures the connections to act on before any potentially blocking closes.
+func (m *Manager) ActiveTrackers() []Tracker {
+	var trackers []Tracker
+	m.Range(func(tracker Tracker) bool {
+		trackers = append(trackers, tracker)
+		return true
+	})
+	return trackers
+}
+
+func CloseTrackers(trackers []Tracker) (closed, failed int) {
+	for _, tracker := range trackers {
+		if err := tracker.Close(); err != nil {
+			failed++
+		} else {
+			closed++
+		}
+	}
+	return
+}
+
 func (m *Manager) PushUploaded(size int64) {
 	pending := m.uploadTemp.Add(size)
 	m.uploadTotal.Add(size)
