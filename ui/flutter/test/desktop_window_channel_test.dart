@@ -29,6 +29,8 @@ void main() {
     expect(await transport.chooseFile(path), '');
     expect(calls.map((call) => (call.method, call.arguments)),
         [('pickFile', null), ('saveFile', path)]);
+    messenger.setMockMethodCallHandler(wire, (_) async => null);
+    expect(await transport.chooseFile(null), '');
     messenger.setMockMethodCallHandler(
         wire, (_) async => throw PlatformException(code: 'dialog_unavailable'));
     expect(await transport.chooseFile(null), isNull);

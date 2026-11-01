@@ -1,6 +1,7 @@
 #include "status_notifier_item.h"
 
 #include <tuple>
+#include <memory>
 
 struct TrayExport {
   TrayExport(GApplication* application, TrayAction callback)
@@ -22,12 +23,20 @@ struct TrayExport {
   TrayState state;
   std::string icon_path;
   guint revision = 1;
-  bool has_watcher = false;
+  std::string watcher_owner;
+  guint64 watcher_generation = 0;
+  guint64 host_query = 0;
+  bool registered = false;
+  bool host_registered = false;
+  bool querying_host = false;
 };
 
 namespace {
 
 constexpr char kWatcher[] = "org.kde.StatusNotifierWatcher";
+constexpr char kWatcherPath[] = "/StatusNotifierWatcher";
+constexpr char kProperties[] = "org.freedesktop.DBus.Properties";
+constexpr char kHostProperty[] = "IsStatusNotifierHostRegistered";
 constexpr char kItemPath[] = "/StatusNotifierItem";
 constexpr char kItem[] = "org.kde.StatusNotifierItem";
 constexpr char kMenuPath[] = "/StatusNotifierMenu";
@@ -253,23 +262,92 @@ void method_call(GDBusConnection*, const gchar*, const gchar*, const gchar*,
   g_dbus_method_invocation_return_value(invocation, reply);
 }
 
-void watcher_appeared(GDBusConnection* connection, const gchar*,
-                      const gchar* owner, gpointer data) {
+// A reply may arrive after a watcher restart, a newer host signal, or teardown.
+struct WatcherCall {
+  explicit WatcherCall(TrayExport* item)
+      : tray(retain(item)),
+        generation(item->watcher_generation),
+        query(item->host_query) {}
+  ~WatcherCall() { release(tray); }
+  TrayExport* tray;
+  guint64 generation;
+  guint64 query;
+};
+
+void set_host(TrayExport* tray, bool present) {
+  const bool lost = tray->registered && tray->host_registered && !present;
+  tray->host_registered = present;
+  if (!lost) return;
+  g_autoptr(GApplication) app = G_APPLICATION(g_weak_ref_get(&tray->app));
+  if (app && tray->watcher_lost) tray->watcher_lost(app);
+}
+
+bool host_property(GVariant* reply) {
+  if (!reply) return false;
+  g_autoptr(GVariant) value = nullptr;
+  g_variant_get(reply, "(v)", &value);
+  return g_variant_is_of_type(value, G_VARIANT_TYPE_BOOLEAN) &&
+         g_variant_get_boolean(value);
+}
+
+void query_host(GDBusConnection* bus, TrayExport* tray) {
+  ++tray->host_query;
+  tray->querying_host = true;
+  g_dbus_connection_call(
+      bus, tray->watcher_owner.c_str(), kWatcherPath, kProperties, "Get",
+      g_variant_new("(ss)", kWatcher, kHostProperty), G_VARIANT_TYPE("(v)"),
+      G_DBUS_CALL_FLAGS_NO_AUTO_START, 3000, nullptr,
+      [](GObject* obj, GAsyncResult* result, gpointer data) {
+        std::unique_ptr<WatcherCall> call(static_cast<WatcherCall*>(data));
+        g_autoptr(GVariant) reply = g_dbus_connection_call_finish(
+            G_DBUS_CONNECTION(obj), result, nullptr);
+        auto* tray = call->tray;
+        if (call->generation != tray->watcher_generation ||
+            call->query != tray->host_query)
+          return;
+        tray->querying_host = false;
+        set_host(tray, host_property(reply));
+      },
+      new WatcherCall(tray));
+}
+
+void host_signal(GDBusConnection* bus, const gchar* sender, const gchar*,
+                 const gchar*, const gchar* signal, GVariant*, gpointer data) {
   auto* tray = static_cast<TrayExport*>(data);
-  tray->has_watcher = true;
-  g_dbus_connection_call(connection, owner, "/StatusNotifierWatcher", kWatcher,
-                         "RegisterStatusNotifierItem",
-                         g_variant_new("(s)", APPLICATION_ID), nullptr,
-                         G_DBUS_CALL_FLAGS_NO_AUTO_START, 3000, nullptr,
-                         nullptr, nullptr);
+  if (tray->watcher_owner == sender && tray->registered &&
+      (g_str_equal(signal, "StatusNotifierHostRegistered") ||
+       g_str_equal(signal, "StatusNotifierHostUnregistered")))
+    query_host(bus, tray);
+}
+
+void watcher_appeared(GDBusConnection* bus, const gchar*, const gchar* owner,
+                      gpointer data) {
+  auto* tray = static_cast<TrayExport*>(data);
+  tray->watcher_owner = owner;
+  ++tray->watcher_generation;
+  g_dbus_connection_call(
+      bus, owner, kWatcherPath, kWatcher, "RegisterStatusNotifierItem",
+      g_variant_new("(s)", APPLICATION_ID), G_VARIANT_TYPE_UNIT,
+      G_DBUS_CALL_FLAGS_NO_AUTO_START, 3000, nullptr,
+      [](GObject* obj, GAsyncResult* result, gpointer data) {
+        std::unique_ptr<WatcherCall> call(static_cast<WatcherCall*>(data));
+        auto* bus = G_DBUS_CONNECTION(obj);
+        g_autoptr(GVariant) reply =
+            g_dbus_connection_call_finish(bus, result, nullptr);
+        if (!reply || call->generation != call->tray->watcher_generation)
+          return;
+        call->tray->registered = true;
+        query_host(bus, call->tray);
+      },
+      new WatcherCall(tray));
 }
 
 void watcher_vanished(GDBusConnection*, const gchar*, gpointer data) {
   auto* tray = static_cast<TrayExport*>(data);
-  const bool was_present = tray->has_watcher;
-  tray->has_watcher = false;
-  g_autoptr(GApplication) app = G_APPLICATION(g_weak_ref_get(&tray->app));
-  if (was_present && app && tray->watcher_lost) tray->watcher_lost(app);
+  ++tray->watcher_generation;
+  tray->watcher_owner.clear();
+  set_host(tray, false);
+  tray->registered = tray->querying_host = false;
 }
 
 auto menu_fields(const TrayState& s) {
@@ -309,6 +387,9 @@ void status_notifier_item_start(StatusNotifierItem* item, GApplication* app,
     status_notifier_item_stop(item);
     return;
   }
+  item->host_signals_id = g_dbus_connection_signal_subscribe(
+      bus, kWatcher, kWatcher, nullptr, kWatcherPath, nullptr,
+      G_DBUS_SIGNAL_FLAGS_NONE, host_signal, retain(tray), release);
   item->watcher_id = g_bus_watch_name_on_connection(
       bus, kWatcher, G_BUS_NAME_WATCHER_FLAGS_NONE, watcher_appeared,
       watcher_vanished, retain(tray), release);
@@ -319,29 +400,42 @@ void status_notifier_item_update(StatusNotifierItem* item,
   auto* tray = item->exported;
   if (!tray) return;
   bool menu_changed = menu_fields(tray->state) != menu_fields(state);
-  if (!menu_changed && tray->state.tooltip == state.tooltip) return;
+  bool tooltip_changed = tray->state.tooltip != state.tooltip;
+  if (!menu_changed && !tooltip_changed) return;
   tray->state = state;
   if (menu_changed)
     g_dbus_connection_emit_signal(
         item->connection, nullptr, kMenuPath, kMenu, "LayoutUpdated",
         g_variant_new("(ui)", ++tray->revision, kRoot), nullptr);
-  for (const char* signal : {"NewTitle", "NewToolTip"})
+  if (tooltip_changed)
     g_dbus_connection_emit_signal(item->connection, nullptr, kItemPath, kItem,
-                                  signal, nullptr, nullptr);
+                                  "NewToolTip", nullptr, nullptr);
 }
 
 bool status_notifier_item_has_watcher(const StatusNotifierItem* item) {
-  if (!item->exported || !item->exported->has_watcher) return false;
-  // A window-system close can arrive before the queued NameOwnerChanged.
-  // Confirm at the point of hiding. An unavailable bus also means normal close.
+  auto* tray = item->exported;
+  return tray && tray->registered && tray->host_registered &&
+         !tray->querying_host;
+}
+
+bool status_notifier_item_can_hide(const StatusNotifierItem* item) {
+  if (!status_notifier_item_has_watcher(item)) return false;
+  // Window-system events can precede queued watcher/host changes. Recheck
+  // the host on the registered owner and verify it still owns the name.
+  const auto& owner = item->exported->watcher_owner;
+  g_autoptr(GVariant) host = g_dbus_connection_call_sync(
+      item->connection, owner.c_str(), kWatcherPath, kProperties, "Get",
+      g_variant_new("(ss)", kWatcher, kHostProperty), G_VARIANT_TYPE("(v)"),
+      G_DBUS_CALL_FLAGS_NO_AUTO_START, 250, nullptr, nullptr);
+  if (!host_property(host)) return false;
   g_autoptr(GVariant) reply = g_dbus_connection_call_sync(
       item->connection, "org.freedesktop.DBus", "/org/freedesktop/DBus",
-      "org.freedesktop.DBus", "NameHasOwner", g_variant_new("(s)", kWatcher),
-      G_VARIANT_TYPE("(b)"), G_DBUS_CALL_FLAGS_NO_AUTO_START, 250, nullptr,
+      "org.freedesktop.DBus", "GetNameOwner", g_variant_new("(s)", kWatcher),
+      G_VARIANT_TYPE("(s)"), G_DBUS_CALL_FLAGS_NO_AUTO_START, 250, nullptr,
       nullptr);
-  gboolean present = FALSE;
-  if (reply) g_variant_get(reply, "(b)", &present);
-  return present;
+  const gchar* current = nullptr;
+  if (reply) g_variant_get(reply, "(&s)", &current);
+  return current && owner == current;
 }
 
 void status_notifier_item_stop(StatusNotifierItem* item) {
@@ -350,12 +444,17 @@ void status_notifier_item_stop(StatusNotifierItem* item) {
   // spinning the GTK main context to finish queued calls or destroy notifiers.
   g_weak_ref_set(&item->exported->app, nullptr);
   item->exported->action = nullptr;
+  ++item->exported->watcher_generation;
+  if (item->host_signals_id)
+    g_dbus_connection_signal_unsubscribe(item->connection,
+                                         item->host_signals_id);
   if (item->watcher_id) g_bus_unwatch_name(item->watcher_id);
   if (item->menu_id)
     g_dbus_connection_unregister_object(item->connection, item->menu_id);
   if (item->object_id)
     g_dbus_connection_unregister_object(item->connection, item->object_id);
-  item->watcher_id = item->menu_id = item->object_id = 0;
+  item->host_signals_id = item->watcher_id = item->menu_id = item->object_id =
+      0;
   g_clear_pointer(&item->exported, release);
   g_clear_object(&item->connection);
 }

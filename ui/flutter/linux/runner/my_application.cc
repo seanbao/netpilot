@@ -19,6 +19,8 @@ struct _MyApplication {
   FlEngine* engine;
   StatusNotifierItem tray;
   FlMethodChannel* channel;
+  GtkFileChooserNative* chooser;
+  FlMethodCall* chooser_call;
   FlValue* pending_args;
   gboolean dart_ready;
   gboolean system_proxy;
@@ -139,7 +141,7 @@ static void quit_application(MyApplication* self) {
 static gboolean delete_event(GtkWindow* window, GdkEvent*,
                              MyApplication* self) {
   if (self->close_to_tray && !self->quitting &&
-      status_notifier_item_has_watcher(&self->tray)) {
+      status_notifier_item_can_hide(&self->tray)) {
     self->hidden_to_tray = TRUE;
     gtk_widget_hide(GTK_WIDGET(window));
     return TRUE;
@@ -154,7 +156,6 @@ static void tray_action(GApplication* application, const char* action) {
     if (g_str_equal(action, "quit")) quit_application(self);
     return;
   }
-  if (g_str_equal(action, "quit")) self->quitting = TRUE;
   g_autoptr(FlValue) value = fl_value_new_string(action);
   fl_method_channel_invoke_method(self->channel, "trayAction", value, nullptr,
                                   nullptr, nullptr);
@@ -165,6 +166,115 @@ static void forward_handoffs(MyApplication* self) {
   g_autoptr(FlValue) args = g_steal_pointer(&self->pending_args);
   fl_method_channel_invoke_method(self->channel, "launchHandoff", args, nullptr,
                                   nullptr, nullptr);
+}
+
+static bool yaml_filename(const gchar* name) {
+  const gchar* ext = strrchr(name, '.');
+  return ext && (!g_ascii_strcasecmp(ext, ".yaml") ||
+                 !g_ascii_strcasecmp(ext, ".yml"));
+}
+
+static void queue_handoff(MyApplication* self, const gchar* arg) {
+  if (!self->pending_args) self->pending_args = fl_value_new_list();
+  fl_value_append_take(self->pending_args, fl_value_new_string(arg));
+}
+
+static gboolean drag_drop(GtkWidget* widget, GdkDragContext* drag, gint, gint,
+                          guint time, gpointer) {
+  GdkAtom target = gtk_drag_dest_find_target(widget, drag, nullptr);
+  if (target == GDK_NONE) return FALSE;
+  gtk_drag_get_data(widget, drag, target, time);
+  return TRUE;
+}
+
+static void drag_data_received(GtkWidget*, GdkDragContext* drag, gint, gint,
+                               GtkSelectionData* data, guint, guint time,
+                               MyApplication* self) {
+  g_auto(GStrv) uris = gtk_selection_data_get_uris(data);
+  bool accepted = false;
+  for (gchar** uri = uris; uri && *uri; ++uri) {
+    if (strpbrk(*uri, "?#")) continue;
+    g_autofree gchar* host = nullptr;
+    g_autofree gchar* path = g_filename_from_uri(*uri, &host, nullptr);
+    if (!path || (host && g_ascii_strcasecmp(host, "localhost")) ||
+        !g_utf8_validate(path, -1, nullptr) || !yaml_filename(path))
+      continue;
+    queue_handoff(self, path);
+    accepted = true;
+  }
+  gtk_drag_finish(drag, accepted, FALSE, time);
+  if (accepted) {
+    g_application_activate(G_APPLICATION(self));
+    forward_handoffs(self);
+  }
+}
+
+static void finish_chooser(GtkNativeDialog*, gint response,
+                           MyApplication* self) {
+  g_autoptr(GtkFileChooserNative) chooser = g_steal_pointer(&self->chooser);
+  g_autoptr(FlMethodCall) call = g_steal_pointer(&self->chooser_call);
+  if (!call) return;
+  g_autofree gchar* path =
+      response == GTK_RESPONSE_ACCEPT
+          ? gtk_file_chooser_get_filename(GTK_FILE_CHOOSER(chooser))
+          : nullptr;
+  if (response == GTK_RESPONSE_ACCEPT &&
+      (!path || !g_utf8_validate(path, -1, nullptr))) {
+    fl_method_call_respond_error(
+        call, "invalid_path", "Expected a local file path", nullptr, nullptr);
+  } else {
+    g_autoptr(FlValue) value = path ? fl_value_new_string(path) : nullptr;
+    fl_method_call_respond_success(call, value, nullptr);
+  }
+  gtk_native_dialog_destroy(GTK_NATIVE_DIALOG(chooser));
+}
+
+static void choose_file(MyApplication* self, FlMethodCall* call, bool save) {
+  if (self->quitting || self->chooser) {
+    fl_method_call_respond_success(call, nullptr, nullptr);
+    return;
+  }
+  if (!self->window) {
+    fl_method_call_respond_error(call, "dialog_unavailable",
+                                 "File chooser unavailable", nullptr, nullptr);
+    return;
+  }
+  FlValue* args = fl_method_call_get_args(call);
+  if (save && (fl_value_get_type(args) != FL_VALUE_TYPE_STRING ||
+               !g_path_is_absolute(fl_value_get_string(args)))) {
+    fl_method_call_respond_error(call, "invalid_path",
+                                 "Expected a suggested save path", nullptr,
+                                 nullptr);
+    return;
+  }
+  self->chooser = gtk_file_chooser_native_new(
+      "NetPilot", self->window,
+      save ? GTK_FILE_CHOOSER_ACTION_SAVE : GTK_FILE_CHOOSER_ACTION_OPEN,
+      nullptr, nullptr);
+  auto* chooser = GTK_FILE_CHOOSER(self->chooser);
+  gtk_file_chooser_set_local_only(chooser, TRUE);
+  if (save) {
+    const gchar* path = fl_value_get_string(args);
+    g_autofree gchar* folder = g_path_get_dirname(path);
+    g_autofree gchar* name = g_path_get_basename(path);
+    gtk_file_chooser_set_current_folder(chooser, folder);
+    gtk_file_chooser_set_current_name(chooser, name);
+  } else {
+    GtkFileFilter* yaml = gtk_file_filter_new();
+    gtk_file_filter_set_name(yaml, "YAML (*.yaml, *.yml)");
+    gtk_file_filter_add_pattern(yaml, "*.yaml");
+    gtk_file_filter_add_pattern(yaml, "*.yml");
+    gtk_file_chooser_add_filter(chooser, yaml);
+    GtkFileFilter* all = gtk_file_filter_new();
+    gtk_file_filter_set_name(all, "All files");
+    gtk_file_filter_add_pattern(all, "*");
+    gtk_file_chooser_add_filter(chooser, all);
+  }
+  self->chooser_call = FL_METHOD_CALL(g_object_ref(call));
+  gtk_native_dialog_set_modal(GTK_NATIVE_DIALOG(chooser), TRUE);
+  g_signal_connect_object(chooser, "response", G_CALLBACK(finish_chooser), self,
+                          G_CONNECT_DEFAULT);
+  gtk_native_dialog_show(GTK_NATIVE_DIALOG(chooser));
 }
 
 static bool read_tray_state(FlValue* args, TrayState* state,
@@ -213,6 +323,11 @@ static void window_method(FlMethodChannel*, FlMethodCall* call, gpointer data) {
     // Dart installs its incoming handler before publishing the first state.
     self->dart_ready = TRUE;
     forward_handoffs(self);
+  } else if (g_str_equal(name, "pickFile") || g_str_equal(name, "saveFile")) {
+    choose_file(self, call, g_str_equal(name, "saveFile"));
+  } else if (g_str_equal(name, "showWindow")) {
+    g_application_activate(G_APPLICATION(self));
+    fl_method_call_respond_success(call, nullptr, nullptr);
   } else if (g_str_equal(name, "quitApplication")) {
     fl_method_call_respond_success(call, nullptr, nullptr);
     quit_application(self);
@@ -286,6 +401,16 @@ static void my_application_activate(GApplication* application) {
   }
 
   FlView* view = fl_view_new(project);
+  GtkTargetEntry uri_target = {const_cast<gchar*>("text/uri-list"), 0, 0};
+  gtk_drag_dest_set(GTK_WIDGET(view),
+                    static_cast<GtkDestDefaults>(GTK_DEST_DEFAULT_MOTION |
+                                                 GTK_DEST_DEFAULT_HIGHLIGHT),
+                    &uri_target, 1, GDK_ACTION_COPY);
+  g_signal_connect_object(view, "drag-drop", G_CALLBACK(drag_drop), self,
+                          G_CONNECT_DEFAULT);
+  g_signal_connect_object(view, "drag-data-received",
+                          G_CALLBACK(drag_data_received), self,
+                          G_CONNECT_DEFAULT);
   g_set_weak_pointer(&self->engine, fl_view_get_engine(view));
   g_autoptr(FlStandardMethodCodec) codec = fl_standard_method_codec_new();
   self->channel =
@@ -326,10 +451,7 @@ static gint my_application_command_line(GApplication* application,
     if (!g_str_has_prefix(*arg, "clash://") &&
         !g_str_has_prefix(*arg, "netpilot://") &&
         !g_str_has_prefix(*arg, "file://")) {
-      const char* ext = strrchr(*arg, '.');
-      if (!ext ||
-          (g_ascii_strcasecmp(ext, ".yaml") && g_ascii_strcasecmp(ext, ".yml")))
-        continue;
+      if (!yaml_filename(*arg)) continue;
       if (g_uri_peek_scheme(*arg) && !g_path_is_absolute(*arg)) continue;
       if (!g_path_is_absolute(*arg)) {
         const gchar* cwd = g_application_command_line_get_cwd(command);
@@ -338,9 +460,7 @@ static gint my_application_command_line(GApplication* application,
         if (!g_utf8_validate(path, -1, nullptr)) continue;
       }
     }
-    if (!self->pending_args) self->pending_args = fl_value_new_list();
-    fl_value_append_take(self->pending_args,
-                         fl_value_new_string(path ? path : *arg));
+    queue_handoff(self, path ? path : *arg);
     handoff = true;
   }
   if (!self->window) {
@@ -354,12 +474,25 @@ static gint my_application_command_line(GApplication* application,
   return 0;
 }
 
+static void my_application_open(GApplication* application, GFile** files,
+                                gint n_files, const gchar*) {
+  auto* self = MY_APPLICATION(application);
+  for (gint i = 0; i < n_files; ++i) {
+    g_autofree gchar* uri = g_file_get_uri(files[i]);
+    if (uri) queue_handoff(self, uri);
+  }
+  self->minimized = FALSE;
+  g_application_activate(application);
+  forward_handoffs(self);
+}
+
 static gboolean signal_quit(gpointer data) {
   quit_application(MY_APPLICATION(data));
   return G_SOURCE_CONTINUE;  // shutdown removes both sources
 }
 
 static void detach(MyApplication* self) {
+  if (self->chooser) finish_chooser(nullptr, GTK_RESPONSE_CANCEL, self);
   status_notifier_item_stop(&self->tray);
   g_clear_handle_id(&self->sigterm, g_source_remove);
   g_clear_handle_id(&self->sigint, g_source_remove);
@@ -406,6 +539,7 @@ static void my_application_shutdown(GApplication* application) {
 static void my_application_class_init(MyApplicationClass* klass) {
   G_APPLICATION_CLASS(klass)->startup = my_application_startup;
   G_APPLICATION_CLASS(klass)->activate = my_application_activate;
+  G_APPLICATION_CLASS(klass)->open = my_application_open;
   G_APPLICATION_CLASS(klass)->shutdown = my_application_shutdown;
   G_APPLICATION_CLASS(klass)->command_line = my_application_command_line;
   G_OBJECT_CLASS(klass)->dispose = my_application_dispose;
@@ -424,7 +558,8 @@ MyApplication* my_application_new() {
   // Wayland's window ID and GApplication both use the installed desktop basename.
   g_set_prgname(APPLICATION_ID);
 
-  return MY_APPLICATION(
-      g_object_new(my_application_get_type(), "application-id", APPLICATION_ID,
-                   "flags", G_APPLICATION_HANDLES_COMMAND_LINE, nullptr));
+  return MY_APPLICATION(g_object_new(
+      my_application_get_type(), "application-id", APPLICATION_ID, "flags",
+      G_APPLICATION_HANDLES_COMMAND_LINE | G_APPLICATION_HANDLES_OPEN,
+      nullptr));
 }

@@ -7,9 +7,13 @@ import '../../bridge/desktop_control_v1_transport.dart';
 import '../../diagnostics/connection_readiness.dart';
 import '../../home/home_controller.dart';
 import '../../home/home_dialogs.dart';
+import '../../home/home_page_presenter.dart';
+import '../../profile/profile_name_presentation.dart';
 import '../../widgets/tunnel_presentation.dart' show connectionStatusLabel;
 import 'desktop_proxy_tile.dart' show DesktopProxyScope;
 import 'desktop_window_channel.dart';
+
+enum _DraftDecision { save, discard }
 
 /// Keeps the tray live even when GTK hides the window and stops drawing frames.
 class DesktopTray extends StatefulWidget {
@@ -33,6 +37,7 @@ class _DesktopTrayState extends State<DesktopTray> {
   late AppStrings _strings;
   bool _busy = false;
   bool _quitting = false;
+  bool _reviewingQuit = false;
 
   @override
   void initState() {
@@ -93,11 +98,20 @@ class _DesktopTrayState extends State<DesktopTray> {
         stopInProgress: state.tunnelStopInProgress,
         statusReadUnconfirmed: state.tunnelStatusUnconfirmed);
     final event = _snapshot;
+    final profile =
+        profilePresentationName(state.workspace.profile?.sourceName ?? '');
+    final usingTun = event != null &&
+        (event.tunActive || (event.mixedProxy == null && event.tunEnabled));
+    final detail = [
+      status,
+      if (profile.isNotEmpty) profile,
+      if (event != null) usingTun ? 'TUN' : (t.isZh ? '代理' : 'Proxy'),
+    ].join(' · ');
     final available =
         !_busy && !_quitting && !action.busy && !state.tunnelStatusUnconfirmed;
     return (
-      statusLabel: 'NetPilot · $status',
-      tooltip: status,
+      statusLabel: 'NetPilot · $detail',
+      tooltip: detail,
       showLabel: t.isZh ? '显示主窗口' : 'Show NetPilot',
       toggleConnectionLabel: action.isRunning ? t.disconnect : t.connect,
       toggleConnectionEnabled: available &&
@@ -125,7 +139,17 @@ class _DesktopTrayState extends State<DesktopTray> {
 
   Future<void> _action(String action) async {
     if (!mounted || _quitting) return;
-    if (action == 'quit') {
+    if (action == 'quit' || action == 'end_session') {
+      if (action == 'quit' &&
+          widget.home.state.profileEditor.hasUnsavedChanges) {
+        if (_reviewingQuit) return;
+        _reviewingQuit = true;
+        try {
+          if (!await _confirmDraftQuit() || !mounted || _quitting) return;
+        } finally {
+          _reviewingQuit = false;
+        }
+      }
       _quitting = true;
       _publish();
       await widget.window.quitApplication();
@@ -167,6 +191,41 @@ class _DesktopTrayState extends State<DesktopTray> {
       _busy = false;
       _publish();
     }
+  }
+
+  Future<bool> _confirmDraftQuit() async {
+    await widget.window.transport.showWindow();
+    if (!mounted || _quitting) return false;
+    final home = widget.home;
+    final draft = home.contentController.text;
+    final zh = _strings.isZh;
+    final choice = await showDialog<_DraftDecision>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text(zh ? '退出前保存配置草稿？' : 'Save profile draft before quitting?'),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(context),
+              child: Text(_strings.cancel)),
+          TextButton(
+              onPressed: () => Navigator.pop(context, _DraftDecision.discard),
+              child: Text(zh ? '丢弃' : 'Discard')),
+          FilledButton(
+              onPressed: () => Navigator.pop(context, _DraftDecision.save),
+              child: Text(zh ? '保存' : 'Save')),
+        ],
+      ),
+    );
+    if (choice == null ||
+        !mounted ||
+        _quitting ||
+        home.contentController.text != draft) {
+      return false;
+    }
+    if (choice == _DraftDecision.discard) return true;
+    await HomePagePresenter(controller: home, dialogs: HomeDialogs(context))
+        .saveProfileDraft();
+    return mounted && !home.state.profileEditor.hasUnsavedChanges;
   }
 
   @override

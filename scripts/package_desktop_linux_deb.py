@@ -14,7 +14,8 @@ OUTPUT = ROOT / "build"
 LAUNCHER = """[Desktop Entry]
 Type=Application
 Name=NetPilot
-Exec=/usr/bin/netpilot %U
+DBusActivatable=true
+Exec=/usr/bin/gapplication launch {app_id} %U
 MimeType=x-scheme-handler/clash;x-scheme-handler/netpilot;application/x-yaml;text/yaml;
 Icon=netpilot
 Terminal=false
@@ -101,7 +102,10 @@ def main() -> None:
         (binaries / "netpilot").symlink_to("/opt/netpilot/netpilot")
         desktop = root / "usr/share/applications" / launcher_filename(bundle / "netpilot")
         desktop.parent.mkdir(parents=True)
-        desktop.write_text(LAUNCHER)
+        desktop.write_text(LAUNCHER.format(app_id=desktop.stem))
+        service = root / "usr/share/dbus-1/services" / f"{desktop.stem}.service"
+        service.parent.mkdir(parents=True)
+        service.write_text(f"[D-BUS Service]\nName={desktop.stem}\nExec=/usr/bin/netpilot --gapplication-service\n")
         icon = root / "usr/share/icons/hicolor/192x192/apps/netpilot.png"
         icon.parent.mkdir(parents=True)
         shutil.copyfile(bundle / "data/netpilot.png", icon)
@@ -112,7 +116,7 @@ def main() -> None:
             f"Package: netpilot\nVersion: {version}\nArchitecture: amd64\n"
             "Section: net\nPriority: optional\nMaintainer: NetPilot contributors\n"
             f"Depends: {depends}\n"
-            "Recommends: zenity | kdialog\n"
+            "Recommends: dconf-cli, zenity | kdialog\n"
             "Description: NetPilot desktop proxy and routing diagnostics\n"
         )
         for hook in ("postinst", "postrm"):
@@ -153,7 +157,7 @@ def main() -> None:
                 raise ValueError(f"Invalid maintainer script: {hook}")
             subprocess.run(["sh", "-n", script], check=True)
         for path in ("opt/netpilot/netpilot", "opt/netpilot/netpilot-desktopd", "usr/bin/netpilot -> /opt/netpilot/netpilot",
-                     str(desktop.relative_to(root)), str(icon.relative_to(root))):
+                     str(desktop.relative_to(root)), str(service.relative_to(root)), str(icon.relative_to(root))):
             if f"./{path}\n" not in listing:
                 raise ValueError(f"Missing package entry: {path}")
         os.replace(package, OUTPUT / package.name)

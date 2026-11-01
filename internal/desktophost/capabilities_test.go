@@ -91,6 +91,40 @@ func (t *testTun) Open(config LC.Tun) (io.Closer, error) {
 	return t, nil
 }
 
+func TestAbandonedTUNRequestCannotChangeRoutes(t *testing.T) {
+	for _, reason := range []string{"disconnect", "deadline"} {
+		t.Run(reason, func(t *testing.T) {
+			server, peer := net.Pipe()
+			defer server.Close()
+			defer peer.Close()
+			timeout := time.Minute
+			if reason == "deadline" {
+				timeout = 10 * time.Millisecond
+			}
+			parent, stop := context.WithTimeout(t.Context(), timeout)
+			defer stop()
+			ctx, cancel := singleRequestContext(parent, server)
+			defer cancel()
+			device := &testTun{tunCapability: tunCapability{true, "ready"}}
+			h := &Coordinator{engine: engine{in: &ingress{}, tunAdapter: device}, changed: make(chan struct{})}
+			h.mu.Lock()
+			done := make(chan error, 1)
+			go func() {
+				_, err := h.setTUNEnabled(ctx, true)
+				done <- err
+			}()
+			if reason == "disconnect" {
+				peer.Close()
+			}
+			<-ctx.Done()
+			h.mu.Unlock()
+			if err := <-done; !errors.Is(err, ctx.Err()) || len(device.configs) != 0 || h.engine.options.TUN {
+				t.Fatalf("abandoned request changed the TUN: %v", err)
+			}
+		})
+	}
+}
+
 func TestRuntimeTUNPreferenceAndLiveIngress(t *testing.T) {
 	s := startTest(t, isolated(t))
 	device := &testTun{tunCapability: tunCapability{true, "ready"}}
@@ -138,6 +172,11 @@ func TestRuntimeTUNPreferenceAndLiveIngress(t *testing.T) {
 	started, _ := s.host.event()
 	if !started.TUN || !started.TUNEnabled || len(device.configs) != 1 {
 		t.Fatalf("start did not apply the idle preference: %+v", started)
+	}
+	config := device.configs[0]
+	if !reflect.DeepEqual(config.Inet4Address, []netip.Prefix{netip.MustParsePrefix("198.18.0.1/30")}) ||
+		!reflect.DeepEqual(config.Inet6Address, []netip.Prefix{netip.MustParsePrefix("fdfe:dcba:9876::1/126")}) || !config.AutoRoute {
+		t.Fatal("missing dual-stack TUN auto-route", config)
 	}
 	toggle(`{"enabled":true}`, ok(true, true))
 	s.host.mu.Lock()
@@ -193,6 +232,9 @@ func TestRuntimeTUNPreferenceAndLiveIngress(t *testing.T) {
 	if stopped.TUN || !stopped.TUNEnabled || device.closes != 3 {
 		t.Fatal("stop did not release TUN and retain the preference")
 	}
+	s.host.mu.Lock()
+	device.tunCapability = tunCapability{TUNReason: "device_unavailable"}
+	s.host.mu.Unlock()
 	toggle(`{"enabled":false}`, ok(false, false))
 }
 

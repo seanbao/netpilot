@@ -100,15 +100,18 @@ func (p systemProxy) enable(ctx context.Context, address *net.TCPAddr) error {
 		return err
 	}
 	var changes []proxyChange
-	for i, v := range p.backend.settings(address) {
+	for _, v := range p.backend.settings(address) {
 		before, err := p.backend.read(ctx, v.Key)
 		if err != nil {
 			return err
 		}
 		// Size the new journal against the settings an owned recovery would
 		// restore. An oversized re-enable must leave that journal and the OS intact.
-		if i < len(previous) && before == previous[i].Applied {
-			before = previous[i].Before
+		for _, old := range previous {
+			if before == old.Applied {
+				before = old.Before
+				break
+			}
 		}
 		changes = append(changes, proxyChange{before, v})
 	}
@@ -184,22 +187,27 @@ func (p systemProxy) recoveryChanges() ([]proxyChange, error) {
 	if token, err := decoder.Token(); err != nil || token != json.Delim('[') {
 		return nil, errors.New("invalid system proxy recovery record")
 	}
-	changes := make([]proxyChange, len(keys))
-	for i := range changes {
+	changes := make([]proxyChange, 0, len(keys))
+	for i := 0; i < len(keys); i++ {
 		// Windows journals created before PAC support end after ProxyEnable.
 		if i == len(keys)-1 && keys[i].Key == "AutoConfigURL" && !decoder.More() {
-			changes = changes[:i]
 			break
 		}
-		if err := decoder.Decode(&changes[i]); err != nil {
+		var change proxyChange
+		if err := decoder.Decode(&change); err != nil {
 			return nil, err
 		}
-		change := changes[i]
+		// KDE hosts predating exception reversal wrote ProxyType directly
+		// after NoProxyFor. They never owned ReversedException.
+		if keys[i].Key == "ReversedException" && change.Applied.Key == "ProxyType" {
+			i++
+		}
 		if change.Applied.Key != keys[i].Key || change.Before.Key != change.Applied.Key ||
 			change.Applied.Present != keys[i].Present || change.Applied.Kind != keys[i].Kind ||
 			(!change.Applied.Present && change.Applied != keys[i]) {
 			return nil, errProxyRecoverySetting
 		}
+		changes = append(changes, change)
 	}
 	if token, err := decoder.Token(); err != nil || token != json.Delim(']') {
 		return nil, errors.New("unexpected system proxy recovery settings")

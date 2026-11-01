@@ -222,7 +222,7 @@ Future<DesktopDocument> _readDocument(File file, bool zh) async {
 }
 
 Future<String?> _chooseNativePath(String? suggestedSavePath) async {
-  if (Platform.isWindows) {
+  if (Platform.isLinux || Platform.isWindows) {
     const window = DesktopWindowTransport(name: 'netpilot/desktop-window');
     final path = await window.chooseFile(suggestedSavePath);
     if (path != null) return path;

@@ -61,7 +61,7 @@ class HomeScreen extends StatefulWidget {
 
 class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   late final HomeController _controller;
-  StreamSubscription<AndroidLaunchDelivery>? _launchSubscription;
+  StreamSubscription<void>? _launchSubscription;
   int _latestLaunchId = 0;
   int _presentedLaunchId = 0;
   Future<void>? _yamlImport;
@@ -202,10 +202,12 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         _showLaunchMessage(t.profileCatalogFailed);
         return;
       }
-      HomePagePresenter(controller: _controller, dialogs: dialogs)
-          .openProfileMaintenance(context,
-              creationSource: ProfileCreationSource.subscription,
-              initialSubscription: (url: url, name: name));
+      final review =
+          HomePagePresenter(controller: _controller, dialogs: dialogs)
+              .openProfileMaintenance(context,
+                  creationSource: ProfileCreationSource.subscription,
+                  initialSubscription: (url: url, name: name));
+      if (widget.desktopLaunchHandoffs != null) await review;
     } else if (handoff case AndroidYamlHandoff(:final name, :final content)) {
       final importing = _controller.pickProfileFile(
         openedFile: (name: name, content: content),
@@ -246,9 +248,12 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) {
         unawaited(_controller.start());
-        _launchSubscription =
-            (widget.desktopLaunchHandoffs ?? widget.androidLaunchHandoffs)
-                ?.listen(_receiveLaunch);
+        // Pausing the desktop stream also defers reading the next file's bytes.
+        // Android uses delivery receipts and replaces superseded intents.
+        _launchSubscription = widget.desktopLaunchHandoffs
+                ?.asyncMap(_receiveLaunch)
+                .listen(null) ??
+            widget.androidLaunchHandoffs?.listen(_receiveLaunch);
       }
     });
   }

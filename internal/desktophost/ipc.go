@@ -180,6 +180,20 @@ func (s *Server) monitor() {
 		}
 	}
 }
+
+// Each inspection socket carries a single request. A peer that closes it (or
+// sends trailing data) abandons the operation. serve closes the connection
+// after the reply, releasing the read even for a successful request.
+func singleRequestContext(parent context.Context, c net.Conn) (context.Context, context.CancelFunc) {
+	ctx, cancel := context.WithCancel(parent)
+	go func() {
+		var extra [1]byte
+		_, _ = c.Read(extra[:])
+		cancel()
+	}()
+	return ctx, cancel
+}
+
 func (s *Server) serve(c net.Conn) {
 	c.SetDeadline(time.Now().Add(4 * time.Second))
 	if s.ready.Transport == "tcp" {
@@ -212,17 +226,10 @@ func (s *Server) serve(c net.Conn) {
 		}
 		ctx := s.ctx
 		if mode[0] == 'S' {
-			reqCtx, reqCancel := context.WithCancel(ctx)
+			c.SetReadDeadline(time.Time{})
+			reqCtx, reqCancel := singleRequestContext(ctx, c)
 			defer reqCancel()
 			ctx = reqCtx
-			// A selector socket has exactly one request. EOF or trailing data
-			// ends it; closing the socket after the reply also releases the reader.
-			c.SetReadDeadline(time.Time{})
-			go func() {
-				var extra [1]byte
-				_, _ = c.Read(extra[:])
-				reqCancel()
-			}()
 		}
 		reply, err := json.Marshal(s.host.runtimeInspection(ctx, mode[0], data))
 		if err == nil {
@@ -262,14 +269,19 @@ func (s *Server) serve(c net.Conn) {
 		reply, _ := json.Marshal(ok)
 		_ = writeFrame(c, reply)
 	case 'T':
-		c.SetDeadline(time.Now().Add(10 * time.Second))
+		deadline := time.Now().Add(10 * time.Second)
+		c.SetDeadline(deadline)
 		data, err := readFrame(c, 256)
 		if err != nil {
 			return
 		}
 		reply := map[string]any{"ok": false, "reason": "invalid_request"}
 		if enabled, valid := tunRequest(data); valid {
-			active, err := s.host.setTUNEnabled(s.ctx, enabled)
+			timed, stop := context.WithDeadline(s.ctx, deadline)
+			defer stop()
+			ctx, cancel := singleRequestContext(timed, c)
+			defer cancel()
+			active, err := s.host.setTUNEnabled(ctx, enabled)
 			if err != nil {
 				reply["reason"] = err.Error()
 			} else {

@@ -5,6 +5,7 @@ package desktophost
 import (
 	"bufio"
 	"context"
+	_ "embed"
 	"errors"
 	"os"
 	"os/exec"
@@ -48,7 +49,11 @@ func gnomeUserValuePresent(ctx context.Context, schema, key, effective string) (
 		if err != nil {
 			return false, err
 		}
-		cmd := exec.CommandContext(ctx, "dconf", "read", "/"+group+"/"+key)
+		path := "/" + group + "/"
+		cmd := exec.CommandContext(ctx, "dconf", "read", path+key)
+		if errors.Is(cmd.Err, exec.ErrNotFound) {
+			return gsettingsUserValuePresent(ctx, db, path, key, effective)
+		}
 		cmd.Env = append(os.Environ(), "DCONF_PROFILE=/dev/stdin")
 		cmd.Stdin = strings.NewReader(db + "\n")
 		b, err := cmd.CombinedOutput()
@@ -61,6 +66,52 @@ func gnomeUserValuePresent(ctx context.Context, schema, key, effective string) (
 		return true, nil
 	default:
 		return false, errors.New("unrecognized GNOME settings backend")
+	}
+}
+
+//go:generate glib-compile-schemas --strict gsettings
+//go:embed gsettings/gschemas.compiled
+var proxyProbeSchema []byte
+
+// The CLI only exposes effective values. Read the isolated user database
+// through a relocatable schema with a distinct default, so even an explicitly
+// pinned default is distinguishable from inheritance. Ship the compiled schema
+// in the daemon so a headless installation needs only the gsettings CLI.
+func gsettingsUserValuePresent(ctx context.Context, db, path, key, effective string) (bool, error) {
+	probe, fallback := "app.netpilot.ProxyUserValue", "''"
+	switch key {
+	case "mode": // "none", "manual" or "auto"
+	case "host":
+		if effective == fallback {
+			probe, fallback = probe+".Nonempty", "'netpilot'"
+		}
+	case "port":
+		fallback = "-1" // Outside the proxy port schema's range.
+	default:
+		return false, errors.New("unknown GSettings proxy key")
+	}
+	dir, err := os.MkdirTemp("", "netpilot-gsettings-")
+	if err != nil {
+		return false, err
+	}
+	defer os.RemoveAll(dir)
+	if err := os.WriteFile(filepath.Join(dir, "gschemas.compiled"), proxyProbeSchema, 0600); err != nil {
+		return false, err
+	}
+	cmd := exec.CommandContext(ctx, "gsettings", "--schemadir", dir, "get", probe+":"+path, key)
+	cmd.Env = append(os.Environ(), "DCONF_PROFILE=/dev/stdin")
+	cmd.Stdin = strings.NewReader(db + "\n")
+	b, err := cmd.Output()
+	if err != nil {
+		return false, err
+	}
+	switch strings.TrimSuffix(string(b), "\n") {
+	case fallback:
+		return false, nil
+	case effective:
+		return true, nil
+	default:
+		return false, errors.New("GNOME proxy setting changed or is locked")
 	}
 }
 

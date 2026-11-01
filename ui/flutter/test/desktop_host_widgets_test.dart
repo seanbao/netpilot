@@ -24,6 +24,8 @@ import 'package:netpilot/bridge/mock_bridge.dart';
 import 'package:netpilot/bridge/mock_control_v1_client.dart';
 import 'package:netpilot/bridge/models.dart';
 import 'package:netpilot/control/control_widgets.dart';
+import 'package:netpilot/config/config_widgets.dart'
+    show ImportProfilePreviewDialog;
 import 'package:netpilot/fixtures/sample_config.dart';
 import 'package:netpilot/home/app_settings_sheet.dart';
 import 'package:netpilot/home/home_controller.dart';
@@ -215,6 +217,10 @@ void main() {
     context.setAppLanguage(AppLanguage.en);
     await tester.pumpAndSettle();
     expect(state['showLabel'], 'Show NetPilot');
+    for (final field in ['statusLabel', 'tooltip']) {
+      expect(state[field], contains('Tray'));
+      expect(state[field], contains('Proxy'));
+    }
     expect(state['toggleConnectionEnabled'], true);
     await click('toggle_connection');
     expect((await bridge.tunnelStatus()).lifecycle.state,
@@ -233,6 +239,75 @@ void main() {
     expect(state['closeToTrayEnabled'], false);
     expect(tester.takeException(), isNull);
   });
+
+  for (final save in [false, true]) {
+    testWidgets('quit reviews a YAML draft before native shutdown (save=$save)',
+        (tester) async {
+      disableMotion(tester);
+      MockBridge.reset();
+      final bridge = testNetPilotBridge();
+      final calls = <String>[];
+      final window =
+          DesktopWindowChannel(beforeQuit: () async => calls.add('dispose'));
+      addTearDown(window.dispose);
+      const wire = MethodChannel('netpilot/desktop-window');
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(wire, (call) async {
+        if (call.method != 'updateTrayState') calls.add(call.method);
+        return null;
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(wire, null));
+      await tester.pumpWidget(NetPilotApp(
+          bridge: bridge,
+          desktopPlatform: TargetPlatform.linux,
+          desktopWindow: window));
+      await tester.pumpAndSettle();
+      tester.element(find.byType(HomeScreen)).setAppLanguage(AppLanguage.en);
+      final home =
+          tester.widget<HomeScreen>(find.byType(HomeScreen)).controller!;
+      home.contentController.text = sampleConfig;
+      await tester.pumpAndSettle();
+      Future<void> quitFromTray() async {
+        unawaited(messenger.handlePlatformMessage(
+            wire.name,
+            wire.codec.encodeMethodCall(const MethodCall('trayAction', 'quit')),
+            null));
+        await tester.pumpAndSettle();
+      }
+
+      await quitFromTray();
+      expect(calls, ['showWindow']);
+      await tester.tap(find.text('Cancel'));
+      await tester.pumpAndSettle();
+      expect(home.state.profileEditor.hasUnsavedChanges, isTrue);
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.keyQ);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+      await tester.pumpAndSettle();
+      expect(calls, ['showWindow', 'showWindow']);
+      await tester.tap(find.text(save ? 'Save' : 'Discard'));
+      await tester.pumpAndSettle();
+      if (save) {
+        final preview = find.byType(ImportProfilePreviewDialog);
+        expect(preview, findsOneWidget);
+        await tester
+            .tap(find.descendant(of: preview, matching: find.text('Cancel')));
+        await tester.pumpAndSettle();
+        expect(home.state.profileEditor.hasUnsavedChanges, isTrue);
+        expect(calls, isNot(contains('dispose')));
+        await quitFromTray();
+        await tester.tap(find.text('Save'));
+        await tester.pumpAndSettle();
+        await tester.tap(
+            find.descendant(of: preview, matching: find.byType(FilledButton)));
+        await tester.pumpAndSettle();
+      }
+      expect(calls.sublist(calls.length - 2), ['dispose', 'quitApplication']);
+      expect((await bridge.listProfiles()).profiles.length, save ? 1 : 0);
+      expect(tester.takeException(), isNull);
+    });
+  }
 
   test('desktop selector failures use the bounded batch socket timeout',
       () async {
@@ -639,7 +714,7 @@ void main() {
       expect(routes, isEmpty);
       expect(refreshes, 0);
       expect(imports, desktop ? 1 : 0);
-      expect(quits, desktop ? 1 : 0);
+      expect(quits, desktop ? 2 : 0);
       expect(find.byType(AppSettingsSheet), findsNothing);
     });
 
@@ -1099,6 +1174,30 @@ void main() {
 
             await show(_Proxy());
             expect(tester.widget<SwitchListTile>(toggle).onChanged, isNull);
+            final copy = find.byKey(const Key('desktop-tun-copy-command'));
+            expect(
+                copy,
+                platform == TargetPlatform.linux
+                    ? findsOneWidget
+                    : findsNothing);
+            if (platform == TargetPlatform.linux) {
+              String? copied;
+              final messenger = TestDefaultBinaryMessengerBinding
+                  .instance.defaultBinaryMessenger;
+              messenger.setMockMethodCallHandler(SystemChannels.platform,
+                  (call) async {
+                if (call.method == 'Clipboard.setData') {
+                  copied = (call.arguments as Map)['text'] as String?;
+                }
+                return null;
+              });
+              await tester.tap(copy);
+              await tester.pump();
+              expect(copied,
+                  'sudo setcap cap_net_admin+ep /opt/netpilot/netpilot-desktopd');
+              expect(find.byType(SnackBar), findsOneWidget);
+              messenger.setMockMethodCallHandler(SystemChannels.platform, null);
+            }
             final hint = platform == TargetPlatform.linux
                 ? 'setcap cap_net_admin+ep'
                 : language == AppLanguage.zh
@@ -1123,6 +1222,15 @@ void main() {
           platform));
       expect(tester.widget<SwitchListTile>(toggle).value, isTrue);
       expect(find.text('TUN ready'), findsOneWidget);
+      final unavailable = _Proxy(restorePending: true, tunEnabled: true);
+      await tester.pumpWidget(_app(
+          DesktopProxyScope(
+              transport: unavailable,
+              child: DesktopProxyTile(key: ObjectKey(unavailable))),
+          platform));
+      await tester.tap(toggle);
+      await tester.pumpAndSettle();
+      expect(unavailable.tunRequested, isFalse);
       final active = _Proxy(tunEnabled: true, tunActive: true);
       await tester.pumpWidget(_app(
           DesktopProxyScope(
@@ -1161,8 +1269,16 @@ void main() {
     final key = GlobalKey<NavigatorState>();
     await tester.pumpWidget(
         _app(const SizedBox.shrink(), TargetPlatform.linux, key: key));
-    final dialogs = DesktopFileDialogs(key,
-        choosePath: (name) async => name == null ? file.path : output.path);
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    const channel = MethodChannel('netpilot/desktop-window');
+    var cancel = false;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      if (cancel) return null;
+      return call.method == 'pickFile' ? file.path : output.path;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    final dialogs = DesktopFileDialogs(key);
     expect(await tester.runAsync(dialogs.pick),
         (name: 'source.yaml', content: 'mode: rule\n'));
     expect(
@@ -1171,11 +1287,11 @@ void main() {
             ?.path,
         output.path);
     expect(output.readAsStringSync(), 'desktop report\n');
-    final cancelled = DesktopFileDialogs(key, choosePath: (_) async => '');
-    expect(await cancelled.pick(), isNull);
-    expect(await cancelled.save('diagnostic.txt', ''), isNull);
+    cancel = true;
+    expect(await dialogs.pick(), isNull);
+    expect(await dialogs.save('diagnostic.txt', ''), isNull);
     expect(find.byType(DesktopFileDialog), findsNothing);
-  });
+  }, skip: !(Platform.isLinux || Platform.isWindows));
 
   testWidgets('desktop readiness uses the proxy listener at both widths',
       (tester) async {
@@ -1211,7 +1327,7 @@ void main() {
       ..writeAsStringSync('mode: rule\n');
     final dest = File('${dir.path}/report.txt');
     final key = GlobalKey<NavigatorState>();
-    final dialogs = DesktopFileDialogs(key);
+    final dialogs = DesktopFileDialogs(key, choosePath: (_) async => null);
     await tester.pumpWidget(
         _app(const SizedBox.shrink(), TargetPlatform.linux, key: key));
     Future<void> submit(String label) async {

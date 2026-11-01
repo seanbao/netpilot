@@ -25,6 +25,7 @@ struct StatusNotifierItem {
   guint object_id;
   guint menu_id;
   guint watcher_id;
+  guint host_signals_id;
 };
 
 void status_notifier_item_start(StatusNotifierItem* item, GApplication* app,
@@ -33,6 +34,7 @@ void status_notifier_item_start(StatusNotifierItem* item, GApplication* app,
 void status_notifier_item_update(StatusNotifierItem* item,
                                  const TrayState& state);
 bool status_notifier_item_has_watcher(const StatusNotifierItem* item);
+bool status_notifier_item_can_hide(const StatusNotifierItem* item);
 void status_notifier_item_stop(StatusNotifierItem* item);
 
 #endif  // NETPILOT_STATUS_NOTIFIER_ITEM_H_

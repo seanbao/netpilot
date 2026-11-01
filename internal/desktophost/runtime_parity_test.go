@@ -374,6 +374,30 @@ func TestDesktopUnderlayCutoff(t *testing.T) {
 	}
 }
 
+func TestDesktopLanRequiresCompleteAddressInventory(t *testing.T) {
+	const active = net.FlagUp | net.FlagRunning
+	physical := net.Interface{Name: "eth0", Index: 2, Flags: active}
+	virtual := net.Interface{Name: "docker0", Index: 3, Flags: active}
+	_, addr, _ := net.ParseCIDR("192.168.1.42/32")
+	addresses := func(i *net.Interface) ([]net.Addr, error) {
+		if i.Index == 4 {
+			return nil, errors.New("address lookup failed")
+		}
+		return []net.Addr{addr}, nil
+	}
+	if got := desktopLanInterfaces([]net.Interface{physical, virtual}, addresses); len(got) != 0 {
+		t.Fatal("duplicate IP on a virtual link was offered", got)
+	}
+	other := net.Interface{Name: "eth1", Index: 4, Flags: net.FlagUp}
+	if got := desktopLanInterfaces([]net.Interface{physical, other}, addresses); len(got) != 0 {
+		t.Fatal("incomplete inventory was offered", got)
+	}
+	other.Flags |= net.FlagLoopback
+	if got := desktopLanInterfaces([]net.Interface{physical, other}, addresses); len(got) != 1 || got[0].name != physical.Name {
+		t.Fatal("loopback prevented physical link discovery", got)
+	}
+}
+
 func TestDesktopLanConsent(t *testing.T) {
 	s := startTest(t, isolated(t))
 	control := connect(t, s.Ready(), 'C')
@@ -575,6 +599,17 @@ func TestDesktopSubscriptionQuotaLifecycle(t *testing.T) {
 	cmd.ExpectedSubscriptionSourceId = source
 	cmd.NewSubscriptionUrl = ""
 	refresh := func() { f = fetch(); cmd.ContentDescriptor = f.Lease.Descriptor_; preview() }
+	responseHeader.Store("upload=10;download=40;total=100;expire=2000000000")
+	refresh()
+	result(t, control, request(t, 125, &pb.PutProfileContentRequest{Action: &pb.PutProfileContentRequest_Release{
+		Release: &pb.ReleasePutProfileContentRequest{Lease: f.Lease},
+	}}))
+	if got := read(id, source); got == nil || got.Remaining == nil || *got.Remaining != 50 ||
+		got.Expire == nil || *got.Expire != 2000000000 {
+		t.Fatalf("unchanged subscription lost fresh header on release: %+v", got)
+	}
+	responseHeader.Store(header)
+	refresh()
 	responseHeader.Store("upload=1;download=-1;total=100")
 	for _, name := range []string{"subscription", "changed"} {
 		cmd.SourceName = name

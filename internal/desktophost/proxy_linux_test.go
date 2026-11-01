@@ -3,6 +3,7 @@
 package desktophost
 
 import (
+	"encoding/json"
 	"errors"
 	"net"
 	"os"
@@ -112,16 +113,58 @@ func TestGNOMEDconfUserLayer(t *testing.T) {
 	if err := os.Mkdir(filepath.Join(dir, "dconf"), 0700); err != nil {
 		t.Fatal(err)
 	}
-	compile("account", "[system/proxy/http]\nhost='same.example'\n")
+	compile("account", "[system/proxy/http]\nhost='same.example'\n[system/proxy/https]\nhost=''\nport=443\n")
 	admin := compile("defaults", "[system/proxy]\nmode='auto'\n[system/proxy/http]\nhost='same.example'\n")
 	if err := os.WriteFile(os.Getenv("DCONF_PROFILE"), []byte("user-db:account\nfile-db:"+admin+"\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []proxyValue{{Key: "org.gnome.system.proxy mode"},
-		{Key: "org.gnome.system.proxy.http host", Present: true, Value: "'same.example'"}} {
-		if got, err := (nativeProxy{}).read(t.Context(), want.Key); err != nil || got != want {
-			t.Fatalf("user setting %s = %+v, %v; want %+v", want.Key, got, err, want)
+	// Repeat against the same databases with only the gsettings executable.
+	glib := t.TempDir()
+	settings, err := exec.LookPath("gsettings")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(settings, filepath.Join(glib, "gsettings")); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{os.Getenv("PATH"), glib} {
+		t.Setenv("PATH", path)
+		for _, want := range []proxyValue{{Key: "org.gnome.system.proxy mode"},
+			{Key: "org.gnome.system.proxy.socks host"},
+			{Key: "org.gnome.system.proxy.https host", Present: true, Value: "''"},
+			{Key: "org.gnome.system.proxy.https port", Present: true, Value: "443"},
+			{Key: "org.gnome.system.proxy.http host", Present: true, Value: "'same.example'"}} {
+			if got, err := (nativeProxy{}).read(t.Context(), want.Key); err != nil || got != want {
+				t.Fatalf("user setting %s = %+v, %v; want %+v", want.Key, got, err, want)
+			}
 		}
+	}
+}
+
+func TestGSettingsDesktopDetection(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("PATH", dir)
+	t.Setenv("DESKTOP_SESSION", "")
+	t.Setenv("DBUS_SESSION_BUS_ADDRESS", "fixture")
+	t.Setenv("GSETTINGS_BACKEND", "keyfile")
+	t.Setenv("XDG_CONFIG_HOME", dir)
+	fakeDesktopTool(t, dir, "gsettings", `[ "$2 $3" = "org.gnome.system.proxy mode" ] || exit 1
+case "$1" in get) echo "'none'" ;; writable) echo "$WRITABLE" ;; *) exit 1 ;; esac`)
+	t.Setenv("WRITABLE", "true")
+	for _, desktop := range []string{"ubuntu:GNOME", "X-Cinnamon", "MATE", "XFCE", "Budgie:GNOME", "pantheon", "Unity"} {
+		t.Setenv("XDG_CURRENT_DESKTOP", desktop)
+		if _, ok := desktopProxyBackend(); !ok {
+			t.Fatal("writable desktop unavailable", desktop)
+		}
+	}
+	t.Setenv("WRITABLE", "false")
+	if _, ok := desktopProxyBackend(); ok {
+		t.Fatal("advertised a locked proxy mode")
+	}
+	t.Setenv("WRITABLE", "true")
+	t.Setenv("DBUS_SESSION_BUS_ADDRESS", "")
+	if _, ok := desktopProxyBackend(); ok {
+		t.Fatal("advertised proxy without a session bus")
 	}
 }
 
@@ -152,7 +195,8 @@ esac`
 				t.Fatal("advertised KDE without a matching writer")
 			}
 			fakeDesktopTool(t, dir, "kwriteconfig"+version, tool)
-			fakeDesktopTool(t, dir, "dbus-send", `printf '%s\n' "$*" > "$XDG_CONFIG_HOME/signal"; exit 1`)
+			fakeDesktopTool(t, dir, "dbus-send", `printf '%s\n' "$*" > "$XDG_CONFIG_HOME/signal"
+[ ! -f "$XDG_CONFIG_HOME/reload-fails" ]`)
 			backend, ok := desktopProxyBackend()
 			if !ok {
 				t.Fatal("matching KDE tools not detected")
@@ -169,6 +213,10 @@ esac`
 				{Key: "httpsProxy", Present: true},
 				{Key: "NoProxyFor", Value: "corp.example", Present: true},
 			}
+			reversal := proxyValue{Key: "ReversedException", Value: "true", Present: true}
+			if version == "5" {
+				initial = append(initial, reversal)
+			}
 			for _, v := range initial {
 				if err := backend.write(ctx, v); err != nil {
 					t.Fatal(err)
@@ -179,7 +227,7 @@ esac`
 			if err := p.enable(ctx, addr); err != nil {
 				t.Fatal(err)
 			}
-			for key, want := range map[string]string{"httpProxy": "http://127.0.0.1:7890", "httpsProxy": "http://127.0.0.1:7890", "socksProxy": "socks://127.0.0.1:7890", "NoProxyFor": "localhost,127.0.0.0/8,::1", "ProxyType": "1"} {
+			for key, want := range map[string]string{"httpProxy": "http://127.0.0.1:7890", "httpsProxy": "http://127.0.0.1:7890", "socksProxy": "socks://127.0.0.1:7890", "NoProxyFor": "localhost,127.0.0.0/8,::1", "ProxyType": "1", "ReversedException": "false"} {
 				v, err := backend.read(ctx, key)
 				if err != nil || !v.Present || v.Value != want {
 					t.Fatal(key, v, err)
@@ -191,8 +239,24 @@ esac`
 			}
 			// Restart in GNOME after a KDE crash: only the KDE keys may be restored.
 			p.backend = nativeProxy{}
+			failure := filepath.Join(dir, "reload-fails")
+			if err := os.WriteFile(failure, nil, 0600); err != nil {
+				t.Fatal(err)
+			}
+			if p.restore() == nil {
+				t.Fatal("KIO reload failure was ignored")
+			}
+			if _, err := os.Stat(p.journal); err != nil {
+				t.Fatal("lost recovery after failed KIO reload", err)
+			}
+			if err := os.Remove(failure); err != nil {
+				t.Fatal(err)
+			}
 			if err := p.restore(); err != nil {
 				t.Fatal(err)
+			}
+			if version == "6" {
+				initial = append(initial, proxyValue{Key: "ReversedException"})
 			}
 			for _, want := range append(initial, proxyValue{Key: "socksProxy"}) {
 				if got, err := backend.read(ctx, want.Key); err != nil || got != want {
@@ -205,6 +269,27 @@ esac`
 			}
 			if _, err := os.Stat(p.journal); !errors.Is(err, os.ErrNotExist) {
 				t.Fatal("completed restore retained the journal", err)
+			}
+			// A pre-upgrade journal ends in NoProxyFor, ProxyType. Recover
+			// those keys even after a desktop switch, without touching reversal.
+			var legacy []proxyChange
+			for _, v := range backend.settings(addr) {
+				if v.Key != "ReversedException" {
+					legacy = append(legacy, proxyChange{Before: proxyValue{Key: v.Key}, Applied: v})
+				}
+			}
+			data, err := json.Marshal(legacy)
+			if err != nil || atomicPrivateWrite(p.journal, data) != nil {
+				t.Fatal("could not stage legacy journal")
+			}
+			if err := backend.write(ctx, reversal); err != nil {
+				t.Fatal(err)
+			}
+			if err := p.restore(); err != nil {
+				t.Fatal("legacy restore", err)
+			}
+			if got, err := backend.read(ctx, reversal.Key); err != nil || got != reversal {
+				t.Fatal("legacy journal claimed reversal", got, err)
 			}
 		})
 	}

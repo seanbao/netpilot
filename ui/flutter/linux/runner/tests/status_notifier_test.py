@@ -13,7 +13,8 @@ import time
 import unittest
 
 from gi.repository import Gio, GLib
-from Xlib import X, Xutil, display, protocol
+from Xlib import X, XK, Xutil, display, protocol
+from Xlib.ext import xtest
 
 
 APP = "app.netpilot.NetPilot"
@@ -22,7 +23,10 @@ MENU = "com.canonical.dbusmenu"
 WATCHER = "org.kde.StatusNotifierWatcher"
 DBUS = "org.freedesktop.DBus"
 WATCHER_XML = f"""<node><interface name="{WATCHER}"><method name="RegisterStatusNotifierItem">
-    <arg type="s" direction="in"/></method></interface></node>"""
+    <arg type="s" direction="in"/></method>
+    <property name="IsStatusNotifierHostRegistered" type="b" access="read"/>
+    <signal name="StatusNotifierHostRegistered"/><signal name="StatusNotifierHostUnregistered"/>
+    </interface></node>"""
 PROFILE = Path(__file__).resolve().parents[5] / "fixtures/mihomo/basic.yaml"
 BUNDLE = Path(__file__).resolve().parents[3] / "build/linux/x64/release/bundle/netpilot"
 
@@ -105,14 +109,14 @@ class StatusNotifierTest(unittest.TestCase):
     def bus_call(self, method, signature, values):
         return self.call(DBUS, "/org/freedesktop/DBus", DBUS, method, GLib.Variant(signature, values))[0]
 
-    def start_app(self, *args, stage_bundle=False):
+    def start_app(self, *args, stage_bundle=False, open_uris=None, use_portal=False):
         run = self.root / "run"
         run.mkdir(mode=0o700)
         env = dict(os.environ, DBUS_SESSION_BUS_ADDRESS=self.address, GDK_BACKEND="x11",
                    XDG_CONFIG_HOME=str(self.root / "config"), XDG_DATA_HOME=str(self.root / "data"),
                    XDG_CACHE_HOME=str(self.root / "cache"), XDG_RUNTIME_DIR=str(run),
                    AT_SPI_BUS_ADDRESS=self.a11y, GSETTINGS_BACKEND="memory", GIO_USE_VFS="local",
-                   GTK_USE_PORTAL="0", GTK_IM_MODULE="gtk-im-context-simple",
+                   GTK_USE_PORTAL="1" if use_portal else "0", GTK_IM_MODULE="gtk-im-context-simple",
                    G_DEBUG="fatal-criticals", LIBGL_ALWAYS_SOFTWARE="1")
         for key in ("NETPILOT_DATA_DIR", "NETPILOT_RUNTIME_DIR", "NETPILOT_DESKTOPD_BIN", "NO_AT_BRIDGE"):
             env.pop(key, None)
@@ -127,6 +131,12 @@ class StatusNotifierTest(unittest.TestCase):
             self.runner = bundle / self.runner.name
         self.app = subprocess.Popen([self.runner, *args], cwd=self.root, env=env, stdout=self.log, stderr=self.log)
         self.addCleanup(stop, self.app)
+        if open_uris:
+            wait_for(lambda: self.bus_call("NameHasOwner", "(s)", (APP,)), "D-Bus service")
+            self.call(APP, "/app/netpilot/NetPilot", "org.freedesktop.Application", "Open",
+                      GLib.Variant("(asa{sv})", (open_uris, {})))
+            argv = Path(f"/proc/{self.app.pid}/cmdline").read_bytes().split(b"\0")
+            self.assertEqual(argv, [os.fsencode(self.runner), b"--gapplication-service", b""])
 
         def window():
             if self.app.poll() is not None:
@@ -145,6 +155,19 @@ class StatusNotifierTest(unittest.TestCase):
 
     def launch_again(self, *args, cwd=None):
         subprocess.run([self.runner, *args], cwd=cwd or self.root, env=self.env, check=True, timeout=10)
+
+    def press(self, window, key, *, control=False):
+        window.set_input_focus(X.RevertToParent, X.CurrentTime)
+        def key_event(name, event):
+            code = self.display.keysym_to_keycode(XK.string_to_keysym(name))
+            xtest.fake_input(self.display, event, code)
+        if control:
+            key_event("Control_L", X.KeyPress)
+        key_event(key, X.KeyPress)
+        key_event(key, X.KeyRelease)
+        if control:
+            key_event("Control_L", X.KeyRelease)
+        self.display.sync()
 
     def menu_click(self, item):
         self.call(APP, "/StatusNotifierMenu", MENU, "Event",
@@ -193,16 +216,35 @@ class StatusNotifierTest(unittest.TestCase):
         self.log.seek(0)
         self.assertNotIn("CRITICAL", self.log.read())
 
-    def own_watcher(self, registrations):
+    def own_watcher(self, registrations, *, hosted=True, registration="accept"):
+        self.hosted = hosted
+        self.host_reads = 0
+
         def register(connection, sender, path, interface, method, args, invocation):
             registrations.append((connection.get_unique_name(), sender, args.unpack()[0]))
-            invocation.return_value(None)
+            if registration == "accept":
+                invocation.return_value(None)
+            elif registration == "reject":
+                invocation.return_dbus_error("org.kde.Error.Rejected", "Registration rejected")
+            else:
+                self.addCleanup(invocation.return_value, None)
+
+        def get_property(connection, sender, path, interface, name):
+            self.assertEqual(name, "IsStatusNotifierHostRegistered")
+            self.host_reads += 1
+            return GLib.Variant("b", self.hosted)
 
         info = Gio.DBusNodeInfo.new_for_xml(WATCHER_XML)
-        obj = self.bus.register_object("/StatusNotifierWatcher", info.interfaces[0], register, None, None)
+        obj = self.bus.register_object("/StatusNotifierWatcher", info.interfaces[0], register, get_property, None)
         self.addCleanup(self.bus.unregister_object, obj)
         self.assertEqual(self.bus_call("RequestName", "(su)", (WATCHER, 0)), 1)
         return self.bus.get_unique_name()
+
+    def host_signal(self, signal, hosted):
+        self.hosted = hosted
+        reads = self.host_reads
+        self.bus.emit_signal(None, "/StatusNotifierWatcher", WATCHER, signal, None)
+        wait_for(lambda: self.host_reads > reads, "host property refresh")
 
     def test_mock_watcher_and_watcher_restart(self):
         self.start_bus()
@@ -211,8 +253,16 @@ class StatusNotifierTest(unittest.TestCase):
         self.start_app()
         owner = self.bus_call("GetNameOwner", "(s)", (APP,))
         wait_for(lambda: registrations == [(original, owner, APP)], "initial watcher registration")
+        wait_for(lambda: self.host_reads, "registered host")
         self.request_close()
         wait_for(lambda: self.window.get_attributes().map_state == X.IsUnmapped, "close to original tray")
+        self.host_signal("StatusNotifierHostUnregistered", True)
+        self.assertEqual(self.window.get_attributes().map_state, X.IsUnmapped)
+        self.host_signal("StatusNotifierHostUnregistered", False)
+        wait_for(lambda: self.window.get_attributes().map_state == X.IsViewable, "last host loss to restore window")
+        self.host_signal("StatusNotifierHostRegistered", True)
+        self.request_close()
+        wait_for(lambda: self.window.get_attributes().map_state == X.IsUnmapped, "close to restored host")
         self.assertEqual(self.bus_call("ReleaseName", "(s)", (WATCHER,)), 1)
         wait_for(lambda: self.window.get_attributes().map_state == X.IsViewable, "watcher loss to restore the window")
         self.connect_bus()
@@ -247,6 +297,25 @@ class StatusNotifierTest(unittest.TestCase):
         self.activate()
         self.close_app()
         self.assertFalse(self.bus_call("NameHasOwner", "(s)", (APP,)))
+
+    def check_unusable_tray(self, registration, hosted=True):
+        self.start_bus()
+        registrations = []
+        self.own_watcher(registrations, hosted=hosted, registration=registration)
+        self.start_app()
+        wait_for(lambda: registrations, "registration request")
+        if registration == "accept":
+            wait_for(lambda: self.host_reads, "absent registered host")
+        self.close_app()
+
+    def test_registration_rejected(self):
+        self.check_unusable_tray("reject")
+
+    def test_registration_pending(self):
+        self.check_unusable_tray("pending")
+
+    def test_registered_item_without_host(self):
+        self.check_unusable_tray("accept", hosted=False)
 
     def test_minimized_startup_and_second_launch(self):
         self.start_bus()
@@ -289,7 +358,7 @@ class StatusNotifierTest(unittest.TestCase):
     def test_sigint_preserves_maximized_geometry(self):
         self.check_signal_exit(signal.SIGINT, maximized=True)
 
-    def wait_for_review(self, text):
+    def wait_for_review(self, text, *, click=False, role=None):
         flags = Gio.DBusConnectionFlags.AUTHENTICATION_CLIENT | Gio.DBusConnectionFlags.MESSAGE_BUS_CONNECTION
         a11y = Gio.DBusConnection.new_for_address_sync(self.a11y, flags, None, None)
         self.addCleanup(a11y.close_sync, None)
@@ -302,9 +371,15 @@ class StatusNotifierTest(unittest.TestCase):
             if service != "org.a11y.atspi.Registry":
                 name = read("org.freedesktop.DBus.Properties", "Get",
                             GLib.Variant("(ss)", (accessible, "Name")))
-                if text in name:
+                interfaces = read(accessible, "GetInterfaces")
+                if click:
+                    label = name.partition("\n")[0]
+                    if (label in text and (role is None or read(accessible, "GetRoleName") == role)
+                            and "org.a11y.atspi.Action" in interfaces):
+                        return read("org.a11y.atspi.Action", "DoAction", GLib.Variant("(i)", (0,)))
+                elif text in name:
                     return True
-                if "org.a11y.atspi.Text" in read(accessible, "GetInterfaces"):
+                elif "org.a11y.atspi.Text" in interfaces:
                     value = read("org.a11y.atspi.Text", "GetText", GLib.Variant("(ii)", (0, -1)))
                     if text in value:
                         return True
@@ -321,12 +396,16 @@ class StatusNotifierTest(unittest.TestCase):
     def test_cold_subscription_and_remote_relative_yaml(self):
         self.start_bus()
         url = "https://example.invalid/cold-feed"
-        self.start_app("--minimized", f"clash://install-config?url={url}")
+        self.start_app("--gapplication-service", open_uris=[f"clash://install-config?url={url}"])
         self.wait_for_review(url)
         sender = self.root / "sender"
         sender.mkdir()
         shutil.copyfile(PROFILE, sender / "WarmProfile.yml")
         self.launch_again("WarmProfile.yml", cwd=sender)
+        self.wait_for_review(url)
+        # The GTK accessibility bridge exposes the AppBar's icon-only Back
+        # action as the first button on this route, with an empty name.
+        self.wait_for_review(("Back", "返回", ""), click=True, role="push button")
         self.wait_for_review("WarmProfile")
         self.close_app()
 
@@ -338,7 +417,129 @@ class StatusNotifierTest(unittest.TestCase):
         self.wait_for_review("Cold Profile")
         url = "https://example.invalid/warm-feed"
         self.launch_again("netpilot://install-config?url=" + url)
+        self.wait_for_review("Cold Profile")
+        self.wait_for_review(("Cancel", "取消"), click=True)
         self.wait_for_review(url)
+        self.close_app()
+
+    def test_parented_file_chooser_cancel_and_reopen(self):
+        self.start_bus()
+        self.start_app()
+
+        def mapped_dialog():
+            for child in self.xroot.query_tree().children:
+                parent = child.get_wm_transient_for()
+                if parent and parent.id == self.window.id and child.get_attributes().map_state == X.IsViewable:
+                    return child
+
+        for _ in range(2):
+            # The shortcut becomes available after startup recovery or the
+            # previous cancel has finished releasing its picker operation.
+            next_attempt = 0
+            def open_dialog():
+                nonlocal next_attempt
+                dialog = mapped_dialog()
+                if not dialog and time.monotonic() >= next_attempt:
+                    self.press(self.window, "o", control=True)
+                    next_attempt = time.monotonic() + 0.5
+                return dialog
+            dialog = wait_for(open_dialog, "GTK file chooser parented to the main window")
+            self.assertEqual(dialog.get_wm_name(), "NetPilot")
+            self.press(dialog, "Escape")
+            wait_for(lambda: not mapped_dialog(), "cancelled file chooser")
+        self.close_app()
+
+    def test_portal_file_chooser_returns_a_file_for_review(self):
+        self.start_bus()
+        portal = "org.freedesktop.portal.Desktop"
+        chooser = "org.freedesktop.portal.FileChooser"
+        interface = Gio.DBusNodeInfo.new_for_xml(f"""<node><interface name="{chooser}">
+            <method name="OpenFile"><arg type="s" direction="in"/><arg type="s" direction="in"/>
+            <arg type="a{{sv}}" direction="in"/><arg type="o" direction="out"/></method>
+            <property name="version" type="u" access="read"/></interface></node>""")
+        chosen = self.root / "Portal Selection.yaml"
+        shutil.copyfile(PROFILE, chosen)
+        requests = []
+
+        def open_file(bus, sender, path, iface, method, args, invocation):
+            parent, title, options = args.unpack()
+            requests.append((parent, title, options))
+            sender_id = sender.lstrip(":").replace(".", "_")
+            handle = f"/org/freedesktop/portal/desktop/request/{sender_id}/{options['handle_token']}"
+            invocation.return_value(GLib.Variant("(o)", (handle,)))
+            bus.emit_signal(sender, handle, "org.freedesktop.portal.Request", "Response",
+                            GLib.Variant("(ua{sv})", (0, {"uris": GLib.Variant("as", [chosen.as_uri()])})))
+
+        obj = self.bus.register_object("/org/freedesktop/portal/desktop", interface.interfaces[0], open_file,
+                                       lambda *args: GLib.Variant("u", 3), None)
+        self.addCleanup(self.bus.unregister_object, obj)
+        self.assertEqual(self.bus_call("RequestName", "(su)", (portal, 0)), 1)
+        self.start_app(use_portal=True)
+        next_attempt = 0
+
+        def open_picker():
+            nonlocal next_attempt
+            if not requests and time.monotonic() >= next_attempt:
+                self.press(self.window, "o", control=True)
+                next_attempt = time.monotonic() + 0.5
+            return requests
+
+        wait_for(open_picker, "XDG FileChooser.OpenFile")
+        parent, title, options = requests[0]
+        self.assertEqual(parent, f"x11:{self.window.id:x}")
+        self.assertEqual(title, "NetPilot")
+        self.assertEqual([patterns for _, patterns in options["filters"]],
+                         [[(0, "*.yaml"), (0, "*.yml")], [(0, "*")]])
+        self.wait_for_review("Portal Selection")
+        self.close_app()
+
+    def test_uri_list_drop_reviews_each_local_yaml(self):
+        self.start_bus()
+        self.start_app()
+        first = self.root / "First Drop.yaml"
+        second = self.root / "Second Drop.YML"
+        rejected = self.root / "Remote.yaml"
+        for path in (first, second, rejected):
+            shutil.copyfile(PROFILE, path)
+        uris = [f"file://remote.invalid{rejected}", first.as_uri(), (self.root / "ignored.txt").as_uri(),
+                second.as_uri()]
+        atom = self.display.intern_atom
+        mime = atom("text/uri-list")
+        source = self.xroot.create_window(0, 0, 1, 1, 0, X.CopyFromParent)
+        self.addCleanup(source.destroy)
+        source.set_selection_owner(atom("XdndSelection"), X.CurrentTime)
+
+        def send(kind, *fields):
+            self.window.send_event(protocol.event.ClientMessage(
+                window=self.window, client_type=atom(kind), data=(32, [source.id, *fields])))
+            self.display.flush()
+
+        center = self.xroot.translate_coords(self.window, 160, 160)
+        send("XdndEnter", 5 << 24, mime, 0, 0)
+        send("XdndPosition", 0, (center.x << 16) | center.y, X.CurrentTime, atom("XdndActionCopy"))
+
+        def exchange():
+            while self.display.pending_events():
+                event = self.display.next_event()
+                if event.type == X.ClientMessage and event.client_type == atom("XdndStatus"):
+                    self.assertTrue(event.data[1][1] & 1)
+                    send("XdndDrop", 0, X.CurrentTime, 0, 0)
+                elif event.type == X.SelectionRequest:
+                    self.assertEqual(event.target, mime)
+                    event.requestor.change_property(event.property, mime, 8, "\r\n".join(uris).encode())
+                    event.requestor.send_event(protocol.event.SelectionNotify(
+                        time=event.time, requestor=event.requestor, selection=event.selection,
+                        target=mime, property=event.property))
+                    self.display.flush()
+                elif event.type == X.ClientMessage and event.client_type == atom("XdndFinished"):
+                    self.assertTrue(event.data[1][1] & 1)
+                    return True
+            return False
+
+        wait_for(exchange, "GTK URI-list drop")
+        self.wait_for_review("First Drop")
+        self.wait_for_review(("Cancel", "取消"), click=True)
+        self.wait_for_review("Second Drop")
         self.close_app()
 
     def test_xdg_login_launches_the_packaged_gui(self):

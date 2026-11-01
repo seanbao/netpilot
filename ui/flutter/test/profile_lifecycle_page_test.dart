@@ -22,7 +22,7 @@ import 'package:netpilot/app/netpilot_theme.dart';
 import 'package:netpilot/app_strings.dart';
 import 'package:netpilot/bridge/control_v1_errors.dart';
 import 'package:netpilot/bridge/android_launch_handoff.dart'
-    show AndroidSubscriptionHandoff;
+    show AndroidSubscriptionHandoff, AndroidYamlHandoff;
 import 'package:netpilot/bridge/control_v1_transport.dart'
     show androidLaunchHandoffs, scanAndroidSubscriptionQr;
 import 'package:netpilot/platform/desktop/desktop_window_channel.dart';
@@ -460,6 +460,53 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('a desktop batch waits for each preview decision',
+      (tester) async {
+    MockBridge.reset();
+    final bridge = _LaunchBridge();
+    final window = DesktopWindowChannel(
+        parseHandoff: (name) async =>
+            AndroidYamlHandoff(name: name, content: sampleConfig));
+    addTearDown(window.dispose);
+    const wire = MethodChannel('netpilot/desktop-window');
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(wire, (_) async => null);
+    addTearDown(() => messenger.setMockMethodCallHandler(wire, null));
+    await tester.pumpWidget(NetPilotApp(
+        bridge: bridge,
+        desktopPlatform: TargetPlatform.linux,
+        desktopWindow: window));
+    await tester.pumpAndSettle();
+    tester.element(find.byType(HomeShell)).setAppLanguage(AppLanguage.en);
+    await messenger.handlePlatformMessage(
+        wire.name,
+        wire.codec.encodeMethodCall(const MethodCall(
+            'launchHandoff', ['first.yaml', 'second.yml', 'third.yaml'])),
+        null);
+    await tester.pumpAndSettle();
+    final preview = find.byType(ImportProfilePreviewDialog);
+    String shown() =>
+        tester.widget<ImportProfilePreviewDialog>(preview).profile.sourceName;
+    expect(shown(), 'first.yaml');
+    expect((await bridge.listProfiles()).profiles, isEmpty);
+    await tester
+        .tap(find.descendant(of: preview, matching: find.text('Cancel')));
+    await tester.pumpAndSettle();
+    expect(shown(), 'second.yml');
+    await tester
+        .tap(find.descendant(of: preview, matching: find.byType(FilledButton)));
+    await tester.pumpAndSettle();
+    expect(shown(), 'third.yaml');
+    await tester
+        .tap(find.descendant(of: preview, matching: find.text('Cancel')));
+    await tester.pumpAndSettle();
+    expect(preview, findsNothing);
+    expect((await bridge.listProfiles()).profiles.single.sourceName, 'second');
+    expect((await bridge.tunnelStatus()).lifecycle.state,
+        TunnelLifecycleStateView.stopped);
+  });
+
   testWidgets(
       'desktop install links and YAML require separate user confirmation',
       (tester) async {
@@ -511,6 +558,8 @@ void main() {
               .text,
           url);
       expect(client.downloads, isEmpty);
+      await tester.tap(find.byType(BackButton));
+      await tester.pumpAndSettle();
     }
     await launch(fixture.path);
     await tester.pumpAndSettle();

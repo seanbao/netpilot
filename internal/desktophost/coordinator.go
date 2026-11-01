@@ -101,13 +101,19 @@ func (h *Coordinator) setTUNEnabled(ctx context.Context, enabled bool) (bool, er
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	e := &h.engine
-	if h.closed || ctx.Err() != nil {
+	if err := ctx.Err(); err != nil {
+		return false, err
+	}
+	if h.closed {
 		return false, errors.New("unavailable")
 	}
 	var closeErr error
 	if enabled {
 		if readiness := e.tunAdapter.Readiness(); !readiness.TUNAvailable {
 			return false, errors.New(readiness.TUNReason)
+		}
+		if err := ctx.Err(); err != nil {
+			return false, err
 		}
 		if e.in != nil && e.tun == nil {
 			if err := e.openTUN(); err != nil {

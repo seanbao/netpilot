@@ -88,14 +88,20 @@ type engine struct {
 	lanInterfaces               func() []lanInterface
 }
 
+var (
+	desktopTunIPv4 = netip.MustParsePrefix("198.18.0.1/30")
+	desktopTunIPv6 = netip.MustParsePrefix("fdfe:dcba:9876::1/126")
+)
+
 func buildCapability() *pb.TunnelArtifactHostExecutionCapability {
 	return &pb.TunnelArtifactHostExecutionCapability{
-		CapabilityId: "netpilot.desktop.mihomo", Revision: 1, Platform: platformID(),
+		CapabilityId: "netpilot.desktop.mihomo", Revision: 2, Platform: platformID(),
 		IngressMode: pb.TunnelArtifactIngressMode_TUNNEL_ARTIFACT_INGRESS_MODE_TUN,
 		Tun: &pb.TunnelArtifactTunExecutionCapability{
-			Addresses: []string{"198.18.0.1/30"}, Mtu: 1500, Stack: "system",
+			Addresses: []string{desktopTunIPv4.String(), desktopTunIPv6.String()}, Mtu: 1500, Stack: "system",
 			DnsCaptureMode: pb.TunnelArtifactDNSCaptureMode_TUNNEL_ARTIFACT_DNS_CAPTURE_MODE_HIJACK,
-			DnsAddresses:   []string{"198.18.0.2"}, AutoRoute: proto.Bool(true), StrictRoute: proto.Bool(false),
+			DnsAddresses:   []string{desktopTunIPv4.Addr().Next().String(), desktopTunIPv6.Addr().Next().String()},
+			AutoRoute:      proto.Bool(true), StrictRoute: proto.Bool(false),
 		},
 		RouteAutoDetectInterface: proto.Bool(true),
 		RuleSetPolicy:            pb.TunnelArtifactRuleSetPolicy_TUNNEL_ARTIFACT_RULE_SET_POLICY_ENGINE_MANAGED_REMOTE,
@@ -263,7 +269,8 @@ func (e *engine) openTUN() error {
 		Enable: true, Stack: C.TunSystem, Device: "NetPilot", MTU: c.Tun.Mtu,
 		AutoRoute: c.Tun.GetAutoRoute(), StrictRoute: c.Tun.GetStrictRoute(),
 		AutoDetectInterface: c.GetRouteAutoDetectInterface(),
-		Inet4Address:        []netip.Prefix{netip.MustParsePrefix(c.Tun.Addresses[0])},
+		Inet4Address:        []netip.Prefix{desktopTunIPv4},
+		Inet6Address:        []netip.Prefix{desktopTunIPv6},
 		DNSHijack:           []string{"any:53"},
 	})
 	if err == nil {

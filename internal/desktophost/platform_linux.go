@@ -423,13 +423,24 @@ func desktopProxyBackend() (proxyBackend, bool) {
 		kde, ok := findKDEProxy()
 		return kde, ok && bus
 	}
-	if !bus || !(strings.Contains(desktop, "gnome") || strings.Contains(desktop, "ubuntu")) {
+	sessions := strings.FieldsFunc(desktop, func(r rune) bool { return strings.ContainsRune(":/_-", r) })
+	if !bus || !slices.ContainsFunc(sessions, func(name string) bool {
+		switch name {
+		case "gnome", "ubuntu", "cinnamon", "mate", "xfce", "xfce4", "budgie", "pantheon", "unity":
+			return true
+		}
+		return false
+	}) {
 		return nativeProxy{}, false
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
 	_, err := (nativeProxy{}).read(ctx, "org.gnome.system.proxy mode")
-	return nativeProxy{}, err == nil
+	if err != nil {
+		return nativeProxy{}, false
+	}
+	writable, err := exec.CommandContext(ctx, "gsettings", "writable", "org.gnome.system.proxy", "mode").Output()
+	return nativeProxy{}, err == nil && strings.TrimSpace(string(writable)) == "true"
 }
 func (nativeProxy) settings(a *net.TCPAddr) []proxyValue {
 	settings := []proxyValue{}

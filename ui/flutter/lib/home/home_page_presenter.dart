@@ -131,12 +131,27 @@ class HomePagePresenter {
         onOpenDiagnostics: () => openDetailDiagnostics(context),
       );
 
-  void openProfileMaintenance(
+  Future<void> saveProfileDraft() =>
+      controller.state.profileEditor.canImportAsNew
+          ? controller.importProfile(
+              confirmPreview: dialogs.confirmProfileImport,
+              tabIndexAfterImport: HomeRoute.home.index,
+            )
+          : controller.saveProfileChanges(
+              reviewImpact: (preview, currentPolicy, tunnelStatus) =>
+                  dialogs.reviewProfileSaveImpact(
+                preview: preview,
+                currentPolicy: currentPolicy,
+                tunnelStatus: tunnelStatus,
+              ),
+            );
+
+  Future<void> openProfileMaintenance(
     BuildContext context, {
     ProfileCreationSource? creationSource,
     ProfileSubscriptionReview? subscriptionUpdate,
     ({String url, String? name})? initialSubscription,
-  }) {
+  }) async {
     final client = controller.dailyUseClient;
     final latest = controller.state;
     final prefilled = initialSubscription != null;
@@ -159,7 +174,7 @@ class HomePagePresenter {
             (!controller.state.operation.busy &&
                 controller.externalProfileActionsReady));
 
-    Navigator.of(context).push<void>(MaterialPageRoute(
+    await Navigator.of(context).push<void>(MaterialPageRoute(
       builder: (_) => ListenableBuilder(
         listenable: controller.profileMaintenanceChanges,
         builder: (_, __) => ProfileLifecyclePage(
@@ -1125,23 +1140,7 @@ class HomePagePresenter {
           onLoadSample: enableDevelopmentSampleProfile
               ? controller.loadSampleProfile
               : null,
-          onSave: () => state.profileEditor.canImportAsNew
-              ? controller.importProfile(
-                  confirmPreview: dialogs.confirmProfileImport,
-                  tabIndexAfterImport: HomeRoute.home.index,
-                )
-              : controller.saveProfileChanges(
-                  reviewImpact: (
-                    preview,
-                    currentPolicy,
-                    tunnelStatus,
-                  ) =>
-                      dialogs.reviewProfileSaveImpact(
-                    preview: preview,
-                    currentPolicy: currentPolicy,
-                    tunnelStatus: tunnelStatus,
-                  ),
-                ),
+          onSave: saveProfileDraft,
           onDiscard: controller.discardProfileChanges,
           onPreview: controller.canPreviewProfile
               ? controller.previewProfileArtifact

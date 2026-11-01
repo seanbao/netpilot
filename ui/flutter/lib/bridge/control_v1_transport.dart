@@ -93,7 +93,7 @@ class DesktopWindowTransport {
         suggestedSavePath == null ? 'pickFile' : 'saveFile', suggestedSavePath);
     if (reply == null) return null;
     try {
-      return _codec.decodeEnvelope(reply) as String?;
+      return (_codec.decodeEnvelope(reply) as String?) ?? '';
     } on PlatformException {
       return null;
     }
@@ -101,6 +101,10 @@ class DesktopWindowTransport {
 
   Future<void> update(Map<String, Object> state) async {
     await _invoke('updateTrayState', state);
+  }
+
+  Future<void> showWindow() async {
+    await _invoke('showWindow');
   }
 
   Future<void> quit() async {

@@ -145,7 +145,8 @@ class DesktopWindowChannel {
       } else if (method == 'trayAction' &&
           (args == 'toggle_connection' ||
               args == 'toggle_system_proxy' ||
-              args == 'quit')) {
+              args == 'quit' ||
+              args == 'end_session')) {
         await onTrayAction(args as String);
       }
     });

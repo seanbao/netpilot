@@ -38,6 +38,7 @@ func (kdeProxy) settings(a *net.TCPAddr) []proxyValue {
 		{Key: "httpsProxy", Value: "http://" + a.String(), Present: true},
 		{Key: "socksProxy", Value: "socks://" + a.String(), Present: true},
 		{Key: "NoProxyFor", Value: "localhost,127.0.0.0/8,::1", Present: true},
+		{Key: "ReversedException", Value: "false", Present: true},
 		{Key: "ProxyType", Value: "1", Present: true}, // Enable manual mode last.
 	}
 }
@@ -92,7 +93,6 @@ func (k kdeProxy) write(ctx context.Context, v proxyValue) error {
 func (kdeProxy) notify() error {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
-	_ = exec.CommandContext(ctx, "dbus-send", "--session", "--type=signal", "/KIO/Scheduler",
+	return exec.CommandContext(ctx, "dbus-send", "--session", "--type=signal", "/KIO/Scheduler",
 		"org.kde.KIO.Scheduler.reparseSlaveConfiguration", "string:").Run()
-	return nil
 }

@@ -9,6 +9,38 @@ constexpr char kMenu[] = "com.canonical.dbusmenu";
 constexpr char kItem[] = "org.kde.StatusNotifierItem";
 constexpr char kWatcher[] = "org.kde.StatusNotifierWatcher";
 std::vector<std::string> actions;
+int host_losses = 0;
+
+struct Watcher {
+  GDBusMethodInvocation* pending = nullptr;
+  bool hosted = false;
+  int queries = 0;
+};
+
+guint export_watcher(GDBusConnection* bus, Watcher* watcher) {
+  g_autoptr(GDBusNodeInfo) node = g_dbus_node_info_new_for_xml(
+      "<node><interface name='org.kde.StatusNotifierWatcher'>"
+      "<method name='RegisterStatusNotifierItem'><arg type='s' "
+      "direction='in'/></method>"
+      "<property name='IsStatusNotifierHostRegistered' type='b' access='read'/>"
+      "</interface></node>",
+      nullptr);
+  static const GDBusInterfaceVTable vtable = {
+      [](GDBusConnection*, const gchar*, const gchar*, const gchar*,
+         const gchar*, GVariant*, GDBusMethodInvocation* invocation,
+         gpointer data) { static_cast<Watcher*>(data)->pending = invocation; },
+      [](GDBusConnection*, const gchar*, const gchar*, const gchar*,
+         const gchar*, GError**, gpointer data) -> GVariant* {
+        auto* mock = static_cast<Watcher*>(data);
+        ++mock->queries;
+        return g_variant_new_boolean(mock->hosted);
+      },
+      nullptr,
+      {}};
+  return g_dbus_connection_register_object(bus, "/StatusNotifierWatcher",
+                                           node->interfaces[0], &vtable,
+                                           watcher, nullptr, nullptr);
+}
 
 struct Reply {
   bool done = false;
@@ -100,9 +132,9 @@ void check_menu(GDBusConnection* bus, StatusNotifierItem* tray) {
   state.proxy_checked = state.proxy_enabled = state.connection_enabled = true;
   status_notifier_item_update(tray, state);
   status_notifier_item_update(tray, state);
-  wait_for([&] { return signals.size() >= 3; });
-  g_assert_true((signals == std::vector<std::string>{
-                                "LayoutUpdated", "NewTitle", "NewToolTip"}));
+  wait_for([&] { return signals.size() >= 2; });
+  g_assert_true(
+      (signals == std::vector<std::string>{"LayoutUpdated", "NewToolTip"}));
   g_dbus_connection_signal_unsubscribe(bus, menu_signals);
   g_dbus_connection_signal_unsubscribe(bus, item_signals);
 
@@ -171,21 +203,56 @@ int main() {
   Reply pending_menu, pending_item;
   {
     StatusNotifierItem tray = {};
-    status_notifier_item_start(&tray, app,
-                               [](GApplication*, const char* action) {
-                                 actions.emplace_back(action);
-                               });
+    status_notifier_item_start(
+        &tray, app,
+        [](GApplication*, const char* action) { actions.emplace_back(action); },
+        [](GApplication*) { ++host_losses; });
     g_assert_cmpuint(tray.object_id, !=, 0);
     g_assert_cmpuint(tray.menu_id, !=, 0);
     g_assert_false(status_notifier_item_has_watcher(&tray));
-    guint watcher = g_bus_own_name_on_connection(
-        tray.connection, kWatcher, G_BUS_NAME_OWNER_FLAGS_NONE, nullptr,
-        nullptr, nullptr, nullptr);
+    Watcher mock;
+    guint object = export_watcher(tray.connection, &mock);
+    g_assert_cmpuint(object, !=, 0);
+    auto own = [&] {
+      return g_bus_own_name_on_connection(tray.connection, kWatcher,
+                                          G_BUS_NAME_OWNER_FLAGS_NONE, nullptr,
+                                          nullptr, nullptr, nullptr);
+    };
+    guint watcher = own();
+    wait_for([&] { return mock.pending != nullptr; });
+    g_assert_false(status_notifier_item_has_watcher(&tray));
+    g_dbus_method_invocation_return_dbus_error(g_steal_pointer(&mock.pending),
+                                               "org.kde.Error.Rejected",
+                                               "Fixture registration failure");
+    g_bus_unown_name(watcher);
+    watcher = own();
+    wait_for([&] { return mock.pending != nullptr; });
+    g_dbus_method_invocation_return_value(g_steal_pointer(&mock.pending),
+                                          nullptr);
+    wait_for([&] { return mock.queries > 0; });
+    g_assert_false(status_notifier_item_has_watcher(&tray));
+    auto set_host = [&](bool hosted) {
+      mock.hosted = hosted;
+      g_dbus_connection_emit_signal(tray.connection, nullptr,
+                                    "/StatusNotifierWatcher", kWatcher,
+                                    hosted ? "StatusNotifierHostRegistered"
+                                           : "StatusNotifierHostUnregistered",
+                                    nullptr, nullptr);
+    };
+    set_host(true);
+    wait_for([&] { return status_notifier_item_has_watcher(&tray); });
+    set_host(false);
+    wait_for([&] { return host_losses == 1; });
+    g_assert_false(status_notifier_item_has_watcher(&tray));
+    set_host(true);
     wait_for([&] { return status_notifier_item_has_watcher(&tray); });
     g_bus_unown_name(watcher);
-    wait_for([&] { return !status_notifier_item_has_watcher(&tray); });
+    wait_for([&] { return host_losses == 2; });
+    g_assert_false(status_notifier_item_has_watcher(&tray));
     check_menu(tray.connection, &tray);
     actions.clear();
+    watcher = own();
+    wait_for([&] { return mock.pending != nullptr; });
     request(tray.connection, "/StatusNotifierMenu", kMenu, "Event", clicked(7),
             &pending_menu);
     request(tray.connection, "/StatusNotifierItem", kItem, "Activate",
@@ -200,6 +267,10 @@ int main() {
         &dispatched, nullptr);
     status_notifier_item_stop(&tray);
     g_assert_false(dispatched);
+    g_dbus_method_invocation_return_value(mock.pending, nullptr);
+    g_bus_unown_name(watcher);
+    g_dbus_connection_unregister_object(g_application_get_dbus_connection(app),
+                                        object);
     status_notifier_item_stop(&tray);
   }
   g_clear_object(&app);

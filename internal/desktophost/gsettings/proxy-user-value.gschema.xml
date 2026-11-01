@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<schemalist>
+  <!-- Relocatable views of the isolated dconf user layer. Select a schema
+       whose default differs from the effective setting before reading it. -->
+  <schema id="app.netpilot.ProxyUserValue">
+    <key name="mode" type="s"><default>''</default></key>
+    <key name="host" type="s"><default>''</default></key>
+    <key name="port" type="i"><default>-1</default></key>
+  </schema>
+  <schema id="app.netpilot.ProxyUserValue.Nonempty" extends="app.netpilot.ProxyUserValue">
+    <override name="host">'netpilot'</override>
+  </schema>
+</schemalist>

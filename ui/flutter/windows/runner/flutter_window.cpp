@@ -142,6 +142,9 @@ bool FlutterWindow::OnCreate() {
         pending_bytes_ = 0;
         OnLaunchHandoff(std::exchange(pending_args_, {}));
       }
+    } else if (method == "showWindow") {
+      Present();
+      result->Success();
     } else if (method == "quitApplication") {
       result->Success();
       RequestQuit();
@@ -188,7 +191,8 @@ void FlutterWindow::OnDestroy() {
 bool FlutterWindow::OnTrayAction(const char* action) {
   if (!channel_ || !dart_ready_) return false;
   std::unique_ptr<flutter::MethodResult<EncodableValue>> result;
-  if (std::string_view(action) == "quit") {
+  if (IsQuitting() && std::string_view(action) == "quit") {
+    action = "end_session";
     result = std::make_unique<flutter::MethodResultFunctions<EncodableValue>>(
         nullptr, [this](const auto&, const auto&, const auto*) { RequestQuit(); },
         [this]() { RequestQuit(); });

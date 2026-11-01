@@ -155,14 +155,15 @@ String _tunStatus(DesktopProxySnapshot event, bool zh) {
   return zh ? '当前模式：本地代理 · $readiness' : 'Mode: Local proxy · $readiness';
 }
 
-String _tunElevationHint(bool zh, TargetPlatform? platform) => platform ==
-        TargetPlatform.windows
-    ? (zh
-        ? '需要管理员权限以启用 Wintun 透明代理'
-        : 'Run as Administrator to enable Wintun TUN mode')
-    : (zh
-        ? '需要网络管理权限：可执行 sudo setcap cap_net_admin+ep <netpilot-desktopd 路径>'
-        : 'Requires CAP_NET_ADMIN (setcap cap_net_admin+ep on netpilot-desktopd)');
+const _linuxTunCommand =
+    'sudo setcap cap_net_admin+ep /opt/netpilot/netpilot-desktopd';
+
+String _tunElevationHint(bool zh, TargetPlatform? platform) =>
+    platform == TargetPlatform.windows
+        ? (zh
+            ? '需要管理员权限以启用 Wintun 透明代理'
+            : 'Run as Administrator to enable Wintun TUN mode')
+        : _linuxTunCommand;
 
 class _DesktopProxyTileState extends State<DesktopProxyTile> {
   bool _changing = false;
@@ -350,23 +351,44 @@ class _DesktopProxyTileState extends State<DesktopProxyTile> {
                     ]);
               }),
               if (event != null && issue == null && !state.hasError)
-                SwitchListTile(
-                  key: const Key('desktop-tun-toggle'),
-                  contentPadding: EdgeInsets.zero,
-                  dense: true,
-                  title: Text(zh ? 'TUN 透明代理' : 'TUN mode'),
-                  subtitle: !event.tunActive &&
-                          event.tunReadiness ==
-                              DesktopTunReadiness.requiresElevation
-                      ? Text(_tunElevationHint(zh, t.desktopPlatform))
-                      : null,
-                  value: event.tunEnabled,
-                  onChanged: !_changing &&
-                          (event.tunActive ||
-                              event.tunReadiness == DesktopTunReadiness.ready)
-                      ? (value) => _setTun(transport!, value)
-                      : null,
-                ),
+                Row(children: [
+                  Expanded(
+                      child: SwitchListTile(
+                    key: const Key('desktop-tun-toggle'),
+                    contentPadding: EdgeInsets.zero,
+                    dense: true,
+                    title: Text(zh ? 'TUN 透明代理' : 'TUN mode'),
+                    subtitle: event.tunReadiness ==
+                            DesktopTunReadiness.requiresElevation
+                        ? Text(_tunElevationHint(zh, t.desktopPlatform))
+                        : null,
+                    value: event.tunEnabled,
+                    onChanged: !_changing &&
+                            (event.tunEnabled ||
+                                event.tunReadiness == DesktopTunReadiness.ready)
+                        ? (value) => _setTun(transport!, value)
+                        : null,
+                  )),
+                  if (t.desktopPlatform == TargetPlatform.linux &&
+                      event.tunReadiness ==
+                          DesktopTunReadiness.requiresElevation)
+                    IconButton(
+                      key: const Key('desktop-tun-copy-command'),
+                      tooltip:
+                          zh ? '复制 TUN 授权命令' : 'Copy TUN permission command',
+                      icon: const Icon(Icons.copy, size: 18),
+                      onPressed: () async {
+                        try {
+                          await writePlatformClipboardText(_linuxTunCommand);
+                          _feedback(zh
+                              ? 'TUN 授权命令已复制'
+                              : 'TUN permission command copied');
+                        } catch (_) {
+                          _feedback(zh ? '无法访问剪贴板' : 'Clipboard unavailable');
+                        }
+                      },
+                    ),
+                ]),
             ],
           ),
         );

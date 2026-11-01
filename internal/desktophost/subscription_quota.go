@@ -56,8 +56,8 @@ func parseSubscriptionQuota(header string, captured int64) *subscriptionQuota {
 }
 
 // Keyed by the exact Core content lease. A preview binds a staged capture to
-// its subscription source; only an accepted apply commits it. All access is
-// under Coordinator.mu; even committed captures only live in this process.
+// its subscription source. An apply or validated unchanged refresh commits it.
+// Coordinator.mu protects all captures, which live only in this process.
 type subscriptionQuotas map[string]*quotaCapture
 type quotaCapture struct {
 	quota                 *subscriptionQuota
@@ -123,11 +123,17 @@ func (s subscriptionQuotas) observe(r *pb.RequestEnvelope, result *pb.ExecuteRes
 	case result.GetPreviewProfileUpdate() != nil:
 		cmd := req.GetPreviewProfileUpdate().GetCommand()
 		profile, source := cmd.GetProfileId(), cmd.GetExpectedSubscriptionSourceId()
-		if c == nil || profile == "" || source == "" || cmd.GetSubscriptionUrlSha256() != c.hash ||
+		preview := result.GetPreviewProfileUpdate()
+		if c == nil || profile == "" || preview.GetProfile().GetId() != profile ||
+			source == "" || cmd.GetSubscriptionUrlSha256() != c.hash ||
 			(c.profile != "" && (c.profile != profile || c.source != source)) {
 			return
 		}
 		c.profile, c.source = profile, source
+		warnings := preview.GetWarnings()
+		if c.quota != nil && len(warnings) == 1 && warnings[0] == "subscription_content_unchanged" {
+			s.commit(c)
+		}
 	case result.GetApplyProfileUpdate() != nil:
 		cmd := req.GetApplyProfileUpdate().GetCommand()
 		profile := result.GetApplyProfileUpdate().GetProfileId()
@@ -139,8 +145,7 @@ func (s subscriptionQuotas) observe(r *pb.RequestEnvelope, result *pb.ExecuteRes
 		} else if c.profile != profile || c.source == "" || c.source != cmd.ExpectedSubscriptionSourceId {
 			return
 		}
-		maps.DeleteFunc(s, func(_ string, old *quotaCapture) bool { return old.expires == 0 && old.profile == profile })
-		c.expires = 0
+		s.commit(c)
 	case result.GetGetProfileLifecycle() != nil:
 		life := result.GetGetProfileLifecycle()
 		if life.ProfileId != req.GetGetProfileLifecycle().GetProfileId() {
@@ -167,4 +172,18 @@ func (s subscriptionQuotas) observe(r *pb.RequestEnvelope, result *pb.ExecuteRes
 			delete(s, key)
 		}
 	}
+}
+
+func (s subscriptionQuotas) commit(c *quotaCapture) {
+	// Concurrent downloads can finish their previews in a different order.
+	for _, old := range s {
+		if old.expires == 0 && old.profile == c.profile && old.hash == c.hash &&
+			old.source == c.source && old.created > c.created {
+			return
+		}
+	}
+	maps.DeleteFunc(s, func(_ string, old *quotaCapture) bool {
+		return old.expires == 0 && old.profile == c.profile
+	})
+	c.expires = 0
 }

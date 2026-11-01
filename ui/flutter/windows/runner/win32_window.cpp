@@ -313,7 +313,6 @@ void Win32Window::ShowTrayMenu(POINT location) {
       OnTrayAction("toggle_system_proxy");
       break;
     case kQuit:
-      quitting_ = true;
       if (!OnTrayAction("quit")) RequestQuit();
       break;
     default:

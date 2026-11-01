@@ -46,22 +46,26 @@ func virtualLanLink(name string) bool {
 }
 
 // The socket binds an address, so an IP present on two interfaces cannot carry
-// interface-specific consent. Prefer a physical link and its IPv4 default route.
+// interface-specific consent. Offer physical links, preferring the IPv4 default route.
 func detectDesktopLanInterfaces() []lanInterface {
 	interfaces, err := net.Interfaces()
 	if err != nil {
 		return nil
 	}
+	return desktopLanInterfaces(interfaces, (*net.Interface).Addrs)
+}
+
+func desktopLanInterfaces(interfaces []net.Interface, addresses func(*net.Interface) ([]net.Addr, error)) []lanInterface {
 	var candidates []lanInterface
 	links := make(map[int]bool)
 	owners := make(map[netip.Addr]int)
 	for _, i := range interfaces {
-		if i.Flags&net.FlagUp == 0 {
+		if i.Flags&net.FlagUp == 0 || i.Flags&net.FlagLoopback != 0 {
 			continue
 		}
-		addrs, err := i.Addrs()
+		addrs, err := addresses(&i)
 		if err != nil {
-			continue
+			return nil // An unknown owner makes an address-only bind unsafe.
 		}
 		for _, addr := range addrs {
 			p, err := netip.ParsePrefix(addr.String())
@@ -74,7 +78,7 @@ func detectDesktopLanInterfaces() []lanInterface {
 			} else {
 				owners[ip] = i.Index
 			}
-			if eligibleLanInterface(i) {
+			if eligibleLanInterface(i) && !virtualLanLink(i.Name) {
 				links[i.Index] = true
 				candidates = append(candidates, lanInterface{i.Name, ip, i.Index})
 			}
@@ -89,12 +93,6 @@ func detectDesktopLanInterfaces() []lanInterface {
 		}
 	}
 	slices.SortFunc(candidates, func(a, b lanInterface) int {
-		if av, bv := virtualLanLink(a.name), virtualLanLink(b.name); av != bv {
-			if av {
-				return 1
-			}
-			return -1
-		}
 		am, ar := metrics[a.link]
 		bm, br := metrics[b.link]
 		if ar != br {

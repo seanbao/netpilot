@@ -83,6 +83,7 @@ class Win32Window {
   virtual void ShowTrayMenu(POINT location);
   void UpdateTrayState(TrayState state, bool close_to_tray);
   void RequestQuit();
+  void Present();
   bool IsQuitting() const { return quitting_; }
 
  private:
@@ -107,7 +108,6 @@ class Win32Window {
   void AddTrayIcon();
   void LoadTrayIcon();
   void CopyTooltip();
-  void Present();
   void EndSession();
   void RememberNormalBounds(HWND window);
   decltype(&Shell_NotifyIconW) notify_icon_;

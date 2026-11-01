@@ -25,13 +25,20 @@ class DesktopShortcuts extends StatelessWidget {
         autofocus: true,
         skipTraversal: true,
         onKeyEvent: (_, event) {
+          if (ModalRoute.of(context)?.isCurrent != true) {
+            return KeyEventResult.ignored;
+          }
+          final key = desktopControlKey(event);
+          if (key == 'Q' && onQuit != null) {
+            onQuit!();
+            return KeyEventResult.handled;
+          }
           final focus = FocusManager.instance.primaryFocus?.context;
-          if (ModalRoute.of(context)?.isCurrent != true ||
-              focus?.widget is EditableText ||
+          if (focus?.widget is EditableText ||
               focus?.findAncestorStateOfType<EditableTextState>() != null) {
             return KeyEventResult.ignored;
           }
-          switch (desktopControlKey(event)) {
+          switch (key) {
             case '1':
               onRoute(HomeRoute.home);
             case '2':
@@ -46,8 +53,6 @@ class DesktopShortcuts extends StatelessWidget {
               onRefresh();
             case 'O' when onImport != null:
               onImport!();
-            case 'Q' when onQuit != null:
-              onQuit!();
             default:
               return KeyEventResult.ignored;
           }
