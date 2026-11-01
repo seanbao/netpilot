@@ -18,21 +18,45 @@ typedef AndroidConnectionOwnerView = ({
   String? label,
 });
 
-/// Optional Android presentation data from the current native monitor.
-final class AndroidLiveConnectionTelemetry {
-  const AndroidLiveConnectionTelemetry({
+/// Presentation data from one capture of the current connection monitor.
+class LiveConnectionTelemetrySnapshot {
+  const LiveConnectionTelemetrySnapshot({
     required this.producerEpoch,
     required this.capturedMs,
     this.throughput,
     this.sessionTraffic,
     this.owners = const {},
+    this.activeCount,
+    this.connections = const {},
+    this.movingConnections = const {},
   });
 
   final String producerEpoch;
   final int capturedMs;
   final LiveThroughputSample? throughput;
   final ({int upload, int download})? sessionTraffic;
+  int? get sessionUpload => sessionTraffic?.upload;
+  int? get sessionDownload => sessionTraffic?.download;
+  final int? activeCount;
+  final Map<String, ({int upload, int download})> connections;
+  final Set<String> movingConnections;
   final Map<String, AndroidConnectionOwnerView> owners;
+
+  ({int upload, int download})? countersFor(RuntimeObservationView row) {
+    if (!row.active || !matches(row)) return null;
+    final live = connections[row.id];
+    // The Core read can be newer than the last desktop event.
+    return live != null &&
+            live.upload >= row.uploadBytes &&
+            live.download >= row.downloadBytes
+        ? live
+        : null;
+  }
+
+  int? packetSampleFor(RuntimeObservationView row) =>
+      row.active && matches(row) && movingConnections.contains(row.id)
+          ? capturedMs * 1000000
+          : null;
 
   AndroidConnectionOwnerView? ownerFor(RuntimeObservationView observation) {
     return observation.active && matches(observation)
@@ -42,6 +66,17 @@ final class AndroidLiveConnectionTelemetry {
 
   bool matches(RuntimeObservationView observation) =>
       matchesConnectionProducer(observation, producerEpoch);
+}
+
+final class AndroidLiveConnectionTelemetry
+    extends LiveConnectionTelemetrySnapshot {
+  const AndroidLiveConnectionTelemetry({
+    required super.producerEpoch,
+    required super.capturedMs,
+    super.throughput,
+    super.sessionTraffic,
+    super.owners,
+  });
 
   static final _epoch = RegExp(r'^rm1:[0-9a-f]{32}:[1-9][0-9]*$');
   static final _id = RegExp(r'^connection-[0-9a-f]{64}$');

@@ -115,8 +115,10 @@ func (h *Coordinator) runtimeInspection(ctx context.Context, mode byte, data []b
 	return nil
 }
 
+const selectorConcurrency = 16
+
 var (
-	selectorDialSlots = make(chan struct{}, 16)
+	selectorDialSlots = make(chan struct{}, selectorConcurrency)
 	trackerID         = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
 	httpStatusList    = regexp.MustCompile(`^[1-5][0-9]{2}(-[1-5][0-9]{2})?([/,][1-5][0-9]{2}(-[1-5][0-9]{2})?)*$`)
 )
@@ -173,24 +175,30 @@ func (h *Coordinator) probeSelector(ctx context.Context, q selectorProbeRequest)
 		return nil
 	}
 	epoch, profile, generation, network := e.epoch, e.profile, e.network.generation, e.networkFingerprint()
-	probeCtx, cancel := context.WithTimeout(ctx, time.Duration(q.TimeoutMS)*time.Millisecond)
+	timeout := time.Duration(q.TimeoutMS) * time.Millisecond
+	waves := (len(members) + selectorConcurrency - 1) / selectorConcurrency
+	batchCap := min(30*time.Second, max(timeout, time.Duration(waves)*timeout))
+	batchCtx, cancel := context.WithTimeout(ctx, batchCap)
 	e.probeCancel = cancel
 	h.mu.Unlock()
 	delays := make([]int64, len(q.Members))
 	var workers errgroup.Group
-	workers.SetLimit(16)
+	workers.SetLimit(selectorConcurrency)
 	for i, name := range q.Members {
 		proxy := members[name]
 		workers.Go(func() error {
 			delays[i] = -1
-			if probeCtx.Err() == nil {
-				start := time.Now()
-				status, err := probeHTTP(probeCtx, q.URL, func(ctx context.Context, m *C.Metadata) (C.Conn, error) {
-					return dialSelectorMember(ctx, m, proxy)
-				})
-				if err == nil && codes.Check(status) {
-					delays[i] = time.Since(start).Milliseconds()
-				}
+			if batchCtx.Err() != nil {
+				return nil
+			}
+			memberCtx, memberCancel := context.WithTimeout(batchCtx, timeout)
+			defer memberCancel()
+			start := time.Now()
+			status, err := probeHTTP(memberCtx, q.URL, func(ctx context.Context, m *C.Metadata) (C.Conn, error) {
+				return dialSelectorMember(ctx, m, proxy)
+			})
+			if err == nil && codes.Check(status) {
+				delays[i] = time.Since(start).Milliseconds()
 			}
 			return nil
 		})
@@ -200,7 +208,7 @@ func (h *Coordinator) probeSelector(ctx context.Context, q selectorProbeRequest)
 	defer cancel()
 	e.probeCancel = nil
 	if h.closed || !e.owns(epoch, profile) || e.network.generation != generation ||
-		errors.Is(probeCtx.Err(), context.Canceled) || ctx.Err() != nil || !ruleauthority.Current(token) {
+		errors.Is(batchCtx.Err(), context.Canceled) || ctx.Err() != nil || !ruleauthority.Current(token) {
 		return nil
 	}
 	results := make(map[string]int64, len(q.Members))

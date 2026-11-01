@@ -71,11 +71,11 @@ func observeNetwork() (string, bool, bool, error) {
 		if i.Flags&net.FlagUp == 0 || i.Flags&net.FlagLoopback != 0 || i.Name == "NetPilot" {
 			continue
 		}
-		links[i.Index] = true
 		addresses, err := i.Addrs()
 		if err != nil {
-			return "", false, false, err
+			continue
 		}
+		links[i.Index] = true
 		for _, addr := range addresses {
 			p, err := netip.ParsePrefix(addr.String())
 			if err != nil || !p.Addr().IsGlobalUnicast() {

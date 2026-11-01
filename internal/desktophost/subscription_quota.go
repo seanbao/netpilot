@@ -5,7 +5,6 @@ package desktophost
 import (
 	"maps"
 	"regexp"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -56,8 +55,8 @@ func parseSubscriptionQuota(header string, captured int64) *subscriptionQuota {
 	return q
 }
 
-// Keyed by the exact Core content lease. An accepted preview/apply binds the
-// capture to a profile and its subscription source incarnation. All access is
+// Keyed by the exact Core content lease. A preview binds a staged capture to
+// its subscription source; only an accepted apply commits it. All access is
 // under Coordinator.mu; even committed captures only live in this process.
 type subscriptionQuotas map[string]*quotaCapture
 type quotaCapture struct {
@@ -69,16 +68,24 @@ type quotaCapture struct {
 func (s subscriptionQuotas) stage(lease *pb.ProfileContentLease, hash string, quota *subscriptionQuota) {
 	now := lease.GetCreatedUnixMs()
 	maps.DeleteFunc(s, func(_ string, c *quotaCapture) bool { return c.expires != 0 && c.expires <= now })
-	if len(s) >= 64 {
+	token := lease.GetOpaqueToken()
+	if len(s) >= 64 && s[token] == nil {
 		var oldest string
 		for token, c := range s {
-			if oldest == "" || c.created < s[oldest].created {
+			if oldest == "" || c.evictBefore(s[oldest]) {
 				oldest = token
 			}
 		}
 		delete(s, oldest)
 	}
-	s[lease.GetOpaqueToken()] = &quotaCapture{hash: hash, quota: quota, created: now, expires: lease.GetExpiresUnixMs()}
+	s[token] = &quotaCapture{hash: hash, quota: quota, created: now, expires: lease.GetExpiresUnixMs()}
+}
+
+func (c *quotaCapture) evictBefore(other *quotaCapture) bool {
+	if (c.expires == 0) != (other.expires == 0) {
+		return c.expires > 0
+	}
+	return c.created < other.created
 }
 
 func (s subscriptionQuotas) lookup(action, profile, source string) any {
@@ -121,12 +128,6 @@ func (s subscriptionQuotas) observe(r *pb.RequestEnvelope, result *pb.ExecuteRes
 			return
 		}
 		c.profile, c.source = profile, source
-		maps.DeleteFunc(s, func(_ string, old *quotaCapture) bool {
-			return old.expires == 0 && old.profile == profile && old.source == source
-		})
-		if slices.Equal(result.GetPreviewProfileUpdate().Warnings, []string{"subscription_content_unchanged"}) {
-			c.expires = 0
-		}
 	case result.GetApplyProfileUpdate() != nil:
 		cmd := req.GetApplyProfileUpdate().GetCommand()
 		profile := result.GetApplyProfileUpdate().GetProfileId()

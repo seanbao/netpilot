@@ -201,7 +201,7 @@ class HomeLiveConnections extends StatefulWidget {
   final HomeNetworkScene scene;
   final String? desktopOwnerEpoch;
   final ValueListenable<Map<String, RuntimeNodeTrafficView>?>? sessionTraffic;
-  final AndroidLiveConnectionTelemetry? telemetry;
+  final LiveConnectionTelemetrySnapshot? telemetry;
   final AppLauncherIconLoader? loadAppIcon;
   final ClearTargetMemory? onClearTargetMemory;
   final ValueListenable<List<LiveThroughputSample>>? throughput;
@@ -439,7 +439,7 @@ class _HomeLiveConnectionsState extends State<HomeLiveConnections> {
               .firstOrNull;
       final learnedRate =
           learned?.transfer?.averageDownloadBytesPerSecond.round();
-      final active = projection.active;
+      final active = telemetry?.activeCount ?? projection.active;
       final reroutedCount = projection.rerouted.length;
       final attentionCount = projection.attention.length;
       final adaptiveAction =
@@ -531,22 +531,22 @@ class _HomeLiveConnectionsState extends State<HomeLiveConnections> {
       final Widget pilot;
       if (!showTotals) {
         pilot = buildPilot(null);
+      } else if (telemetry?.sessionTraffic case final total?) {
+        pilot = buildPilot(total);
       } else if (context.t.isDesktop) {
         // The native per-node map credits each hop in the chain. The desktop
         // event carries the independently measured total for the whole session.
         pilot = DesktopSessionTraffic(
             owner: widget.desktopOwnerEpoch, builder: buildPilot);
       } else {
-        final total = telemetry?.sessionTraffic;
         pilot = buildPilot(
-            total ??
-                (active == 0
-                    ? null
-                    : (
-                        upload: projection.activeUpload,
-                        download: projection.activeDownload
-                      )),
-            sessionTotal: total != null);
+            active == 0
+                ? null
+                : (
+                    upload: projection.activeUpload,
+                    download: projection.activeDownload
+                  ),
+            sessionTotal: false);
       }
       final telemetryBadge = current && (!slim || reroutedCount > 0)
           ? Container(
@@ -626,7 +626,9 @@ class _HomeLiveConnectionsState extends State<HomeLiveConnections> {
                               color: _color(line),
                               active: current && line.observation.active,
                               packet: switch (current
-                                  ? line.transfer?.packetSampleAt(nowMs)
+                                  ? telemetry
+                                          ?.packetSampleFor(line.observation) ??
+                                      line.transfer?.packetSampleAt(nowMs)
                                   : null) {
                                 final sample? => (line.id, sample),
                                 null => null,
@@ -857,6 +859,7 @@ class _HomeLiveConnectionsState extends State<HomeLiveConnections> {
               showDetails: wide,
               showProtocol: !scaled,
               appOwner: widget.telemetry?.ownerFor(line.observation),
+              liveCounters: telemetry?.countersFor(line.observation),
               loadAppIcon: widget.loadAppIcon,
               onTap: () => widget.onInspectLine(line),
             ),
@@ -1259,6 +1262,7 @@ class _ConnectionRow extends StatelessWidget {
     required this.showProtocol,
     required this.onTap,
     this.appOwner,
+    this.liveCounters,
     this.loadAppIcon,
   });
 
@@ -1269,6 +1273,7 @@ class _ConnectionRow extends StatelessWidget {
   final bool problematic, showDetails, showProtocol;
   final VoidCallback onTap;
   final AndroidConnectionOwnerView? appOwner;
+  final RuntimeNodeTrafficView? liveCounters;
   final AppLauncherIconLoader? loadAppIcon;
 
   @override
@@ -1298,8 +1303,12 @@ class _ConnectionRow extends StatelessWidget {
     final rate = sample?.averageDownloadBytesPerSecond;
     final observation = line.observation;
     final traffic = [
-      Text('↑ ${formatByteCount(observation.uploadBytes)}', style: muted),
-      Text('↓ ${formatByteCount(observation.downloadBytes)}', style: muted),
+      Text(
+          '↑ ${formatByteCount(liveCounters?.upload ?? observation.uploadBytes)}',
+          style: muted),
+      Text(
+          '↓ ${formatByteCount(liveCounters?.download ?? observation.downloadBytes)}',
+          style: muted),
       if (rate != null && rate > 0)
         Tooltip(
           message: t.isZh ? '实测平均下载速度' : 'Measured mean download rate',

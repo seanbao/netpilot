@@ -58,20 +58,24 @@ final class DesktopProxySnapshot {
       this.systemProxyActive,
       this.systemProxyAvailable,
       this.restorePending,
-      this.owner,
-      this.traffic,
+      this.telemetry,
       this.tunReadiness,
       this.tunActive);
   final String? mixedProxy;
   final bool systemProxyActive;
   final bool systemProxyAvailable;
   final bool restorePending;
-  final String? owner;
-  final RuntimeNodeTrafficView? traffic;
+  final LiveConnectionTelemetrySnapshot telemetry;
+  String? get owner =>
+      telemetry.producerEpoch.isEmpty ? null : telemetry.producerEpoch;
+  RuntimeNodeTrafficView? get traffic => telemetry.sessionTraffic;
+  int? get connectionCount => telemetry.activeCount;
+  Map<String, RuntimeNodeTrafficView> get connections => telemetry.connections;
   final DesktopTunReadiness tunReadiness;
   final bool tunActive;
 
-  static DesktopProxySnapshot decode(Uint8List bytes) {
+  static DesktopProxySnapshot decode(Uint8List bytes,
+      {DesktopProxySnapshot? previous, int? capturedMs}) {
     final event = jsonDecode(utf8.decode(bytes));
     if (event is! Map ||
         event['type'] != 'snapshot' ||
@@ -84,21 +88,92 @@ final class DesktopProxySnapshot {
         (mixed is! String || desktopLoopbackPort(mixed) == null)) {
       throw const FormatException('Invalid desktop mixed proxy address');
     }
+    final owner = event['owner_epoch'];
+    if (owner != null && owner is! String) {
+      throw const FormatException('Invalid desktop owner epoch');
+    }
     final upload = event['upload_bytes'];
     final download = event['download_bytes'];
     if ((upload != null || download != null) &&
         (upload is! int || download is! int || upload < 0 || download < 0)) {
       throw const FormatException('Invalid desktop session byte counters');
     }
+    final count = event['connection_count'];
+    if (event.containsKey('connection_count') && (count is! int || count < 0)) {
+      throw const FormatException('Invalid desktop connection count');
+    }
+    final counters = <String, RuntimeNodeTrafficView>{};
+    if (event.containsKey('connections')) {
+      final rows = event['connections'];
+      if (rows is! List ||
+          rows.length > 128 ||
+          count is int && rows.length > count) {
+        throw const FormatException('Invalid desktop connection samples');
+      }
+      for (final row in rows) {
+        if (row
+            case {
+              'id': final String id,
+              'upload_bytes': final int up,
+              'download_bytes': final int down
+            }
+            when id.trim().isNotEmpty &&
+                !counters.containsKey(id) &&
+                up >= 0 &&
+                down >= 0) {
+          counters[id] = (upload: up, download: down);
+        } else {
+          throw const FormatException('Invalid desktop connection counters');
+        }
+      }
+    }
+    final now = capturedMs ?? DateTime.now().millisecondsSinceEpoch;
+    final moving = <String>{};
+    LiveThroughputSample? speed;
+    if (owner != null &&
+        previous != null &&
+        previous.owner == owner &&
+        now > previous.telemetry.capturedMs) {
+      final elapsedMs = now - previous.telemetry.capturedMs;
+      final last = previous.traffic;
+      if (upload is int &&
+          download is int &&
+          last != null &&
+          upload >= last.upload &&
+          download >= last.download) {
+        speed = (
+          upBytesPerSec: ((upload - last.upload) / elapsedMs * 1000).round(),
+          downBytesPerSec:
+              ((download - last.download) / elapsedMs * 1000).round(),
+        );
+      }
+      for (final entry in counters.entries) {
+        final old = previous.connections[entry.key];
+        final next = entry.value;
+        if (old != null &&
+            next.upload >= old.upload &&
+            next.download >= old.download &&
+            next != old) {
+          moving.add(entry.key);
+        }
+      }
+    }
     return DesktopProxySnapshot._(
         mixed as String?,
         event['system_proxy_active'] as bool,
         event['system_proxy_available'] == true,
         event['system_proxy_restore_pending'] == true,
-        event['owner_epoch'] as String?,
-        upload is int && download is int
-            ? (upload: upload, download: download)
-            : null,
+        LiveConnectionTelemetrySnapshot(
+          producerEpoch: owner as String? ?? '',
+          capturedMs: now,
+          sessionTraffic: upload is int && download is int
+              ? (upload: upload, download: download)
+              : null,
+          throughput: speed,
+          activeCount: count as int?,
+          connections: Map.unmodifiable(counters),
+          movingConnections: Set.unmodifiable(moving),
+        ),
         DesktopTunReadiness.fromRecord(event),
         event['tun_active'] == true);
   }
@@ -247,7 +322,7 @@ final class DesktopControlV1Transport
       String channel, Map<String, Object?> request,
       {Duration timeout = const Duration(seconds: 12)}) async {
     final payload = utf8.encode(jsonEncode(request));
-    if (payload.length > (channel == 'S' ? 4096 : 512)) {
+    if (payload.length > (channel == 'S' ? 32768 : 512)) {
       throw const FormatException('Desktop inspection request too large');
     }
     return jsonDecode(utf8.decode(await _exchange(channel, payload, timeout)));
@@ -268,10 +343,13 @@ final class DesktopControlV1Transport
         socket = await supervisor.connect('E');
         if (!listening()) return;
         _eventSocket = socket;
+        DesktopProxySnapshot? previous;
         await for (final frame
             in desktopIpcFrames(socket).timeout(const Duration(seconds: 6))) {
           if (!listening()) return;
-          final snapshot = DesktopProxySnapshot.decode(frame);
+          final snapshot =
+              DesktopProxySnapshot.decode(frame, previous: previous);
+          previous = snapshot;
           latestSnapshot = snapshot;
           _events.add(snapshot);
         }
@@ -296,6 +374,7 @@ final class DesktopControlV1Transport
 
   Future<void> _shutdown() async {
     _closed = true;
+    latestSnapshot = null;
     await _interruptions.cancel();
     _eventSocket?.destroy();
     _dropControls();

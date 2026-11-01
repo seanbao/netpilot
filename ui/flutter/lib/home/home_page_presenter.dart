@@ -300,6 +300,7 @@ class HomePagePresenter {
     }
 
     final liveOwner = liveNetworkOwner();
+    final readTelemetry = controller.readLiveConnectionTelemetry;
     final monitorSource =
         state.tunnelStatus.runtime.monitor?.routeAuthoritySource;
     final desktopOwnerEpoch = context.t.isDesktop &&
@@ -868,8 +869,13 @@ class HomePagePresenter {
                             showPresetsFirst: true, requireLiveScope: true)
                         : null,
                 read: controller.readHomeTraffic,
-                readLiveConnectionTelemetry:
-                    controller.readLiveConnectionTelemetry,
+                readLiveConnectionTelemetry: readTelemetry == null
+                    ? null
+                    : (owner) =>
+                        readTelemetry(desktopOwnerEpoch ?? '', owner: owner),
+                liveTelemetryChanges: desktopOwnerEpoch == null
+                    ? null
+                    : controller.liveTelemetryChanges,
                 loadAppIcon:
                     controller.androidInspections?.loadInstalledAppIcon,
                 closeConnection: controller.runtimeInspections?.closeConnection,

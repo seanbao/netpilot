@@ -84,6 +84,7 @@ type engine struct {
 	probeCancel                 context.CancelFunc
 	lanEnabled                  bool
 	lanInterface, lanIPv4       string
+	lanLastReason               string
 	lanInterfaces               func() []lanInterface
 }
 

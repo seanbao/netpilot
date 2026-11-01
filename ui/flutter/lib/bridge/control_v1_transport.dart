@@ -135,6 +135,11 @@ typedef SelectorGroupProbe = ({
 });
 
 abstract interface class NetPilotRuntimeInspections {
+  /// Desktop matches the event's producer epoch. Android also checks the
+  /// profile, session cursor and artifact supplied in [owner].
+  Future<LiveConnectionTelemetrySnapshot?> readLiveConnectionTelemetry(
+      String ownerEpoch,
+      {RuntimeEvidenceOwner? owner});
   Future<SelectorGroupProbe?> probeSelectorGroup({
     required RuntimeEvidenceOwner owner,
     required String groupName,
@@ -356,12 +361,18 @@ class NetPilotAndroidInspections implements NetPilotRuntimeInspections {
     return const {};
   }
 
+  @override
   Future<AndroidLiveConnectionTelemetry?> readLiveConnectionTelemetry(
-      RuntimeEvidenceOwner owner) async {
+      String ownerEpoch,
+      {RuntimeEvidenceOwner? owner}) async {
+    if (owner == null) return null;
     final response = await _inspect(
         ['liveConnectionTelemetry', ..._connectionOwner(owner)],
         const Duration(seconds: 2));
-    return AndroidLiveConnectionTelemetry.decode(response);
+    final sample = AndroidLiveConnectionTelemetry.decode(response);
+    return ownerEpoch.isEmpty || sample?.producerEpoch == ownerEpoch
+        ? sample
+        : null;
   }
 
   @override

@@ -41,6 +41,82 @@ Future<Directory> _daemonTestDirectory(String prefix) async {
 }
 
 void main() {
+  test(
+      'desktop snapshots validate optional counters and measure same-owner deltas',
+      () {
+    DesktopProxySnapshot decode(Map<String, Object?> fields,
+            {int ms = 1000, DesktopProxySnapshot? previous}) =>
+        DesktopProxySnapshot.decode(
+            utf8.encode(jsonEncode({
+              'type': 'snapshot',
+              'status': {},
+              'system_proxy_active': false,
+              'owner_epoch': 'current',
+              ...fields
+            })),
+            previous: previous,
+            capturedMs: ms);
+    final legacy = decode({});
+    expect(legacy.connectionCount, isNull);
+    expect(legacy.connections, isEmpty);
+    final row = {'id': 'tracker', 'upload_bytes': 12, 'download_bytes': 30};
+    final fields = {
+      'upload_bytes': 100,
+      'download_bytes': 500,
+      'connections': [row],
+      'connection_count': 129,
+    };
+    final first = decode(fields);
+    final next = decode({
+      ...fields,
+      'upload_bytes': 400,
+      'download_bytes': 1250,
+      'connections': [
+        {...row, 'download_bytes': 50}
+      ]
+    }, previous: first, ms: 2500);
+    expect(next.connectionCount, 129);
+    expect(next.connections['tracker'], (upload: 12, download: 50));
+    expect(
+        next.telemetry.throughput, (upBytesPerSec: 200, downBytesPerSec: 500));
+    expect(next.telemetry.movingConnections, {'tracker'});
+    expect(
+        decode(fields, previous: next, ms: 3500).telemetry.throughput, isNull);
+    final switched =
+        decode({...fields, 'owner_epoch': 'next'}, previous: first, ms: 2000);
+    expect(switched.telemetry.throughput, isNull);
+    expect(switched.telemetry.movingConnections, isEmpty);
+    for (final invalid in <Map<String, Object?>>[
+      {'connection_count': -1},
+      {'connection_count': '1'},
+      {'connection_count': null},
+      {'connections': null},
+      {'connections': {}},
+      {
+        'connections': [null]
+      },
+      {
+        'connections': [row, row]
+      },
+      {
+        'connections': [row],
+        'connection_count': 0
+      },
+      for (final value in [
+        {'id': ''},
+        {'upload_bytes': -1},
+        {'download_bytes': 3.5}
+      ])
+        {
+          'connections': [
+            {...row, ...value}
+          ]
+        },
+    ]) {
+      expect(() => decode(invalid), throwsFormatException);
+    }
+  });
+
   test('frames survive fragmented headers, bodies and coalesced frames',
       () async {
     final chunks = [
@@ -303,6 +379,15 @@ void main() {
         expect(stopped.tunReadiness, ready.tunReadiness);
         final inspections = bridge.runtimeInspections!;
         expect(bridge.androidInspections, isNull);
+        final large = {'network_only': true, 'padding': 'x' * 5000};
+        expect(await transport.exchangeInspection('S', large), {'network': ''});
+        await expectLater(
+            transport.exchangeInspection('S', {'padding': 'x' * 32768}),
+            throwsFormatException);
+        await expectLater(
+            transport.exchangeInspection('L', large), throwsFormatException);
+        expect(
+            (await inspections.setLanProxySharing(true)).status?.reason, 'off');
         expect((await inspections.readLanProxyStatus()).status?.enabled, false);
         expect((await inspections.setLanProxySharing(true)).status?.reason,
             'vpn_inactive');
@@ -382,6 +467,11 @@ void main() {
           expect(await stream.moveNext().timeout(const Duration(seconds: 3)),
               true);
           expect(ascii.decode(stream.current), contains('200'));
+          conn.write(
+              'HEAD /test HTTP/1.1\r\nHost: 127.0.0.1:${origin.port}\r\n\r\n');
+          await conn.flush();
+          expect(await stream.moveNext().timeout(const Duration(seconds: 3)),
+              isTrue);
           String? tracker;
           for (var i = 0; tracker == null && i < 40; i++) {
             await Future<void>.delayed(const Duration(milliseconds: 100));
@@ -393,6 +483,18 @@ void main() {
                 ?.id;
           }
           expect(tracker, isNotNull);
+          await transport.events
+              .firstWhere((event) =>
+                  event.owner == live.ownerEpoch &&
+                  event.connections.containsKey(tracker))
+              .timeout(const Duration(seconds: 5));
+          expect(
+              await inspections.readLiveConnectionTelemetry('stale'), isNull);
+          final sample =
+              (await inspections.readLiveConnectionTelemetry(live.ownerEpoch))!;
+          expect(sample.activeCount, greaterThan(0));
+          expect(sample.connections[tracker]!.upload, greaterThan(0));
+          expect(sample.connections[tracker]!.download, greaterThan(0));
           expect(await inspections.closeAllConnections('stale'), isFalse);
           expect(await inspections.closeConnection(owner, 'stale', tracker!),
               LiveConnectionCloseResult.failed);

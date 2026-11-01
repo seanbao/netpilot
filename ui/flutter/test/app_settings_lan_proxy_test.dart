@@ -213,7 +213,7 @@ void main() {
           }
           expect(host.copies, [
             address,
-            'export http_proxy=http://$address https_proxy=http://$address',
+            'export http_proxy=http://$address https_proxy=http://$address all_proxy=socks5://$address',
           ]);
           expect(host.haptics, 2);
 

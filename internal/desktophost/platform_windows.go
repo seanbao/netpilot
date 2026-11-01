@@ -46,7 +46,7 @@ func windowsDefaultRoutes(rows []windows.MibIpForwardRow2, links map[int]bool, g
 		}
 		iface := windows.MibIpInterfaceRow{Family: row.NextHop.Family, InterfaceLuid: row.InterfaceLuid}
 		if err := getInterface(&iface); err != nil {
-			return nil, err
+			continue
 		}
 		if iface.Connected != 0 && iface.DisableDefaultRoutes == 0 {
 			routes = append(routes, defaultRoute{int(row.InterfaceIndex), gateway, uint64(row.Metric) + uint64(iface.Metric)})

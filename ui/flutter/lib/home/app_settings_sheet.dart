@@ -727,9 +727,9 @@ class _LanProxySharingTileState extends State<_LanProxySharingTile>
                     ),
                     OutlinedButton.icon(
                       style: copyStyle,
-                      onPressed: () =>
-                          _copy('export http_proxy=http://$address '
-                              'https_proxy=http://$address'),
+                      onPressed: () => _copy(
+                          'export http_proxy=http://$address '
+                          'https_proxy=http://$address all_proxy=socks5://$address'),
                       icon: const Icon(Icons.terminal_rounded),
                       label: Text(zh ? '复制代理命令' : 'Copy export cmd'),
                     ),

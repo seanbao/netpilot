@@ -99,11 +99,15 @@ func TestWindowsDefaultRoutesIncludeNextHopAndInterfaceMetric(t *testing.T) {
 	*(*windows.RawSockaddrInet6)(unsafe.Pointer(&v6.NextHop)) = windows.RawSockaddrInet6{
 		Family: windows.AF_INET6, Addr: ip.As16(),
 	}
-	local, expired := v4, v6
+	local, expired, removed := v4, v6, v4
 	local.DestinationPrefix.PrefixLength = 24
 	expired.ValidLifetime = 0
-	routes, err := windowsDefaultRoutes([]windows.MibIpForwardRow2{v4, v6, local, expired}, map[int]bool{2: true, 3: true},
+	removed.InterfaceIndex, removed.InterfaceLuid = 4, 14
+	routes, err := windowsDefaultRoutes([]windows.MibIpForwardRow2{v4, removed, v6, local, expired}, map[int]bool{2: true, 3: true, 4: true},
 		func(row *windows.MibIpInterfaceRow) error {
+			if row.InterfaceLuid == removed.InterfaceLuid {
+				return windows.ERROR_NOT_FOUND
+			}
 			row.Connected = 1
 			row.Metric = uint32(row.InterfaceLuid)
 			return nil

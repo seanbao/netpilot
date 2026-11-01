@@ -108,13 +108,14 @@ String homeNetworkRouteReasonLabel(
 }
 
 AccessMapLineReadings homeInlineLineReadings(
-    BuildContext context, HomeNetworkConnection line) {
+    BuildContext context, HomeNetworkConnection line,
+    {RuntimeNodeTrafficView? traffic}) {
   final flow = line.observation;
   final sample = line.transfer;
   final changed = flow.routeSource == RuntimeRouteSource.netpilot;
   return (
-    sent: formatByteCount(flow.uploadBytes),
-    received: formatByteCount(flow.downloadBytes),
+    sent: formatByteCount(traffic?.upload ?? flow.uploadBytes),
+    received: formatByteCount(traffic?.download ?? flow.downloadBytes),
     facts: [
       if (changed) ...[
         if (_originalRoute(context, line) case final route?)
@@ -505,6 +506,7 @@ Future<void> showHomeLineDetails(
   ValueChanged<TargetIdentityView>? onAdjustRouting,
   ValueChanged<HomeNetworkConnection>? onRestoreRouting,
   AndroidConnectionOwnerView? appOwner,
+  RuntimeNodeTrafficView? traffic,
   ValueChanged<String>? onManageAppScope,
   AppLauncherIconLoader? loadAppIcon,
   Future<bool> Function()? onCloseConnection,
@@ -518,6 +520,7 @@ Future<void> showHomeLineDetails(
           child: HomeLineDetails(
             line: line,
             appOwner: appOwner,
+            traffic: traffic,
             onManageAppScope: onManageAppScope,
             loadAppIcon: loadAppIcon,
             onCloseConnection: onCloseConnection,
@@ -572,6 +575,7 @@ class HomeLineDetails extends StatelessWidget {
       this.inPane = false,
       this.onBack,
       this.appOwner,
+      this.traffic,
       this.onManageAppScope,
       this.loadAppIcon,
       this.onCloseConnection,
@@ -585,6 +589,7 @@ class HomeLineDetails extends StatelessWidget {
   final bool inPane;
   final VoidCallback? onBack;
   final AndroidConnectionOwnerView? appOwner;
+  final RuntimeNodeTrafficView? traffic;
   final ValueChanged<String>? onManageAppScope;
   final AppLauncherIconLoader? loadAppIcon;
   final Future<bool> Function()? onCloseConnection;
@@ -645,7 +650,9 @@ class HomeLineDetails extends StatelessWidget {
       'pre-connect candidate failed before winner' => text(
           '这条候选线路未能建立连接，其他线路可能已连通。',
           'This candidate failed to connect. Another path may have connected.'),
-      _ when flow.uploadBytes > 0 && flow.downloadBytes > 0 =>
+      _
+          when (traffic?.upload ?? flow.uploadBytes) > 0 &&
+              (traffic?.download ?? flow.downloadBytes) > 0 =>
         text('这条连接已收发数据。', 'This connection sent and received data.'),
       _ => text('已记录连接，尚无法确认访问结果。',
           'A connection was observed. Its outcome is unknown.'),
@@ -781,7 +788,7 @@ class HomeLineDetails extends StatelessWidget {
                               rerouted: rerouted,
                               rule: line.observation.rule.trim()),
                           const SizedBox(height: 16),
-                          _TrafficReadings(line: line),
+                          _TrafficReadings(line: line, traffic: traffic),
                         ]),
                     const SizedBox(height: 10),
                     Text(
@@ -1206,8 +1213,9 @@ class _LineRouteCard extends StatelessWidget {
 }
 
 class _TrafficReadings extends StatelessWidget {
-  const _TrafficReadings({required this.line});
+  const _TrafficReadings({required this.line, this.traffic});
   final HomeNetworkConnection line;
+  final RuntimeNodeTrafficView? traffic;
 
   @override
   Widget build(BuildContext context) {
@@ -1224,8 +1232,8 @@ class _TrafficReadings extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             _DirectionReadings(
-              upload: flow.uploadBytes,
-              download: flow.downloadBytes,
+              upload: traffic?.upload ?? flow.uploadBytes,
+              download: traffic?.download ?? flow.downloadBytes,
               sample: sample,
             ),
             const SizedBox(height: 10),

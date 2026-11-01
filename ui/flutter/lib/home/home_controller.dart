@@ -588,9 +588,12 @@ class HomeController extends ChangeNotifier {
 
   TargetEvidenceClientPort? get targetEvidenceClient =>
       _bridge.targetEvidenceClient;
-  Future<AndroidLiveConnectionTelemetry?> Function(RuntimeEvidenceOwner)?
+  Stream<void> get liveTelemetryChanges => _bridge.tunnelAuthorityChanges;
+
+  Future<LiveConnectionTelemetrySnapshot?> Function(String ownerEpoch,
+          {RuntimeEvidenceOwner? owner})?
       get readLiveConnectionTelemetry =>
-          _bridge.androidInspections?.readLiveConnectionTelemetry;
+          _bridge.runtimeInspections?.readLiveConnectionTelemetry;
 
   Future<RuntimeConfigView> readHomeTraffic(String profileId) {
     if (state.workspace.profile?.id == profileId &&

@@ -34,8 +34,15 @@ func eligibleLanInterface(i net.Interface) bool {
 
 func virtualLanLink(name string) bool {
 	name = strings.ToLower(name)
-	return strings.HasPrefix(name, "docker") || strings.HasPrefix(name, "veth") ||
-		strings.HasPrefix(name, "br-") || strings.HasPrefix(name, "vethernet")
+	for _, prefix := range []string{
+		"docker", "veth", "br-", "virbr", "lxcbr", "lxdbr", "podman", "cni",
+		"flannel", "vmnet", "vboxnet", "vmware", "virtualbox", "zt",
+	} {
+		if strings.HasPrefix(name, prefix) {
+			return true
+		}
+	}
+	return false
 }
 
 // The socket binds an address, so an IP present on two interfaces cannot carry
@@ -54,7 +61,7 @@ func detectDesktopLanInterfaces() []lanInterface {
 		}
 		addrs, err := i.Addrs()
 		if err != nil {
-			return nil
+			continue
 		}
 		for _, addr := range addrs {
 			p, err := netip.ParsePrefix(addr.String())
@@ -128,17 +135,22 @@ type lanStatus struct {
 func (e *engine) stopLanSharing() {
 	native.StopLanProxy()
 	e.lanEnabled, e.lanInterface, e.lanIPv4 = false, "", ""
+	e.lanLastReason = ""
 }
 
 func (e *engine) validateLanSharing(links []lanInterface) bool {
 	if e.lanEnabled {
 		ep := native.LanProxyStatus()
-		if ep.Active && ep.BindIP == e.lanIPv4 && slices.ContainsFunc(links, func(i lanInterface) bool {
+		linkPresent := slices.ContainsFunc(links, func(i lanInterface) bool {
 			return i.name == e.lanInterface && i.ip.String() == e.lanIPv4
-		}) {
+		})
+		if ep.Active && ep.BindIP == e.lanIPv4 && linkPresent {
 			return true
 		}
 		e.stopLanSharing()
+		if !linkPresent {
+			e.lanLastReason = "link_changed"
+		}
 	}
 	return false
 }
@@ -152,25 +164,25 @@ func (e *engine) lanSharing(q lanRequest) *lanStatus {
 	if e.in != nil && e.epoch != "" && session != 0 {
 		links = e.lanInterfaces()
 	}
-	active := e.validateLanSharing(links)
-	status := &lanStatus{Reason: "off", Consent: lanConsent{Owner: e.epoch, Profile: e.profile, Generation: e.network.generation}}
-	if active {
-		ep := native.LanProxyStatus()
-		status.Enabled, status.Active, status.Reason = true, true, "active"
-		status.Address, status.Port, status.Interface = ep.BindIP, ep.Port, e.lanInterface
-		status.Consent.Interface, status.Consent.Address = e.lanInterface, e.lanIPv4
-	} else if len(links) != 0 {
-		status.Consent.Interface, status.Consent.Address = links[0].name, links[0].ip.String()
-	}
-	if q.Action == "status" || (q.Consent != nil && *q.Consent != status.Consent) {
+	status := e.lanStatusLocked(links)
+	if q.Action == "status" {
 		return status
 	}
 	if !*q.Enabled {
+		if status.Active && q.Consent != nil && *q.Consent != status.Consent {
+			return status
+		}
 		e.stopLanSharing()
 		return &lanStatus{Consent: status.Consent, Reason: "off"}
 	}
+	if q.Consent == nil || *q.Consent != status.Consent {
+		if q.Consent != nil && !status.Active && status.Consent.Interface != "" {
+			status.Reason = "link_changed"
+		}
+		return status
+	}
 	switch {
-	case active:
+	case status.Active:
 		return status
 	case e.in == nil || e.epoch == "" || session == 0:
 		status.Reason = "vpn_inactive"
@@ -181,14 +193,28 @@ func (e *engine) lanSharing(q lanRequest) *lanStatus {
 		ep, err := native.StartLanProxy(session, status.Consent.Address, 7890)
 		if err == nil && ep.Active {
 			e.lanEnabled, e.lanInterface, e.lanIPv4 = true, status.Consent.Interface, ep.BindIP
-			if e.validateLanSharing(e.lanInterfaces()) {
-				status.Enabled, status.Active, status.Reason = true, true, "active"
-				status.Address, status.Port, status.Interface = ep.BindIP, ep.Port, e.lanInterface
+			e.lanLastReason = ""
+			status = e.lanStatusLocked(e.lanInterfaces())
+			if status.Active || status.Reason == "link_changed" {
 				return status
 			}
 		}
 		e.stopLanSharing()
 		status.Reason = "start_failed"
+	}
+	return status
+}
+
+func (e *engine) lanStatusLocked(links []lanInterface) *lanStatus {
+	active := e.validateLanSharing(links)
+	status := &lanStatus{Reason: cmp.Or(e.lanLastReason, "off"), Consent: lanConsent{Owner: e.epoch, Profile: e.profile, Generation: e.network.generation}}
+	if active {
+		ep := native.LanProxyStatus()
+		status.Enabled, status.Active, status.Reason = true, true, "active"
+		status.Address, status.Port, status.Interface = ep.BindIP, ep.Port, e.lanInterface
+		status.Consent.Interface, status.Consent.Address = e.lanInterface, e.lanIPv4
+	} else if len(links) != 0 {
+		status.Consent.Interface, status.Consent.Address = links[0].name, links[0].ip.String()
 	}
 	return status
 }

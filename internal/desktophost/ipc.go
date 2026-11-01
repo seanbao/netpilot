@@ -203,14 +203,28 @@ func (s *Server) serve(c net.Conn) {
 	case 'S', 'K', 'U', 'L':
 		limit := uint32(512)
 		if mode[0] == 'S' {
-			limit = 4096
+			limit = 32768
 		}
 		c.SetReadDeadline(time.Now().Add(4 * time.Second))
 		data, err := readFrame(c, limit)
 		if err != nil {
 			return
 		}
-		reply, err := json.Marshal(s.host.runtimeInspection(s.ctx, mode[0], data))
+		ctx := s.ctx
+		if mode[0] == 'S' {
+			reqCtx, reqCancel := context.WithCancel(ctx)
+			defer reqCancel()
+			ctx = reqCtx
+			// A selector socket has exactly one request. EOF or trailing data
+			// ends it; closing the socket after the reply also releases the reader.
+			c.SetReadDeadline(time.Time{})
+			go func() {
+				var extra [1]byte
+				_, _ = c.Read(extra[:])
+				reqCancel()
+			}()
+		}
+		reply, err := json.Marshal(s.host.runtimeInspection(ctx, mode[0], data))
 		if err == nil {
 			c.SetWriteDeadline(time.Now().Add(4 * time.Second))
 			_ = writeFrame(c, reply)

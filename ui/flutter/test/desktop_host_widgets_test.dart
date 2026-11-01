@@ -1,9 +1,11 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:netpilot/activity/access_path_map.dart';
 import 'package:netpilot/app/netpilot_theme.dart';
 import 'package:netpilot/app_operation_state.dart';
 import 'package:netpilot/app_route.dart';
@@ -26,6 +28,8 @@ import 'package:netpilot/home/app_settings_sheet.dart';
 import 'package:netpilot/home/home_controller.dart';
 import 'package:netpilot/home/home_dialogs.dart';
 import 'package:netpilot/home/home_live_connections.dart';
+import 'package:netpilot/home/home_network_inspector.dart';
+import 'package:netpilot/home/throughput_sparkline.dart';
 import 'package:netpilot/home/home_selector_group_sheet.dart';
 import 'package:netpilot/home/home_traffic_overview.dart';
 import 'package:netpilot/design/netpilot_qr_code.dart';
@@ -64,13 +68,18 @@ class _HostWithDailyUse extends MockNetPilotControlV1Client {
 
 class _RuntimeHost with DesktopRuntimeInspections {
   _RuntimeHost(this.reply);
+  @override
+  DesktopProxySnapshot? latestSnapshot;
   final Object? Function(String, Map<String, Object?>) reply;
+  Duration? lastTimeout;
 
   @override
   Future<Object?> exchangeInspection(
-          String channel, Map<String, Object?> request,
-          {Duration timeout = const Duration(seconds: 12)}) async =>
-      reply(channel, request);
+      String channel, Map<String, Object?> request,
+      {Duration timeout = const Duration(seconds: 12)}) async {
+    lastTimeout = timeout;
+    return reply(channel, request);
+  }
 }
 
 class _SelectorClient extends RecordingSelectorClient {
@@ -151,6 +160,36 @@ Widget _app(Widget home, TargetPlatform platform,
             home: Scaffold(body: home)));
 
 void main() {
+  test('desktop selector failures use the bounded batch socket timeout',
+      () async {
+    for (final (count, budget, seconds, error) in [
+      (1, 1000, 6, TimeoutException('probe')),
+      (17, 2000, 9, const FormatException()),
+      (33, 15000, 35, StateError('closed')),
+      (256, 15000, 35, const SocketException('disconnected')),
+    ]) {
+      final host = _RuntimeHost((_, __) => throw error);
+      final group = LiveSelectorGroupView(
+          name: 'Group',
+          now: '0',
+          defaultSelected: '0',
+          effectiveMembers: List.generate(count, (i) => '$i'),
+          usesProvider: false);
+      expect(
+          await host.probeSelectorGroup(
+              owner: trafficOwner('7'),
+              groupName: group.name,
+              group: group,
+              ownerEpoch: 'owner',
+              proxyRevision: BigInt.one,
+              url: 'http://localhost/',
+              timeoutMs: budget,
+              expected: '200'),
+          isNull);
+      expect(host.lastTimeout, Duration(seconds: seconds));
+    }
+  });
+
   test('desktop daily-use quota reads and clears the exact source', () async {
     final source = 'sha256:${'a' * 64}';
     var cleared = false;
@@ -255,6 +294,127 @@ void main() {
     await tester.pumpAndSettle();
     expect((client.calls.single.action as SelectGroupMemberAction).memberName,
         'B');
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets(
+      'desktop event frames update the chart, route pulse and open connection detail',
+      (tester) async {
+    disableMotion(tester);
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(1060, 900);
+    addTearDown(tester.view.reset);
+    final owner = trafficOwner('7');
+    final epoch = 'rm1:${'d' * 32}:1';
+    final core = trafficSnapshot(owner, const [
+      (
+        host: 'download.example',
+        exit: 'DIRECT',
+        sent: 1,
+        received: 2,
+        concern: false,
+        probe: false
+      )
+    ]);
+    final host = _RuntimeHost((_, __) => throw StateError('unexpected IPC'));
+    final events = StreamController<void>.broadcast();
+    addTearDown(events.close);
+    final controller = HomeController(
+        bridge: testNetPilotBridge(
+            controlV1Client: _SelectorClient(host),
+            tunnelAuthorityChanges: events.stream));
+    addTearDown(controller.dispose);
+    void frame(int n, String producer) {
+      host.latestSnapshot = DesktopProxySnapshot.decode(
+          utf8.encode(jsonEncode({
+            'type': 'snapshot',
+            'status': {},
+            'system_proxy_active': false,
+            'owner_epoch': producer,
+            'upload_bytes': n * 100,
+            'download_bytes': n * 200,
+            'connection_count': 9,
+            'connections': [
+              {
+                'id': 'activity-0',
+                'upload_bytes': n * 10,
+                'download_bytes': n * 20
+              },
+            ],
+          })),
+          previous: host.latestSnapshot,
+          capturedMs: n * 1000);
+      events.add(null);
+    }
+
+    frame(1, epoch);
+    var coreReads = 0;
+    await tester.pumpWidget(_app(
+        ListView(children: [
+          HomeTrafficOverview(
+              owner: owner,
+              desktopOwnerEpoch: epoch,
+              liveWorkspace: true,
+              minimumStateVersion: core.stateVersion,
+              read: (_) async {
+                coreReads++;
+                return core;
+              },
+              liveTelemetryChanges: controller.liveTelemetryChanges,
+              readLiveConnectionTelemetry: (owner) =>
+                  controller.readLiveConnectionTelemetry!(epoch, owner: owner))
+        ]),
+        TargetPlatform.linux));
+    await tester.pumpAndSettle();
+    for (var n = 2; n <= 31; n++) {
+      frame(n, epoch);
+      await tester.pump();
+      await tester.pump();
+    }
+    final chart =
+        tester.widget<ThroughputSparkline>(find.byType(ThroughputSparkline));
+    expect(chart.samples, hasLength(28));
+    expect(chart.samples.last, (upBytesPerSec: 100, downBytesPerSec: 200));
+    expect(coreReads, 1);
+    expect(
+        tester
+            .widget<AccessPathCircuit>(find.byType(AccessPathCircuit))
+            .paths
+            .single
+            .packet,
+        isNotNull);
+    expect(find.text('9 active'), findsWidgets);
+    final row = find.text('↑ 310 B');
+    await tester.ensureVisible(row);
+    await tester.tap(row);
+    await tester.pumpAndSettle();
+    final detail = find.byType(HomeLineDetails);
+    expect(tester.widget<HomeLineDetails>(detail).traffic,
+        (upload: 310, download: 620));
+    frame(32, epoch);
+    await tester.pumpAndSettle();
+    expect(tester.widget<HomeLineDetails>(detail).traffic,
+        (upload: 320, download: 640));
+    frame(33, 'retired');
+    await tester.pumpAndSettle();
+    expect(tester.widget<HomeLineDetails>(detail).traffic, isNull);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(find.byType(ThroughputSparkline), findsNothing);
+    final openMap = find.byTooltip('Open full path map');
+    await tester.ensureVisible(openMap);
+    await tester.tap(openMap);
+    await tester.pumpAndSettle();
+    frame(34, epoch);
+    await tester.pumpAndSettle();
+    frame(35, epoch);
+    await tester.pumpAndSettle();
+    final map = tester.widget<AccessPathMap>(find.byType(AccessPathMap));
+    expect(map.packetSamples.values.single.$2, 35000000000);
+    await tester
+        .pumpWidget(_app(const SizedBox.shrink(), TargetPlatform.linux));
+    await tester.pumpAndSettle();
+    expect(find.text('VPN session unavailable'), findsOneWidget);
     await tester.pumpWidget(const SizedBox.shrink());
   });
 

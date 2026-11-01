@@ -3,6 +3,17 @@ part of 'desktop_control_v1_transport.dart';
 /// Presentation-only inspections over the authenticated desktop connection.
 mixin DesktopRuntimeInspections implements NetPilotRuntimeInspections {
   Map<String, Object?>? _lanConsent;
+  DesktopProxySnapshot? get latestSnapshot;
+
+  @override
+  Future<LiveConnectionTelemetrySnapshot?> readLiveConnectionTelemetry(
+      String ownerEpoch,
+      {RuntimeEvidenceOwner? owner}) async {
+    final snapshot = latestSnapshot;
+    return snapshot != null && snapshot.owner == ownerEpoch
+        ? snapshot.telemetry
+        : null;
+  }
 
   Future<Object?> exchangeInspection(
       String channel, Map<String, Object?> request,
@@ -40,20 +51,33 @@ mixin DesktopRuntimeInspections implements NetPilotRuntimeInspections {
       return null;
     }
     final budget = timeoutMs.clamp(1000, 15000);
-    final reply = await exchangeInspection(
-        'S',
-        {
-          'owner_epoch': ownerEpoch,
-          'profile_id': owner.profileId,
-          'group': groupName,
-          'proxy_revision': proxyRevision.toString(),
-          'selected': group.now,
-          'members': group.effectiveMembers,
-          'url': url,
-          'expected': expected,
-          'timeout_ms': budget,
-        },
-        timeout: Duration(milliseconds: budget + 5000));
+    final waves = (group.effectiveMembers.length + 15) ~/ 16;
+    final batchMs = (waves * budget).clamp(budget, 30000);
+    final Object? reply;
+    try {
+      reply = await exchangeInspection(
+          'S',
+          {
+            'owner_epoch': ownerEpoch,
+            'profile_id': owner.profileId,
+            'group': groupName,
+            'proxy_revision': proxyRevision.toString(),
+            'selected': group.now,
+            'members': group.effectiveMembers,
+            'url': url,
+            'expected': expected,
+            'timeout_ms': budget,
+          },
+          timeout: Duration(milliseconds: batchMs + 5000));
+    } on TimeoutException {
+      return null;
+    } on FormatException {
+      return null;
+    } on StateError {
+      return null;
+    } on SocketException {
+      return null;
+    }
     if (reply
         case {
           'owner_epoch': final String epoch,
@@ -153,7 +177,7 @@ mixin DesktopRuntimeInspections implements NetPilotRuntimeInspections {
       // Bind the click to the interface and owner offered by the last read.
       if (enabled != null && _lanConsent == null) {
         final current = await readLanProxyStatus();
-        if (current.failure != null) return current;
+        if (enabled || current.failure != null) return current;
       }
       final consent = _lanConsent;
       if (enabled != null && consent == null) {
