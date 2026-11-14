@@ -3,6 +3,7 @@ package app.netpilot.android
 import android.annotation.SuppressLint
 import android.graphics.ImageFormat
 import android.graphics.Matrix
+import android.graphics.Rect
 import android.graphics.SurfaceTexture
 import android.hardware.display.DisplayManager
 import android.hardware.camera2.CameraCaptureSession
@@ -10,6 +11,7 @@ import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraDevice
 import android.hardware.camera2.CameraManager
 import android.hardware.camera2.CaptureRequest
+import android.hardware.camera2.params.MeteringRectangle
 import android.media.Image
 import android.media.ImageReader
 import android.os.Handler
@@ -37,6 +39,8 @@ internal class AndroidQrCamera(
     private var reader: ImageReader? = null
     private var previewGeometry: QrPreviewGeometry? = null
     private var torch: QrPreviewTorch? = null
+    private var focusAt: ((Float, Float) -> Unit)? = null
+    private var restoreFocus: Runnable? = null
     private val displayListener = object : DisplayManager.DisplayListener {
         override fun onDisplayAdded(displayId: Int) = Unit
         override fun onDisplayRemoved(displayId: Int) = Unit
@@ -87,7 +91,7 @@ internal class AndroidQrCamera(
                         return
                     }
                     device = opened
-                    startPreview(opened, surface, frames.surface, continuousFocus, flashAvailable)
+                    startPreview(opened, surface, frames.surface, continuousFocus, flashAvailable, camera)
                 }
 
                 override fun onDisconnected(disconnected: CameraDevice) {
@@ -108,6 +112,7 @@ internal class AndroidQrCamera(
     @Suppress("DEPRECATION")
     private fun startPreview(
         device: CameraDevice, surface: Surface, frames: Surface, continuousFocus: Boolean, flashAvailable: Boolean,
+        camera: CameraCharacteristics,
     ) {
         try {
             device.createCaptureSession(listOf(surface, frames), object : CameraCaptureSession.StateCallback() {
@@ -127,6 +132,7 @@ internal class AndroidQrCamera(
                             }
                         }
                         configured.setRepeatingRequest(capture.build(), null, main)
+                        configureTapFocus(camera, capture, configured)
                         if (flashAvailable) {
                             torch = QrPreviewTorch { enabled ->
                                 capture.set(CaptureRequest.FLASH_MODE,
@@ -151,6 +157,66 @@ internal class AndroidQrCamera(
     }
 
     fun setTorchEnabled(enabled: Boolean): Boolean = torch?.setEnabled(enabled) == true
+
+    fun tapToFocus(x: Float, y: Float) { focusAt?.invoke(x, y) }
+
+    private fun configureTapFocus(
+        camera: CameraCharacteristics, capture: CaptureRequest.Builder, session: CameraCaptureSession,
+    ) {
+        val normalMode = capture.get(CaptureRequest.CONTROL_AF_MODE)
+        val modes = camera.get(CameraCharacteristics.CONTROL_AF_AVAILABLE_MODES) ?: return
+        val mode = when {
+            CaptureRequest.CONTROL_AF_MODE_AUTO in modes -> CaptureRequest.CONTROL_AF_MODE_AUTO
+            CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_PICTURE in modes -> CaptureRequest.CONTROL_AF_MODE_CONTINUOUS_PICTURE
+            else -> return
+        }
+        val supportsRegions = (camera.get(CameraCharacteristics.CONTROL_MAX_REGIONS_AF) ?: 0) > 0
+        val originalRegions = capture.get(CaptureRequest.CONTROL_AF_REGIONS)
+        val active = camera.get(CameraCharacteristics.SENSOR_INFO_ACTIVE_ARRAY_SIZE)
+        val front = camera.get(CameraCharacteristics.LENS_FACING) == CameraCharacteristics.LENS_FACING_FRONT
+        val restore = Runnable {
+            if (closed) return@Runnable
+            runCatching {
+                capture.set(CaptureRequest.CONTROL_AF_TRIGGER, CaptureRequest.CONTROL_AF_TRIGGER_CANCEL)
+                session.capture(capture.build(), null, main)
+            }
+            capture.set(CaptureRequest.CONTROL_AF_TRIGGER, CaptureRequest.CONTROL_AF_TRIGGER_IDLE)
+            capture.set(CaptureRequest.CONTROL_AF_MODE, normalMode)
+            if (supportsRegions) capture.set(CaptureRequest.CONTROL_AF_REGIONS, originalRegions)
+            runCatching { session.setRepeatingRequest(capture.build(), null, main) }
+        }
+        restoreFocus = restore
+        focusAt = { x, y ->
+            main.removeCallbacks(restore)
+            runCatching {
+                capture.set(CaptureRequest.CONTROL_AF_TRIGGER, CaptureRequest.CONTROL_AF_TRIGGER_CANCEL)
+                session.capture(capture.build(), null, main)
+                val crop = capture.get(CaptureRequest.SCALER_CROP_REGION) ?: active
+                if (supportsRegions && crop != null) {
+                    focusRegion(x, y, crop, front)?.let { capture.set(CaptureRequest.CONTROL_AF_REGIONS, arrayOf(it)) }
+                }
+                capture.set(CaptureRequest.CONTROL_AF_MODE, mode)
+                capture.set(CaptureRequest.CONTROL_AF_TRIGGER, CaptureRequest.CONTROL_AF_TRIGGER_START)
+                session.capture(capture.build(), null, main)
+                capture.set(CaptureRequest.CONTROL_AF_TRIGGER, CaptureRequest.CONTROL_AF_TRIGGER_IDLE)
+                session.setRepeatingRequest(capture.build(), null, main)
+                main.postDelayed(restore, 1_500)
+            }.onFailure { restore.run() }
+        }
+    }
+
+    private fun focusRegion(x: Float, y: Float, crop: Rect, front: Boolean): MeteringRectangle? {
+        val inverse = Matrix()
+        if (view.width <= 0 || view.height <= 0 || !view.getTransform(Matrix()).invert(inverse)) return null
+        val point = floatArrayOf(x, y)
+        inverse.mapPoints(point)
+        val (u, v) = previewGeometry?.sensorPoint(point[0] / view.width, point[1] / view.height,
+            crop.width(), crop.height(), front) ?: return null
+        val size = (minOf(crop.width(), crop.height()) / 8).coerceAtLeast(1)
+        val left = (crop.left + u * crop.width() - size / 2).toInt().coerceIn(crop.left, crop.right - size)
+        val top = (crop.top + v * crop.height() - size / 2).toInt().coerceIn(crop.top, crop.bottom - size)
+        return MeteringRectangle(left, top, size, size, MeteringRectangle.METERING_WEIGHT_MAX)
+    }
 
     fun updateTransform() {
         val geometry = previewGeometry ?: return
@@ -206,6 +272,9 @@ internal class AndroidQrCamera(
     override fun close() {
         if (closed) return
         closed = true
+        restoreFocus?.let(main::removeCallbacks)
+        restoreFocus = null
+        focusAt = null
         torch?.close()
         torch = null
         onFlashAvailabilityChanged(false)
@@ -230,6 +299,20 @@ internal class QrPreviewGeometry(
     private var sensorRotation: Int,
     private val readOrientation: () -> Int?,
 ) {
+    // Input is normalized in the untransformed TextureView. Undo sensor orientation,
+    // front-camera mirroring and the sensor-to-stream aspect crop.
+    fun sensorPoint(x: Float, y: Float, cropWidth: Int, cropHeight: Int, front: Boolean): Pair<Float, Float> {
+        val u = if (front) 1f - x else x
+        val (sx, sy) = when (sensorRotation) {
+            90 -> y to (1f - u)
+            180 -> (1f - u) to (1f - y)
+            270 -> (1f - y) to u
+            else -> u to y
+        }
+        val ratio = (width.toFloat() / height) / (cropWidth.toFloat() / cropHeight)
+        return (0.5f + (sx - 0.5f) * minOf(1f, ratio)) to (0.5f + (sy - 0.5f) * minOf(1f, 1f / ratio))
+    }
+
     fun previewScale(viewWidth: Float, viewHeight: Float, displayDegrees: Int): Pair<Float, Float> {
         sensorRotation = runCatching(readOrientation).getOrNull() ?: sensorRotation
         val (naturalWidth, naturalHeight) = if (sensorRotation % 180 == 0) width to height else height to width

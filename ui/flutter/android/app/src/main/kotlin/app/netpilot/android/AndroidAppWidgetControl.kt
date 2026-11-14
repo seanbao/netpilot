@@ -95,7 +95,7 @@ internal object AndroidAppWidgetControl {
     fun finishClick(
         result: AndroidQuickSettingsTileToggleResult,
         refreshAll: (() -> Unit) -> Unit,
-        openApp: () -> Unit,
+        openApp: (AndroidQuickSettingsTileToggleResult.OpenApp) -> Unit,
         finish: () -> Unit,
     ) {
         if (result is AndroidQuickSettingsTileToggleResult.NoChange) {
@@ -104,7 +104,7 @@ internal object AndroidAppWidgetControl {
             return
         }
         try {
-            if (result is AndroidQuickSettingsTileToggleResult.OpenApp) openApp()
+            if (result is AndroidQuickSettingsTileToggleResult.OpenApp) openApp(result)
         } finally {
             finish()
         }

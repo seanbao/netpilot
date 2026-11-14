@@ -103,6 +103,8 @@ internal class AndroidRuntimeMonitorCoordinator(
         var failurePending: Boolean = false,
         var stopAttemptInProgress: Boolean = false,
     ) {
+        val telemetry = AndroidTelemetryPolls()
+
         fun detach(): AndroidRuntimeMonitorDetach = AndroidRuntimeMonitorDetach(
             lease = lease,
             request = request,
@@ -194,7 +196,7 @@ internal class AndroidRuntimeMonitorCoordinator(
 
     private fun <T> inspectLiveConnectionMonitor(
         request: AndroidLiveConnectionRequest,
-        inspect: (AndroidRuntimeMonitorHandle) -> T?,
+        inspect: (Entry) -> T?,
     ): T? {
         val entry = synchronized(stateLock) { current?.takeUnless { it.failurePending } } ?: return null
         val owner = entry.request.artifactOwner ?: return null
@@ -203,15 +205,20 @@ internal class AndroidRuntimeMonitorCoordinator(
             cursor.revision != request.revision || owner.artifact.configSHA256 != request.artifactSHA256 ||
             !entry.monitor.active
         ) return null
-        val result = inspect(entry.monitor)
+        val result = inspect(entry)
         if (!entry.monitor.active) return null
         return synchronized(stateLock) {
             result.takeIf { current === entry && !entry.failurePending }
         }
     }
 
-    fun readLiveConnectionTelemetry(request: AndroidLiveConnectionRequest): AndroidLiveConnectionTelemetry? =
-        inspectLiveConnectionMonitor(request) { it.readLiveConnectionTelemetry() }
+    fun readLiveConnectionTelemetry(
+        request: AndroidLiveConnectionRequest, expectedEpoch: String, present: (AndroidLiveConnectionTelemetry) -> Map<String, Any>,
+    ): Map<String, Any>? = inspectLiveConnectionMonitor(request) { entry ->
+        val epoch = entry.monitor.connectionOwnerEpoch ?: return@inspectLiveConnectionMonitor null
+        if (expectedEpoch.isNotEmpty() && epoch != expectedEpoch) return@inspectLiveConnectionMonitor null
+        entry.telemetry.read(epoch) { entry.monitor.readLiveConnectionTelemetry()?.let(present) }
+    }
 
     fun closeAllConnections(
         request: AndroidLiveConnectionRequest,
@@ -220,15 +227,15 @@ internal class AndroidRuntimeMonitorCoordinator(
             AndroidCloseAllConnectionsResult.decode(Mihomo.closeActiveConnectionsJSON(it))
         },
     ): AndroidCloseAllConnectionsResult =
-        inspectLiveConnectionMonitor(request) { monitor ->
-            if (monitor.connectionOwnerEpoch == ownerEpoch) close(ownerEpoch) else null
+        inspectLiveConnectionMonitor(request) { entry ->
+            if (entry.monitor.connectionOwnerEpoch == ownerEpoch) close(ownerEpoch) else null
         } ?: AndroidCloseAllConnectionsResult.Error
 
     fun resolveLiveConnectionId(
         request: AndroidLiveConnectionRequest,
         producerEpoch: String,
         observationId: String,
-    ): String? = inspectLiveConnectionMonitor(request) { it.resolveLiveConnectionId(producerEpoch, observationId) }
+    ): String? = inspectLiveConnectionMonitor(request) { it.monitor.resolveLiveConnectionId(producerEpoch, observationId) }
 
     /** Strong resource ownership proof used by owner-free/physical-abandon barriers. */
     val resourceOwned: Boolean

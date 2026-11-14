@@ -7,14 +7,19 @@ import kotlin.math.hypot
 import kotlin.math.roundToInt
 import kotlin.math.sqrt
 
-/** QR Model 2, versions 1–14, with numeric, alphanumeric and byte segments. */
+/** QR Model 2, versions 1–20, with numeric, alphanumeric and byte segments. */
 internal object AndroidQrDecoder {
     const val MAX_SIDE = 1_536
-    private const val MAX_VERSION = 14
+    private const val MAX_VERSION = 20
 
     fun decode(width: Int, height: Int, luminance: ByteArray): String? {
         if (width !in 21..MAX_SIDE || height !in 21..MAX_SIDE || luminance.size != width * height) return null
         val threshold = globalThreshold(luminance) ?: return null
+        return decodePolarity(width, height, luminance, threshold)
+            ?: decodePolarity(width, height, ByteArray(luminance.size) { luminance[it].toInt().inv().toByte() }, 255 - threshold)
+    }
+
+    private fun decodePolarity(width: Int, height: Int, luminance: ByteArray, threshold: Int): String? {
         for (adaptive in listOf(false, true)) {
             val image = QrImage.binarize(width, height, luminance, threshold, adaptive)
             for (triangle in finderTriangles(image)) {
@@ -185,6 +190,14 @@ internal object AndroidQrDecoder {
     private fun findPatterns(image: QrImage): List<Finder> {
         val candidates = mutableListOf<Finder>()
         for (y in 0 until image.height) {
+            if (candidates.size == 96) {
+                // Dense symbols can fill the shortlist above the bottom finder. Retain the
+                // strongest finished tracks and give later rows room to accumulate hits.
+                val (finished, active) = candidates.partition { y - it.y > 2 * it.pitch + 1 }
+                candidates.clear()
+                candidates.addAll(finished.sortedByDescending { it.hits }.take(16))
+                candidates.addAll(active)
+            }
             val runs = IntArray(5)
             var darkRun = false
             var length = 0
@@ -247,7 +260,7 @@ internal object AndroidQrDecoder {
                 val across = ab * ab / (maxOf(abs(bx), abs(by)) * (a.pitch + b.pitch) / 2)
                 val down = ac * ac / (maxOf(abs(cx), abs(cy)) * (a.pitch + c.pitch) / 2)
                 val dimension = 7 + (across + down) / 2
-                if (dimension !in 15.0..88.0 || abs(across - down) > dimension * 0.27) continue
+                if (dimension !in 15.0..105.0 || abs(across - down) > dimension * 0.27) continue
                 val (right, bottom) = if (bx * cy - by * cx > 0) b to c else c to b
                 val support = listOf(a, b, c).sumOf { minOf(it.hits / it.pitch, 3.0) }
                 val score = support + aspect * 3 - skew * 5 - abs(across - down) / dimension * 4
@@ -642,19 +655,20 @@ internal object AndroidQrDecoder {
         intArrayOf(), intArrayOf(6, 18), intArrayOf(6, 22), intArrayOf(6, 26), intArrayOf(6, 30),
         intArrayOf(6, 34), intArrayOf(6, 22, 38), intArrayOf(6, 24, 42), intArrayOf(6, 26, 46),
         intArrayOf(6, 28, 50), intArrayOf(6, 30, 54), intArrayOf(6, 32, 58), intArrayOf(6, 34, 62),
-        intArrayOf(6, 26, 46, 66),
+        intArrayOf(6, 26, 46, 66), intArrayOf(6, 26, 48, 70), intArrayOf(6, 26, 50, 74),
+        intArrayOf(6, 30, 54, 78), intArrayOf(6, 30, 56, 82), intArrayOf(6, 30, 58, 86), intArrayOf(6, 34, 62, 90),
     )
     private val PARITY_PER_BLOCK = arrayOf(
-        intArrayOf(7, 10, 15, 20, 26, 18, 20, 24, 30, 18, 20, 24, 26, 30),
-        intArrayOf(10, 16, 26, 18, 24, 16, 18, 22, 22, 26, 30, 22, 22, 24),
-        intArrayOf(13, 22, 18, 26, 18, 24, 18, 22, 20, 24, 28, 26, 24, 20),
-        intArrayOf(17, 28, 22, 16, 22, 28, 26, 26, 24, 28, 24, 28, 22, 24),
+        intArrayOf(7, 10, 15, 20, 26, 18, 20, 24, 30, 18, 20, 24, 26, 30, 22, 24, 28, 30, 28, 28),
+        intArrayOf(10, 16, 26, 18, 24, 16, 18, 22, 22, 26, 30, 22, 22, 24, 24, 28, 28, 26, 26, 26),
+        intArrayOf(13, 22, 18, 26, 18, 24, 18, 22, 20, 24, 28, 26, 24, 20, 30, 24, 28, 28, 26, 30),
+        intArrayOf(17, 28, 22, 16, 22, 28, 26, 26, 24, 28, 24, 28, 22, 24, 24, 30, 28, 28, 26, 28),
     )
     private val BLOCK_COUNT = arrayOf(
-        intArrayOf(1, 1, 1, 1, 1, 2, 2, 2, 2, 4, 4, 4, 4, 4),
-        intArrayOf(1, 1, 1, 2, 2, 4, 4, 4, 5, 5, 5, 8, 9, 9),
-        intArrayOf(1, 1, 2, 2, 4, 4, 6, 6, 8, 8, 8, 10, 12, 16),
-        intArrayOf(1, 1, 2, 4, 4, 4, 5, 6, 8, 8, 11, 11, 16, 16),
+        intArrayOf(1, 1, 1, 1, 1, 2, 2, 2, 2, 4, 4, 4, 4, 4, 6, 6, 6, 6, 7, 8),
+        intArrayOf(1, 1, 1, 2, 2, 4, 4, 4, 5, 5, 5, 8, 9, 9, 10, 10, 11, 13, 14, 16),
+        intArrayOf(1, 1, 2, 2, 4, 4, 6, 6, 8, 8, 8, 10, 12, 16, 12, 17, 16, 18, 21, 20),
+        intArrayOf(1, 1, 2, 4, 4, 4, 5, 6, 8, 8, 11, 11, 16, 16, 18, 16, 19, 21, 25, 25),
     )
 }
 

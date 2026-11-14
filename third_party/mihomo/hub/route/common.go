@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	N "github.com/metacubex/mihomo/common/net"
@@ -24,6 +25,48 @@ func getEscapeParam(r *http.Request, paramName string) string {
 		param = newParam
 	}
 	return param
+}
+
+type controllerSocketsKey struct{}
+
+// HTTP releases hijacked sockets. Keep ownership until the handler closes
+// them or this controller (and its authentication secret) retires.
+type controllerSockets struct {
+	mu     sync.Mutex
+	active map[net.Conn]struct{}
+}
+
+type controllerSocket struct {
+	net.Conn
+	owner *controllerSockets
+}
+
+func (s *controllerSockets) track(conn net.Conn) (net.Conn, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.active == nil {
+		_ = conn.Close()
+		return nil, net.ErrClosed
+	}
+	s.active[conn] = struct{}{}
+	return &controllerSocket{conn, s}, nil
+}
+
+func (c *controllerSocket) Close() error {
+	err := c.Conn.Close()
+	c.owner.mu.Lock()
+	delete(c.owner.active, c.Conn)
+	c.owner.mu.Unlock()
+	return err
+}
+
+func (s *controllerSockets) retire() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for conn := range s.active {
+		_ = conn.Close()
+	}
+	s.active = nil
 }
 
 // wsUpgrade upgrades http connection to the websocket connection.
@@ -113,6 +156,12 @@ func wsUpgrade(r *http.Request, w http.ResponseWriter) (conn net.Conn, rw *bufio
 		return nil, nil, err
 	}
 
+	if sockets, ok := r.Context().Value(controllerSocketsKey{}).(*controllerSockets); ok {
+		conn, err = sockets.track(conn)
+		if err != nil {
+			return nil, nil, err
+		}
+	}
 	// Clear deadlines set by server.
 	conn.SetDeadline(time.Time{})
 
@@ -124,6 +173,10 @@ func wsUpgrade(r *http.Request, w http.ResponseWriter) (conn net.Conn, rw *bufio
 	header.Write(rw.Writer)
 	rw.Writer.WriteString("\r\n")
 	err = rw.Writer.Flush()
+	if err != nil {
+		_ = conn.Close()
+		return nil, nil, err
+	}
 
 	return conn, rw, err
 }

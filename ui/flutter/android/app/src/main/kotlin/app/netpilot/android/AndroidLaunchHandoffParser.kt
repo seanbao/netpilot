@@ -4,7 +4,6 @@ import java.io.ByteArrayOutputStream
 import java.io.InputStream
 import java.net.URI
 import java.net.URISyntaxException
-import java.net.URLDecoder
 import java.nio.ByteBuffer
 import java.nio.charset.CharacterCodingException
 import java.util.Locale
@@ -68,13 +67,14 @@ internal object AndroidLaunchHandoffParser {
         "text/plain",
     )
 
-    fun isInstallScheme(scheme: String?): Boolean = scheme == "clash" || scheme == "netpilot"
+    fun isInstallScheme(scheme: String?): Boolean = scheme.equals("clash", ignoreCase = true) || scheme.equals("netpilot", ignoreCase = true)
 
     fun isYamlMimeType(mimeType: String): Boolean = mimeType in yamlMimeTypes
 
-    fun scannedSubscription(text: String): AndroidQrScanResult {
+    fun scannedSubscription(scanned: String): AndroidQrScanResult {
         val invalid = AndroidQrScanResult.Hint.InvalidLink
-        if (text.length > MAX_INSTALL_LINK_LENGTH) return invalid
+        if (scanned.length > MAX_INSTALL_LINK_LENGTH) return invalid
+        val text = scanned.trim()
         val uri = parseUri(text) ?: return invalid
         if (isInstallScheme(uri.scheme)) return subscription(text) as? AndroidLaunchHandoff.Subscription ?: invalid
         if (!isSubscriptionPrefillUrl(text)) return invalid
@@ -106,8 +106,9 @@ internal object AndroidLaunchHandoffParser {
     private fun queryValue(parameters: List<String>, key: String): String? {
         val prefix = "$key="
         val value = parameters.singleOrNull { it.startsWith(prefix) } ?: return null
-        return URLDecoder.decode(value.removePrefix(prefix), Charsets.UTF_8.name())
-            .takeUnless { '\uFFFD' in it }
+        // Decode this component once, after splitting the raw query. URI preserves literal '+'.
+        return parseUri("?" + value.removePrefix(prefix))?.query
+            ?.takeUnless { '\uFFFD' in it }
     }
 
     private fun isSubscriptionPrefillUrl(url: String): Boolean {

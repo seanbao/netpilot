@@ -239,18 +239,6 @@ class NetpilotQuickSettingsTileService : TileService() {
         }
     }
 
-    private fun AndroidQuickSettingsTileOpenAppReason.messageResource(): Int = when (this) {
-        AndroidQuickSettingsTileOpenAppReason.VpnPermissionRequired ->
-            R.string.quick_settings_tile_vpn_permission_message
-        AndroidQuickSettingsTileOpenAppReason.NotificationPermissionRequired ->
-            R.string.quick_settings_tile_notification_permission_message
-        AndroidQuickSettingsTileOpenAppReason.NoActiveProfile ->
-            R.string.quick_settings_tile_profile_message
-        AndroidQuickSettingsTileOpenAppReason.NeedsAttention,
-        AndroidQuickSettingsTileOpenAppReason.ActionFailed,
-        -> R.string.quick_settings_tile_attention_message
-    }
-
     private fun logFailure(message: String, failure: Throwable) {
         NetpilotLog.e(TAG, message, failure)
     }
@@ -262,6 +250,18 @@ class NetpilotQuickSettingsTileService : TileService() {
         const val EXTRA_OPEN_REASON = "app.netpilot.android.extra.QUICK_SETTINGS_REASON"
         const val OPEN_APP_REQUEST_CODE = 29
     }
+}
+
+internal fun AndroidQuickSettingsTileOpenAppReason.messageResource(): Int = when (this) {
+    AndroidQuickSettingsTileOpenAppReason.VpnPermissionRequired ->
+        R.string.quick_settings_tile_vpn_permission_message
+    AndroidQuickSettingsTileOpenAppReason.NotificationPermissionRequired ->
+        R.string.quick_settings_tile_notification_permission_message
+    AndroidQuickSettingsTileOpenAppReason.NoActiveProfile ->
+        R.string.quick_settings_tile_profile_message
+    AndroidQuickSettingsTileOpenAppReason.NeedsAttention,
+    AndroidQuickSettingsTileOpenAppReason.ActionFailed,
+    -> R.string.quick_settings_tile_attention_message
 }
 
 internal fun AndroidQuickSettingsTilePhase?.systemTileState(): Int = when (this) {

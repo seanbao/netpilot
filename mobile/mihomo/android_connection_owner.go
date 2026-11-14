@@ -6,6 +6,7 @@ import (
 	"time"
 
 	C "github.com/metacubex/mihomo/constant"
+	"github.com/metacubex/mihomo/tunnel"
 )
 
 // Android Binder calls cannot be cancelled in flight. Bound both the wait and
@@ -20,6 +21,7 @@ type ownerTuple struct {
 type ownerLookup struct {
 	done     chan struct{}
 	deadline time.Time
+	timer    *time.Timer
 	owner    ConnectionOwner
 }
 
@@ -32,8 +34,13 @@ type androidOwnerCache struct {
 // including when Android reports a package change.
 func ClearConnectionOwnerCache() {
 	state.mu.Lock()
-	state.owners = nil
+	clearConnectionOwnerCacheLocked()
 	state.mu.Unlock()
+}
+
+func clearConnectionOwnerCacheLocked() {
+	state.owners = nil
+	tunnel.InvalidateAndroidOwnerPackets()
 }
 
 func resolveAndroidConnectionOwner(ctx context.Context, network C.NetWork, source, destination netip.AddrPort) (uint32, string) {
@@ -55,6 +62,10 @@ func resolveAndroidConnectionOwner(ctx context.Context, network C.NetWork, sourc
 	}
 	cache := state.owners
 	lookup := cache.pending[key]
+	if lookup != nil && !time.Now().Before(lookup.deadline) {
+		cache.finishLocked(key, lookup)
+		lookup = nil
+	}
 	if lookup == nil {
 		select {
 		case androidConnectionOwnerSlots <- struct{}{}:
@@ -64,15 +75,17 @@ func resolveAndroidConnectionOwner(ctx context.Context, network C.NetWork, sourc
 		}
 		lookup = &ownerLookup{done: make(chan struct{}), deadline: time.Now().Add(100 * time.Millisecond)}
 		cache.pending[key] = lookup
+		lookup.timer = time.AfterFunc(time.Until(lookup.deadline), func() {
+			state.mu.Lock()
+			defer state.mu.Unlock()
+			cache.finishLocked(key, lookup)
+		})
 		go cache.query(platform, key, lookup)
 	}
 	state.mu.Unlock()
 
-	timer := time.NewTimer(time.Until(lookup.deadline))
-	defer timer.Stop()
 	select {
 	case <-ctx.Done():
-	case <-timer.C:
 	case <-lookup.done:
 		state.mu.RLock()
 		defer state.mu.RUnlock()
@@ -83,18 +96,26 @@ func resolveAndroidConnectionOwner(ctx context.Context, network C.NetWork, sourc
 	return 0, ""
 }
 
+// Caller holds state.mu. An expired Binder call may finish after a replacement starts.
+func (cache *androidOwnerCache) finishLocked(key ownerTuple, lookup *ownerLookup) {
+	if cache.pending[key] == lookup {
+		lookup.timer.Stop()
+		delete(cache.pending, key)
+		close(lookup.done)
+	}
+}
+
 func (cache *androidOwnerCache) query(platform Platform, key ownerTuple, lookup *ownerLookup) {
 	var owner *ConnectionOwner
 	defer func() {
 		_ = recover() // Binder failures resolve to an unknown owner.
 		state.mu.Lock()
 		defer state.mu.Unlock()
-		if owner != nil && owner.UID > 0 && time.Now().Before(lookup.deadline) {
+		if cache.pending[key] == lookup && owner != nil && owner.UID > 0 && time.Now().Before(lookup.deadline) {
 			lookup.owner = *owner
 		}
-		delete(cache.pending, key)
+		cache.finishLocked(key, lookup)
 		<-androidConnectionOwnerSlots
-		close(lookup.done)
 	}()
 	owner = platform.ResolveConnectionOwner(key.protocol, key.source.Addr().String(), int32(key.source.Port()),
 		key.destination.Addr().String(), int32(key.destination.Port()))

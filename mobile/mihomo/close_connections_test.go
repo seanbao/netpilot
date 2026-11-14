@@ -5,6 +5,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/metacubex/mihomo/tunnel/statistic"
 )
@@ -13,6 +14,47 @@ type bulkCloseTracker struct {
 	statistic.Tracker
 	id    string
 	close func() error
+}
+
+func TestSlowCloseReportsPendingAndDoesNotBlockReplacementOwner(t *testing.T) {
+	catalogReadFixture(t, 0)
+	prior := currentRouteAuthorityOwner.Load()
+	t.Cleanup(func() { currentRouteAuthorityOwner.Store(prior) })
+	epoch := "rm1:" + strings.Repeat("c", 32) + ":1"
+	bind := func(epoch string) {
+		t.Helper()
+		if _, err := BindRouteAuthorityOwnerJSON(epoch, dnsLoadedArtifactSHA256); err != nil {
+			t.Fatal(err)
+		}
+	}
+	bind(epoch)
+	release := make(chan struct{})
+	slow := &bulkCloseTracker{id: "slow"}
+	slow.close = func() error {
+		statistic.DefaultManager.Leave(slow)
+		<-release
+		return nil
+	}
+	fast := &bulkCloseTracker{id: "fast", close: func() error { return nil }}
+	statistic.DefaultManager.Join(slow)
+	statistic.DefaultManager.Join(fast)
+	defer statistic.DefaultManager.Leave(fast)
+	batch := closeBatchForOwner(epoch)
+	defer func() { close(release); <-batch.Done() }()
+	raw, err := CloseActiveConnectionsJSON(epoch)
+	var result closeConnectionsResult
+	if err != nil || json.Unmarshal([]byte(raw), &result) != nil ||
+		result != (closeConnectionsResult{Status: "partial", ClosedCount: 1, PendingCount: 1}) {
+		t.Fatalf("slow close result = %s, %v", raw, err)
+	}
+	if closeBatchForOwner(epoch) != batch {
+		t.Fatal("retry started a second batch while a tracker was still closing")
+	}
+	next := "rm1:" + strings.Repeat("d", 32) + ":1"
+	bind(next)
+	if closed, failed, pending := closeBatchForOwner(next).Wait(time.Second); closed != 1 || failed != 0 || pending != 0 {
+		t.Fatalf("successor close = %d closed, %d failed, %d pending", closed, failed, pending)
+	}
 }
 
 func (c *bulkCloseTracker) ID() string                   { return c.id }
@@ -35,7 +77,7 @@ func TestCloseActiveConnectionsUsesExactOwnerSnapshot(t *testing.T) {
 		t.Helper()
 		raw, err := CloseActiveConnectionsJSON(epoch)
 		var got closeConnectionsResult
-		if err != nil || json.Unmarshal([]byte(raw), &got) != nil || got != (closeConnectionsResult{status, closed, failed}) {
+		if err != nil || json.Unmarshal([]byte(raw), &got) != nil || got != (closeConnectionsResult{Status: status, ClosedCount: closed, FailedCount: failed}) {
 			t.Fatalf("close result %s, %v; want %s %d/%d", raw, err, status, closed, failed)
 		}
 	}

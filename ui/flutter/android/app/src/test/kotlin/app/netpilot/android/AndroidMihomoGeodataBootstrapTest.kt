@@ -12,6 +12,46 @@ import org.junit.Test
 
 class AndroidMihomoGeodataBootstrapTest {
     @Test
+    fun `receipt requires verified inode, lock and APK identity`() = withFixture { fixture ->
+        val receipt = File(fixture.home.parentFile, "private.receipt")
+        var apk = "install-1"
+        var inode = 1
+        var statAvailable = true
+        val hashed = mutableListOf<String>()
+        fun prepare() {
+            hashed.clear()
+            AndroidMihomoGeodataBootstrap.prepare(fixture.home, fixture.source, receipt, apk,
+                stat = { file -> if (statAvailable && file.isFile) "${file.name}/$inode/${file.length()}" else null },
+                openInstalled = { file -> hashed.add(file.name); file.inputStream() },
+            )
+        }
+        prepare()
+        prepare()
+        assertEquals(emptyList<String>(), hashed)
+        val site = File(fixture.home, "GeoSite.dat")
+        site.writeBytes(ByteArray(site.length().toInt()))
+        inode++
+        prepare()
+        assertArrayEquals(fixture.payloads.getValue(site.name), site.readBytes())
+        assertEquals(fixture.payloads.keys, hashed.toSet())
+
+        fixture.manifestOverride = fixture.manifest + "revision=next\n"
+        prepare()
+        assertEquals(fixture.payloads.keys, hashed.toSet())
+        prepare()
+        assertEquals(emptyList<String>(), hashed)
+        apk = "install-2"
+        prepare()
+        assertEquals(fixture.payloads.keys, hashed.toSet())
+        receipt.writeText("malformed\\uZZZZ")
+        prepare()
+        assertEquals(fixture.payloads.keys, hashed.toSet())
+        statAvailable = false
+        prepare()
+        assertEquals(fixture.payloads.keys, hashed.toSet())
+    }
+
+    @Test
     fun `installs all locked assets and does not reopen valid payloads`() = withFixture { fixture ->
         AndroidMihomoGeodataBootstrap.prepare(fixture.home, fixture.source)
 

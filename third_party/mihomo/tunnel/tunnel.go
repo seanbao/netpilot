@@ -109,6 +109,15 @@ func (t tunnel) HandleUDPPacket(packet C.UDPPacket, metadata *C.Metadata) {
 	udpInit.Do(initUDP)
 
 	packetAdapter := C.NewPacketAdapter(packet, metadata)
+	if metadata.Type == C.TUN && androidOwnerRulesEnabled.Load() {
+		fixMetadata(metadata)
+		enqueueAndroidOwnerPacket(packetAdapter, enqueueUDPPacket)
+		return
+	}
+	enqueueUDPPacket(packetAdapter)
+}
+
+func enqueueUDPPacket(packetAdapter C.PacketAdapter) {
 	key := packetAdapter.Key()
 
 	hash := utils.MapHash(key)
@@ -117,7 +126,7 @@ func (t tunnel) HandleUDPPacket(packet C.UDPPacket, metadata *C.Metadata) {
 	select {
 	case udpQueues[queueNo] <- packetAdapter:
 	default:
-		packet.Drop()
+		packetAdapter.Drop()
 	}
 }
 
@@ -629,12 +638,12 @@ func handleUDPConn(packet C.PacketAdapter) {
 	}
 	fixMetadata(metadata)                       // fix some metadata not set via metadata.SetRemoteAddr or metadata.SetRemoteAddress
 	captureRouteTargetOriginalAddress(metadata) // UDP sniffing may clear DstIP before preprocessing.
-	ownerBound, admitted := bindAndroidOwnerPacket(packet)
-	if !admitted {
+	bound, verified := packet.(androidOwnerPacket)
+	if (verified && bound.generation != androidOwnerGeneration.Load()) ||
+		(!verified && metadata.Type == C.TUN && androidOwnerRulesEnabled.Load()) {
 		packet.Drop()
 		return
 	}
-	packet = ownerBound
 	dispatcher := activeSniffer()
 	slot, slotOK := routeScopedUDPPacketSlot(packet)
 	needsSniff := dispatcher != nil && dispatcher.RequiresUDPSniff(metadata, slot.host)

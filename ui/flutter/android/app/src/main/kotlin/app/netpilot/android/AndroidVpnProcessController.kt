@@ -149,9 +149,11 @@ internal object AndroidVpnProcessController {
             owner.readLiveSelectorGroupsFromProcess(lease, profileID)
         } ?: ReadLiveSelectorGroupsResponse.getDefaultInstance()
 
-    fun readLiveConnectionTelemetry(request: AndroidLiveConnectionRequest): AndroidLiveConnectionTelemetry? {
+    fun readLiveConnectionTelemetry(
+        request: AndroidLiveConnectionRequest, expectedEpoch: String, present: (AndroidLiveConnectionTelemetry) -> Map<String, Any>,
+    ): Map<String, Any>? {
         val (owner, lease) = state.captureActiveOwner { owner, lease -> owner to lease } ?: return null
-        return owner.readLiveConnectionTelemetryFromProcess(lease, request)
+        return owner.readLiveConnectionTelemetryFromProcess(lease, request, expectedEpoch, present)
     }
 
     fun resolveLiveConnectionId(

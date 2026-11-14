@@ -4,6 +4,7 @@ import android.app.Application
 import android.content.ComponentCallbacks2
 import androidx.work.Configuration
 import io.nekohasekai.mihomo.Mihomo
+import java.util.concurrent.Executors
 
 /**
  * Process root with an explicit, lazy WorkManager configuration.
@@ -16,7 +17,9 @@ import io.nekohasekai.mihomo.Mihomo
 class NetpilotApplication : Application(), Configuration.Provider {
     override fun onCreate() {
         super.onCreate()
-        AndroidNetpilotApplicationStorageRuntime.prepareForApplication(noBackupFilesDir)
+        val startup = Executors.newSingleThreadExecutor { task -> Thread(task, "NetPilot-StoragePrepare") }
+        startup.execute { AndroidNetpilotApplicationStorageRuntime.prepareForApplication(noBackupFilesDir) }
+        startup.shutdown()
     }
 
     override fun onTrimMemory(level: Int) {

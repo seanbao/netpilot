@@ -312,19 +312,13 @@ internal class AndroidPhysicalNetworkReducer<NetworkValue : Any>(
         val invalidCapability = when {
             !capabilities.hasInternet -> AndroidPhysicalNetworkInvalidationReason.NO_INTERNET
             capabilities.isVpn -> AndroidPhysicalNetworkInvalidationReason.VPN_TRANSPORT
+            current.blocked -> AndroidPhysicalNetworkInvalidationReason.BLOCKED
+            capabilities.notSuspended == false -> AndroidPhysicalNetworkInvalidationReason.SUSPENDED
             !capabilities.validated -> AndroidPhysicalNetworkInvalidationReason.UNVALIDATED
-            capabilities.notSuspended == false ->
-                AndroidPhysicalNetworkInvalidationReason.SUSPENDED
             else -> null
         }
         if (invalidCapability != null) {
             return invalidateCandidateLocked(current, invalidCapability)
-        }
-        if (current.blocked) {
-            return invalidateCandidateLocked(
-                current,
-                AndroidPhysicalNetworkInvalidationReason.BLOCKED,
-            )
         }
         if (linkProperties == null) {
             return invalidateCandidateLocked(

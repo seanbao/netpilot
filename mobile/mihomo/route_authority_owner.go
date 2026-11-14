@@ -8,6 +8,7 @@ import (
 	"sync/atomic"
 
 	"github.com/metacubex/mihomo/tunnel"
+	"github.com/metacubex/mihomo/tunnel/statistic"
 )
 
 // This binding is established by the Android monitor under its lifecycle
@@ -18,6 +19,7 @@ type routeAuthorityOwner struct {
 	ArtifactSHA256 string `json:"artifact_sha256"`
 	RuntimeToken   string `json:"native_runtime_token"`
 	tun            io.Closer
+	closeBatch     *statistic.TrackerCloseBatch // guarded by operations
 	transferTrials *nativeTransferTrialRegistry // control-lane initialization; registry owns its synchronization
 }
 

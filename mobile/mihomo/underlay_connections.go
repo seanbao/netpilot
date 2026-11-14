@@ -38,7 +38,7 @@ type UnderlayConnectionCutoff struct {
 }
 
 func retireUnderlayLocked() {
-	state.owners = nil
+	clearConnectionOwnerCacheLocked()
 	if state.underlay != nil {
 		statistic.AdvanceUnderlayGeneration()
 		state.underlay = nil

@@ -8,6 +8,7 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.CancellationSignal
+import android.webkit.MimeTypeMap
 import android.os.Handler
 import android.os.Looper
 import android.provider.OpenableColumns
@@ -24,20 +25,33 @@ internal object AndroidDiagnosticsExportIntentCodec {
         manifestMediaType: String,
     ): Intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
         addCategory(Intent.CATEGORY_OPENABLE)
-        type = platformMediaType(manifestMediaType)
+        type = platformMediaType(manifestMediaType, fileName)
         putExtra(Intent.EXTRA_TITLE, fileName)
     }
 
-    fun platformMediaType(manifestMediaType: String): String {
+    fun platformMediaType(
+        manifestMediaType: String,
+        fileName: String = "",
+        yamlMimeMatches: (String) -> Boolean = { extension ->
+            val map = MimeTypeMap.getSingleton()
+            val preferred = map.getExtensionFromMimeType(YAML_MEDIA_TYPE)
+            preferred.isNullOrEmpty() || preferred == extension ||
+                map.getMimeTypeFromExtension(extension.lowercase()) == YAML_MEDIA_TYPE
+        },
+    ): String {
         require(
             manifestMediaType == AndroidActivityDiagnosticsExportManifest.MEDIA_TYPE_UTF8_TEXT,
         ) {
             "diagnostics export manifest media type is unsupported"
         }
-        return TEXT_PLAIN_MEDIA_TYPE
+        val extension = fileName.substringAfterLast('.', "")
+        if (extension.lowercase() !in setOf("yaml", "yml")) return TEXT_PLAIN_MEDIA_TYPE
+        // Android FileUtils.splitFileName appends a mismatched MIME's preferred extension.
+        return if (yamlMimeMatches(extension)) YAML_MEDIA_TYPE else "application/octet-stream"
     }
 
     private const val TEXT_PLAIN_MEDIA_TYPE = "text/plain"
+    private const val YAML_MEDIA_TYPE = "application/x-yaml"
 }
 
 /** Exact OP211 system-picker contract, isolated so a real Android Intent can be tested. */

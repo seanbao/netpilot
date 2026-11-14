@@ -147,7 +147,7 @@ func Init(homeDir string, tempDir string, platform Platform) error {
 		}
 		state.mu.Lock()
 		state.platform = platform
-		state.owners = nil
+		clearConnectionOwnerCacheLocked()
 		state.mu.Unlock()
 		tunnel.SetRouteResolutionSelector(selectInstalledRoutePlan)
 		return nil
@@ -175,7 +175,7 @@ func Init(homeDir string, tempDir string, platform Platform) error {
 	state.homeDir = homeDir
 	state.tempDir = tempDir
 	state.platform = platform
-	state.owners = nil
+	clearConnectionOwnerCacheLocked()
 	state.controller = controllerIdentity{}
 	state.routeConfig = ""
 	state.mu.Unlock()
@@ -294,7 +294,7 @@ func applyConfig(yaml string, requireExisting bool) error {
 	}
 	state.mu.Lock()
 	state.configLoaded = true
-	state.owners = nil
+	clearConnectionOwnerCacheLocked()
 	state.controller = controller
 	state.routeConfig = routeConfig
 	state.mu.Unlock()
@@ -407,7 +407,7 @@ func startTunLocked(fd int32, stack, gateway, dnsHijack string, mtu int32, creat
 	// A plain TUN listener may dispatch as soon as its factory starts.
 	state.mu.Lock()
 	state.underlay = &underlaySession{first: statistic.AdvanceUnderlayGeneration()}
-	state.owners = nil
+	clearConnectionOwnerCacheLocked()
 	state.mu.Unlock()
 	started := false
 	defer func() {

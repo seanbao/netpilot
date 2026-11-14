@@ -1,6 +1,9 @@
 package app.netpilot.android
 
 import android.content.Context
+import android.os.Build
+import android.system.Os
+import android.system.OsConstants
 import java.io.File
 import java.io.FileOutputStream
 import java.io.InputStream
@@ -13,6 +16,7 @@ private const val MIHOMO_GEODATA_LOCK_ASSET =
     "$MIHOMO_GEODATA_ASSET_ROOT/geodata-lock.properties"
 private const val MIHOMO_GEODATA_BOOTSTRAP_LOCK = ".netpilot-mihomo-geodata.lock"
 private val REQUIRED_MIHOMO_GEODATA = setOf("GeoSite.dat", "geoip.metadb", "GeoIP.dat")
+private const val BUFFER_SIZE = 64 * 1024
 private val SHA256_PATTERN = Regex("[0-9a-f]{64}")
 private val SAFE_ASSET_NAME_PATTERN = Regex("[A-Za-z0-9._-]+")
 
@@ -35,26 +39,101 @@ internal fun interface AndroidMihomoGeodataAssetSource {
  */
 internal object AndroidMihomoGeodataBootstrap {
     fun prepare(context: Context, homeDirectory: File) {
-        val assets = context.applicationContext.assets
-        prepare(homeDirectory) { path -> assets.open(path) }
+        val app = context.applicationContext
+        @Suppress("DEPRECATION")
+        val apkRevision = runCatching {
+            val updated = app.packageManager.getPackageInfo(app.packageName, 0).lastUpdateTime
+            "$updated/${app.applicationInfo.sourceDir}"
+        }.getOrNull()
+        prepare(homeDirectory, AndroidMihomoGeodataAssetSource { app.assets.open(it) },
+            File(app.noBackupFilesDir, "mihomo-geodata.receipt"), apkRevision)
     }
 
     internal fun prepare(
         homeDirectory: File,
         assets: AndroidMihomoGeodataAssetSource,
+        receipt: File? = null,
+        apkRevision: String? = null,
+        stat: (File) -> String? = ::fileIdentity,
+        openInstalled: (File) -> InputStream = File::inputStream,
     ) = synchronized(this) {
         require(homeDirectory.isDirectory || homeDirectory.mkdirs()) {
             "Mihomo home directory is unavailable: ${homeDirectory.absolutePath}"
         }
         val canonicalHome = homeDirectory.canonicalFile
-        val artifacts = assets.open(MIHOMO_GEODATA_LOCK_ASSET).use(::parseLock)
+        val manifest = assets.open(MIHOMO_GEODATA_LOCK_ASSET).use { it.readBytes() }
+        val artifacts = parseLock(manifest.inputStream())
+        val revision = apkRevision?.let { it + "/" + MessageDigest.getInstance("SHA-256").digest(manifest).toHex() }
         val lockFile = File(canonicalHome, MIHOMO_GEODATA_BOOTSTRAP_LOCK)
         RandomAccessFile(lockFile, "rw").channel.use { channel ->
             channel.lock().use {
-                artifacts.forEach { artifact ->
-                    installArtifact(canonicalHome, artifact, assets)
+                val previous = readReceipt(receipt)
+                val verified = Properties()
+                for (artifact in artifacts) {
+                    val file = File(canonicalHome, artifact.destinationName)
+                    require(file.canonicalFile == file) { "unsafe Mihomo geodata destination" }
+                    val key = artifact.destinationName
+                    var identity = if (revision != null) stat(file) else null
+                    if (identity != null && previous.getProperty("revision") == revision &&
+                        previous.getProperty(key) == identity && file.length() == artifact.size
+                    ) {
+                        verified.setProperty(key, identity)
+                        continue
+                    }
+
+                    if (!file.isFile || file.length() != artifact.size || sha256(openInstalled(file)) != artifact.sha256) {
+                        installArtifact(canonicalHome, artifact, assets)
+                        identity = if (revision != null) stat(file) else null
+                        // Link the verified published bytes to the inode recorded in the receipt.
+                        if (identity != null) check(sha256(openInstalled(file)) == artifact.sha256) {
+                            "published geodata checksum mismatch"
+                        }
+                    }
+                    if (identity != null) {
+                        val after = stat(file)
+                        if (after != null) {
+                            check(after == identity) { "geodata changed during verification" }
+                            verified.setProperty(key, identity)
+                        }
+                    }
                 }
                 retireLegacyCountryDatabase(canonicalHome)
+                if (receipt != null && revision != null && verified.isNotEmpty()) {
+                    verified.setProperty("revision", revision)
+                    if (verified != previous) writeReceipt(receipt, verified)
+                }
+            }
+        }
+    }
+
+    // Nanosecond ctime also catches an in-place rewrite that restores the original mtime.
+    private fun fileIdentity(file: File): String? {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O_MR1) return null
+        return runCatching {
+            val s = Os.stat(file.path)
+            if (!OsConstants.S_ISREG(s.st_mode)) return null
+            "${s.st_dev}/${s.st_ino}/${s.st_size}/${s.st_mtim.tv_sec}/${s.st_mtim.tv_nsec}/${s.st_ctim.tv_sec}/${s.st_ctim.tv_nsec}"
+        }.getOrNull()
+    }
+
+    private fun readReceipt(file: File?): Properties = runCatching {
+        Properties().apply {
+            if (file != null && file.length() in 1..4096) file.inputStream().use { load(it) }
+        }
+    }.getOrElse { Properties() }
+
+    private fun writeReceipt(file: File, values: Properties) {
+        // A missing receipt only costs a future verification. Never publish a partial record.
+        runCatching {
+            val temporary = File.createTempFile(".geodata-receipt-", ".tmp", file.parentFile)
+            try {
+                temporary.outputStream().use { output ->
+                    values.store(output, null)
+                    output.fd.sync()
+                }
+                temporary.renameTo(file)
+            } finally {
+                temporary.delete()
             }
         }
     }
@@ -95,18 +174,13 @@ internal object AndroidMihomoGeodataBootstrap {
         assets: AndroidMihomoGeodataAssetSource,
     ) {
         val destination = File(canonicalHome, artifact.destinationName)
-        require(destination.canonicalFile.parentFile == canonicalHome) {
-            "unsafe Mihomo geodata destination: ${artifact.destinationName}"
-        }
-        if (matches(destination, artifact)) return
-
         val temporary = File.createTempFile(".${artifact.destinationName}.", ".tmp", canonicalHome)
         try {
             val digest = MessageDigest.getInstance("SHA-256")
             var written = 0L
             assets.open("$MIHOMO_GEODATA_ASSET_ROOT/${artifact.destinationName}").use { input ->
                 FileOutputStream(temporary).use { output ->
-                    val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+                    val buffer = ByteArray(BUFFER_SIZE)
                     while (true) {
                         val count = input.read(buffer)
                         if (count < 0) break
@@ -120,9 +194,6 @@ internal object AndroidMihomoGeodataBootstrap {
             val copiedSha256 = digest.digest().toHex()
             check(written == artifact.size && copiedSha256 == artifact.sha256) {
                 "bundled Mihomo geodata is inconsistent: ${artifact.destinationName}"
-            }
-            check(!destination.exists() || destination.delete()) {
-                "cannot replace Mihomo geodata: ${destination.absolutePath}"
             }
             check(temporary.renameTo(destination)) {
                 "cannot publish Mihomo geodata: ${destination.absolutePath}"
@@ -145,13 +216,10 @@ internal object AndroidMihomoGeodataBootstrap {
             }
     }
 
-    private fun matches(file: File, artifact: AndroidMihomoGeodataArtifact): Boolean =
-        file.isFile && file.length() == artifact.size && sha256(file) == artifact.sha256
-
-    private fun sha256(file: File): String {
+    private fun sha256(source: InputStream): String {
         val digest = MessageDigest.getInstance("SHA-256")
-        file.inputStream().buffered().use { input ->
-            val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+        source.use { input ->
+            val buffer = ByteArray(BUFFER_SIZE)
             while (true) {
                 val count = input.read(buffer)
                 if (count < 0) break

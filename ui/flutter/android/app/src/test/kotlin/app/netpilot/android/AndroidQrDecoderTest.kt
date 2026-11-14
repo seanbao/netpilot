@@ -1,5 +1,6 @@
 package app.netpilot.android
 
+import java.security.MessageDigest
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
@@ -13,6 +14,35 @@ import kotlin.math.sin
 import kotlin.random.Random
 
 class AndroidQrDecoderTest {
+    @Test
+    fun `large subscription codes through version twenty decode in normal and inverted polarity`() {
+        val large = listOf(
+            Layout(0, 24, group(5, 41) + group(5, 42), listOf(6, 26, 48, 70)),
+            Layout(0, 28, group(7, 45) + group(3, 46), listOf(6, 26, 50, 74)),
+            Layout(0, 28, group(10, 46) + listOf(47), listOf(6, 30, 54, 78)),
+            Layout(0, 26, group(9, 43) + group(4, 44), listOf(6, 30, 56, 82)),
+            Layout(0, 26, group(3, 44) + group(11, 45), listOf(6, 30, 58, 86)),
+            Layout(0, 26, group(3, 41) + group(13, 42), listOf(6, 34, 62, 90)),
+        )
+        for ((i, layout) in large.withIndex()) {
+            val version = i + 15
+            val url = "https://example.com/feed?key=".padEnd(layout.blocks.sum() - 3, 'x')
+            val qr = Encoder(version, layout, mask = if (version == 20) 0 else i, segments = listOf(Segment(4, url)))
+            if (version == 20) {
+                // Same row-major module digest and payload as netpilot_qr_code_test.dart.
+                val modules = qr.bitmap(1, margin = 0).luma.map { if (it.toInt() == 18) 1.toByte() else 0.toByte() }.toByteArray()
+                val digest = MessageDigest.getInstance("SHA-256").digest(modules).joinToString("") { "%02x".format(it) }
+                assertEquals("c337a12722f6c4e61ac02af973e09875abfed0ab1be15310577855080297d56c", digest)
+            }
+            val normal = qr.bitmap(4)
+            assertExact(url, normal, "version $version")
+            if (version == 15 || version == 20) {
+                val inverted = ByteArray(normal.luma.size) { normal.luma[it].toInt().inv().toByte() }
+                assertExact(url, Raster(normal.side, inverted), "inverted version $version")
+            }
+        }
+    }
+
     @Test
     fun `versions one through fourteen decode exact subscription bytes under rotation and noise`() {
         for ((offset, layout) in layouts.withIndex()) {
@@ -105,7 +135,7 @@ class AndroidQrDecoderTest {
         }
         for (text in listOf(
             "file:///sub.yaml", "https://name@example.com/sub.yaml", "https://example.com/sub.yaml#fragment",
-            "https://example.com:0/sub.yaml", "https://example.com/sub.yaml\n", "clash://install-config?url=file%3A%2F%2F%2Fabc",
+            "https://example.com:0/sub.yaml", "https://example.com/sub\n.yaml", "clash://install-config?url=file%3A%2F%2F%2Fabc",
             "netpilot://install-config?url=https://example.com/a&url=https://example.com/b",
             "netpilot://other?url=https://example.com/sub.yaml",
         )) assertEquals(AndroidQrScanResult.Hint.InvalidLink, AndroidLaunchHandoffParser.scannedSubscription(text))

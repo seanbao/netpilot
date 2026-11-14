@@ -7,6 +7,23 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:netpilot/design/netpilot_qr_code.dart';
 
 void main() {
+  test('subscription QR fits the Android version 20 symbol byte for byte', () {
+    final url = 'https://example.com/feed?key='.padRight(666, 'x');
+    final qr = NetPilotQrMatrix.tryEncode(url, maxVersion: 20)!;
+    expect(qr.version, 20);
+    final modules = [
+      for (var y = 0; y < qr.size; y++)
+        for (var x = 0; x < qr.size; x++) qr.isDark(x, y) ? 1 : 0,
+    ];
+    // AndroidQrDecoderTest decodes this exact module vector in both polarities.
+    expect(sha256.convert(modules).toString(),
+        'c337a12722f6c4e61ac02af973e09875abfed0ab1be15310577855080297d56c');
+    expect(NetPilotQrMatrix.tryEncode('${url}x', maxVersion: 20), isNull);
+    expect(NetPilotQrMatrix.tryEncode('é${'x' * 663}', maxVersion: 20)?.version,
+        20);
+    expect(NetPilotQrMatrix.tryEncode('é${'x' * 664}', maxVersion: 20), isNull);
+  });
+
   test('finders, separators, timing, alignment and fixed dark module', () {
     final qr = NetPilotQrMatrix.encode('http://192.168.1.20:7890');
     expect(qr.size, 25);

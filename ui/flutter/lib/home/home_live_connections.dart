@@ -52,8 +52,8 @@ Future<bool> confirmCloseAllLiveConnections(BuildContext context,
         LiveConnectionsCloseResult.closed =>
           zh ? '已断开当前活跃连接' : 'Closed active connections',
         LiveConnectionsCloseResult.partial => zh
-            ? '已断开部分连接，其余连接未能断开'
-            : 'Closed some connections. Others could not be closed.',
+            ? '未能确认全部连接已断开'
+            : 'Could not confirm that all connections closed.',
         LiveConnectionsCloseResult.error =>
           zh ? '未能断开活跃连接' : 'Could not close active connections',
       })));

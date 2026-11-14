@@ -1,7 +1,8 @@
 import 'package:flutter/material.dart';
 
 import '../app_strings.dart';
-import '../bridge/control_v1_transport.dart' show writePlatformClipboardText;
+import '../bridge/control_v1_transport.dart'
+    show setSubscriptionWindowSecure, writePlatformClipboardText;
 import '../bridge/subscription_url_prefill.dart';
 import '../design/connection_controls.dart';
 import '../design/netpilot_qr_code.dart';
@@ -21,9 +22,11 @@ class SubscriptionShareButton extends StatelessWidget {
   Future<void> _show(BuildContext context) async {
     FocusScope.of(context).unfocus();
     final zh = context.t.isZh;
-    final matrix = NetPilotQrMatrix.tryEncode(url);
-    final copy = await showDialog<bool>(
+    final matrix = NetPilotQrMatrix.tryEncode(url, maxVersion: 20);
+    final navigator = Navigator.of(context, rootNavigator: true);
+    final route = DialogRoute<bool>(
       context: context,
+      themes: InheritedTheme.capture(from: context, to: navigator.context),
       builder: (context) => connectionAwareDialog(
         context,
         controlsBuilder: connectionControlsBuilder,
@@ -72,10 +75,20 @@ class SubscriptionShareButton extends StatelessWidget {
         ),
       ),
     );
+    final bool? copy;
+    await setSubscriptionWindowSecure(true);
+    try {
+      if (!context.mounted) return;
+      copy = await navigator.push(route);
+      // The QR remains visible during the route's reverse animation.
+      await route.completed;
+    } finally {
+      await setSubscriptionWindowSecure(false);
+    }
     if (copy != true || !context.mounted) return;
     var copied = false;
     try {
-      await writePlatformClipboardText(url);
+      await writePlatformClipboardText(url, sensitive: true);
       copied = true;
     } catch (_) {
       // A denied clipboard write must not expose the URL in an error message.

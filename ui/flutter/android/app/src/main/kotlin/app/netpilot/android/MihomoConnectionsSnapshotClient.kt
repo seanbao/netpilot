@@ -20,8 +20,10 @@ internal enum class AndroidConnectionCloseResult(val wireValue: String) {
     Closed("closed"), AlreadyClosed("already_closed"), Failed("failed"),
 }
 
-internal data class AndroidCloseAllConnectionsResult(val status: String, val closedCount: Int, val failedCount: Int) {
-    fun toWire() = mapOf("status" to status, "closedCount" to closedCount, "failedCount" to failedCount)
+internal data class AndroidCloseAllConnectionsResult(
+    val status: String, val closedCount: Int, val failedCount: Int, val pendingCount: Int = 0,
+) {
+    fun toWire() = mapOf("status" to status, "closedCount" to closedCount, "failedCount" to failedCount, "pendingCount" to pendingCount)
 
     companion object {
         val Error = AndroidCloseAllConnectionsResult("error", 0, 0)
@@ -30,15 +32,16 @@ internal data class AndroidCloseAllConnectionsResult(val status: String, val clo
             val result = JSONObject(encoded)
             val closed = result.opt("closedCount") as? Int ?: return Error
             val failed = result.opt("failedCount") as? Int ?: return Error
-            if (closed < 0 || failed < 0) return Error
+            val pending = if (result.has("pendingCount")) result.opt("pendingCount") as? Int ?: return Error else 0
+            if (closed < 0 || failed < 0 || pending < 0) return Error
             val status = result.optString("status")
             val valid = when (status) {
-                "closed" -> failed == 0
-                "partial" -> closed > 0 && failed > 0
-                "error" -> closed == 0
+                "closed" -> failed == 0 && pending == 0
+                "partial" -> pending > 0 || (closed > 0 && failed > 0)
+                "error" -> closed == 0 && pending == 0
                 else -> false
             }
-            return if (valid) AndroidCloseAllConnectionsResult(status, closed, failed) else Error
+            return if (valid) AndroidCloseAllConnectionsResult(status, closed, failed, pending) else Error
         }
     }
 }

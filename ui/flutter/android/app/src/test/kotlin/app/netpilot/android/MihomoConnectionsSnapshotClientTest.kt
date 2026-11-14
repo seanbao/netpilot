@@ -71,6 +71,8 @@ class MihomoConnectionsSnapshotClientTest {
         }
         assertEquals(AndroidCloseAllConnectionsResult.Error, decode("closed", 2, 1))
         assertEquals(AndroidCloseAllConnectionsResult.Error, decode("partial", 0, 1))
+        assertEquals(AndroidCloseAllConnectionsResult("partial", 0, 0, 3), AndroidCloseAllConnectionsResult.decode(
+            """{"status":"partial","closedCount":0,"failedCount":0,"pendingCount":3}"""))
         assertEquals(AndroidCloseAllConnectionsResult.Error, AndroidCloseAllConnectionsResult.decode("{}"))
     }
 

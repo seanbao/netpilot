@@ -7,6 +7,7 @@ import (
 	"errors"
 	"net/netip"
 	"strconv"
+	"sync"
 	"sync/atomic"
 
 	"github.com/metacubex/mihomo/component/process"
@@ -19,10 +20,15 @@ type AndroidConnectionOwnerResolver func(context.Context, C.NetWork, netip.AddrP
 
 var androidConnectionOwnerLookup atomic.Pointer[AndroidConnectionOwnerResolver]
 var androidOwnerRulesEnabled atomic.Bool
+var androidOwnerGeneration atomic.Uint64
+
+// InvalidateAndroidOwnerPackets fences packets awaiting Binder or the UDP worker.
+func InvalidateAndroidOwnerPackets() { androidOwnerGeneration.Add(1) }
 
 var errAndroidRuleOwnerUnknown = errors.New("Android connection owner required by a rule could not be established")
 
 func SetAndroidConnectionOwnerResolver(resolver AndroidConnectionOwnerResolver) {
+	defer InvalidateAndroidOwnerPackets()
 	if resolver == nil {
 		androidConnectionOwnerLookup.Store(nil)
 		return
@@ -31,7 +37,9 @@ func SetAndroidConnectionOwnerResolver(resolver AndroidConnectionOwnerResolver) 
 }
 
 func SetAndroidOwnerRulesEnabled(enabled bool) {
-	androidOwnerRulesEnabled.Store(enabled)
+	if androidOwnerRulesEnabled.Swap(enabled) != enabled {
+		InvalidateAndroidOwnerPackets()
+	}
 }
 
 func installAndroidOwnerRuleHelpers(ctx context.Context, metadata *C.Metadata, lookup AndroidConnectionOwnerResolver, helper *C.RuleMatchHelper) {
@@ -95,7 +103,8 @@ func installAndroidOwnerRuleHelpers(ctx context.Context, metadata *C.Metadata, l
 
 type androidOwnerPacket struct {
 	C.PacketAdapter
-	key string
+	key        string
+	generation uint64
 }
 
 func (p androidOwnerPacket) Key() string { return p.key }
@@ -103,27 +112,75 @@ func (p androidOwnerPacket) Key() string { return p.key }
 // The native UDP table normally keys by source, and bypasses rule matching on
 // an existing sender. Owner-specific routing must not reuse that sender across
 // app identities or destinations, even when a socket port has been reused.
-func bindAndroidOwnerPacket(packet C.PacketAdapter) (C.PacketAdapter, bool) {
-	metadata := packet.Metadata()
-	if !androidOwnerRulesEnabled.Load() || metadata.Type != C.TUN {
-		return packet, true
+type androidUDPFlow struct {
+	source, destination netip.AddrPort
+	generation          uint64
+}
+
+var androidPendingUDP = struct {
+	sync.Mutex
+	flows map[androidUDPFlow][]C.PacketAdapter
+}{flows: make(map[androidUDPFlow][]C.PacketAdapter)}
+
+func enqueueAndroidOwnerPacket(packet C.PacketAdapter, dispatch func(C.PacketAdapter)) {
+	m := packet.Metadata()
+	key := androidUDPFlow{netip.AddrPortFrom(m.SrcIP, m.SrcPort), netip.AddrPortFrom(m.DstIP, m.DstPort), androidOwnerGeneration.Load()}
+	if !validAndroidOwnerAddress(key.source) || !validAndroidOwnerAddress(key.destination) {
+		packet.Drop()
+		return
 	}
+	androidPendingUDP.Lock()
+	queue, active := androidPendingUDP.flows[key]
+	if len(queue) >= queueCapacity || (!active && len(androidPendingUDP.flows) >= queueCapacity) {
+		androidPendingUDP.Unlock()
+		packet.Drop()
+		return
+	}
+	androidPendingUDP.flows[key] = append(queue, packet)
+	androidPendingUDP.Unlock()
+	if !active {
+		go resolveAndroidUDPFlow(key, dispatch)
+	}
+}
+
+func resolveAndroidUDPFlow(flow androidUDPFlow, dispatch func(C.PacketAdapter)) {
+	for {
+		androidPendingUDP.Lock()
+		batch := androidPendingUDP.flows[flow]
+		if len(batch) == 0 {
+			delete(androidPendingUDP.flows, flow)
+			androidPendingUDP.Unlock()
+			return
+		}
+		// Only these packets predate the owner sample. Later arrivals need a fresh lookup.
+		androidPendingUDP.flows[flow] = nil
+		androidPendingUDP.Unlock()
+		uid, pkg, key := flow.resolve()
+		for _, packet := range batch {
+			if uid == 0 || flow.generation != androidOwnerGeneration.Load() {
+				packet.Drop()
+				continue
+			}
+			m := packet.Metadata()
+			m.Uid, m.Process, m.ProcessPath, m.AndroidOwnerVerified = uid, pkg, "", true
+			dispatch(androidOwnerPacket{packet, key, flow.generation})
+		}
+	}
+}
+
+func (flow androidUDPFlow) resolve() (uint32, string, string) {
 	lookup := androidConnectionOwnerLookup.Load()
-	source := netip.AddrPortFrom(metadata.SrcIP, metadata.SrcPort)
-	destination := netip.AddrPortFrom(metadata.DstIP, metadata.DstPort)
-	if lookup == nil || !validAndroidOwnerAddress(source) || !validAndroidOwnerAddress(destination) {
-		return nil, false
+	if lookup == nil || flow.generation != androidOwnerGeneration.Load() {
+		return 0, "", ""
 	}
-	uid, pkg := (*lookup)(context.Background(), C.UDP, source, destination)
+	uid, pkg := (*lookup)(context.Background(), C.UDP, flow.source, flow.destination)
 	if uid == 0 {
-		return nil, false
+		return 0, "", ""
 	}
-	metadata.Uid, metadata.Process, metadata.ProcessPath = uid, pkg, ""
-	metadata.AndroidOwnerVerified = true
-	identity := strconv.FormatUint(uint64(uid), 10) + "\x00" + pkg + "\x00" + source.String() + "\x00" + destination.String()
+	identity := strconv.FormatUint(uint64(uid), 10) + "\x00" + pkg + "\x00" + flow.source.String() + "\x00" + flow.destination.String()
 	digest := sha256.Sum256([]byte(identity))
 	key := "android-owner/" + hex.EncodeToString(digest[:])
-	return androidOwnerPacket{PacketAdapter: packet, key: key}, true
+	return uid, pkg, key
 }
 
 func validAndroidOwnerAddress(endpoint netip.AddrPort) bool {

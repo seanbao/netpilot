@@ -18,6 +18,7 @@ class MainActivity : FlutterActivity() {
     private var vpnPermissionGeneration: Long? = null
     private var activityRequestLifecycle: AndroidActivityRequestLifecycleAdapter? = null
     private var qrScanner: AndroidQrScanChannel? = null
+    private var subscriptionPrivacy: AndroidSubscriptionPrivacyChannel? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         val inbox = lastNonConfigurationInstance as? AndroidLaunchHandoffInbox
@@ -56,6 +57,7 @@ class MainActivity : FlutterActivity() {
         } catch (failure: Throwable) {
             launchHandoffs.close()
             qrScanner?.close()
+            subscriptionPrivacy?.close()
             activityRequestLifecycle?.detach()
             activityRequestLifecycle = null
             composition.vpnPermissionLifecycle.destroyed(generation)
@@ -100,6 +102,8 @@ class MainActivity : FlutterActivity() {
         launchHandoffs.register(flutterEngine.dartExecutor.binaryMessenger)
         qrScanner?.close()
         qrScanner = AndroidQrScanChannel(this, flutterEngine.dartExecutor.binaryMessenger)
+        subscriptionPrivacy?.close()
+        subscriptionPrivacy = AndroidSubscriptionPrivacyChannel(this, flutterEngine.dartExecutor.binaryMessenger)
     }
 
     override fun onFlutterUiDisplayed() {
@@ -123,6 +127,8 @@ class MainActivity : FlutterActivity() {
         if (isFinishing) launchHandoffs.close() else launchHandoffs.detach()
         qrScanner?.close()
         qrScanner = null
+        subscriptionPrivacy?.close()
+        subscriptionPrivacy = null
         composition.beginDestroy()
         activityRequestLifecycle?.detach()
         activityRequestLifecycle = null

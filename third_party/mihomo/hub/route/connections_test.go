@@ -1,13 +1,46 @@
 package route
 
 import (
+	"context"
 	"errors"
+	"io"
+	"net"
 	"testing"
+	"time"
 
+	"github.com/gobwas/ws"
 	"github.com/metacubex/http"
 	"github.com/metacubex/http/httptest"
 	"github.com/metacubex/mihomo/tunnel/statistic"
 )
+
+func TestControllerShutdownClosesConnectionsWebSocket(t *testing.T) {
+	listener, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	stop := launchController(&http.Server{Handler: router(false, "session-key", "", Cors{})}, listener, "test")
+	t.Cleanup(stop)
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	conn, buffered, _, err := ws.Dial(ctx, "ws://"+listener.Addr().String()+"/connections?token=session-key&interval=60000")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	conn.SetReadDeadline(time.Now().Add(3 * time.Second))
+	var reader io.Reader = conn
+	if buffered != nil {
+		reader = buffered
+	}
+	if frame, err := ws.ReadFrame(reader); err != nil || frame.Header.OpCode != ws.OpText {
+		t.Fatalf("initial connections snapshot: %v, %v", frame.Header, err)
+	}
+	stop()
+	if _, err := ws.ReadFrame(reader); !errors.Is(err, io.EOF) {
+		t.Fatalf("retired controller socket: got %v, want EOF", err)
+	}
+}
 
 type closeTestTracker struct {
 	statistic.Tracker

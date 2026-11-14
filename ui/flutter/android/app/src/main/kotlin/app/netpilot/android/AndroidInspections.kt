@@ -5,6 +5,7 @@ import app.netpilot.contract.v1.ReadLiveSelectorGroupsResponse
 import io.flutter.plugin.common.BasicMessageChannel
 import io.flutter.plugin.common.BinaryMessenger
 import io.flutter.plugin.common.StandardMessageCodec
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 
 internal data class AndroidLiveConnectionRequest(
@@ -30,7 +31,7 @@ internal data class AndroidLiveConnectionTelemetry(
 internal object AndroidInspections {
     private const val CHANNEL = "netpilot/android-inspections"
     private val probing = AtomicBoolean()
-    private val closing = AtomicBoolean()
+    private val closing = ConcurrentHashMap<String, Boolean>() // true for a bulk close
     private val observationIdPattern = Regex("connection-[0-9a-f]{64}")
     private val producerEpochPattern = Regex("rm1:[0-9a-f]{32}:[1-9][0-9]{0,18}")
 
@@ -77,9 +78,14 @@ internal object AndroidInspections {
                     } else null
                     "probeSelectorGroup" -> probeSelectorGroup(request)
                     "selectorProbeNetwork" -> if (request.size == 1) selectorProbeNetwork() else null
-                    "liveConnectionTelemetry" -> liveConnectionTelemetry(apps, request)
+                    "liveConnectionTelemetry" -> {
+                        if (request.size !in 6..7) return@runCatching null
+                        val owner = liveConnectionOwner(request) ?: return@runCatching null
+                        val epoch = request.getOrNull(6) as? String ?: ""
+                        AndroidVpnProcessController.readLiveConnectionTelemetry(owner, epoch) { liveConnectionTelemetry(apps, it) }
+                    }
                     "closeConnection" -> closeConnection(request).wireValue
-                    "closeAllConnections" -> closeAllConnections(request).toWire()
+                    "closeAllConnections" -> closeAllConnections(request)
                     "notificationLiveSpeed" -> if (request.size == 1) {
                         AndroidVpnNotificationSpeedPreference.enabled(context)
                     } else null
@@ -114,7 +120,7 @@ internal object AndroidInspections {
         val owner = liveConnectionOwner(request) ?: return failed
         val epoch = (request[6] as? String)?.takeIf(producerEpochPattern::matches) ?: return failed
         val observationId = (request[7] as? String)?.takeIf(observationIdPattern::matches) ?: return failed
-        if (!closing.compareAndSet(false, true)) return failed
+        if (closing.putIfAbsent(epoch, false) != null) return failed
         try {
             val access = AndroidPathProbeRuntimeAuthority.access()
             val artifact = access.artifactOwner ?: return failed
@@ -127,15 +133,19 @@ internal object AndroidInspections {
             val id = AndroidVpnProcessController.resolveLiveConnectionId(owner, epoch, observationId) ?: return failed
             return MihomoConnectionsSnapshotClient(access.clashPort, secret).closeConnection(id)
         } finally {
-            closing.set(false)
+            closing.remove(epoch)
         }
     }
 
-    private fun closeAllConnections(request: List<*>): AndroidCloseAllConnectionsResult {
-        val failed = AndroidCloseAllConnectionsResult.Error
+    private fun closeAllConnections(request: List<*>): Map<String, Any> {
+        val failed = AndroidCloseAllConnectionsResult.Error.toWire()
         if (request.size != 2) return failed
         val epoch = (request[1] as? String)?.takeIf(producerEpochPattern::matches) ?: return failed
-        if (!closing.compareAndSet(false, true)) return failed
+        when (closing.putIfAbsent(epoch, true)) {
+            true -> return mapOf("status" to "partial") // The original call still owns the counts.
+            false -> return failed
+            null -> Unit
+        }
         try {
             val access = AndroidPathProbeRuntimeAuthority.access()
             val artifact = access.artifactOwner ?: return failed
@@ -143,18 +153,15 @@ internal object AndroidInspections {
             val cursor = artifact.sessionCursor
             val owner = AndroidLiveConnectionRequest(access.defaultProfileID, cursor.ref, cursor.revision,
                 artifact.artifact.configSHA256)
-            return AndroidVpnProcessController.closeAllConnections(owner, epoch)
+            return AndroidVpnProcessController.closeAllConnections(owner, epoch).toWire()
         } catch (_: Exception) {
             return failed
         } finally {
-            closing.set(false)
+            closing.remove(epoch)
         }
     }
 
-    private fun liveConnectionTelemetry(apps: AndroidInstalledAppsProvider, request: List<*>): Map<String, Any>? {
-        if (request.size != 6) return null
-        val owner = liveConnectionOwner(request) ?: return null
-        val snapshot = AndroidVpnProcessController.readLiveConnectionTelemetry(owner) ?: return null
+    private fun liveConnectionTelemetry(apps: AndroidInstalledAppsProvider, snapshot: AndroidLiveConnectionTelemetry): Map<String, Any> {
         val owners = snapshot.owners.mapValues { (_, owner) ->
             val name = owner.packageName.orEmpty()
             val label = runCatching { apps.appLabelForPackage(name, owner.uid) }.getOrNull().orEmpty()
@@ -214,6 +221,23 @@ internal object AndroidInspections {
             return if (network == null) result else result + ("network" to network)
         } finally {
             probing.set(false)
+        }
+    }
+}
+
+/** Each runtime monitor owns one poll. A stalled label lookup cannot block its successor. */
+internal class AndroidTelemetryPolls {
+    private val reading = AtomicBoolean()
+    @Volatile private var latest: Map<String, Any>? = null
+
+    fun read(epoch: String, sample: () -> Map<String, Any>?): Map<String, Any>? {
+        if (!reading.compareAndSet(false, true)) return latest?.takeIf { it["producerEpoch"] == epoch }
+        try {
+            val value = sample()?.takeIf { it["producerEpoch"] == epoch }
+            latest = value
+            return value
+        } finally {
+            reading.set(false)
         }
     }
 }

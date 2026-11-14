@@ -30,6 +30,7 @@ internal class AndroidUnderlaySelfHealCoordinator(
     private val lock = Any()
     private var established: Underlay? = null
     private var afterPhysicalLoss = false
+    private var suspendedSinceMs: Long? = null
     private var routeReady = false
     private var retired = false
     private var pending: Recovery? = null
@@ -42,6 +43,13 @@ internal class AndroidUnderlaySelfHealCoordinator(
         routeReady = false
         cancelScheduledLocked()
         if (established == null) return
+        if (reason == AndroidPhysicalNetworkInvalidationReason.BLOCKED ||
+            reason == AndroidPhysicalNetworkInvalidationReason.SUSPENDED
+        ) {
+            if (suspendedSinceMs == null) suspendedSinceMs = nowMs()
+            return
+        }
+        finishSuspension()
         when (reason) {
             AndroidPhysicalNetworkInvalidationReason.LOST,
             AndroidPhysicalNetworkInvalidationReason.CALLBACK_UNAVAILABLE,
@@ -51,9 +59,15 @@ internal class AndroidUnderlaySelfHealCoordinator(
         }
     }
 
+    private fun finishSuspension() {
+        suspendedSinceMs?.let { if (nowMs() - it >= MIN_SUSPENSION_MS) afterPhysicalLoss = true }
+        suspendedSinceMs = null
+    }
+
     /** Called after route and DNS effects succeed, while new outbound socket binds are gated. */
     fun beforeRouteCommit(handle: Long, transport: AndroidRoutingNetworkTransport): Unit = synchronized(lock) {
         if (retired) return
+        finishSuspension()
         val previous = established
         val recovered = afterPhysicalLoss
         established = Underlay(handle, transport)
@@ -146,6 +160,7 @@ internal class AndroidUnderlaySelfHealCoordinator(
     }
 
     private companion object {
+        const val MIN_SUSPENSION_MS = 3_000L
         const val MAX_ATTEMPTS = 4
         const val SETTLE_MS = 300L
         const val COOLDOWN_MS = 1_500L

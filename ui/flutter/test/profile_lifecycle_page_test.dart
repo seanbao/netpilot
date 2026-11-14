@@ -31,6 +31,7 @@ import 'package:netpilot/bridge/gen/netpilot/v1/common.pb.dart' as common;
 import 'package:netpilot/bridge/models.dart';
 import 'package:netpilot/bridge/netpilot_bridge.dart';
 import 'package:netpilot/bridge/target_operation_intent_models.dart';
+import 'package:netpilot/bridge/subscription_url_prefill.dart';
 import 'package:netpilot/config/config_widgets.dart';
 import 'package:netpilot/design/netpilot_qr_code.dart';
 import 'package:netpilot/profile/profile_lifecycle_page.dart';
@@ -143,12 +144,33 @@ void main() {
         final zh = language == AppLanguage.zh;
         final url = 'https://feed.example/订阅?key=${'a1%2B' * 32}';
         final writes = <String>[];
+        // The older Android path has no sensitive clipboard writer.
+        const privacy = BasicMessageChannel<Object?>(
+            'netpilot/android-subscription-privacy', StandardMessageCodec());
+        final messenger = tester.binding.defaultBinaryMessenger;
+        messenger.setMockDecodedMessageHandler(privacy, (_) async => false);
+        addTearDown(() => messenger.setMockDecodedMessageHandler(privacy, null));
         _mockClipboard(() async => null, onWrite: writes.add);
         final h = _Harness(language: language);
         await h.mount(tester,
             creationSource: ProfileCreationSource.subscription, scale: scale);
         final field = find.byKey(const Key('subscription-import-url'));
         final show = find.byKey(const Key('subscription-show-qr'));
+        for (final port in [
+          '0',
+          '65536',
+          '-1',
+          'oops',
+          '999999999999',
+          '9' * 80
+        ]) {
+          final malformed = 'https://feed.example:$port/sub';
+          expect(subscriptionPrefillUri(malformed), isNull);
+          await tester.enterText(field, malformed);
+          await _frame(tester);
+          expect(tester.takeException(), isNull);
+          expect(show, findsNothing);
+        }
         await tester.enterText(field, 'http://feed.example/invalid');
         await _frame(tester);
         expect(show, findsNothing);
@@ -189,7 +211,16 @@ void main() {
     const saved = 'https://example.com/private?key=fixture%2Btoken';
     h.client.subscriptionUrl = saved;
     final writes = <String>[];
-    _mockClipboard(() async => null, onWrite: writes.add);
+    const privacy = BasicMessageChannel<Object?>(
+        'netpilot/android-subscription-privacy', StandardMessageCodec());
+    final calls = <Object?>[];
+    final messenger = tester.binding.defaultBinaryMessenger;
+    messenger.setMockDecodedMessageHandler(privacy, (message) async {
+      calls.add(message);
+      if (message case ['copySensitive', String text]) writes.add(text);
+      return true;
+    });
+    addTearDown(() => messenger.setMockDecodedMessageHandler(privacy, null));
     await h.mount(tester);
     expect(find.textContaining('fixture%2Btoken'), findsNothing);
     final show = find.byKey(const Key('subscription-show-qr'));
@@ -200,11 +231,16 @@ void main() {
     await tester.tap(find.text('Copy URL'));
     await tester.pumpAndSettle();
     expect(writes, [saved]);
+    expect(calls, [
+      ['secureWindow', true],
+      ['secureWindow', false],
+      ['copySensitive', saved],
+    ]);
     final edit = find.text('Edit URL');
     await h.reveal(tester, edit);
     await tester.tap(edit);
     await _frame(tester);
-    final edited = 'https://example.com/?key=${'a' * 3000}';
+    final edited = 'https://example.com/?key='.padRight(667, 'a');
     await tester.enterText(find.byType(TextField), edited);
     await tester.pumpAndSettle();
     final editShare =

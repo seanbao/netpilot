@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net"
 	"net/netip"
+	"sync/atomic"
 	"testing"
 
 	C "github.com/metacubex/mihomo/constant"
@@ -97,10 +98,14 @@ func TestAndroidOwnerUDPKeyBindsEachPacketToAppAndOriginalTarget(t *testing.T) {
 		calls++
 		return uid, "com.example.app"
 	})
+	out := make(chan C.PacketAdapter)
+	dispatch := func(p C.PacketAdapter) { out <- p }
 	packet := func(port uint16) (C.PacketAdapter, bool) {
 		metadata := androidOwnerTestMetadata(C.UDP)
 		metadata.DstPort = port
-		return bindAndroidOwnerPacket(C.NewPacketAdapter(androidOwnerTestPacket{}, metadata))
+		enqueueAndroidOwnerPacket(C.NewPacketAdapter(androidOwnerTestPacket{drop: func() { out <- nil }}, metadata), dispatch)
+		p := <-out
+		return p, p != nil
 	}
 	first, ok := packet(443)
 	if !ok || !first.Metadata().AndroidOwnerVerified || first.Metadata().Uid != uid {
@@ -116,6 +121,55 @@ func TestAndroidOwnerUDPKeyBindsEachPacketToAppAndOriginalTarget(t *testing.T) {
 	uid = 0
 	if unknown, admitted := packet(443); admitted || unknown != nil {
 		t.Fatal("UDP packet without an exact UID joined an older association")
+	}
+}
+
+func TestAndroidUDPOwnerBatchesBurstsOutsideSharedWorkers(t *testing.T) {
+	started, release := make(chan struct{}), make(chan struct{})
+	var calls atomic.Uint32
+	SetAndroidConnectionOwnerResolver(func(_ context.Context, _ C.NetWork, _, to netip.AddrPort) (uint32, string) {
+		if to.Port() == 444 {
+			return 19, ""
+		}
+		n := calls.Add(1)
+		if n == 1 {
+			close(started)
+			<-release
+		}
+		return n, ""
+	})
+	defer SetAndroidConnectionOwnerResolver(nil)
+	results := make(chan C.PacketAdapter, queueCapacity+3)
+	dispatch := func(p C.PacketAdapter) { results <- p }
+	send := func(port uint16) {
+		m := androidOwnerTestMetadata(C.UDP)
+		m.DstPort = port
+		enqueueAndroidOwnerPacket(C.NewPacketAdapter(androidOwnerTestPacket{drop: func() { results <- nil }}, m), dispatch)
+	}
+	send(443)
+	<-started
+	for i := 0; i <= queueCapacity; i++ {
+		send(443)
+	}
+	if p := <-results; p != nil {
+		t.Fatal("overfull flow was not dropped")
+	}
+	send(444)
+	if p := <-results; p == nil || p.Metadata().Uid != 19 {
+		t.Fatal("unrelated flow stalled")
+	}
+	close(release)
+	for i := 0; i <= queueCapacity; i++ {
+		want := uint32(2)
+		if i == 0 {
+			want = 1
+		}
+		if p := <-results; p == nil || p.Metadata().Uid != want {
+			t.Fatal("flow order or ownership changed")
+		}
+	}
+	if calls.Load() != 2 {
+		t.Fatal("burst did not share its owner lookup")
 	}
 }
 
@@ -141,7 +195,12 @@ func (rule androidOwnerUnexpectedFallbackTestRule) Match(*C.Metadata, C.RuleMatc
 	return false, ""
 }
 
-type androidOwnerTestPacket struct{ C.UDPPacket }
+type androidOwnerTestPacket struct {
+	C.UDPPacket
+	drop func()
+}
+
+func (p androidOwnerTestPacket) Drop() { p.drop() }
 
 func (androidOwnerTestPacket) LocalAddr() net.Addr {
 	return &net.UDPAddr{IP: net.ParseIP("172.19.0.1"), Port: 49152}

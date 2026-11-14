@@ -11,6 +11,25 @@ import org.junit.Test
 
 class AndroidUnderlaySelfHealCoordinatorTest {
     @Test
+    fun sameHandleRecoveryRequiresThreeSecondsOfBlockedOrSuspendedTime() {
+        for (reason in listOf(Invalidation.BLOCKED, Invalidation.SUSPENDED)) {
+            for (duration in listOf(2_999L, 3_000L)) {
+                val fixture = Fixture()
+                fixture.commit(101, Transport.CELLULAR)
+                fixture.coordinator.onRouteInvalidated(reason)
+                fixture.scheduler.advanceBy(2_000)
+                fixture.coordinator.onRouteInvalidated(reason)
+                fixture.scheduler.advanceBy(duration - 2_000)
+                fixture.coordinator.onRouteInvalidated(Invalidation.UNVALIDATED)
+                fixture.scheduler.advanceBy(5_000)
+                fixture.commit(101, Transport.CELLULAR)
+                fixture.scheduler.advanceBy(300)
+                assertEquals("$reason for $duration ms", if (duration >= 3_000) listOf(1) else emptyList<Int>(), fixture.closed)
+            }
+        }
+    }
+
+    @Test
     fun initialUnderlayAndSameHandleCapabilityChangesNeverScheduleAFlush() {
         val fixture = Fixture()
         fixture.coordinator.onRouteInvalidated(Invalidation.CALLBACK_UNAVAILABLE)

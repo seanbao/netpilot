@@ -18,11 +18,12 @@ class NetPilotQrMatrix {
   factory NetPilotQrMatrix.encode(String text) =>
       tryEncode(text) ?? (throw ArgumentError('Text exceeds QR capacity'));
 
-  static NetPilotQrMatrix? tryEncode(String text) {
+  static NetPilotQrMatrix? tryEncode(String text, {int maxVersion = 40}) {
     final bytes = utf8.encode(text);
     final utf8Eci = bytes.any((byte) => byte >= 0x80);
     for (final (index, layout) in _blockLayouts.indexed) {
       final version = index + 1;
+      if (version > maxVersion) break;
       final longCount = version >= 10;
       final headerBytes = (utf8Eci ? 3 : 2) + (longCount ? 1 : 0);
       final (blocks, capacity, eccPerBlock) = layout;

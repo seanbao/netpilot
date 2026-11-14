@@ -13,6 +13,19 @@ import org.junit.Test
 
 class AndroidLaunchHandoffParserTest {
     @Test
+    fun `scan trims padding and install schemes preserve literal and escaped plus`() {
+        for (scheme in listOf("CLASH", "NetPilot")) {
+            val link = "$scheme://install-config?url=https%3A%2F%2Fexample.com%2Fsub%3Fk%3Da+b%2Bc"
+            val result = AndroidLaunchHandoffParser.scannedSubscription("  $link\n") as AndroidLaunchHandoff.Subscription
+            assertEquals("https://example.com/sub?k=a+b+c", result.url)
+            for (suffix in listOf("&name=50%", "&name=%G0", "&name=%0")) {
+                assertEquals(AndroidLaunchHandoff.Error.INVALID_SUBSCRIPTION, AndroidLaunchHandoffParser.subscription(link + suffix))
+                assertEquals(AndroidQrScanResult.Hint.InvalidLink, AndroidLaunchHandoffParser.scannedSubscription(link + suffix))
+            }
+        }
+    }
+
+    @Test
     fun `clash install link preserves the decoded URL and Unicode name`() {
         val url = "https://example.com/sub?token=a%2Bb&mode=full"
         val result = AndroidLaunchHandoffParser.subscription(
@@ -205,5 +218,5 @@ class AndroidLaunchHandoffParserTest {
     private fun installLink(scheme: String, url: String, name: String? = null): String =
         "$scheme://install-config?url=${encode(url)}" + (name?.let { "&name=${encode(it)}" } ?: "")
 
-    private fun encode(value: String): String = URLEncoder.encode(value, Charsets.UTF_8.name())
+    private fun encode(value: String): String = URLEncoder.encode(value, Charsets.UTF_8.name()).replace("+", "%20")
 }

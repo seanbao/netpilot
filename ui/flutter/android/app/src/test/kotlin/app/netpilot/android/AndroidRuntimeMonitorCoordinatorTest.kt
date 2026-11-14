@@ -13,6 +13,24 @@ import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 
 class AndroidRuntimeMonitorCoordinatorTest {
+    @Test fun `overlapping telemetry reads return only the last sample from the requested owner and producer`() {
+        val polls = AndroidTelemetryPolls()
+        val first = mapOf("producerEpoch" to "first", "capturedMs" to 1)
+        val second = mapOf("producerEpoch" to "second", "capturedMs" to 2)
+        fun poll(epoch: String) =
+            polls.read(epoch) { error("started a concurrent native read") }
+        assertEquals(first, polls.read("first") {
+            assertNull(poll("first"))
+            first
+        })
+        assertEquals(second, polls.read("second") {
+            assertSame(first, poll("first"))
+            assertNull(poll("second"))
+            assertNull(poll(""))
+            second
+        })
+    }
+
     @Test fun `bulk close cannot mutate a stopped or replacement producer even in the same session`() {
         val coordinator = MonitorCoordinatorFixture().coordinator
         val request = request()

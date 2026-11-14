@@ -1,5 +1,6 @@
 package app.netpilot.android
 
+import android.app.ActivityOptions
 import android.app.KeyguardManager
 import android.app.PendingIntent
 import android.appwidget.AppWidgetManager
@@ -8,7 +9,11 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.widget.Toast
 
 /** Launcher entry point. The system delivers updates and only our immutable intent can toggle. */
 class NetpilotAppWidgetProvider : AppWidgetProvider() {
@@ -51,6 +56,7 @@ class NetpilotAppWidgetProvider : AppWidgetProvider() {
         if (!mayToggle) return
 
         val pending = goAsync()
+        val main = Handler(Looper.getMainLooper())
         val accepted = AndroidQuickSettingsTileProcessRuntime.submitToggle(
             action = {
                 if (application.isWidgetDeviceLocked()) {
@@ -65,24 +71,50 @@ class NetpilotAppWidgetProvider : AppWidgetProvider() {
                     logWidgetFailure("handle widget action", failure)
                     AndroidQuickSettingsTileToggleResult.OpenApp(AndroidQuickSettingsTileOpenAppReason.ActionFailed)
                 }
-                AndroidAppWidgetControl.finishClick(
-                    outcome,
-                    refreshAll = { finish -> AndroidAppWidgetUpdater.request(application, force = true, finish = finish) },
-                    openApp = {
-                        try {
-                            if (!application.isWidgetDeviceLocked()) {
-                                AndroidAppWidgetUpdater.request(application)
-                                application.startActivity(openAppIntent(application))
+                main.post {
+                    AndroidAppWidgetControl.finishClick(
+                        outcome,
+                        refreshAll = { finish -> AndroidAppWidgetUpdater.request(application, force = true, finish = finish) },
+                        openApp = { open ->
+                            val message = if (open.failure.isAndroidManagedStopRejection())
+                                R.string.vpn_android_always_on_stop else open.reason.messageResource()
+                            Toast.makeText(application, message, Toast.LENGTH_SHORT).show()
+                            try {
+                                if (!application.isWidgetDeviceLocked()) {
+                                    AndroidAppWidgetUpdater.request(application)
+                                    openFromWidget(application, id)
+                                }
+                            } catch (failure: Exception) {
+                                logWidgetFailure("open NetPilot from widget", failure)
                             }
-                        } catch (failure: RuntimeException) {
-                            logWidgetFailure("open NetPilot from widget", failure)
-                        }
-                    },
-                    finish = pending::finish,
-                )
+                        },
+                        finish = pending::finish,
+                    )
+                }
             },
         )
-        if (!accepted) pending.finish()
+        if (!accepted) {
+            main.post {
+                Toast.makeText(application, R.string.quick_settings_tile_busy_message, Toast.LENGTH_SHORT).show()
+                pending.finish()
+            }
+        }
+    }
+
+    private fun openFromWidget(context: Context, id: Int) {
+        val intent = openAppIntent(context)
+        if (Build.VERSION.SDK_INT < 34) {
+            context.startActivity(intent)
+            return
+        }
+        // Only this process sends this immutable, explicit activity intent in response to a tap.
+        val pending = PendingIntent.getActivity(context, id, intent, PendingIntent.FLAG_IMMUTABLE)
+        val options = ActivityOptions.makeBasic().apply {
+            @Suppress("DEPRECATION")
+            setPendingIntentBackgroundActivityStartMode(if (Build.VERSION.SDK_INT >= 36)
+                ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOW_ALWAYS else ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED)
+        }
+        pending.send(context, 0, null, null, null, null, options.toBundle())
     }
 
     private fun Context.isWidgetDeviceLocked(): Boolean {

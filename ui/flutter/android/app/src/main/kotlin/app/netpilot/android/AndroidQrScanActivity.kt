@@ -24,6 +24,8 @@ import android.os.HandlerThread
 import android.os.Looper
 import android.provider.MediaStore
 import android.view.Gravity
+import android.view.GestureDetector
+import android.view.MotionEvent
 import android.view.TextureView
 import android.view.View
 import android.view.WindowInsets
@@ -339,7 +341,18 @@ class AndroidQrScanActivity : Activity(), TextureView.SurfaceTextureListener {
                 setOnClickListener { finish() }
             }, LinearLayout.LayoutParams(dp(48), dp(48)))
         }
-        texture = TextureView(localized).also { it.surfaceTextureListener = this }
+        texture = TextureView(localized).also { view ->
+            view.surfaceTextureListener = this
+            val taps = GestureDetector(localized, object : GestureDetector.SimpleOnGestureListener() {
+                override fun onDown(e: MotionEvent) = true
+                override fun onSingleTapUp(e: MotionEvent): Boolean {
+                    camera?.tapToFocus(e.x, e.y)
+                    view.performClick()
+                    return true
+                }
+            })
+            view.setOnTouchListener { _, event -> taps.onTouchEvent(event) }
+        }
         val viewfinder = FrameLayout(localized).apply {
             setBackgroundColor(0xffdce8f6.toInt())
             addView(texture, FrameLayout.LayoutParams(-1, -1))

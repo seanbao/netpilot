@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:ui' show AppExitType;
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
 import 'android_launch_handoff.dart';
@@ -13,8 +14,26 @@ import 'models/runtime_models.dart'
 
 /// Platform clipboard access shares the bridge boundary. Call only after an
 /// explicit copy action; this never reads or changes Core configuration.
-Future<void> writePlatformClipboardText(String text) =>
-    Clipboard.setData(ClipboardData(text: text));
+Future<void> writePlatformClipboardText(String text,
+    {bool sensitive = false}) async {
+  if (sensitive && _androidSubscriptionWindow) {
+    final result = await _subscriptionPrivacy.send(['copySensitive', text]);
+    if (result == true) return;
+    if (result == 'denied') throw StateError('Clipboard unavailable');
+  }
+  await Clipboard.setData(ClipboardData(text: text));
+}
+
+const _subscriptionPrivacy = BasicMessageChannel<Object?>(
+    'netpilot/android-subscription-privacy', StandardMessageCodec());
+bool get _androidSubscriptionWindow =>
+    !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
+
+Future<void> setSubscriptionWindowSecure(bool secure) async {
+  if (_androidSubscriptionWindow) {
+    await _subscriptionPrivacy.send(['secureWindow', secure]);
+  }
+}
 
 /// Call only while presenting an import form the user opened.
 Future<String?> readPlatformClipboardText() async =>
@@ -449,7 +468,7 @@ class NetPilotAndroidInspections implements NetPilotRuntimeInspections {
       {RuntimeEvidenceOwner? owner}) async {
     if (owner == null) return null;
     final response = await _inspect(
-        ['liveConnectionTelemetry', ..._connectionOwner(owner)],
+        ['liveConnectionTelemetry', ..._connectionOwner(owner), ownerEpoch],
         const Duration(seconds: 2));
     final sample = AndroidLiveConnectionTelemetry.decode(response);
     return ownerEpoch.isEmpty || sample?.producerEpoch == ownerEpoch

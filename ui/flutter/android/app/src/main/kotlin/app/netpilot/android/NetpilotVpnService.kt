@@ -1508,7 +1508,7 @@ class NetpilotVpnService : VpnService() {
             createSelfHeal = {
                 AndroidUnderlaySelfHealCoordinator(
                     scheduler = AndroidUnderlaySelfHealWorker,
-                    nowMs = SystemClock::uptimeMillis,
+                    nowMs = SystemClock::elapsedRealtime,
                     captureConnectionClose = {
                         Mihomo.captureUnderlayConnectionCutoff()?.let { it::closeStaleConnections }
                     },
@@ -4706,11 +4706,11 @@ class NetpilotVpnService : VpnService() {
     }
 
     internal fun readLiveConnectionTelemetryFromProcess(
-        expectedLease: AndroidVpnServiceOwnerLease,
-        request: AndroidLiveConnectionRequest,
-    ): AndroidLiveConnectionTelemetry? {
+        expectedLease: AndroidVpnServiceOwnerLease, request: AndroidLiveConnectionRequest,
+        expectedEpoch: String, present: (AndroidLiveConnectionTelemetry) -> Map<String, Any>,
+    ): Map<String, Any>? {
         if (instanceComposition.snapshot().ownerLease != expectedLease || activeService !== this) return null
-        val snapshot = runtimeMonitorCoordinator.readLiveConnectionTelemetry(request)
+        val snapshot = runtimeMonitorCoordinator.readLiveConnectionTelemetry(request, expectedEpoch, present)
         return snapshot.takeIf { instanceComposition.snapshot().ownerLease == expectedLease && activeService === this }
     }
 

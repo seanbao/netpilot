@@ -7,6 +7,7 @@ import (
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
+	"time"
 
 	C "github.com/metacubex/mihomo/constant"
 )
@@ -80,6 +81,39 @@ func TestUDPOwnerAlwaysRechecksReassignedTuple(t *testing.T) {
 	if p.calls.Load() != 4 {
 		t.Fatal("completed lookup was reused")
 	}
+}
+
+func TestStalledUDPOwnerExpiresWithoutReleasingBinderSlot(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		first, second := make(chan struct{}), make(chan struct{})
+		var started atomic.Int32
+		p := installOwnerTestPlatform(t, func() *ConnectionOwner {
+			if started.Add(1) == 1 {
+				<-first
+				return &ConnectionOwner{UID: 70}
+			}
+			<-second
+			return &ConnectionOwner{UID: 71}
+		})
+		results := make(chan uint32, 2)
+		look := func() { uid, _ := lookupTestOwner(C.UDP, 1000); results <- uid }
+		go look()
+		synctest.Wait()
+		time.Sleep(100 * time.Millisecond)
+		if uid := <-results; uid != 0 || len(androidConnectionOwnerSlots) != 1 {
+			t.Fatal("deadline must release the caller but retain the Binder slot")
+		}
+		go look()
+		synctest.Wait()
+		close(first)
+		synctest.Wait()
+		go look() // Must join the replacement even after the old Binder call returns.
+		synctest.Wait()
+		close(second)
+		if <-results != 71 || <-results != 71 || p.calls.Load() != 2 {
+			t.Fatal("replacement lookup was lost or an expired owner was returned")
+		}
+	})
 }
 
 func TestUDPOwnerInvalidationRejectsInflightResult(t *testing.T) {

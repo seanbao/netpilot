@@ -200,7 +200,7 @@ void main() {
     expect(find.byType(HomeLineDetails), findsOneWidget);
     await openConfirmation();
     await answer('Close all');
-    expect(find.text('Closed some connections. Others could not be closed.'),
+    expect(find.text('Could not confirm that all connections closed.'),
         findsOneWidget);
     expect(find.byType(HomeLineDetails), findsOneWidget);
     final before = reads;

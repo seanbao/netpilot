@@ -85,15 +85,57 @@ func (m *Manager) ActiveTrackers() []Tracker {
 	return trackers
 }
 
-func CloseTrackers(trackers []Tracker) (closed, failed int) {
-	for _, tracker := range trackers {
-		if err := tracker.Close(); err != nil {
-			failed++
-		} else {
-			closed++
-		}
+type TrackerCloseBatch struct {
+	mu                      sync.Mutex
+	closed, failed, pending int
+	done                    chan struct{}
+}
+
+func CloseTrackers(trackers []Tracker) *TrackerCloseBatch {
+	b := &TrackerCloseBatch{pending: len(trackers), done: make(chan struct{})}
+	if len(trackers) == 0 {
+		close(b.done)
+		return b
 	}
-	return
+	jobs := make(chan Tracker, len(trackers))
+	for _, t := range trackers {
+		jobs <- t
+	}
+	close(jobs)
+	for i := 0; i < 16 && i < len(trackers); i++ {
+		go func() {
+			for t := range jobs {
+				err := t.Close()
+				b.mu.Lock()
+				if err == nil {
+					b.closed++
+				} else {
+					b.failed++
+				}
+				b.pending--
+				if b.pending == 0 {
+					close(b.done)
+				}
+				b.mu.Unlock()
+			}
+		}()
+	}
+	return b
+}
+
+func (b *TrackerCloseBatch) Done() <-chan struct{} { return b.done }
+
+// Wait returns confirmed outcomes. Slow closes keep their original snapshot and worker slots.
+func (b *TrackerCloseBatch) Wait(timeout time.Duration) (closed, failed, pending int) {
+	timer := time.NewTimer(timeout)
+	defer timer.Stop()
+	select {
+	case <-b.done:
+	case <-timer.C:
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.closed, b.failed, b.pending
 }
 
 func (m *Manager) PushUploaded(size int64) {

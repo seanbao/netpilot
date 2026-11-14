@@ -29,23 +29,24 @@ func getConnections(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	conn, _, err := wsUpgrade(r, w)
-	if err != nil {
-		return
-	}
-
 	intervalStr := r.URL.Query().Get("interval")
-	interval := 1000
+	interval := time.Second
 	if intervalStr != "" {
-		t, err := strconv.Atoi(intervalStr)
-		if err != nil {
+		ms, err := strconv.ParseInt(intervalStr, 10, 64)
+		if err != nil || ms <= 0 || ms > (1<<63-1)/int64(time.Millisecond) {
 			render.Status(r, http.StatusBadRequest)
 			render.JSON(w, r, ErrBadRequest)
 			return
 		}
 
-		interval = t
+		interval = time.Duration(ms) * time.Millisecond
 	}
+
+	conn, _, err := wsUpgrade(r, w)
+	if err != nil {
+		return
+	}
+	defer conn.Close()
 
 	buf := &bytes.Buffer{}
 	sendSnapshot := func() error {
@@ -62,11 +63,16 @@ func getConnections(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	tick := time.NewTicker(time.Millisecond * time.Duration(interval))
+	tick := time.NewTicker(interval)
 	defer tick.Stop()
-	for range tick.C {
-		if err := sendSnapshot(); err != nil {
-			break
+	for {
+		select {
+		case <-r.Context().Done():
+			return
+		case <-tick.C:
+			if err := sendSnapshot(); err != nil {
+				return
+			}
 		}
 	}
 }
@@ -87,7 +93,12 @@ func closeConnection(w http.ResponseWriter, r *http.Request) {
 }
 
 func closeAllConnections(w http.ResponseWriter, r *http.Request) {
-	_, failed := statistic.CloseTrackers(statistic.DefaultManager.ActiveTrackers())
+	_, failed, pending := statistic.CloseTrackers(statistic.DefaultManager.ActiveTrackers()).Wait(2500 * time.Millisecond)
+	if pending > 0 {
+		render.Status(r, http.StatusAccepted)
+		render.JSON(w, r, render.M{"pending": pending, "failed": failed})
+		return
+	}
 	if failed > 0 {
 		render.Status(r, http.StatusInternalServerError)
 		render.JSON(w, r, newError(fmt.Sprintf("Could not close %d connections", failed)))

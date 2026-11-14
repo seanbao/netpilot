@@ -28,16 +28,21 @@ Uri? subscriptionPrefillUri(String text) {
       authority.endsWith(':')) {
     return null;
   }
-  final uri = Uri.tryParse(text);
-  if (uri == null ||
-      (uri.scheme != 'https' && uri.scheme != 'http') ||
-      !uri.hasAuthority ||
-      uri.authority.contains('@') ||
-      uri.hasFragment ||
-      (uri.hasPort && (uri.port < 1 || uri.port > 65535))) {
+  try {
+    final uri = Uri.tryParse(text);
+    if (uri == null ||
+        (uri.scheme != 'https' && uri.scheme != 'http') ||
+        !uri.hasAuthority ||
+        uri.authority.contains('@') ||
+        uri.hasFragment ||
+        uri.port < 1 ||
+        uri.port > 65535) {
+      return null;
+    }
+    final host = uri.host;
+    final safeHost = host.contains(':') ? _safeIpv6Host : _safeHost;
+    return safeHost.hasMatch(host) ? uri : null;
+  } on FormatException {
     return null;
   }
-  final host = uri.host;
-  final safeHost = host.contains(':') ? _safeIpv6Host : _safeHost;
-  return safeHost.hasMatch(host) ? uri : null;
 }

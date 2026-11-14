@@ -175,12 +175,21 @@ func serveController(server *http.Server, listener net.Listener) error {
 
 // Publish the listener under controllerMu; only the serving loop is asynchronous.
 func launchController(server *http.Server, listener net.Listener, name string) func() {
+	sockets := &controllerSockets{active: make(map[net.Conn]struct{})}
+	ctx, cancel := context.WithCancel(context.WithValue(context.Background(), controllerSocketsKey{}, sockets))
+	server.BaseContext = func(net.Listener) context.Context { return ctx }
+	retire := func() {
+		cancel()
+		sockets.retire()
+	}
 	go func() {
+		defer retire()
 		if err := serveController(server, listener); err != nil {
 			log.Errorln("%s serve error: %s", name, err)
 		}
 	}()
 	return func() {
+		retire()
 		_ = server.Close()
 		// A replacement may arrive before Serve registers its listener.
 		_ = listener.Close()
@@ -392,6 +401,7 @@ func traffic(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return
 		}
+		defer wsConn.Close()
 	}
 
 	if wsConn == nil {
@@ -438,6 +448,7 @@ func memory(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return
 		}
+		defer wsConn.Close()
 	}
 
 	if wsConn == nil {
@@ -521,6 +532,7 @@ func getLogs(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			return
 		}
+		defer wsConn.Close()
 	}
 
 	if wsConn == nil {
@@ -543,7 +555,17 @@ func getLogs(w http.ResponseWriter, r *http.Request) {
 		close(ch)
 	}()
 
-	for logM := range ch {
+	for {
+		var logM log.Event
+		select {
+		case <-r.Context().Done():
+			return
+		case event, ok := <-ch:
+			if !ok {
+				return
+			}
+			logM = event
+		}
 		if logM.LogLevel < level {
 			continue
 		}
