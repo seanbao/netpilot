@@ -1638,6 +1638,8 @@ void main() {
     await tester.enterText(find.byType(TextField), source.path);
     await submit('Save');
     expect(source.readAsStringSync(), 'mode: rule\n');
+    expect(find.text('File already exists. Choose a new filename.'),
+        findsOneWidget);
     expect(find.byType(DesktopFileDialog), findsOneWidget);
     await tester.enterText(find.byType(TextField), dest.path);
     await submit('Save');

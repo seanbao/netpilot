@@ -79,6 +79,8 @@ class DesktopProtectedInstallRequired implements Exception {
       'Install the complete NetPilot bundle in a protected Program Files directory.';
 }
 
+typedef DesktopFileSelection = ({String path, bool allowOverwrite});
+
 class DesktopWindowTransport {
   const DesktopWindowTransport({required this.name, this.messenger});
   final String name;
@@ -121,12 +123,27 @@ class DesktopWindowTransport {
   }
 
   /// A missing picker returns null. A user cancellation returns an empty path.
-  Future<String?> chooseFile(String? suggestedSavePath) async {
+  Future<DesktopFileSelection?> chooseFile(String? suggestedSavePath) async {
     final reply = await _send(
         suggestedSavePath == null ? 'pickFile' : 'saveFile', suggestedSavePath);
     if (reply == null) return null;
     try {
-      return (_codec.decodeEnvelope(reply) as String?) ?? '';
+      final value = _codec.decodeEnvelope(reply);
+      if (value
+          case {
+            'path': final String path,
+            'allowOverwrite': final bool replace
+          }) {
+        return (
+          path: path,
+          allowOverwrite: suggestedSavePath != null && replace
+        );
+      }
+      // Older native pickers return a path without replacement consent.
+      if (value is String || value == null) {
+        return (path: value as String? ?? '', allowOverwrite: false);
+      }
+      return null;
     } on PlatformException {
       return null;
     }

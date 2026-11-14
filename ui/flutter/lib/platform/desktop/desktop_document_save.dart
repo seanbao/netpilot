@@ -9,18 +9,20 @@ import 'package:flutter/foundation.dart' show visibleForTesting;
 
 /// A Linux save chooser can authorize replacement of an existing document.
 Future<File> saveDesktopDocument(File file, String text,
-    {bool pickedForSave = false}) async {
+    {bool pickedForSave = false, bool allowOverwrite = false}) async {
   final path = file.absolute.path;
-  await Isolate.run(() =>
-      stageAndPublishDesktopDocument(path, text, pickedForSave: pickedForSave));
+  await Isolate.run(() => stageAndPublishDesktopDocument(path, text,
+      pickedForSave: pickedForSave, allowOverwrite: allowOverwrite));
   return file;
 }
 
 @visibleForTesting
 void stageAndPublishDesktopDocument(String path, String text,
     {void Function()? beforePublish,
+    void Function(int)? beforeWrite,
     bool allowAnonymousFile = true,
     bool pickedForSave = false,
+    bool allowOverwrite = false,
     String? runtimeDirectory}) {
   if (path.contains('\x00')) {
     throw FileSystemException('Invalid export path', path);
@@ -35,6 +37,8 @@ void stageAndPublishDesktopDocument(String path, String text,
       _savePosix(path, data, bytes.length, arena, beforePublish,
           allowAnonymousFile: allowAnonymousFile,
           pickedForSave: pickedForSave,
+          allowOverwrite: allowOverwrite,
+          beforeWrite: beforeWrite,
           runtimeDirectory: runtimeDirectory);
     }
   });
@@ -43,15 +47,36 @@ void stageAndPublishDesktopDocument(String path, String text,
 final _libc = DynamicLibrary.process();
 typedef _FdOp = Int32 Function(Int32);
 
-Never _posixError(String operation, String path) {
+final class _PortalReplacementUnavailable extends FileSystemException {
+  _PortalReplacementUnavailable(String path, OSError cause)
+      : super('Atomic replacement is unavailable', path, cause);
+}
+
+String desktopSaveError(FileSystemException error, bool zh) {
+  if (error is _PortalReplacementUnavailable) {
+    return zh
+        ? '此位置无法安全替换原文件。请选择新文件名。'
+        : 'This location cannot replace the original safely. Choose a new filename.';
+  }
+  final code = error.osError?.errorCode;
+  if (Platform.isWindows ? (code == 80 || code == 183) : code == 17) {
+    return zh
+        ? '文件已存在。请选择新文件名。'
+        : 'File already exists. Choose a new filename.';
+  }
+  return error.osError?.message ?? error.message;
+}
+
+Never _posixError(String operation, String path, {bool portalReplace = false}) {
   final errno = _libc
       .lookupFunction<Pointer<Int32> Function(), Pointer<Int32> Function()>(
           Platform.isMacOS ? '__error' : '__errno_location')();
   final code = errno.value;
   final strerror = _libc.lookupFunction<Pointer<Utf8> Function(Int32),
       Pointer<Utf8> Function(int)>('strerror');
-  throw FileSystemException(
-      operation, path, OSError(strerror(code).toDartString(), code));
+  final cause = OSError(strerror(code).toDartString(), code);
+  if (portalReplace) throw _PortalReplacementUnavailable(path, cause);
+  throw FileSystemException(operation, path, cause);
 }
 
 final _openAt = _libc.lookupFunction<
@@ -59,11 +84,13 @@ final _openAt = _libc.lookupFunction<
     int Function(int, Pointer<Utf8>, int, int)>('openat');
 final _close = _libc.lookupFunction<_FdOp, int Function(int)>('close');
 
-void _writePosix(int fd, Pointer<Uint8> data, int length, String path) {
+void _writePosix(int fd, Pointer<Uint8> data, int length, String path,
+    void Function(int)? beforeWrite) {
   final write = _libc.lookupFunction<
       IntPtr Function(Int32, Pointer<Uint8>, Size),
       int Function(int, Pointer<Uint8>, int)>('write');
   final sync = _libc.lookupFunction<_FdOp, int Function(int)>('fsync');
+  beforeWrite?.call(fd);
   var offset = 0;
   while (offset < length) {
     final n = write(fd, data + offset, length - offset);
@@ -96,32 +123,12 @@ bool _singleFileGrant(String path, String? runtimeDirectory) {
   return false;
 }
 
-void _writePortalDocument(String path, Pointer<Utf8> target,
-    Pointer<Uint8> data, int length, int noFollow, int closeOnExec) {
-  // A single-file grant permits access to this name only. Pin the file before
-  // truncation so that even a link substituted during the save is refused.
-  const writeCreateNonblock = 0x841; // O_WRONLY | O_CREAT | O_NONBLOCK
-  final fd =
-      _openAt(-1, target, writeCreateNonblock | noFollow | closeOnExec, 0x180);
-  if (fd < 0) _posixError('Open selected document', path);
-  try {
-    if (FileSystemEntity.typeSync('/proc/self/fd/$fd') !=
-        FileSystemEntityType.file) {
-      throw FileSystemException('Expected a regular document', path);
-    }
-    final truncate = _libc.lookupFunction<Int32 Function(Int32, IntPtr),
-        int Function(int, int)>('ftruncate');
-    if (truncate(fd, 0) != 0) _posixError('Truncate selected document', path);
-    _writePosix(fd, data, length, path);
-  } finally {
-    if (_close(fd) != 0) _posixError('Close selected document', path);
-  }
-}
-
 void _savePosix(String path, Pointer<Uint8> data, int length, Arena arena,
     void Function()? beforePublish,
     {required bool allowAnonymousFile,
     required bool pickedForSave,
+    required bool allowOverwrite,
+    required void Function(int)? beforeWrite,
     required String? runtimeDirectory}) {
   final parent = File(path).parent;
   final target = path.toNativeUtf8(allocator: arena);
@@ -131,27 +138,21 @@ void _savePosix(String path, Pointer<Uint8> data, int length, Arena arena,
   final noFollow = Platform.isMacOS ? 0x100 : (arm ? 0x8000 : 0x20000);
   final closeOnExec = Platform.isMacOS ? 0x1000000 : 0x80000;
   final selected = Platform.isLinux && pickedForSave;
-  if (selected && _singleFileGrant(path, runtimeDirectory)) {
-    beforePublish?.call();
-    _writePortalDocument(path, target, data, length, noFollow, closeOnExec);
-    return;
-  }
-  final existing = selected
-      ? FileSystemEntity.typeSync(path, followLinks: false)
-      : FileSystemEntityType.notFound;
-  if (existing != FileSystemEntityType.notFound &&
-      existing != FileSystemEntityType.file) {
+  final portal = selected && _singleFileGrant(path, runtimeDirectory);
+  final replace = selected && allowOverwrite;
+  if (replace &&
+      FileSystemEntity.typeSync(path, followLinks: false) !=
+          FileSystemEntityType.file) {
     throw FileSystemException('Expected a regular document', path);
   }
-  final replace = existing == FileSystemEntityType.file;
-  if (Platform.isLinux && allowAnonymousFile && !replace) {
+  if (Platform.isLinux && allowAnonymousFile && !replace && !portal) {
     // O_TMPFILE | O_WRONLY: an unnamed private inode on this volume. Closing
     // its only descriptor also cleans up a failed or interrupted export.
     final fd = _openAt(-1, parent.path.toNativeUtf8(allocator: arena),
         0x400001 | directoryFlag | closeOnExec, privateMode);
     if (fd >= 0) {
       try {
-        _writePosix(fd, data, length, path);
+        _writePosix(fd, data, length, path, beforeWrite);
         beforePublish?.call();
         final link = _libc.lookupFunction<
             Int32 Function(Int32, Pointer<Utf8>, Int32, Pointer<Utf8>, Int32),
@@ -170,14 +171,19 @@ void _savePosix(String path, Pointer<Uint8> data, int length, Arena arena,
     }
   }
 
-  // macOS and volumes without anonymous files use a mode-0700 mkdtemp
-  // directory. Pin it for file creation, publication and failure cleanup.
-  final stage = parent.createTempSync('.netpilot-save-');
+  // A document portal accepts a sibling temporary file but need not allow
+  // subdirectories. Elsewhere keep the staging file in a private directory.
+  final stage = portal ? parent : parent.createTempSync('.netpilot-save-');
   final stageName = stage.path.toNativeUtf8(allocator: arena);
-  final name = 'document'.toNativeUtf8(allocator: arena);
-  final directory =
-      _openAt(-1, stageName, directoryFlag | noFollow | closeOnExec, 0);
-  if (directory < 0) _posixError('Open private export directory', stage.path);
+  final name =
+      (portal ? _stagingName() : 'document').toNativeUtf8(allocator: arena);
+  // O_PATH can pin a portal directory with search-only permissions.
+  final directory = _openAt(-1, stageName,
+      directoryFlag | noFollow | closeOnExec | (portal ? 0x200000 : 0), 0);
+  if (directory < 0) {
+    _posixError('Open export directory', stage.path,
+        portalReplace: portal && replace);
+  }
   final unlink = _libc.lookupFunction<
       Int32 Function(Int32, Pointer<Utf8>, Int32),
       int Function(int, Pointer<Utf8>, int)>('unlinkat');
@@ -187,16 +193,19 @@ void _savePosix(String path, Pointer<Uint8> data, int length, Arena arena,
   try {
     final chmod = _libc.lookupFunction<Int32 Function(Int32, Uint32),
         int Function(int, int)>('fchmod');
-    if (chmod(directory, 0x1c0) != 0) {
+    if (!portal && chmod(directory, 0x1c0) != 0) {
       _posixError('Secure private export directory', stage.path);
     }
     final flags =
         Platform.isMacOS ? 0x0a01 : 0x00c1; // O_WRONLY | O_CREAT | O_EXCL
     final fd = _openAt(directory, name, flags | closeOnExec, privateMode);
-    if (fd < 0) _posixError('Create staging file', path);
+    if (fd < 0) {
+      _posixError('Create staging file', path,
+          portalReplace: portal && replace);
+    }
     owned = true;
     try {
-      _writePosix(fd, data, length, path);
+      _writePosix(fd, data, length, path, beforeWrite);
     } finally {
       if (_close(fd) != 0) _posixError('Close staging file', path);
     }
@@ -213,22 +222,33 @@ void _savePosix(String path, Pointer<Uint8> data, int length, Arena arena,
     }
     // An unoccupied name still requires RENAME_EXCL / RENAME_NOREPLACE.
     final renameFlags = replace ? 0 : (Platform.isMacOS ? 4 : 1);
-    if (rename(directory, name, -1, target, renameFlags) != 0) {
-      _posixError('Publish export', path);
+    final destDir = portal ? directory : -1;
+    final destName = portal
+        ? File(path).uri.pathSegments.last.toNativeUtf8(allocator: arena)
+        : target;
+    if (rename(directory, name, destDir, destName, renameFlags) != 0) {
+      _posixError('Publish export', path, portalReplace: portal && replace);
     }
     owned = false;
   } finally {
     try {
       if (owned && unlink(directory, name, 0) != 0) {
-        _posixError('Remove staging file', path);
+        _posixError('Remove staging file', path, portalReplace: portal && replace);
       }
     } finally {
       _close(directory);
-      if (rmdir(stageName) != 0) {
+      if (!portal && rmdir(stageName) != 0) {
         _posixError('Remove private export directory', stage.path);
       }
     }
   }
+}
+
+String _stagingName() {
+  final random = Random.secure();
+  final nonce = List.generate(
+      16, (_) => random.nextInt(256).toRadixString(16).padLeft(2, '0')).join();
+  return '.netpilot-save-$nonce';
 }
 
 final _kernel = DynamicLibrary.open('kernel32.dll');
@@ -299,11 +319,7 @@ void _saveWindows(String path, Pointer<Uint8> data, int length, Arena arena,
   final setInfo = _kernel.lookupFunction<
       Int32 Function(IntPtr, Int32, Pointer<Void>, Uint32),
       int Function(int, int, Pointer<Void>, int)>('SetFileInformationByHandle');
-  final random = Random.secure();
-  final nonce = List.generate(
-      16, (_) => random.nextInt(256).toRadixString(16).padLeft(2, '0')).join();
-  final stage =
-      File.fromUri(File(path).parent.uri.resolve('.netpilot-save-$nonce'));
+  final stage = File.fromUri(File(path).parent.uri.resolve(_stagingName()));
   // GENERIC_WRITE | DELETE, zero sharing, CREATE_NEW. No other handle can
   // read, replace, or delete the staging file before publication.
   final handle = create(stage.path.toNativeUtf16(allocator: arena), 0x40010000,

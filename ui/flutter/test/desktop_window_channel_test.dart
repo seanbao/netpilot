@@ -146,12 +146,25 @@ void main() {
       calls.add(call);
       return call.method == 'pickFile' ? path : '';
     });
-    expect(await transport.chooseFile(null), path);
-    expect(await transport.chooseFile(path), '');
+    expect(
+        await transport.chooseFile(null), (path: path, allowOverwrite: false));
+    expect(await transport.chooseFile(path), (path: '', allowOverwrite: false));
     expect(calls.map((call) => (call.method, call.arguments)),
         [('pickFile', null), ('saveFile', path)]);
     messenger.setMockMethodCallHandler(wire, (_) async => null);
-    expect(await transport.chooseFile(null), '');
+    expect(await transport.chooseFile(null), (path: '', allowOverwrite: false));
+    messenger.setMockMethodCallHandler(wire, (_) async => path);
+    expect(
+        await transport.chooseFile(path), (path: path, allowOverwrite: false));
+    for (final replace in [false, true]) {
+      messenger.setMockMethodCallHandler(
+          wire, (_) async => {'path': path, 'allowOverwrite': replace});
+      expect(await transport.chooseFile(path),
+          (path: path, allowOverwrite: replace));
+    }
+    messenger.setMockMethodCallHandler(
+        wire, (_) async => {'path': path, 'allowOverwrite': 'yes'});
+    expect(await transport.chooseFile(path), isNull);
     messenger.setMockMethodCallHandler(
         wire, (_) async => throw PlatformException(code: 'dialog_unavailable'));
     expect(await transport.chooseFile(null), isNull);

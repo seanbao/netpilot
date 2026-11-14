@@ -414,7 +414,17 @@ type nativeProxy struct{}
 
 // gsettings prints typed GVariant literals. Retain quotes and escapes verbatim
 // so an empty string, a boolean and a number each round-trip in their OS type.
-var gsettingsScalar = regexp.MustCompile(`^(?:'([^'\\\r\n]|\\.)*'|"([^"\\\r\n]|\\.)*"|-?[0-9]+|true|false)$`)
+const gsettingsString = `(?:'(?:[^'\\\r\n]|\\.)*'|"(?:[^"\\\r\n]|\\.)*")`
+
+var gsettingsScalar = regexp.MustCompile("^(?:" + gsettingsString + "|-?[0-9]+|true|false)$")
+var gsettingsStringArray = regexp.MustCompile(`^(?:@as )?\[(?:` + gsettingsString + `(?:, ` + gsettingsString + `)*)?\]$`)
+
+func validGSettingsValue(key, value string) bool {
+	if key == gnomeIgnoreHostsKey {
+		return gsettingsStringArray.MatchString(value)
+	}
+	return gsettingsScalar.MatchString(value)
+}
 
 func desktopProxyBackend() (proxyBackend, bool) {
 	desktop := strings.ToLower(os.Getenv("XDG_CURRENT_DESKTOP") + ":" + os.Getenv("DESKTOP_SESSION"))
@@ -435,7 +445,7 @@ func desktopProxyBackend() (proxyBackend, bool) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()
-	_, err := (nativeProxy{}).read(ctx, "org.gnome.system.proxy mode")
+	_, err := (nativeProxy{}).read(ctx, gnomeModeKey)
 	if err != nil {
 		return nativeProxy{}, false
 	}
@@ -448,7 +458,9 @@ func (nativeProxy) settings(a *net.TCPAddr) []proxyValue {
 		k := "org.gnome.system.proxy." + protocol + " "
 		settings = append(settings, proxyValue{Key: k + "host", Value: "'127.0.0.1'", Present: true}, proxyValue{Key: k + "port", Value: strconv.Itoa(a.Port), Present: true})
 	}
-	return append(settings, proxyValue{Key: "org.gnome.system.proxy mode", Value: "'manual'", Present: true})
+	return append(settings,
+		proxyValue{Key: gnomeIgnoreHostsKey, Value: "['localhost', '127.0.0.0/8', '::1', '10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16']", Present: true},
+		proxyValue{Key: gnomeModeKey, Value: "'manual'", Present: true})
 }
 func (nativeProxy) read(ctx context.Context, key string) (proxyValue, error) {
 	s, k, ok := strings.Cut(key, " ")
@@ -462,8 +474,8 @@ func (nativeProxy) read(ctx context.Context, key string) (proxyValue, error) {
 	// Keep the GVariant literal, including quotes and escapes, for an exact
 	// gsettings set round trip. A schema default alone is never a user value.
 	value := strings.TrimSuffix(string(b), "\n")
-	if !gsettingsScalar.MatchString(value) {
-		return proxyValue{}, errors.New("invalid gsettings scalar")
+	if !validGSettingsValue(key, value) {
+		return proxyValue{}, errors.New("invalid gsettings value")
 	}
 	present, err := gnomeUserValuePresent(ctx, s, k, value)
 	if err != nil || !present {
@@ -475,8 +487,8 @@ func (nativeProxy) write(ctx context.Context, v proxyValue) error {
 	s, k, _ := strings.Cut(v.Key, " ")
 	args := []string{"reset", s, k}
 	if v.Present {
-		if !gsettingsScalar.MatchString(v.Value) {
-			return errors.New("invalid gsettings scalar")
+		if !validGSettingsValue(v.Key, v.Value) {
+			return errors.New("invalid gsettings value")
 		}
 		args = []string{"set", s, k, v.Value}
 	}

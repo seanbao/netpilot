@@ -113,8 +113,8 @@ func TestGNOMEDconfUserLayer(t *testing.T) {
 	if err := os.Mkdir(filepath.Join(dir, "dconf"), 0700); err != nil {
 		t.Fatal(err)
 	}
-	compile("account", "[system/proxy/http]\nhost='same.example'\n[system/proxy/https]\nhost=''\nport=443\n")
-	admin := compile("defaults", "[system/proxy]\nmode='auto'\n[system/proxy/http]\nhost='same.example'\n")
+	compile("account", "[system/proxy]\nignore-hosts=@as []\n[system/proxy/http]\nhost='same.example'\n[system/proxy/https]\nhost=''\nport=443\n")
+	admin := compile("defaults", "[system/proxy]\nmode='auto'\nignore-hosts=['managed']\n[system/proxy/http]\nhost='same.example'\n")
 	if err := os.WriteFile(os.Getenv("DCONF_PROFILE"), []byte("user-db:account\nfile-db:"+admin+"\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -130,6 +130,7 @@ func TestGNOMEDconfUserLayer(t *testing.T) {
 	for _, path := range []string{os.Getenv("PATH"), glib} {
 		t.Setenv("PATH", path)
 		for _, want := range []proxyValue{{Key: "org.gnome.system.proxy mode"},
+			{Key: gnomeIgnoreHostsKey, Present: true, Value: "@as []"},
 			{Key: "org.gnome.system.proxy.socks host"},
 			{Key: "org.gnome.system.proxy.https host", Present: true, Value: "''"},
 			{Key: "org.gnome.system.proxy.https port", Present: true, Value: "443"},
@@ -138,6 +139,76 @@ func TestGNOMEDconfUserLayer(t *testing.T) {
 				t.Fatalf("user setting %s = %+v, %v; want %+v", want.Key, got, err, want)
 			}
 		}
+	}
+}
+
+func TestGNOMEIgnoreHostsJournal(t *testing.T) {
+	if _, err := exec.LookPath("gsettings"); err != nil {
+		t.Skip("gsettings unavailable")
+	}
+	const applied = "['localhost', '127.0.0.0/8', '::1', '10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16']"
+	for _, tc := range []struct{ name, original, edit string }{
+		{"inherited", "", ""}, {"explicit empty", "@as []", ""},
+		{"custom", "['corp.local', 'a,b']", ""},
+		{"user changed", "['original']", "['edited.local']"},
+		{"user reset", "['original']", "reset"}, {"legacy", "['unowned']", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("GSETTINGS_BACKEND", "keyfile")
+			t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+			ctx, backend := t.Context(), nativeProxy{}
+			p := systemProxy{backend: backend, journal: filepath.Join(privateTestDir(t), "journal")}
+			address := &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 7890}
+			want := proxyValue{Key: gnomeIgnoreHostsKey, Present: tc.original != "", Value: tc.original}
+			if err := backend.write(ctx, want); err != nil {
+				t.Fatal(err)
+			}
+			if tc.name == "legacy" {
+				var legacy []proxyChange
+				for _, v := range backend.settings(address) {
+					if v.Key == gnomeIgnoreHostsKey {
+						continue
+					}
+					legacy = append(legacy, proxyChange{Before: proxyValue{Key: v.Key}, Applied: v})
+					if err := backend.write(ctx, v); err != nil {
+						t.Fatal(err)
+					}
+				}
+				data, err := json.Marshal(legacy)
+				if err != nil || atomicPrivateWrite(p.journal, data) != nil {
+					t.Fatal("could not stage legacy journal")
+				}
+			} else {
+				if err := p.enable(ctx, address); err != nil {
+					t.Fatal(err)
+				}
+				changes, err := p.recoveryChanges()
+				if err != nil || len(changes) != 8 || changes[6].Before != want {
+					t.Fatal("incorrect ignore-hosts snapshot", changes, err)
+				}
+				if got, err := backend.read(ctx, want.Key); err != nil || !got.Present || got.Value != applied {
+					t.Fatal("incorrect applied bypass list", got, err)
+				}
+				if tc.edit != "" {
+					want = proxyValue{Key: want.Key}
+					if tc.edit != "reset" {
+						want.Present, want.Value = true, tc.edit
+					}
+					if err := backend.write(ctx, want); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			if err := p.restore(); err != nil {
+				t.Fatal(err)
+			}
+			if got, err := backend.read(ctx, want.Key); err != nil || got != want {
+				t.Fatal("incorrect restore", got, want, err)
+			}
+			if got, err := backend.read(ctx, gnomeModeKey); err != nil || got.Present {
+				t.Fatal("manual mode still active", got, err)
+			}
+		})
 	}
 }
 

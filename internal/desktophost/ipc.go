@@ -168,21 +168,25 @@ func (s *Server) monitor() {
 	defer s.wg.Done()
 	ticker := time.NewTicker(time.Second)
 	defer ticker.Stop()
+	lastWall := time.Now().Unix()
 	for {
 		select {
 		case <-s.ctx.Done():
 			return
 		case <-ticker.C:
+			// Ticker timestamps and monotonic elapsed time can omit a suspend.
+			nowWall := time.Now().Unix()
 			h := s.host
 			h.mu.Lock()
 			if h.engine.in != nil {
-				h.engine.refreshPlan(s.ctx)
+				h.engine.refreshPlanAfterTick(s.ctx, nowWall-lastWall, observeNetwork)
 				h.reportConnections(s.ctx)
 				h.reportNativeObservations(s.ctx)
 			} else {
 				h.flushConnectionReports(s.ctx)
 			}
 			h.mu.Unlock()
+			lastWall = nowWall
 		}
 	}
 }

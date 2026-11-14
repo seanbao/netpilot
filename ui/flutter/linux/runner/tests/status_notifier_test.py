@@ -13,7 +13,7 @@ import time
 import unittest
 
 from gi.repository import Gio, GLib
-from Xlib import X, XK, Xutil, display, protocol
+from Xlib import X, XK, Xutil, display, error, protocol
 from Xlib.ext import xtest
 
 
@@ -51,6 +51,14 @@ def stop(process):
 
 
 class StatusNotifierLifetimeTest(unittest.TestCase):
+    def test_gtk_light_settings_and_wayland_decoration_selection(self):
+        source = Path(__file__).with_name("desktop_appearance_test.cc")
+        flags = subprocess.check_output(["pkg-config", "--cflags", "--libs", "gtk+-3.0"], text=True).split()
+        with tempfile.TemporaryDirectory(prefix="np-gtk-appearance-") as tmp:
+            binary = Path(tmp) / "appearance-test"
+            subprocess.run(["c++", "-std=c++14", source, *flags, "-o", binary], check=True)
+            subprocess.run([binary], check=True, timeout=10, env=dict(os.environ, GDK_BACKEND="x11"))
+
     def test_stop_does_not_dispatch_the_ui_during_teardown(self):
         tests = Path(__file__).resolve().parent
         flags = subprocess.check_output(["pkg-config", "--cflags", "--libs", "gio-2.0"], text=True).split()
@@ -440,7 +448,15 @@ class StatusNotifierTest(unittest.TestCase):
                     label = name.partition("\n")[0]
                     if (label in labels and (role is None or read(accessible, "GetRoleName") == role)
                             and "org.a11y.atspi.Action" in interfaces):
-                        return read("org.a11y.atspi.Action", "DoAction", GLib.Variant("(i)", (0,)))
+                        # A busy Flutter tile can still offer ShowOnScreen or
+                        # Focus while the actual Tap action is unavailable.
+                        iface = "org.a11y.atspi.Action"
+                        count = read("org.freedesktop.DBus.Properties", "Get",
+                                     GLib.Variant("(ss)", (iface, "NActions")))
+                        for index in range(count):
+                            arg = GLib.Variant("(i)", (index,))
+                            if read(iface, "GetName", arg).lower() in ("tap", "click", "press", "activate"):
+                                return read(iface, "DoAction", arg)
                 elif any(label in name for label in labels):
                     return True
                 elif "org.a11y.atspi.Text" in interfaces:
@@ -486,15 +502,18 @@ class StatusNotifierTest(unittest.TestCase):
         self.wait_for_review(url)
         self.close_app()
 
-    def test_parented_file_chooser_cancel_and_reopen(self):
-        self.start_bus()
-        self.start_app()
-
-        def mapped_dialog():
-            for child in self.xroot.query_tree().children:
+    def mapped_dialog(self):
+        for child in self.xroot.query_tree().children:
+            try:
                 parent = child.get_wm_transient_for()
                 if parent and parent.id == self.window.id and child.get_attributes().map_state == X.IsViewable:
                     return child
+            except error.BadWindow:
+                continue  # A dialog can be destroyed after query_tree.
+
+    def test_parented_file_chooser_cancel_and_reopen(self):
+        self.start_bus()
+        self.start_app()
 
         for _ in range(2):
             # The shortcut becomes available after startup recovery or the
@@ -502,7 +521,7 @@ class StatusNotifierTest(unittest.TestCase):
             next_attempt = 0
             def open_dialog():
                 nonlocal next_attempt
-                dialog = mapped_dialog()
+                dialog = self.mapped_dialog()
                 if not dialog and time.monotonic() >= next_attempt:
                     self.press(self.window, "o", control=True)
                     next_attempt = time.monotonic() + 0.5
@@ -510,7 +529,24 @@ class StatusNotifierTest(unittest.TestCase):
             dialog = wait_for(open_dialog, "GTK file chooser parented to the main window")
             self.assertEqual(dialog.get_wm_name(), "NetPilot")
             self.press(dialog, "Escape")
-            wait_for(lambda: not mapped_dialog(), "cancelled file chooser")
+            wait_for(lambda: not self.mapped_dialog(), "cancelled file chooser")
+        self.close_app()
+
+    def test_runner_uses_light_window_with_dark_gtk_preferences(self):
+        self.start_bus()
+        config = self.root / "config/gtk-3.0"
+        config.mkdir(parents=True)
+        (config / "settings.ini").write_text(
+            "[Settings]\ngtk-theme-name=Yaru-dark\ngtk-application-prefer-dark-theme=true\n")
+        self.start_app()
+        # Check that a separate GTK process on this very display reads the
+        # injected preference, then inspect the release runner's X11 window.
+        subprocess.run(["/usr/bin/python3", "-c",
+                        "import gi; gi.require_version('Gtk', '3.0'); from gi.repository import Gtk; "
+                        "assert Gtk.Settings.get_default().get_property('gtk-application-prefer-dark-theme')"],
+                       env=self.env, check=True, timeout=10)
+        variant = self.window.get_full_property(self.display.intern_atom("_GTK_THEME_VARIANT"), X.AnyPropertyType)
+        self.assertNotEqual(bytes(variant.value) if variant else b"", b"dark")
         self.close_app()
 
     def register_file_portal(self, method, chosen):
@@ -561,16 +597,16 @@ class StatusNotifierTest(unittest.TestCase):
         self.wait_for_review("Portal Selection")
         self.close_app()
 
-    def test_portal_save_writes_only_the_selected_document(self):
+    def choose_portal_export(self, chosen, original=None, restricted=False):
         self.start_bus()
-        chosen = self.root / "run/doc/a11ce/saved.yaml"
         requests = self.register_file_portal("SaveFile", chosen)
         self.start_app(str(PROFILE), use_portal=True)
         chosen.parent.mkdir(parents=True)
-        chosen.write_text("old" * 4096)
-        inode = chosen.stat().st_ino
-        chosen.parent.chmod(0o500)
-        self.addCleanup(chosen.parent.chmod, 0o700)
+        if original is not None:
+            chosen.write_bytes(original)
+        if restricted:
+            chosen.parent.chmod(0o500)
+            self.addCleanup(chosen.parent.chmod, 0o700)
         self.wait_for_review(("Import", "确认导入"), click=True)
         self.wait_for_review(("Updates, backups and history", "更新、备份与历史版本"), click=True)
         self.wait_for_review(("Backups", "备份"), click=True)
@@ -578,10 +614,47 @@ class StatusNotifierTest(unittest.TestCase):
         self.wait_for_review(("Choose location", "选择保存位置"), click=True)
         wait_for(lambda: requests, "XDG FileChooser.SaveFile")
         self.assertEqual(requests[0][0], f"x11:{self.window.id:x}")
-        wait_for(lambda: chosen.read_bytes() == PROFILE.read_bytes(), "complete YAML export")
-        self.assertEqual(chosen.stat().st_ino, inode)
+
+    def test_portal_save_replaces_only_the_confirmed_document(self):
+        chosen = self.root / "run/doc/a11ce/saved.yaml"
+        original = b"old" * 4096
+        self.choose_portal_export(chosen, original)
+        with chosen.open("rb") as prior:
+            self.wait_for_review(("Replace", "替换"), click=True)
+            wait_for(lambda: chosen.read_bytes() == PROFILE.read_bytes(), "complete replacement")
+            self.assertNotEqual(chosen.stat().st_ino, os.fstat(prior.fileno()).st_ino)
+            self.assertEqual(prior.read(), original)
         self.assertEqual(list(chosen.parent.iterdir()), [chosen])
         self.close_app()
+
+    def test_portal_save_creates_the_selected_name(self):
+        chosen = self.root / "run/doc/a11ce/new.yaml"
+        self.choose_portal_export(chosen)
+        wait_for(chosen.exists, "new document")
+        wait_for(lambda: chosen.read_bytes() == PROFILE.read_bytes(), "complete YAML export")
+        self.assertEqual(list(chosen.parent.iterdir()), [chosen])
+        self.close_app()
+
+    def test_portal_save_preserves_a_document_when_replacement_is_denied(self):
+        chosen = self.root / "run/doc/a11ce/saved.yaml"
+        original = b"old" * 4096
+        self.choose_portal_export(chosen, original, restricted=True)
+        self.wait_for_review(("Replace", "替换"), click=True)
+        self.wait_for_review(("This location cannot replace the original safely.", "此位置无法安全替换原文件"))
+        self.assertEqual(chosen.read_bytes(), original)
+        self.assertEqual(list(chosen.parent.iterdir()), [chosen])
+        self.wait_for_review(("Cancel", "取消"), click=True)
+        self.close_app()
+
+    def test_portal_save_cancelled_replacement_preserves_the_document(self):
+        chosen = self.root / "run/doc/a11ce/claimed.yaml"
+        self.choose_portal_export(chosen, b"another writer")
+        dialog = wait_for(self.mapped_dialog, "replacement confirmation")
+        self.press(dialog, "Escape")
+        wait_for(lambda: not self.mapped_dialog(), "cancelled replacement confirmation")
+        self.wait_for_review(("YAML export cancelled.", "已取消导出原 YAML。"))
+        self.close_app()
+        self.assertEqual(chosen.read_bytes(), b"another writer")
 
     def drop_uris(self, uris, *, accepted=True):
         atom = self.display.intern_atom

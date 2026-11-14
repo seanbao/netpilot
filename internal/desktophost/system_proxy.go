@@ -17,6 +17,8 @@ import (
 
 const (
 	connectionFlagsKey   = "WinINetConnectionFlags"
+	gnomeIgnoreHostsKey  = "org.gnome.system.proxy ignore-hosts"
+	gnomeModeKey         = "org.gnome.system.proxy mode"
 	maxProxyJournalBytes = 64 << 10
 	// Older hosts admitted unbounded OS strings. Allow recovery of multi-MiB
 	// records, while bounding both input bytes and the number of decoded keys.
@@ -206,6 +208,10 @@ func (p systemProxy) recoveryChanges() ([]proxyChange, error) {
 		// KDE hosts predating exception reversal wrote ProxyType directly
 		// after NoProxyFor. They never owned ReversedException.
 		if keys[i].Key == "ReversedException" && change.Applied.Key == "ProxyType" {
+			i++
+		}
+		// Earlier GNOME journals enabled manual mode directly after SOCKS.
+		if keys[i].Key == gnomeIgnoreHostsKey && change.Applied.Key == gnomeModeKey {
 			i++
 		}
 		if change.Applied.Key != keys[i].Key || change.Before.Key != change.Applied.Key ||

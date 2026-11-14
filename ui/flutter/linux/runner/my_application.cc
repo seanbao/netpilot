@@ -10,6 +10,7 @@
 #include <gdk/gdkx.h>
 #endif
 
+#include "desktop_appearance.h"
 #include "flutter/generated_plugin_registrant.h"
 #include "status_notifier_item.h"
 
@@ -20,6 +21,7 @@ struct _MyApplication {
   StatusNotifierItem tray;
   FlMethodChannel* channel;
   GtkFileChooserNative* chooser;
+  GtkWidget* replace_dialog;
   FlMethodCall* chooser_call;
   FlValue* pending_args;
   gboolean drop_rejected;
@@ -255,6 +257,29 @@ static void drag_data_received(GtkWidget*, GdkDragContext* drag, gint, gint,
   }
 }
 
+static void reply_save_selection(FlMethodCall* call, const gchar* path,
+                                 bool allow_overwrite) {
+  g_autoptr(FlValue) result = fl_value_new_map();
+  fl_value_set_string_take(result, "path", fl_value_new_string(path));
+  fl_value_set_string_take(result, "allowOverwrite",
+                           fl_value_new_bool(allow_overwrite));
+  fl_method_call_respond_success(call, result, nullptr);
+}
+
+static void finish_replace(GtkDialog* dialog, gint response,
+                           MyApplication* self) {
+  g_autoptr(FlMethodCall) call = g_steal_pointer(&self->chooser_call);
+  g_clear_weak_pointer(&self->replace_dialog);
+  if (response == GTK_RESPONSE_ACCEPT) {
+    const auto* path = static_cast<const gchar*>(
+        g_object_get_data(G_OBJECT(dialog), "save-path"));
+    reply_save_selection(call, path, true);
+  } else {
+    fl_method_call_respond_success(call, nullptr, nullptr);
+  }
+  gtk_widget_destroy(GTK_WIDGET(dialog));
+}
+
 static void finish_chooser(GtkNativeDialog*, gint response,
                            MyApplication* self) {
   g_autoptr(GtkFileChooserNative) chooser = g_steal_pointer(&self->chooser);
@@ -268,6 +293,31 @@ static void finish_chooser(GtkNativeDialog*, gint response,
       (!path || !g_utf8_validate(path, -1, nullptr))) {
     fl_method_call_respond_error(
         call, "invalid_path", "Expected a local file path", nullptr, nullptr);
+  } else if (path && gtk_file_chooser_get_action(GTK_FILE_CHOOSER(chooser)) ==
+                         GTK_FILE_CHOOSER_ACTION_SAVE) {
+    struct stat st;
+    if (g_lstat(path, &st) == 0 && S_ISREG(st.st_mode)) {
+      // GtkFileChooserNative (including the portal) does not expose its
+      // confirm-overwrite signal. A late appearance alone is never consent.
+      g_autofree gchar* name = g_path_get_basename(path);
+      GtkWidget* dialog = gtk_message_dialog_new(
+          self->window, GTK_DIALOG_MODAL, GTK_MESSAGE_QUESTION, GTK_BUTTONS_NONE,
+          "%s", g_dgettext("gtk30", "A file with that name already exists"));
+      gtk_message_dialog_format_secondary_text(GTK_MESSAGE_DIALOG(dialog),
+                                               "%s", name);
+      gtk_dialog_add_buttons(GTK_DIALOG(dialog), g_dgettext("gtk30", "_Cancel"),
+                             GTK_RESPONSE_CANCEL, g_dgettext("gtk30", "_Replace"),
+                             GTK_RESPONSE_ACCEPT, nullptr);
+      gtk_dialog_set_default_response(GTK_DIALOG(dialog), GTK_RESPONSE_CANCEL);
+      g_object_set_data_full(G_OBJECT(dialog), "save-path", g_strdup(path), g_free);
+      g_set_weak_pointer(&self->replace_dialog, dialog);
+      self->chooser_call = g_steal_pointer(&call);
+      g_signal_connect_object(dialog, "response", G_CALLBACK(finish_replace),
+                              self, G_CONNECT_DEFAULT);
+      gtk_widget_show(dialog);
+    } else {
+      reply_save_selection(call, path, false);
+    }
   } else {
     g_autoptr(FlValue) value = path ? fl_value_new_string(path) : nullptr;
     fl_method_call_respond_success(call, value, nullptr);
@@ -276,7 +326,7 @@ static void finish_chooser(GtkNativeDialog*, gint response,
 }
 
 static void choose_file(MyApplication* self, FlMethodCall* call, bool save) {
-  if (self->quitting || self->chooser) {
+  if (self->quitting || self->chooser_call) {
     fl_method_call_respond_success(call, nullptr, nullptr);
     return;
   }
@@ -404,21 +454,12 @@ static void my_application_activate(GApplication* application) {
   g_set_weak_pointer(&self->window, window);
   gtk_window_set_title(window, "NetPilot");
 
-  // Use a header bar when running in GNOME as this is the common style used
-  // by applications and is the setup most users will be using (e.g. Ubuntu
-  // desktop).
-  // If running on X and not using GNOME then just use a traditional title bar
-  // in case the window manager does more exotic layout, e.g. tiling.
-  // If running on Wayland assume the header bar will work (may need changing
-  // if future cases occur).
-  gboolean use_header_bar = TRUE;
+  bool use_header_bar = wayland_uses_header_bar(g_getenv("XDG_CURRENT_DESKTOP"));
 #ifdef GDK_WINDOWING_X11
   GdkScreen* screen = gtk_window_get_screen(window);
   if (GDK_IS_X11_SCREEN(screen)) {
     const gchar* wm_name = gdk_x11_screen_get_window_manager_name(screen);
-    if (g_strcmp0(wm_name, "GNOME Shell") != 0) {
-      use_header_bar = FALSE;
-    }
+    use_header_bar = g_strcmp0(wm_name, "GNOME Shell") == 0;
   }
 #endif
   if (use_header_bar) {
@@ -545,6 +586,8 @@ static gboolean signal_quit(gpointer data) {
 
 static void detach(MyApplication* self) {
   if (self->chooser) finish_chooser(nullptr, GTK_RESPONSE_CANCEL, self);
+  if (self->replace_dialog)
+    gtk_dialog_response(GTK_DIALOG(self->replace_dialog), GTK_RESPONSE_CANCEL);
   status_notifier_item_stop(&self->tray);
   g_clear_handle_id(&self->sigterm, g_source_remove);
   g_clear_handle_id(&self->sigint, g_source_remove);
@@ -567,6 +610,7 @@ static void my_application_dispose(GObject* object) {
 
 static void my_application_startup(GApplication* application) {
   G_APPLICATION_CLASS(my_application_parent_class)->startup(application);
+  use_light_gtk_theme(gtk_settings_get_default());
   auto* self = MY_APPLICATION(application);
   status_notifier_item_start(&self->tray, application, tray_action,
                              tray_host_changed);

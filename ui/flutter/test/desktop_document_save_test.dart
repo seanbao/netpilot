@@ -1,5 +1,7 @@
+import 'dart:ffi';
 import 'dart:io';
 
+import 'package:ffi/ffi.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:netpilot/platform/desktop/desktop_document_save.dart';
 
@@ -33,19 +35,20 @@ void main() {
     addTearDown(original.closeSync);
     stageAndPublishDesktopDocument(target.path, 'replacement',
         pickedForSave: true,
+        allowOverwrite: true,
         beforePublish: () => expect(target.readAsStringSync(), 'old'));
     expect(target.readAsStringSync(), 'replacement');
     expect(original.readSync(8), 'old'.codeUnits);
     final link = Link('${directory.path}/link')..createSync(target.path);
     expect(
         () => stageAndPublishDesktopDocument(link.path, 'bad',
-            pickedForSave: true),
+            pickedForSave: true, allowOverwrite: true),
         throwsA(isA<FileSystemException>()));
     final victim = File('${directory.path}/victim')
       ..writeAsStringSync('untouched');
     expect(
         () => stageAndPublishDesktopDocument(target.path, 'bad',
-                pickedForSave: true, beforePublish: () {
+                pickedForSave: true, allowOverwrite: true, beforePublish: () {
               target.deleteSync();
               Link(target.path).createSync(victim.path);
             }),
@@ -53,7 +56,8 @@ void main() {
     expect(victim.readAsStringSync(), 'untouched');
   }, skip: !Platform.isLinux);
 
-  test('a single-file grant writes the selected inode in a restricted parent',
+  test(
+      'a single-file grant replaces a regular file only by publishing a sibling',
       () {
     final parent = Directory('${directory.path}/doc/a11ce')
       ..createSync(recursive: true);
@@ -61,20 +65,24 @@ void main() {
       ..writeAsStringSync('long original content');
     final original = target.openSync();
     addTearDown(original.closeSync);
-    expect(Process.runSync('chmod', ['0500', parent.path]).exitCode, 0);
-    try {
-      stageAndPublishDesktopDocument(target.path, 'new',
-          pickedForSave: true, runtimeDirectory: directory.path);
-      expect(original.readSync(64), 'new'.codeUnits);
-      expect(parent.listSync().map((entry) => entry.path), [target.path]);
-    } finally {
-      Process.runSync('chmod', ['0700', parent.path]);
-    }
+    stageAndPublishDesktopDocument(target.path, 'new',
+        pickedForSave: true,
+        allowOverwrite: true,
+        runtimeDirectory: directory.path, beforePublish: () {
+      expect(target.readAsStringSync(), 'long original content');
+      final stage =
+          parent.listSync().singleWhere((entry) => entry.path != target.path);
+      expect((stage as File).readAsStringSync(), 'new');
+    });
+    expect(original.readSync(64), 'long original content'.codeUnits);
+    expect(target.readAsStringSync(), 'new');
+    expect(parent.listSync().map((entry) => entry.path), [target.path]);
     final victim = File('${directory.path}/victim')
       ..writeAsStringSync('unchanged');
     expect(
         () => stageAndPublishDesktopDocument(target.path, 'bad',
                 pickedForSave: true,
+                allowOverwrite: true,
                 runtimeDirectory: directory.path, beforePublish: () {
               target.deleteSync();
               Link(target.path).createSync(victim.path);
@@ -82,6 +90,103 @@ void main() {
         throwsA(isA<FileSystemException>()));
     expect(victim.readAsStringSync(), 'unchanged');
   }, skip: !Platform.isLinux);
+
+  test(
+      'a portal refusing atomic replacement preserves the original and explains recovery',
+      () {
+    final parent = Directory('${directory.path}/doc/abc')
+      ..createSync(recursive: true);
+    final target = File('${parent.path}/export')..writeAsStringSync('original');
+    expect(Process.runSync('chmod', ['0500', parent.path]).exitCode, 0);
+    addTearDown(() => Process.runSync('chmod', ['0700', parent.path]));
+    expect(
+        () => stageAndPublishDesktopDocument(target.path, 'replacement',
+            pickedForSave: true,
+            allowOverwrite: true,
+            runtimeDirectory: directory.path),
+        throwsA(isA<FileSystemException>()
+            .having((e) => desktopSaveError(e, false), 'English',
+                contains('Choose a new filename'))
+            .having((e) => desktopSaveError(e, true), 'Chinese',
+                contains('请选择新文件名'))));
+    expect(target.readAsStringSync(), 'original');
+    expect(parent.listSync().map((entry) => entry.path), [target.path]);
+  }, skip: !Platform.isLinux);
+
+  for (final portal in [false, true]) {
+    test(
+        'chooser create intent survives early and late collisions (portal=$portal)',
+        () {
+      final parent = portal
+          ? (Directory('${directory.path}/doc/grant')
+            ..createSync(recursive: true))
+          : directory;
+      final target = File('${parent.path}/export');
+      void create({void Function()? beforePublish}) =>
+          stageAndPublishDesktopDocument(target.path, 'first',
+              pickedForSave: true,
+              allowOverwrite: false,
+              runtimeDirectory: directory.path,
+              beforePublish: beforePublish);
+      final collision = throwsA(isA<FileSystemException>().having(
+          (e) => desktopSaveError(e, false),
+          'collision',
+          contains('File already exists')));
+      expect(
+          () =>
+              create(beforePublish: () => target.writeAsStringSync('claimed')),
+          collision);
+      expect(create, collision);
+      expect(target.readAsStringSync(), 'claimed');
+      expect(parent.listSync().map((entry) => entry.path), [target.path]);
+      target.deleteSync();
+      create();
+      expect(target.readAsStringSync(), 'first');
+    }, skip: !Platform.isLinux);
+  }
+
+  for (final (device, operation) in [
+    ('/dev/full', 'Write'),
+    ('/dev/null', 'Flush')
+  ]) {
+    test(
+        'portal staging ${operation.toLowerCase()} failure leaves every original byte intact',
+        () {
+      final parent = Directory('${directory.path}/doc/grant')
+        ..createSync(recursive: true);
+      final original = List.generate(4096, (i) => i % 256);
+      final target = File('${parent.path}/export')..writeAsBytesSync(original);
+      final libc = DynamicLibrary.process();
+      final open = libc.lookupFunction<
+          Int32 Function(Pointer<Utf8>, Int32, VarArgs<(Uint32,)>),
+          int Function(Pointer<Utf8>, int, int)>('open');
+      final dup2 = libc.lookupFunction<Int32 Function(Int32, Int32),
+          int Function(int, int)>('dup2');
+      final close = libc
+          .lookupFunction<Int32 Function(Int32), int Function(int)>('close');
+      expect(
+          () => stageAndPublishDesktopDocument(target.path, 'replacement',
+              pickedForSave: true,
+              allowOverwrite: true,
+              runtimeDirectory: directory.path,
+              beforeWrite: (fd) => using((arena) {
+                    // Redirect only the staging descriptor. The real syscalls now
+                    // return ENOSPC during write or EINVAL during fsync.
+                    final faulty =
+                        open(device.toNativeUtf8(allocator: arena), 1, 0);
+                    expect(faulty, greaterThanOrEqualTo(0));
+                    try {
+                      expect(dup2(faulty, fd), fd);
+                    } finally {
+                      close(faulty);
+                    }
+                  })),
+          throwsA(isA<FileSystemException>()
+              .having((e) => e.message, 'operation', '$operation document')));
+      expect(target.readAsBytesSync(), original);
+      expect(parent.listSync().map((entry) => entry.path), [target.path]);
+    }, skip: !Platform.isLinux);
+  }
 
   test('concurrent exports publish one complete document and remove staging',
       () async {

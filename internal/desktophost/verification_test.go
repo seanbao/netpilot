@@ -4,15 +4,70 @@ package desktophost
 
 import (
 	"context"
+	"io"
 	"net"
 	"net/netip"
 	"slices"
 	"testing"
 	"time"
 
+	"github.com/metacubex/mihomo/component/resolver"
+	"github.com/metacubex/mihomo/tunnel/statistic"
 	pb "github.com/seanbao/netpilot/internal/contract/gen/netpilot/v1"
 	"google.golang.org/protobuf/proto"
 )
+
+type wakeTestResolver struct {
+	resolver.Resolver
+	events []string
+}
+
+func (r *wakeTestResolver) ResetConnection() { r.events = append(r.events, "reset") }
+func (r *wakeTestResolver) ClearCache()      { r.events = append(r.events, "flush") }
+
+func TestWakeOnSameWiFiRefreshesSocketsDNSAndPlan(t *testing.T) {
+	s := startTest(t, isolated(t))
+	c := connect(t, s.Ready(), 'C')
+	startProfile(t, c, saveProfile(t, c))
+	s.host.mu.Lock()
+	defer s.host.mu.Unlock()
+	e := &s.host.engine
+	const signature = "same Wi-Fi, gateway and DNS"
+	observe := func() (string, bool, bool, error) { return signature, true, false, nil }
+	e.refreshPlanAfterTick(t.Context(), 1, observe)
+	before := e.network.verification
+	if before == nil {
+		t.Fatal("initial route plan unavailable")
+	}
+	system, configured := &wakeTestResolver{Resolver: resolver.SystemResolver}, &wakeTestResolver{Resolver: resolver.DefaultResolver}
+	resolver.SystemResolver, resolver.DefaultResolver = system, configured
+	defer func() { resolver.SystemResolver, resolver.DefaultResolver = system.Resolver, configured.Resolver }()
+
+	stale, peer := trackedPipe(t)
+	cutoff := statistic.UnderlayGeneration()
+	for _, seconds := range []int64{-60, 1, 15} {
+		e.refreshPlanAfterTick(t.Context(), seconds, observe)
+	}
+	if len(system.events)+len(configured.events) != 0 || e.network.verification != before || statistic.UnderlayGeneration() != cutoff {
+		t.Fatal("ordinary ticks retired the live underlay")
+	}
+	e.refreshPlanAfterTick(t.Context(), 16, observe)
+	after := e.network.verification
+	if after == nil || e.network.signature != signature || after.Source.DnsEpoch <= before.Source.DnsEpoch ||
+		after.RouteSnapshotSha256 == before.RouteSnapshotSha256 || after.Source.CaptureId == before.Source.CaptureId {
+		t.Fatal("wake did not republish DNS and the route snapshot", before, after)
+	}
+	for _, r := range []*wakeTestResolver{system, configured} {
+		if !slices.Equal(r.events, []string{"reset", "flush"}) {
+			t.Fatal("DNS recovery was not complete when the tick returned", r.events)
+		}
+	}
+	fresh, _ := trackedPipe(t)
+	_ = peer.SetReadDeadline(time.Now().Add(2 * time.Second))
+	if _, err := peer.Read(make([]byte, 1)); err != io.EOF || statistic.DefaultManager.Get(stale.ID()) != nil || statistic.DefaultManager.Get(fresh.ID()) != fresh {
+		t.Fatal("incorrect post-wake socket ownership", err)
+	}
+}
 
 func TestDesktopTargetVerification(t *testing.T) {
 	o := isolated(t)

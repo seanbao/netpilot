@@ -6,8 +6,10 @@
     <key name="mode" type="s"><default>''</default></key>
     <key name="host" type="s"><default>''</default></key>
     <key name="port" type="i"><default>-1</default></key>
+    <key name="ignore-hosts" type="as"><default>[]</default></key>
   </schema>
   <schema id="app.netpilot.ProxyUserValue.Nonempty" extends="app.netpilot.ProxyUserValue">
     <override name="host">'netpilot'</override>
+    <override name="ignore-hosts">['netpilot']</override>
   </schema>
 </schemalist>

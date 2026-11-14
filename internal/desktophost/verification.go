@@ -161,7 +161,21 @@ func (e *engine) networkFingerprint() string {
 // The background lifecycle owner installs Core's plan. OP226 Context only
 // reads an already installed source and never changes Core or native state.
 func (e *engine) refreshPlan(ctx context.Context) {
-	if err := e.syncNetwork(); err != nil {
+	e.refreshPlanAfterTick(ctx, 0, observeNetwork)
+}
+
+func (e *engine) refreshPlanAfterTick(ctx context.Context, wallSeconds int64, observe func() (string, bool, bool, error)) {
+	if wallSeconds > 15 {
+		// Detach DNS transports and flush their caches before publishing the
+		// new generation. Slow tracker closes stay bound to the old ingress.
+		if cutoff := native.PrepareWakeRecoveryCutoff(); cutoff != nil {
+			go cutoff.CloseStaleConnections()
+		}
+		// Force a new capture and plan even if the same gateway came back.
+		// The wake cutoff already covers a simultaneous change of gateway.
+		e.network.signature = ""
+	}
+	if err := e.syncObservedNetwork(observe()); err != nil {
 		return
 	}
 	n := &e.network

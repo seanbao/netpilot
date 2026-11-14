@@ -5,7 +5,8 @@ import 'package:flutter/material.dart';
 
 import '../../app_strings.dart';
 import '../../bridge/control_v1_profile_file_adapter.dart';
-import '../../bridge/control_v1_transport.dart' show DesktopWindowTransport;
+import '../../bridge/control_v1_transport.dart'
+    show DesktopWindowTransport, DesktopFileSelection;
 import 'desktop_document_save.dart';
 
 typedef DesktopDocument = ({String name, String content});
@@ -16,10 +17,11 @@ class DesktopFileDialogs {
   DesktopFileDialogs(this.navigator, {this.choosePath = _chooseNativePath});
   final GlobalKey<NavigatorState> navigator;
   // null means the native facility was unavailable; empty means cancelled.
-  final Future<String?> Function(String? suggestedSavePath) choosePath;
+  final Future<DesktopFileSelection?> Function(String? suggestedSavePath)
+      choosePath;
 
   Future<DesktopDocument?> pick() async {
-    final path = await choosePath(null);
+    final path = (await choosePath(null))?.path;
     if (path == '') return null;
     final context = navigator.currentContext;
     if (context == null || !context.mounted) return null;
@@ -50,14 +52,14 @@ class DesktopFileDialogs {
     final path =
         File.fromUri(directory.uri.resolve(Uri.encodeComponent(name))).path;
     final selected = await choosePath(path);
-    if (selected == '') return null;
-    String? error;
+    if (selected?.path == '') return null;
+    FileSystemException? error;
     if (selected != null) {
       try {
-        return await saveDesktopDocument(File(selected), text,
-            pickedForSave: true);
+        return await saveDesktopDocument(File(selected.path), text,
+            pickedForSave: true, allowOverwrite: selected.allowOverwrite);
       } on FileSystemException catch (e) {
-        error = e.osError?.message ?? e.message;
+        error = e;
       }
     }
     final context = navigator.currentContext;
@@ -66,7 +68,10 @@ class DesktopFileDialogs {
       context: context,
       barrierDismissible: false,
       builder: (_) => DesktopFileDialog(
-          saveText: text, initialPath: selected ?? path, initialError: error),
+          saveText: text,
+          initialPath: selected?.path ?? path,
+          initialError:
+              error == null ? null : desktopSaveError(error, context.t.isZh)),
     );
   }
 }
@@ -131,7 +136,9 @@ class _DesktopFileDialogState extends State<DesktopFileDialog> {
       if (mounted) setState(() => _error = error.message);
     } on FileSystemException catch (error) {
       if (mounted) {
-        setState(() => _error = error.osError?.message ?? error.message);
+        setState(() => _error = widget.saveText != null
+            ? desktopSaveError(error, zh)
+            : error.osError?.message ?? error.message);
       }
     } finally {
       if (mounted) setState(() => _busy = false);
@@ -222,7 +229,8 @@ Future<DesktopDocument> _readDocument(File file, bool zh) async {
   }
 }
 
-Future<String?> _chooseNativePath(String? suggestedSavePath) async {
+Future<DesktopFileSelection?> _chooseNativePath(
+    String? suggestedSavePath) async {
   if (Platform.isLinux || Platform.isWindows) {
     const window = DesktopWindowTransport(name: 'netpilot/desktop-window');
     final path = await window.chooseFile(suggestedSavePath);
@@ -298,12 +306,14 @@ try {
           environment: {'NETPILOT_DIALOG_SAVE_PATH': suggestedSavePath ?? ''},
           stdoutEncoding: utf8);
       if (result.exitCode == 1 && result.stderr.toString().trim().isEmpty) {
-        return '';
+        return (path: '', allowOverwrite: false);
       }
       if (result.exitCode == 0) {
         final path =
             result.stdout.toString().replaceFirst(RegExp(r'\r?\n$'), '');
-        if (path.isEmpty || File(path).isAbsolute) return path;
+        if (path.isEmpty || File(path).isAbsolute) {
+          return (path: path, allowOverwrite: false);
+        }
       }
     } on ProcessException {
       continue;

@@ -87,6 +87,11 @@ func gsettingsUserValuePresent(ctx context.Context, db, path, key, effective str
 		}
 	case "port":
 		fallback = "-1" // Outside the proxy port schema's range.
+	case "ignore-hosts":
+		fallback = "@as []"
+		if effective == fallback {
+			probe, fallback = probe+".Nonempty", "['netpilot']"
+		}
 	default:
 		return false, errors.New("unknown GSettings proxy key")
 	}

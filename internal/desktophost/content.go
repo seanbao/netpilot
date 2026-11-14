@@ -78,37 +78,79 @@ func permittedAddress(a netip.Addr, lan bool) bool {
 	}
 	return true
 }
+
+const subscriptionFetchTimeout = 20 * time.Second
+
+type subscriptionDialDeadline struct{}
+
 func fetchClient(lan bool) *http.Client {
-	tr := &http.Transport{DisableKeepAlives: true, MaxResponseHeaderBytes: 32 << 10, DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
+	tr := &http.Transport{
+		DisableKeepAlives: true, MaxResponseHeaderBytes: 32 << 10,
+		TLSHandshakeTimeout: 5 * time.Second, ResponseHeaderTimeout: 10 * time.Second,
+	}
+	tr.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
 		host, port, err := net.SplitHostPort(addr)
 		if err != nil || port != "443" {
 			return nil, errors.New("invalid subscription endpoint")
 		}
+		// net/http detaches dial contexts from request deadlines. Keep the
+		// original budget across DNS resolution and redirects.
+		deadline, ok := ctx.Value(subscriptionDialDeadline{}).(time.Time)
+		if !ok {
+			deadline = time.Now().Add(subscriptionFetchTimeout)
+		}
+		ctx, cancel := context.WithDeadline(ctx, deadline)
+		defer cancel()
 		ips, err := net.DefaultResolver.LookupNetIP(ctx, "ip", host)
 		if err != nil || len(ips) == 0 {
 			return nil, errors.New("subscription DNS unavailable")
 		}
-		for _, ip := range ips {
-			if !permittedAddress(ip.Unmap(), lan) {
-				return nil, errors.New("subscription address outside selected scope")
-			}
-		}
 		var d net.Dialer
-		for _, ip := range ips {
-			c, err := d.DialContext(ctx, network, net.JoinHostPort(ip.String(), port))
-			if err == nil {
-				return c, nil
-			}
-		}
-		return nil, errors.New("subscription connection failed")
-	}}
-	return &http.Client{Transport: tr, Timeout: 20 * time.Second, CheckRedirect: func(r *http.Request, via []*http.Request) error {
+		return dialSubscriptionIPs(ctx, ips, lan, network, port, d.DialContext)
+	}
+	return &http.Client{Transport: tr, Timeout: subscriptionFetchTimeout, CheckRedirect: func(r *http.Request, via []*http.Request) error {
 		if len(via) > 3 || lan && !strings.EqualFold(r.URL.Host, via[0].URL.Host) {
 			return errors.New("subscription redirect rejected")
 		}
 		_, err := appservice.DesktopSubscriptionSource(r.URL.String(), lan)
 		return err
 	}}
+}
+
+// Preserve resolver order within each family and validate the entire answer
+// before dialing any of its pinned addresses.
+func dialSubscriptionIPs(ctx context.Context, ips []netip.Addr, lan bool, network, port string,
+	dial func(context.Context, string, string) (net.Conn, error)) (net.Conn, error) {
+	var first, other []netip.Addr
+	for _, ip := range ips {
+		ip = ip.Unmap()
+		if !permittedAddress(ip, lan) {
+			return nil, errors.New("subscription address outside selected scope")
+		}
+		if ip.Is4() == ips[0].Unmap().Is4() {
+			first = append(first, ip)
+		} else {
+			other = append(other, ip)
+		}
+	}
+	deadline, _ := ctx.Deadline()
+	for len(first)+len(other) > 0 {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		budget := min(time.Until(deadline)/time.Duration(len(first)+len(other)), 5*time.Second)
+		attempt, cancel := context.WithTimeout(ctx, budget)
+		conn, err := dial(attempt, network, net.JoinHostPort(first[0].String(), port))
+		cancel()
+		if err == nil {
+			return conn, nil
+		}
+		first = first[1:]
+		if len(other) > 0 {
+			first, other = other, first
+		}
+	}
+	return nil, errors.New("subscription connection failed")
 }
 
 // Called with the lifecycle lock. Only the Core staging transaction needs it.
@@ -140,10 +182,17 @@ func (h *Coordinator) fetchSubscription(ctx context.Context, q *pb.FetchProfileS
 }
 
 func downloadSubscription(ctx context.Context, client *http.Client, url string) ([]byte, *subscriptionQuota, error) {
+	deadline, ok := ctx.Deadline()
+	if limit := time.Now().Add(subscriptionFetchTimeout); !ok || limit.Before(deadline) {
+		deadline = limit
+	}
+	ctx = context.WithValue(ctx, subscriptionDialDeadline{}, deadline)
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
 		return nil, nil, invalid("invalid subscription URL")
 	}
+	version, _, _ := strings.Cut(buildVersion(), "+")
+	req.Header.Set("User-Agent", "NetPilot/"+version+" mihomo")
 	defer client.CloseIdleConnections()
 	res, err := client.Do(req)
 	if err != nil {
