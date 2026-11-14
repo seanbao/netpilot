@@ -1,6 +1,7 @@
 import '../bridge/models.dart';
 import '../bridge/control_v1_errors.dart';
 import 'profile_action_state.dart';
+import 'profile_editor_state.dart';
 import 'profile_hydration_snapshot_loader.dart';
 import 'profile_mutation_recovery.dart';
 import 'profile_record_selection_state.dart';
@@ -270,12 +271,22 @@ class ProfileWorkflowCoordinator {
         stackTrace: stackTrace,
       );
     }
+    final submitted = submittedContent == null
+        ? null
+        : BoundProfileEditorContent(profileId, submittedContent);
+    final submittedContentSha256 = submitted?.sha256;
     late final ProfileSummaryView initialSummary;
     try {
       initialSummary = _authoritativeSavedSummary(
         initialProfileList,
         profileId,
       );
+      if (submittedContentSha256 != null &&
+          submittedContentSha256 != initialSummary.contentSha256 &&
+          initialProfileList.stateVersion == commit.stateVersion) {
+        throw StateError(
+            'committed catalog revision differs from the submitted bytes');
+      }
     } catch (error, stackTrace) {
       _mutationRecovery.hydrationFailed(
         intent,
@@ -290,7 +301,7 @@ class ProfileWorkflowCoordinator {
         initialCatalog: initialProfileList,
         expectedSummary: initialSummary,
         minimumStateVersion: commit.stateVersion,
-        includeContent: submittedContent == null,
+        includeContent: submittedContentSha256 != initialSummary.contentSha256,
       );
     } on ProfileHydrationSnapshotFailure catch (failure) {
       _mutationRecovery.hydrationFailed(
@@ -309,12 +320,20 @@ class ProfileWorkflowCoordinator {
     }
     late final ProfileSavedWorkflowResult result;
     try {
+      final hydrated = snapshot.content;
+      final boundContent = hydrated == null
+          ? submitted
+          : BoundProfileEditorContent(profileId, hydrated.content);
+      if (boundContent == null || !boundContent.matches(snapshot.profile)) {
+        throw StateError('editor bytes differ from the authoritative revision');
+      }
       final update = savedProfileActionUpdate(
         current: _current(),
         profile: snapshot.profile,
         profileList: snapshot.catalog,
         runtimeConfig: snapshot.runtimeConfig,
-        editorContent: snapshot.content?.content,
+        editorContent: submittedContent == null ? hydrated?.content : null,
+        boundContent: boundContent,
         submittedContent: submittedContent,
         nextTabIndex: nextTabIndex,
       );

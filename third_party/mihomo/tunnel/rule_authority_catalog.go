@@ -18,7 +18,7 @@ import (
 
 const (
 	RouteAuthorityCatalogSchemaVersion = 2
-	MaxRouteAuthorityRules             = 8192
+	MaxRouteAuthorityRules             = 9216 // 8192 user rules plus 1024 compiled rules
 	MaxRouteAuthorityBindings          = 32768
 	MaxRouteAuthorityDependencies      = 64
 	MaxRouteAuthorityPageSize          = 128
@@ -161,6 +161,21 @@ func CurrentRouteAuthorityCatalog() (*RouteAuthorityCatalog, error) {
 	return c, nil
 }
 
+// CountRouteAuthorityRules checks the same compiled limits before and after publication.
+func CountRouteAuthorityRules(main []C.Rule, sub map[string][]C.Rule) (int, error) {
+	total := len(main)
+	if total > MaxRouteAuthorityRules || len(sub) > MaxRouteAuthorityRules {
+		return 0, fmt.Errorf("%w: rule_objects=%d sub_rule_spaces=%d limit=%d", ErrRouteAuthorityCapacity, total, len(sub), MaxRouteAuthorityRules)
+	}
+	for _, rows := range sub {
+		total += len(rows)
+		if total > MaxRouteAuthorityRules {
+			return 0, fmt.Errorf("%w: rule_objects=%d limit=%d", ErrRouteAuthorityCapacity, total, MaxRouteAuthorityRules)
+		}
+	}
+	return total, nil
+}
+
 // CaptureRouteAuthorityCatalog performs no matching, DNS, dialing or provider
 // payload expansion. It enumerates actual route objects in every rule space.
 // SUB-RULE uses the outer object's fingerprint with each structurally reachable
@@ -174,18 +189,10 @@ func CaptureRouteAuthorityCatalog() (*RouteAuthorityCatalog, error) {
 	}
 	configMux.RLock()
 	currentMode := mode.Load()
-	ruleSpaceCount := len(subRules)
-	totalRules := len(rules)
-	for _, rows := range subRules {
-		totalRules += len(rows)
-		if totalRules > MaxRouteAuthorityRules {
-			configMux.RUnlock()
-			return nil, fmt.Errorf("%w: rule_objects=%d limit=%d", ErrRouteAuthorityCapacity, totalRules, MaxRouteAuthorityRules)
-		}
-	}
-	if totalRules > MaxRouteAuthorityRules || ruleSpaceCount > MaxRouteAuthorityRules {
+	totalRules, err := CountRouteAuthorityRules(rules, subRules)
+	if err != nil {
 		configMux.RUnlock()
-		return nil, fmt.Errorf("%w: rule_objects=%d sub_rule_spaces=%d limit=%d", ErrRouteAuthorityCapacity, totalRules, ruleSpaceCount, MaxRouteAuthorityRules)
+		return nil, err
 	}
 	spaces := map[string][]C.Rule{"main": append([]C.Rule(nil), rules...)}
 	for name, rows := range subRules {

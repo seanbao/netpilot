@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"errors"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -54,6 +56,69 @@ func TestSlowCloseReportsPendingAndDoesNotBlockReplacementOwner(t *testing.T) {
 	bind(next)
 	if closed, failed, pending := closeBatchForOwner(next).Wait(time.Second); closed != 1 || failed != 0 || pending != 0 {
 		t.Fatalf("successor close = %d closed, %d failed, %d pending", closed, failed, pending)
+	}
+}
+
+func TestSecondCloseCapturesTrackerOpenedAfterPartial(t *testing.T) {
+	catalogReadFixture(t, 0)
+	prior := currentRouteAuthorityOwner.Load()
+	t.Cleanup(func() { currentRouteAuthorityOwner.Store(prior) })
+	epoch := "rm1:" + strings.Repeat("e", 32) + ":1"
+	if _, err := BindRouteAuthorityOwnerJSON(epoch, dnsLoadedArtifactSHA256); err != nil {
+		t.Fatal(err)
+	}
+	type held struct {
+		started chan struct{}
+		release func()
+		calls   atomic.Int32
+	}
+	join := func(id string) *held {
+		gate := make(chan struct{})
+		var once sync.Once
+		h := &held{started: make(chan struct{}), release: func() { once.Do(func() { close(gate) }) }}
+		tracker := &bulkCloseTracker{id: id}
+		tracker.close = func() error {
+			if h.calls.Add(1) == 1 {
+				close(h.started)
+			}
+			<-gate
+			statistic.DefaultManager.Leave(tracker)
+			return nil
+		}
+		statistic.DefaultManager.Join(tracker)
+		t.Cleanup(h.release)
+		return h
+	}
+	first := join("before-click-one")
+	closeAll := func() closeConnectionsResult {
+		raw, err := CloseActiveConnectionsJSON(epoch)
+		var got closeConnectionsResult
+		if err != nil || json.Unmarshal([]byte(raw), &got) != nil {
+			t.Errorf("close result: %s, %v", raw, err)
+		}
+		return got
+	}
+	if got := closeAll(); got != (closeConnectionsResult{Status: "partial", PendingCount: 1}) {
+		t.Fatalf("first click: %+v", got)
+	}
+	second := join("before-click-two")
+	result := make(chan closeConnectionsResult, 1)
+	go func() { result <- closeAll() }()
+	select {
+	case <-second.started:
+	case got := <-result:
+		t.Fatalf("retry did not start new tracker: %+v", got)
+	case <-time.After(3 * time.Second):
+		t.Fatal("new tracker was not closed")
+	}
+	first.release()
+	if got := <-result; got != (closeConnectionsResult{Status: "partial", ClosedCount: 1, PendingCount: 1}) {
+		t.Fatalf("retry result while second tracker still open: %+v", got)
+	}
+	batch := closeBatchForOwner(epoch)
+	second.release()
+	if closed, failed, pending := batch.Wait(time.Second); closed != 2 || failed != 0 || pending != 0 || first.calls.Load() != 1 || second.calls.Load() != 1 {
+		t.Fatalf("merged close: %d closed, %d failed, %d pending", closed, failed, pending)
 	}
 }
 

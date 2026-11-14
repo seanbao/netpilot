@@ -23,7 +23,7 @@ const (
 	maxDocumentNodes     = 100_000
 	maxExpandedNodes     = 200_000
 	maxCollectionItems   = 4096
-	maxRuleSequenceItems = 32768
+	maxRuleSequenceItems = model.MaxProfileRuleItems
 	maxScalarBytes       = 64 * 1024
 	maxAliasReferences   = 1024
 )
@@ -83,6 +83,18 @@ func Parse(content []byte) (*Config, error) {
 	cfg.ProxyProviders = mapMap(raw["proxy-providers"])
 	cfg.RuleProviders = mapMap(raw["rule-providers"])
 	cfg.Rules = anySlice(raw["rules"])
+	// Count the decoded lists so aliases and YAML merges consume the same
+	// budget as their expanded entries in the native catalog.
+	totalRules := len(cfg.Rules)
+	switch tables := raw["sub-rules"].(type) {
+	case map[string]any:
+		totalRules += subRuleEntryCount(tables)
+	case map[any]any:
+		totalRules += subRuleEntryCount(tables)
+	}
+	if totalRules > maxRuleSequenceItems {
+		return nil, fmt.Errorf("parse clash yaml: aggregate rules exceed %d-item limit", maxRuleSequenceItems)
+	}
 	// Keep source positions for sub-rule diagnostics. A malformed table may
 	// still be imported for inspection, but cannot replace a usable profile.
 	if raw["sub-rules"] != nil {
@@ -95,6 +107,14 @@ func Parse(content []byte) (*Config, error) {
 	}
 	cfg.prepareLocalDirectDefault()
 	return cfg, nil
+}
+
+func subRuleEntryCount[K comparable](tables map[K]any) int {
+	total := 0
+	for _, table := range tables {
+		total += len(anySlice(table))
+	}
+	return total
 }
 
 type documentBudget struct {
@@ -336,7 +356,7 @@ func validateProfileDocument(raw map[string]any) error {
 }
 
 func nodeFromProxy(sourceName string, proxy map[string]any) model.Node {
-	name := redaction.DisplayValue(proxy["name"])
+	name := redaction.DisplayValue(OutboundName(proxy))
 	nodeType := redaction.DisplayValue(proxy["type"])
 	server := fmt.Sprint(proxy["server"])
 	port := fmt.Sprint(proxy["port"])

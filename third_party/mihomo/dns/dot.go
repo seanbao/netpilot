@@ -27,6 +27,7 @@ type dnsOverTLS struct {
 	disableReuse   bool
 
 	access      sync.Mutex
+	generation  uint64
 	connections deque.Deque[net.Conn] // LIFO
 }
 
@@ -57,10 +58,12 @@ func (t *dnsOverTLS) ExchangeContext(ctx context.Context, m *D.Msg) (*D.Msg, err
 			}
 
 			var conn net.Conn
+			var generation uint64
 			isOldConn := true
 
 			if !t.disableReuse {
 				t.access.Lock()
+				generation = t.generation
 				if t.connections.Len() > 0 {
 					conn = t.connections.PopBack()
 				}
@@ -95,13 +98,7 @@ func (t *dnsOverTLS) ExchangeContext(ctx context.Context, m *D.Msg) (*D.Msg, err
 			}
 
 			if !t.disableReuse {
-				t.access.Lock()
-				if t.connections.Len() >= maxOldDotConns {
-					oldConn := t.connections.PopFront()
-					go oldConn.Close() // close in a new goroutine, not blocking the current task
-				}
-				t.connections.PushBack(conn)
-				t.access.Unlock()
+				t.returnConnection(conn, generation)
 			} else {
 				_ = conn.Close()
 			}
@@ -143,9 +140,24 @@ func (t *dnsOverTLS) dialContext(ctx context.Context) (net.Conn, error) {
 	return conn, nil
 }
 
+// A connection borrowed or dialed before a flush cannot rejoin the new pool.
+func (t *dnsOverTLS) returnConnection(conn net.Conn, generation uint64) {
+	t.access.Lock()
+	defer t.access.Unlock()
+	if generation != t.generation {
+		go conn.Close()
+		return
+	}
+	if t.connections.Len() >= maxOldDotConns {
+		go t.connections.PopFront().Close()
+	}
+	t.connections.PushBack(conn)
+}
+
 func (t *dnsOverTLS) ResetConnection() {
 	if !t.disableReuse {
 		t.access.Lock()
+		t.generation++
 		for t.connections.Len() > 0 {
 			oldConn := t.connections.PopFront()
 			go oldConn.Close() // close in a new goroutine, not blocking the current task

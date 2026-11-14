@@ -134,7 +134,7 @@ func parseDesktopConfig(yaml string) (*config.Config, error) {
 	return config.ParseRawConfig(raw)
 }
 
-func (h *Coordinator) load(ctx context.Context, id string, smart *bool, policy string, epoch string) (err error) {
+func (h *Coordinator) load(ctx context.Context, id string, smart *bool, policy string, epoch string) error {
 	e := &h.engine
 	list, err := appservice.DefaultService().ListProfiles(ctx)
 	if err != nil {
@@ -173,9 +173,18 @@ func (h *Coordinator) load(ctx context.Context, id string, smart *bool, policy s
 	if a == nil {
 		return errors.New("missing Core artifact")
 	}
+	return h.applyDesktopArtifact(ctx, id, smart, policy, epoch, st, a)
+}
+
+func (h *Coordinator) applyDesktopArtifact(ctx context.Context, id string, smart *bool, policy, epoch string,
+	st *model.RuntimeConfig, a *pb.PrepareTunnelArtifactResponse) (err error) {
+	e := &h.engine
 	cfg, err := parseDesktopConfig(a.ConfigYaml)
 	if err != nil {
 		return errors.New("Mihomo could not parse the Core artifact")
+	}
+	if _, err := tunnel.CountRouteAuthorityRules(cfg.Rules, cfg.SubRules); err != nil {
+		return err
 	}
 	reloading := e.in != nil
 	if !reloading {

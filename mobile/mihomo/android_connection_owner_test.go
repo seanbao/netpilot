@@ -43,7 +43,7 @@ func lookupTestOwner(network C.NetWork, port uint16) (uint32, string) {
 		netip.AddrPortFrom(netip.MustParseAddr("192.0.2.1"), port), netip.MustParseAddrPort("198.51.100.1:443"))
 }
 
-func TestOwnerCoalescesOnlyConcurrentIdenticalLookups(t *testing.T) {
+func TestTCPOwnerCoalescesConcurrentIdenticalLookups(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		release := make(chan struct{})
 		p := installOwnerTestPlatform(t, func() *ConnectionOwner {
@@ -51,22 +51,41 @@ func TestOwnerCoalescesOnlyConcurrentIdenticalLookups(t *testing.T) {
 			return &ConnectionOwner{UID: 42}
 		})
 		var workers sync.WaitGroup
-		for _, network := range []C.NetWork{C.UDP, C.TCP} {
-			for range 64 {
-				workers.Go(func() {
-					if uid, _ := lookupTestOwner(network, 1000); uid != 42 {
-						t.Errorf("%s burst owner = %d", network, uid)
-					}
-				})
-			}
+		for range 64 {
+			workers.Go(func() {
+				if uid, _ := lookupTestOwner(C.TCP, 1000); uid != 42 {
+					t.Errorf("TCP burst owner = %d", uid)
+				}
+			})
 		}
-		synctest.Wait() // Every caller has joined its still-blocked Binder lookup.
-		if calls := p.calls.Load(); calls != 2 {
-			t.Errorf("concurrent lookups issued %d calls, want one per protocol", calls)
+		synctest.Wait()
+		if calls := p.calls.Load(); calls != 1 {
+			t.Errorf("concurrent TCP lookups issued %d calls", calls)
 		}
 		close(release)
 		workers.Wait()
 	})
+}
+
+func TestOverlappingUDPOwnerLookupsDoNotShareAnEarlierSample(t *testing.T) {
+	entered, release := make(chan struct{}), make(chan struct{})
+	var sampled atomic.Int32
+	installOwnerTestPlatform(t, func() *ConnectionOwner {
+		if sampled.Add(1) == 1 {
+			close(entered)
+			<-release
+			return &ConnectionOwner{UID: 42}
+		}
+		return &ConnectionOwner{UID: 73}
+	})
+	first := make(chan uint32, 1)
+	go func() { uid, _ := lookupTestOwner(C.UDP, 1000); first <- uid }()
+	<-entered
+	second, _ := lookupTestOwner(C.UDP, 1000)
+	close(release)
+	if old := <-first; old != 42 || second != 73 {
+		t.Fatalf("overlapping UDP owners = %d, %d", old, second)
+	}
 }
 
 func TestUDPOwnerAlwaysRechecksReassignedTuple(t *testing.T) {
@@ -170,10 +189,10 @@ func TestStalledUDPOwnerExpiresWithoutReleasingBinderSlot(t *testing.T) {
 		synctest.Wait()
 		close(first)
 		synctest.Wait()
-		go look() // Must join the replacement even after the old Binder call returns.
+		go look() // Each UDP ingress takes a fresh owner sample.
 		synctest.Wait()
 		close(second)
-		if <-results != 71 || <-results != 71 || p.calls.Load() != 2 {
+		if <-results != 71 || <-results != 71 || p.calls.Load() != 3 {
 			t.Fatal("replacement lookup was lost or an expired owner was returned")
 		}
 	})

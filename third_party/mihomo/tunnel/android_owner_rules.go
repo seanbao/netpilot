@@ -109,78 +109,57 @@ type androidOwnerPacket struct {
 
 func (p androidOwnerPacket) Key() string { return p.key }
 
-// The native UDP table normally keys by source, and bypasses rule matching on
-// an existing sender. Owner-specific routing must not reuse that sender across
-// app identities or destinations, even when a socket port has been reused.
-type androidUDPFlow struct {
+type androidUDPIngress struct {
 	source, destination netip.AddrPort
 	generation          uint64
 }
 
-var androidPendingUDP = struct {
+// An overlapping arrival can reassign the tuple before Binder samples it.
+// Only the first packet waits for Binder, and only an uncontested sample is usable.
+var androidUDPIngressOwners = struct {
 	sync.Mutex
-	flows map[androidUDPFlow][]C.PacketAdapter
-}{flows: make(map[androidUDPFlow][]C.PacketAdapter)}
+	uncontested map[androidUDPIngress]bool
+}{uncontested: make(map[androidUDPIngress]bool)}
 
-func enqueueAndroidOwnerPacket(packet C.PacketAdapter, dispatch func(C.PacketAdapter)) {
+// The native UDP table normally keys by source, and bypasses rule matching on
+// an existing sender. Owner-specific routing must not reuse that sender across
+// app identities or destinations, even when a socket port has been reused.
+func bindAndroidOwnerPacket(packet C.PacketAdapter) (androidOwnerPacket, bool) {
+	generation := androidOwnerGeneration.Load()
 	m := packet.Metadata()
-	key := androidUDPFlow{netip.AddrPortFrom(m.SrcIP, m.SrcPort), netip.AddrPortFrom(m.DstIP, m.DstPort), androidOwnerGeneration.Load()}
-	if !validAndroidOwnerAddress(key.source) || !validAndroidOwnerAddress(key.destination) {
-		packet.Drop()
-		return
-	}
-	androidPendingUDP.Lock()
-	queue, active := androidPendingUDP.flows[key]
-	if len(queue) >= queueCapacity || (!active && len(androidPendingUDP.flows) >= queueCapacity) {
-		androidPendingUDP.Unlock()
-		packet.Drop()
-		return
-	}
-	androidPendingUDP.flows[key] = append(queue, packet)
-	androidPendingUDP.Unlock()
-	if !active {
-		go resolveAndroidUDPFlow(key, dispatch)
-	}
-}
-
-func resolveAndroidUDPFlow(flow androidUDPFlow, dispatch func(C.PacketAdapter)) {
-	for {
-		androidPendingUDP.Lock()
-		batch := androidPendingUDP.flows[flow]
-		if len(batch) == 0 {
-			delete(androidPendingUDP.flows, flow)
-			androidPendingUDP.Unlock()
-			return
-		}
-		// Only these packets predate the owner sample. Later arrivals need a fresh lookup.
-		androidPendingUDP.flows[flow] = nil
-		androidPendingUDP.Unlock()
-		uid, pkg, key := flow.resolve()
-		for _, packet := range batch {
-			if uid == 0 || flow.generation != androidOwnerGeneration.Load() {
-				packet.Drop()
-				continue
-			}
-			m := packet.Metadata()
-			m.Uid, m.Process, m.ProcessPath, m.AndroidOwnerVerified = uid, pkg, "", true
-			dispatch(androidOwnerPacket{packet, key, flow.generation})
-		}
-	}
-}
-
-func (flow androidUDPFlow) resolve() (uint32, string, string) {
+	source := netip.AddrPortFrom(m.SrcIP, m.SrcPort)
+	destination := netip.AddrPortFrom(m.DstIP, m.DstPort)
 	lookup := androidConnectionOwnerLookup.Load()
-	if lookup == nil || flow.generation != androidOwnerGeneration.Load() {
-		return 0, "", ""
+	if lookup == nil || !validAndroidOwnerAddress(source) || !validAndroidOwnerAddress(destination) {
+		return androidOwnerPacket{}, false
 	}
-	uid, pkg := (*lookup)(context.Background(), C.UDP, flow.source, flow.destination)
-	if uid == 0 {
-		return 0, "", ""
+	ingress := androidUDPIngress{source, destination, generation}
+	androidUDPIngressOwners.Lock()
+	if _, active := androidUDPIngressOwners.uncontested[ingress]; active {
+		androidUDPIngressOwners.uncontested[ingress] = false
+		androidUDPIngressOwners.Unlock()
+		return androidOwnerPacket{}, false
 	}
-	identity := strconv.FormatUint(uint64(uid), 10) + "\x00" + pkg + "\x00" + flow.source.String() + "\x00" + flow.destination.String()
+	if len(androidUDPIngressOwners.uncontested) >= queueCapacity {
+		androidUDPIngressOwners.Unlock()
+		return androidOwnerPacket{}, false
+	}
+	androidUDPIngressOwners.uncontested[ingress] = true
+	androidUDPIngressOwners.Unlock()
+
+	uid, pkg := (*lookup)(context.Background(), C.UDP, source, destination)
+	androidUDPIngressOwners.Lock()
+	unique := androidUDPIngressOwners.uncontested[ingress]
+	delete(androidUDPIngressOwners.uncontested, ingress)
+	androidUDPIngressOwners.Unlock()
+	if !unique || uid == 0 || pkg == "" || generation != androidOwnerGeneration.Load() {
+		return androidOwnerPacket{}, false
+	}
+
+	m.Uid, m.Process, m.ProcessPath, m.AndroidOwnerVerified = uid, pkg, "", true
+	identity := strconv.FormatUint(generation, 10) + "\x00" + strconv.FormatUint(uint64(uid), 10) + "\x00" + pkg + "\x00" + source.String() + "\x00" + destination.String()
 	digest := sha256.Sum256([]byte(identity))
-	key := "android-owner/" + hex.EncodeToString(digest[:])
-	return uid, pkg, key
+	return androidOwnerPacket{packet, "android-owner/" + hex.EncodeToString(digest[:]), generation}, true
 }
 
 func validAndroidOwnerAddress(endpoint netip.AddrPort) bool {

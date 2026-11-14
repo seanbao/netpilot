@@ -5,7 +5,6 @@ import (
 	"errors"
 	"net"
 	"net/netip"
-	"sync/atomic"
 	"testing"
 
 	C "github.com/metacubex/mihomo/constant"
@@ -98,14 +97,10 @@ func TestAndroidOwnerUDPKeyBindsEachPacketToAppAndOriginalTarget(t *testing.T) {
 		calls++
 		return uid, "com.example.app"
 	})
-	out := make(chan C.PacketAdapter)
-	dispatch := func(p C.PacketAdapter) { out <- p }
-	packet := func(port uint16) (C.PacketAdapter, bool) {
+	packet := func(port uint16) (androidOwnerPacket, bool) {
 		metadata := androidOwnerTestMetadata(C.UDP)
 		metadata.DstPort = port
-		enqueueAndroidOwnerPacket(C.NewPacketAdapter(androidOwnerTestPacket{drop: func() { out <- nil }}, metadata), dispatch)
-		p := <-out
-		return p, p != nil
+		return bindAndroidOwnerPacket(C.NewPacketAdapter(androidOwnerTestPacket{}, metadata))
 	}
 	first, ok := packet(443)
 	if !ok || !first.Metadata().AndroidOwnerVerified || first.Metadata().Uid != uid {
@@ -119,57 +114,65 @@ func TestAndroidOwnerUDPKeyBindsEachPacketToAppAndOriginalTarget(t *testing.T) {
 		t.Fatal("UDP association can cross a re-used app socket or a different destination")
 	}
 	uid = 0
-	if unknown, admitted := packet(443); admitted || unknown != nil {
+	if _, admitted := packet(443); admitted {
 		t.Fatal("UDP packet without an exact UID joined an older association")
 	}
 }
 
-func TestAndroidUDPOwnerBatchesBurstsOutsideSharedWorkers(t *testing.T) {
-	started, release := make(chan struct{}), make(chan struct{})
-	var calls atomic.Uint32
-	SetAndroidConnectionOwnerResolver(func(_ context.Context, _ C.NetWork, _, to netip.AddrPort) (uint32, string) {
-		if to.Port() == 444 {
-			return 19, ""
-		}
-		n := calls.Add(1)
-		if n == 1 {
-			close(started)
-			<-release
-		}
-		return n, ""
+func TestAndroidUDPQueuedPacketKeepsItsIngressOwner(t *testing.T) {
+	var uid uint32 = 42
+	pkg := "app.first"
+	SetAndroidConnectionOwnerResolver(func(context.Context, C.NetWork, netip.AddrPort, netip.AddrPort) (uint32, string) {
+		return uid, pkg
 	})
 	defer SetAndroidConnectionOwnerResolver(nil)
-	results := make(chan C.PacketAdapter, queueCapacity+3)
-	dispatch := func(p C.PacketAdapter) { results <- p }
-	send := func(port uint16) {
-		m := androidOwnerTestMetadata(C.UDP)
-		m.DstPort = port
-		enqueueAndroidOwnerPacket(C.NewPacketAdapter(androidOwnerTestPacket{drop: func() { results <- nil }}, m), dispatch)
+
+	// Leave both packets in the worker queue across the socket reassignment.
+	queue := make(chan androidOwnerPacket, 2)
+	admit := func() bool {
+		packet, ok := bindAndroidOwnerPacket(C.NewPacketAdapter(androidOwnerTestPacket{}, androidOwnerTestMetadata(C.UDP)))
+		if ok {
+			queue <- packet
+		}
+		return ok
 	}
-	send(443)
-	<-started
-	for i := 0; i <= queueCapacity; i++ {
-		send(443)
+	if !admit() {
+		t.Fatal("first owner was not admitted")
 	}
-	if p := <-results; p != nil {
-		t.Fatal("overfull flow was not dropped")
+	uid, pkg = 73, ""
+	if admit() {
+		t.Fatal("ambiguous app ownership was admitted")
 	}
-	send(444)
-	if p := <-results; p == nil || p.Metadata().Uid != 19 {
-		t.Fatal("unrelated flow stalled")
+	pkg = "app.second"
+	if !admit() {
+		t.Fatal("second owner was not admitted")
 	}
+	first, second := <-queue, <-queue
+	if first.Metadata().Uid != 42 || first.Metadata().Process != "app.first" ||
+		second.Metadata().Uid != 73 || second.Metadata().Process != pkg || first.Key() == second.Key() {
+		t.Fatal("a queued packet inherited a later socket owner")
+	}
+}
+
+func TestAndroidUDPOverlappingIngressDropsAmbiguousSample(t *testing.T) {
+	entered, release := make(chan struct{}), make(chan struct{})
+	SetAndroidConnectionOwnerResolver(func(context.Context, C.NetWork, netip.AddrPort, netip.AddrPort) (uint32, string) {
+		close(entered)
+		<-release
+		return 73, "app.second" // Binder observed the reassigned socket.
+	})
+	defer SetAndroidConnectionOwnerResolver(nil)
+	admit := func() bool {
+		_, ok := bindAndroidOwnerPacket(C.NewPacketAdapter(androidOwnerTestPacket{}, androidOwnerTestMetadata(C.UDP)))
+		return ok
+	}
+	first := make(chan bool, 1)
+	go func() { first <- admit() }()
+	<-entered
+	second := admit()
 	close(release)
-	for i := 0; i <= queueCapacity; i++ {
-		want := uint32(2)
-		if i == 0 {
-			want = 1
-		}
-		if p := <-results; p == nil || p.Metadata().Uid != want {
-			t.Fatal("flow order or ownership changed")
-		}
-	}
-	if calls.Load() != 2 {
-		t.Fatal("burst did not share its owner lookup")
+	if admitted := <-first; admitted || second {
+		t.Fatal("a tuple reassigned during Binder lookup was admitted")
 	}
 }
 

@@ -169,6 +169,24 @@ class _AppVpnScopePageState extends State<AppVpnScopePage>
     }
   }
 
+  String get _unknownLockdownMessage => text(
+      '未纳入 VPN 的应用使用系统网络。如果已开启“阻止未使用 VPN 的连接”，Android 会阻止这些应用联网。',
+      'Apps outside the VPN use the system network unless “Block connections without VPN” is enabled. When enabled, Android blocks their connections.');
+
+  String _confirmationMessage(String mode) {
+    final reconnect = text('如果 VPN 正在运行，将短暂断开并以新的应用名单重新连接。',
+        'If the VPN is running, it will briefly disconnect and reconnect with the new application list.');
+    if (mode == 'all') return reconnect;
+    final routing = switch (_lockdownEnabled) {
+      true => text('锁定模式已开启，Android 会阻止未纳入 VPN 的应用联网。',
+          'Lockdown is enabled. Android blocks connections from apps outside the VPN.'),
+      false => text('未纳入 VPN 的应用使用系统网络。此设置不会为应用选择不同出口。',
+          'Apps outside the VPN use the system network. This does not assign different outbound routes to apps.'),
+      null => _unknownLockdownMessage,
+    };
+    return _zh ? '$reconnect$routing' : '$reconnect $routing';
+  }
+
   Future<void> _save() async {
     final baseline = _baseline;
     if (baseline == null ||
@@ -195,14 +213,7 @@ class _AppVpnScopePageState extends State<AppVpnScopePage>
               scrollable: true,
               title: Text(text('应用到此配置？', 'Apply to this profile?')),
               content: SingleChildScrollView(
-                  child: Text(_lockdownEnabled == true &&
-                          selection.mode != 'all'
-                      ? text(
-                          '如果 VPN 正在运行，将短暂断开并以新的应用名单重新连接。锁定模式会阻止未纳入 VPN 的应用联网。',
-                          'If the VPN is running, it will briefly reconnect with the new application list. Lockdown blocks connections from apps outside the VPN.')
-                      : text(
-                          '如果 VPN 正在运行，将短暂断开并以新的应用名单重新连接。未纳入 VPN 的应用使用系统网络。此设置不会为应用选择不同出口。',
-                          'If the VPN is running, it will briefly disconnect and reconnect with the new application list. Apps outside the VPN use the system network. This does not assign different outbound routes to apps.'))),
+                  child: Text(_confirmationMessage(selection.mode))),
               actions: [
                 TextButton(
                     onPressed: () => Navigator.pop(context, false),
@@ -503,14 +514,17 @@ class _AppVpnScopePageState extends State<AppVpnScopePage>
                                                   !openedForApp)
                                                 ...scopeModes,
                                               if (_baseline != null &&
-                                                  _lockdownEnabled == true &&
+                                                  _lockdownEnabled != false &&
                                                   _mode != 'all')
                                                 ExperienceMessage(
                                                   icon: Icons.lock_outline,
                                                   tone: ExperienceTone.caution,
-                                                  title: text(
-                                                      '系统已开启“阻止未使用 VPN 的连接”（锁定模式）：未走 VPN 的应用将被系统拦截，无法直连。',
-                                                      'Android "Block connections without VPN" (Lockdown) is enabled: apps outside the VPN are blocked by the system instead of using direct network.'),
+                                                  title: _lockdownEnabled ==
+                                                          null
+                                                      ? _unknownLockdownMessage
+                                                      : text(
+                                                          '系统已开启“阻止未使用 VPN 的连接”（锁定模式）：未走 VPN 的应用将被系统拦截，无法直连。',
+                                                          'Android "Block connections without VPN" (Lockdown) is enabled: apps outside the VPN are blocked by the system instead of using direct network.'),
                                                 ),
                                               if (showAppList) ...[
                                                 ExperienceSectionHeading(text(
@@ -842,8 +856,11 @@ class _AppVpnScopePageState extends State<AppVpnScopePage>
         _lockdownEnabled == true
             ? text('名单以外的应用将被系统阻止联网。',
                 'Android blocks connections from applications outside this list.')
-            : text('名单以外的应用使用系统网络。',
-                'Applications outside this list use the system network.')
+            : _lockdownEnabled == null
+                ? text(
+                    '仅名单内的应用纳入 VPN。', 'Only listed applications use the VPN.')
+                : text('名单以外的应用使用系统网络。',
+                    'Applications outside this list use the system network.')
       ),
       (
         'exclude',
@@ -852,8 +869,11 @@ class _AppVpnScopePageState extends State<AppVpnScopePage>
         _lockdownEnabled == true
             ? text('名单内的应用将被系统阻止联网，其余纳入 VPN。',
                 'Android blocks connections from listed applications. All others use the VPN.')
-            : text('名单内的应用使用系统网络，其余纳入 VPN。',
-                'Listed applications use the system network; all others use the VPN.')
+            : _lockdownEnabled == null
+                ? text('名单内的应用不纳入 VPN，其余应用纳入 VPN。',
+                    'Listed applications bypass the VPN. All others use it.')
+                : text('名单内的应用使用系统网络，其余纳入 VPN。',
+                    'Listed applications use the system network; all others use the VPN.')
       ),
     ];
     return LayoutBuilder(builder: (context, constraints) {

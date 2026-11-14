@@ -20,6 +20,26 @@ import 'package:netpilot/bridge/models.dart';
 import 'support/control_v1_test_support.dart';
 
 void main() {
+  test('profile summaries decode up to 8192 rules with separate item limits',
+      () {
+    for (final count in [5000, 8192]) {
+      final summary = _summary()..ruleCount = count;
+      expect(
+          controlV1ProfileSummaryView(
+                  reads.ProfileSummary.fromBuffer(summary.writeToBuffer()))
+              .ruleCount,
+          count);
+    }
+    for (final summary in [
+      _summary()..ruleCount = 8193,
+      _summary()..nodeCount = 4097,
+      _summary()..proxyGroupCount = 4097,
+      _summary()..warningCount = 4097,
+    ]) {
+      expect(() => controlV1ProfileSummaryView(summary), throwsFormatException);
+    }
+  });
+
   test('OP219 roundtrip retains fixed temporary and persistent catalog counts',
       () async {
     for (final counts in [

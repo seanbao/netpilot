@@ -4,6 +4,7 @@ package desktophost
 
 import (
 	"context"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -210,7 +211,11 @@ func TestRuntimeTUNPreferenceAndLiveIngress(t *testing.T) {
 		toggle(bad, map[string]any{"ok": false, "reason": "invalid_request"})
 	}
 	c := connect(t, s.Ready(), 'T')
-	if err := writeFrame(c, make([]byte, 257)); err != nil {
+	// The server may close as soon as it reads the oversized length.
+	// Send the complete frame in one write so the assertion observes that close.
+	frame := make([]byte, 4+257)
+	binary.BigEndian.PutUint32(frame, 257)
+	if _, err := c.Write(frame); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := readFrame(c, 256); err == nil {

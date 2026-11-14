@@ -1,4 +1,5 @@
 import '../bridge/models.dart';
+import 'profile_editor_state.dart';
 import 'profile_workspace_state.dart';
 
 class ProfileActionStateUpdate {
@@ -6,15 +7,23 @@ class ProfileActionStateUpdate {
     required this.workspace,
     this.editorContent,
     this.submittedContent,
+    this.boundContent,
     this.nextTabIndex,
   });
 
   final ProfileWorkspaceSnapshot workspace;
   final String? editorContent;
 
-  /// An inline save's canonical text, even if the user kept typing during it.
+  /// Text submitted by this inline save, even if a later revision is now current.
   final String? submittedContent;
+  final BoundProfileEditorContent? boundContent;
   final int? nextTabIndex;
+
+  bool hasSupersedingRevision(String submitted) =>
+      submittedContent == submitted &&
+      boundContent != null &&
+      boundContent!.content != submitted &&
+      boundContent!.matches(workspace.profile);
 }
 
 ProfileActionStateUpdate profileImportPreserveTabUpdate({
@@ -24,6 +33,7 @@ ProfileActionStateUpdate profileImportPreserveTabUpdate({
     workspace: result.workspace,
     editorContent: result.editorContent,
     submittedContent: result.submittedContent,
+    boundContent: result.boundContent,
   );
 }
 
@@ -34,6 +44,7 @@ ProfileActionStateUpdate savedProfileActionUpdate({
   required RuntimeConfigView runtimeConfig,
   String? editorContent,
   String? submittedContent,
+  BoundProfileEditorContent? boundContent,
   int? nextTabIndex,
 }) {
   return ProfileActionStateUpdate(
@@ -44,6 +55,7 @@ ProfileActionStateUpdate savedProfileActionUpdate({
     ),
     editorContent: editorContent,
     submittedContent: submittedContent,
+    boundContent: boundContent,
     nextTabIndex: nextTabIndex,
   );
 }

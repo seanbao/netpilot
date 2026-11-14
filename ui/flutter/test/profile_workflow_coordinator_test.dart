@@ -25,15 +25,15 @@ void main() {
     );
 
     final result = await coordinator.saveProfileContent(
-      content: 'mixed-port: 7890',
+      content: 'rules: []',
       sourceName: 'saved.yaml',
       nextTabIndex: 3,
     );
 
     expect(calls, [
-      'saveProfile:saved.yaml:mixed-port: 7890',
+      'saveProfile:saved.yaml:rules: []',
       'listProfiles',
-      'profileDetail:saved:${_contentSha('content for saved')}',
+      'profileDetail:saved:${_contentSha(_fixtureContent('saved'))}',
       'runtimeConfig:saved:preview=true',
       'listProfiles',
     ]);
@@ -63,7 +63,7 @@ void main() {
     expect(calls, [
       'saveProfile:saved.yaml:rules: []',
       'listProfiles',
-      'profileDetail:saved:${_contentSha('content for saved')}',
+      'profileDetail:saved:${_contentSha(_fixtureContent('saved'))}',
       'runtimeConfig:saved:preview=true',
       'listProfiles',
     ]);
@@ -146,7 +146,7 @@ void main() {
       'saveProfile:saved.yaml:rules: []',
       'listProfiles',
       'listProfiles',
-      'profileDetail:saved:${_contentSha('content for saved')}',
+      'profileDetail:saved:${_contentSha(_fixtureContent('saved'))}',
       'runtimeConfig:saved:preview=true',
       'listProfiles',
     ]);
@@ -306,7 +306,7 @@ void main() {
     expect(calls, [
       'saveProfile:stable:stable.yaml:rules: [MATCH,DIRECT]',
       'listProfiles',
-      'profileDetail:stable:${_contentSha('content for stable')}',
+      'profileDetail:stable:${_contentSha(_fixtureContent('stable'))}',
       'runtimeConfig:stable:preview=true',
       'listProfiles',
     ]);
@@ -437,7 +437,7 @@ void main() {
     expect(calls, [
       'saveProfile:null:copy.yaml:rules: [MATCH,DIRECT]',
       'listProfiles',
-      'profileDetail:copy:${_contentSha('content for copy')}',
+      'profileDetail:copy:${_contentSha(_fixtureContent('copy'))}',
       'runtimeConfig:copy:preview=true',
       'listProfiles',
     ]);
@@ -486,7 +486,7 @@ void main() {
         required expectedContentSha256,
       }) async {
         calls.add('profileContent:$profileId');
-        final content = 'content for $profileId';
+        final content = _fixtureContent(profileId);
         return ProfileContentView(
           profileId: profileId,
           contentSha256: _contentSha(content),
@@ -840,7 +840,7 @@ ProfileWorkflowCoordinator _coordinator({
       required expectedContentSha256,
     }) async {
       calls.add('profileContent:$profileId:$expectedContentSha256');
-      final content = 'content for $profileId';
+      final content = _fixtureContent(profileId);
       return ProfileContentView(
         profileId: profileId,
         contentSha256: _contentSha(content),
@@ -875,6 +875,12 @@ NetPilotMutationHandle _mutationHandle({
   );
 }
 
+String _fixtureContent(String id) => switch (id) {
+      'saved' => 'rules: []',
+      'stable' || 'copy' => 'rules: [MATCH,DIRECT]',
+      _ => 'content for $id',
+    };
+
 ProfileListView _profileList({
   required List<String> profileIds,
   String activeProfileId = '',
@@ -896,8 +902,8 @@ ProfileListView _profileList({
           'config_hash': 'profile-$id',
           'imported_at': 1,
           'updated_at': 1,
-          'content_size_bytes': utf8.encode('content for $id').length,
-          'content_sha256': _contentSha('content for $id'),
+          'content_size_bytes': utf8.encode(_fixtureContent(id)).length,
+          'content_sha256': _contentSha(_fixtureContent(id)),
           'node_count': 0,
           'proxy_group_count': 0,
           'rule_count': 0,
@@ -910,7 +916,7 @@ ProfileListView _profileList({
 }
 
 ProfileView _profile(String id, {String? sourceName}) {
-  final content = 'content for $id';
+  final content = _fixtureContent(id);
   return ProfileView(
     id: id,
     sourceName: sourceName ?? '$id.yaml',

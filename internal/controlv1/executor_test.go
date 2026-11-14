@@ -21,6 +21,46 @@ import (
 	"google.golang.org/protobuf/proto"
 )
 
+func TestLargeRuleProfilesImportSavePreviewAndList(t *testing.T) {
+	for _, count := range []int{5000, 8192} {
+		t.Run(fmt.Sprint(count), func(t *testing.T) {
+			now := time.Now().UTC().Truncate(time.Millisecond)
+			e := &Executor{Service: appservice.New(), Now: func() time.Time { return now }}
+			content := "mode: rule\nproxies: [{Name: Office, type: direct}, {name: 101, type: direct}]\nrules:\n  - DOMAIN,office.test,Office\n  - DOMAIN,numeric.test,101\n" +
+				strings.Repeat("  - MATCH,DIRECT\n", count-2)
+			lease := stageProfileContentForTest(t, e, now, content, 1)
+			im := coreReadEnvelopeForTest(now, "import", &contractv1.ExecuteRequest{Operation: &contractv1.ExecuteRequest_ImportProfile{ImportProfile: &contractv1.ImportProfileRequest{
+				SourceName: "large.yaml", ContentDescriptor: lease.GetDescriptor_(),
+			}}})
+			im.ProfileContentLease = lease
+			response := executeEnvelopeForTest(t, e, im)
+			profile := response.GetExecute().GetImportProfile().GetProfile()
+			if response.GetError() != nil || len(profile.GetRules()) != count || len(profile.GetNodes()) != 2 ||
+				profile.Nodes[0].DisplayName != "Office" || profile.Nodes[1].DisplayName != "101" {
+				t.Fatalf("import projected %d rules, %d nodes: %v", len(profile.GetRules()), len(profile.GetNodes()), response.GetError())
+			}
+			save := executeEnvelopeForTest(t, e, stagedSaveMutationEnvelopeForTest(t, e, now, "save", "large.yaml", content, nil, nil, 2))
+			id := save.GetExecute().GetSaveProfile().GetProfileId()
+			if id == "" {
+				t.Fatalf("save: %v", save.GetError())
+			}
+			list := executeEnvelopeForTest(t, e, coreReadEnvelopeForTest(now, "list", &contractv1.ExecuteRequest{Operation: &contractv1.ExecuteRequest_ListProfiles{ListProfiles: &contractv1.ListProfilesRequest{}}}))
+			rows := list.GetExecute().GetListProfiles().GetProfiles()
+			if len(rows) != 1 || rows[0].GetId() != id || int(rows[0].GetRuleCount()) != count {
+				t.Fatalf("list: %v %v", rows, list.GetError())
+			}
+			version, err := modelStateVersion(list.GetExecute().GetListProfiles().GetStateVersion())
+			if err != nil {
+				t.Fatal(err)
+			}
+			preview := executeEnvelopeForTest(t, e, previewProfileArtifactEnvelopeForTest(t, e, content, &id, &rows[0].ContentSha256, version, now, "preview", 3))
+			if got := preview.GetExecute().GetPreviewProfileArtifact(); got.GetConfigYaml() == "" || strings.Count(got.GetConfigYaml(), "MATCH,DIRECT") < count-2 {
+				t.Fatalf("preview omitted source rules: %v", preview.GetError())
+			}
+		})
+	}
+}
+
 func TestExecutorRunsTypedProfileReadsWithoutJSONAdapters(t *testing.T) {
 	service := appservice.New()
 	base := time.Now().UTC().Truncate(time.Millisecond)
@@ -437,7 +477,7 @@ func TestProfileSummaryMessageRejectsMalformedAuthorityFields(t *testing.T) {
 			summary.ProxyGroupCount = maxProfileItems + 1
 		}},
 		{name: "rule count overflow", mutate: func(summary *model.ProfileSummary) {
-			summary.RuleCount = maxProfileItems + 1
+			summary.RuleCount = maxProfileRuleItems + 1
 		}},
 		{name: "warning count overflow", mutate: func(summary *model.ProfileSummary) {
 			summary.WarningCount = maxProfileItems + 1

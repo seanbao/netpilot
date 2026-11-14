@@ -19,6 +19,7 @@ import (
 const (
 	maxProfileCount            = 256
 	maxProfileItems            = 4096
+	maxProfileRuleItems        = model.MaxProfileRuleItems
 	maxProfileIDBytes          = 256
 	maxProfileSourceName       = 512
 	maxProfileEngineBytes      = 128
@@ -407,7 +408,7 @@ func profileSummaryMessage(
 		!contentSHA256Pattern.MatchString(source.ContentSHA256) ||
 		source.NodeCount > maxProfileItems ||
 		source.ProxyGroupCount > maxProfileItems ||
-		source.RuleCount > maxProfileItems ||
+		source.RuleCount > maxProfileRuleItems ||
 		source.WarningCount > maxProfileItems {
 		return nil, fmt.Errorf("profile summary is invalid")
 	}
@@ -451,7 +452,7 @@ func profileMessage(source *model.Profile) (*contractv1.Profile, error) {
 		strings.TrimSpace(source.SourceName) == "" || strings.TrimSpace(source.Engine) == "" ||
 		!contentSHA256Pattern.MatchString(source.ContentSHA256) ||
 		len(source.Nodes) > maxProfileItems || len(source.ProxyGroups) > maxProfileItems ||
-		len(source.Rules) > maxProfileItems || len(source.Warnings) > maxProfileItems {
+		len(source.Rules) > maxProfileRuleItems || len(source.Warnings) > maxProfileItems {
 		return nil, fmt.Errorf("profile projection is invalid")
 	}
 	result := &contractv1.Profile{

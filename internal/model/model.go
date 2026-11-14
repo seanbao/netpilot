@@ -29,6 +29,9 @@ type RouteRule struct {
 	Policy string `json:"policy,omitempty"`
 }
 
+// MaxProfileRuleItems bounds all user rule entries across the main and sub-rule tables.
+const MaxProfileRuleItems = 8192
+
 type Profile struct {
 	ID               string       `json:"id"`
 	SourceName       string       `json:"source_name"`

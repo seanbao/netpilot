@@ -149,7 +149,13 @@ func (doq *dnsOverQUIC) Close() (err error) {
 }
 
 func (doq *dnsOverQUIC) ResetConnection() {
-	doq.closeConnWithError(nil)
+	doq.connMu.Lock()
+	old := doq.conn
+	doq.conn = nil
+	doq.connMu.Unlock()
+	if old != nil {
+		go old.CloseWithError(QUICCodeNoError, "")
+	}
 }
 
 // exchangeQUIC attempts to open a QUIC connection, send the DNS message

@@ -2,7 +2,21 @@ import 'dart:convert';
 
 import 'package:crypto/crypto.dart';
 
+import '../bridge/models.dart';
 import 'profile_workspace_state.dart';
+
+/// Hash once when binding text. Status checks can then compare strings while typing.
+final class BoundProfileEditorContent {
+  BoundProfileEditorContent(this.profileId, this.content)
+      : sha256 = profileEditorContentSha256(content);
+
+  final String profileId;
+  final String content;
+  final String sha256;
+
+  bool matches(ProfileView? profile) =>
+      profileId == profile?.id && sha256 == profile?.contentSha256;
+}
 
 enum ProfileEditorStatus {
   empty,
@@ -50,8 +64,7 @@ class ProfileEditorSnapshot {
 ProfileEditorSnapshot profileEditorSnapshot({
   required ProfileWorkspaceSnapshot workspace,
   required String content,
-  String? boundContent,
-  String? boundContentSha256,
+  BoundProfileEditorContent? boundContent,
   String Function(String) hashContent = profileEditorContentSha256,
 }) {
   late final contentSha256 = hashContent(content);
@@ -76,8 +89,8 @@ ProfileEditorSnapshot profileEditorSnapshot({
       baseContentSha256: profile?.contentSha256 ?? '',
     );
   }
-  if (boundContent != null && boundContentSha256 == profile.contentSha256) {
-    if (content != boundContent) {
+  if (boundContent != null && boundContent.matches(profile)) {
+    if (content != boundContent.content) {
       return ProfileEditorSnapshot._deferred(
         ProfileEditorStatus.modified,
         () => contentSha256,

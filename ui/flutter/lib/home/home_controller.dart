@@ -411,7 +411,7 @@ class HomeController extends ChangeNotifier {
   bool _disposed = false;
   bool _applyingEditorContent = false;
   String _observedProfileEditorText = '';
-  ({String profileId, String sha256, String content})? _boundEditor;
+  BoundProfileEditorContent? _boundEditor;
   ({
     (String, String?, String?, String?) key,
     ProfileEditorSnapshot snapshot,
@@ -477,8 +477,7 @@ class HomeController extends ChangeNotifier {
     final snapshot = profileEditorSnapshot(
       workspace: workspace,
       content: content,
-      boundContent: _boundEditor?.content,
-      boundContentSha256: _boundEditor?.sha256,
+      boundContent: _boundEditor,
     );
     _profileEditorCache = (key: key, snapshot: snapshot);
     return snapshot;

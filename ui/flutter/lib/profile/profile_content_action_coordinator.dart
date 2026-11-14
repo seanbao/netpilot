@@ -100,11 +100,12 @@ final class ProfileSaveEditorOwner {
     required int currentProfileActionGeneration,
   }) {
     final workspace = update.workspace;
+    final revisionChanged = savedProfile.sourceName != sourceName ||
+        savedProfile.contentSha256 != contentSha256 ||
+        savedProfile.contentSizeBytes != contentSizeBytes;
     if (!identical(workspace.profile, savedProfile) ||
         savedProfile.id != profileId ||
-        savedProfile.sourceName != sourceName ||
-        savedProfile.contentSha256 != contentSha256 ||
-        savedProfile.contentSizeBytes != contentSizeBytes ||
+        (revisionChanged && !update.hasSupersedingRevision(content)) ||
         workspace.catalogActiveProfileId != profileId ||
         workspace.editorBinding?.profileId != profileId ||
         workspace.catalogStateVersion != savedStateVersion ||

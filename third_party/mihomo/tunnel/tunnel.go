@@ -111,8 +111,13 @@ func (t tunnel) HandleUDPPacket(packet C.UDPPacket, metadata *C.Metadata) {
 	packetAdapter := C.NewPacketAdapter(packet, metadata)
 	if metadata.Type == C.TUN && androidOwnerRulesEnabled.Load() {
 		fixMetadata(metadata)
-		enqueueAndroidOwnerPacket(packetAdapter, enqueueUDPPacket)
-		return
+		// Sample each packet before it can wait in a UDP worker queue.
+		bound, ok := bindAndroidOwnerPacket(packetAdapter)
+		if !ok {
+			packetAdapter.Drop()
+			return
+		}
+		packetAdapter = bound
 	}
 	enqueueUDPPacket(packetAdapter)
 }

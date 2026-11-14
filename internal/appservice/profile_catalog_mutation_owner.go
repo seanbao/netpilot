@@ -46,7 +46,7 @@ func validateProfileCatalogMutationOwnerShape(
 		!validCanonicalProfileContentSHA256(summary.ContentSHA256) ||
 		summary.NodeCount > maxProfileSummaryItems ||
 		summary.ProxyGroupCount > maxProfileSummaryItems ||
-		summary.RuleCount > maxProfileSummaryItems ||
+		summary.RuleCount > model.MaxProfileRuleItems ||
 		summary.WarningCount > maxProfileSummaryItems {
 		return errors.New("summary is invalid")
 	}

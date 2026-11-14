@@ -183,7 +183,7 @@ func validateProfileCatalogSnapshot(catalog *model.ProfileList) error {
 			!validCanonicalProfileContentSHA256(summary.ContentSHA256) ||
 			summary.NodeCount > maxProfileSummaryItems ||
 			summary.ProxyGroupCount > maxProfileSummaryItems ||
-			summary.RuleCount > maxProfileSummaryItems ||
+			summary.RuleCount > model.MaxProfileRuleItems ||
 			summary.WarningCount > maxProfileSummaryItems {
 			return fmt.Errorf(
 				"%w: profile %d omitted required summary metadata",

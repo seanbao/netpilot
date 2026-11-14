@@ -1199,7 +1199,7 @@ extension HomeProfileActions on HomeController {
   }
 
   void _setProfileEditorWorkspace(ProfileWorkspaceSnapshot workspace,
-      {String? savedContent}) {
+      {BoundProfileEditorContent? savedContent}) {
     _workspace = workspace;
     _profileEditorCache = null;
     final profile = workspace.profile;
@@ -1208,13 +1208,8 @@ extension HomeProfileActions on HomeController {
         profile.contentSha256.isEmpty) {
       _boundEditor = null;
     } else if (savedContent != null) {
-      _boundEditor = (
-        profileId: profile.id,
-        sha256: profile.contentSha256,
-        content: savedContent,
-      );
-    } else if (_boundEditor?.profileId != profile.id ||
-        _boundEditor?.sha256 != profile.contentSha256) {
+      _boundEditor = savedContent.matches(profile) ? savedContent : null;
+    } else if (_boundEditor?.matches(profile) != true) {
       _boundEditor = null;
     }
   }
@@ -1227,7 +1222,11 @@ extension HomeProfileActions on HomeController {
     _applyingEditorContent = true;
     try {
       _setProfileEditorWorkspace(update.workspace,
-          savedContent: editorContent ?? update.submittedContent);
+          savedContent: update.boundContent ??
+              (editorContent != null && update.workspace.editorBinding != null
+                  ? BoundProfileEditorContent(
+                      update.workspace.editorBinding!.profileId, editorContent)
+                  : null));
       final dynamicRules =
           _workspace.runtimeConfig?.routingPolicy?.dynamicRulesEnabled;
       if (dynamicRules != null) {

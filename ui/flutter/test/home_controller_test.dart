@@ -2788,6 +2788,37 @@ void main() {
     expect(controller.state.profileEditor.status, ProfileEditorStatus.newDraft);
   });
 
+  test(
+      'a concurrent save before catalog refresh keeps submitted bytes as a modified draft',
+      () async {
+    MockBridge.reset();
+    final client = _SupersedingProfileClient();
+    final bridge = testNetPilotBridge(controlV1Client: client);
+    final original =
+        await bridge.saveProfile(sampleConfig, sourceName: 'race.yaml');
+    final controller = HomeController(bridge: bridge);
+    addTearDown(controller.dispose);
+    await controller.start();
+    final submitted = sampleConfig.replaceFirst('demo-vmess-1', 'revision-a');
+    final newer = sampleConfig.replaceFirst('demo-vmess-1', 'revision-b');
+    controller.contentController.text = submitted;
+    client.supersedeWith = newer;
+    final newerHash = profileEditorContentSha256(newer);
+    await controller.saveProfileChanges();
+    expect(client.contentReads.last, newerHash);
+    expect(controller.state.workspace.profile?.id, original.profileId);
+    expect(controller.state.workspace.profile?.contentSha256, newerHash);
+    expect(controller.contentController.text, submitted);
+    final editor = controller.state.profileEditor;
+    expect(editor.status, ProfileEditorStatus.modified);
+    expect(editor.baseContentSha256, newerHash);
+    expect(editor.contentSha256, profileEditorContentSha256(submitted));
+    controller.contentController.text = newer;
+    expect(controller.state.profileEditor.status, ProfileEditorStatus.saved);
+    controller.contentController.text = submitted;
+    expect(controller.state.profileEditor.status, ProfileEditorStatus.modified);
+  });
+
   test('typing while save hydrates remains bound to the saved profile',
       () async {
     MockBridge.reset();
@@ -6004,6 +6035,42 @@ final class _StaleThenFailRecoveryCatalogClient
       throw StateError('scheduled profile hydration failed');
     }
     return super.listProfiles(minimumStateVersion: minimumStateVersion);
+  }
+}
+
+final class _SupersedingProfileClient extends MockNetPilotControlV1Client {
+  _SupersedingProfileClient() : super(hostBinding: testControlV1HostBinding());
+  String? supersedeWith;
+  final contentReads = <String>[];
+
+  @override
+  Future<ProfileMutationCommit> saveProfile(String content,
+      {required String sourceName,
+      String? profileId,
+      String? expectedProfileContentSha256,
+      NetPilotMutationHandle? resumeHandle}) async {
+    final commit = await super.saveProfile(content,
+        sourceName: sourceName,
+        profileId: profileId,
+        expectedProfileContentSha256: expectedProfileContentSha256,
+        resumeHandle: resumeHandle);
+    final newer = supersedeWith;
+    if (newer != null) {
+      supersedeWith = null;
+      await super.saveProfile(newer,
+          sourceName: sourceName,
+          profileId: commit.profileId,
+          expectedProfileContentSha256: profileEditorContentSha256(content));
+    }
+    return commit;
+  }
+
+  @override
+  Future<ProfileContentView> getProfileContent(String profileId,
+      {required String expectedContentSha256}) {
+    contentReads.add(expectedContentSha256);
+    return super.getProfileContent(profileId,
+        expectedContentSha256: expectedContentSha256);
   }
 }
 

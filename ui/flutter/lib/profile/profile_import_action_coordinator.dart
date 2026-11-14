@@ -133,11 +133,14 @@ final class ProfileImportEditorOwner {
                 expectedContentSha256 &&
             utf8.encode(hydratedEditorContent).length ==
                 expectedContentSizeBytes;
+    final revisionChanged = savedProfile.sourceName != request.sourceName ||
+        savedProfile.contentSha256 != expectedContentSha256 ||
+        savedProfile.contentSizeBytes != expectedContentSizeBytes;
     if (!identical(workspace.profile, savedProfile) ||
         savedProfile.id.isEmpty ||
-        savedProfile.sourceName != request.sourceName ||
-        savedProfile.contentSha256 != expectedContentSha256 ||
-        savedProfile.contentSizeBytes != expectedContentSizeBytes ||
+        (revisionChanged &&
+            !(requestIsInline &&
+                update.hasSupersedingRevision(inlineContent))) ||
         workspace.catalogActiveProfileId != savedProfile.id ||
         workspace.editorBinding?.profileId != savedProfile.id ||
         workspace.catalogStateVersion != savedStateVersion ||

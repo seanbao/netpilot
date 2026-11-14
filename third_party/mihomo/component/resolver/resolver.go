@@ -237,7 +237,16 @@ func ClearCache() {
 	go SystemResolver.ClearCache() // SystemResolver unneeded check nil
 }
 
-// ClearCacheSync makes an underlay change visible before the next lookup.
+// FlushUnderlay detaches all transports before publishing any fresh cache generation.
+func FlushUnderlay() {
+	SystemResolver.ResetConnection()
+	if DefaultResolver != nil {
+		DefaultResolver.ResetConnection()
+	}
+	ClearCacheSync()
+}
+
+// ClearCacheSync clears both cache generations before returning.
 func ClearCacheSync() {
 	// A configured resolver can bootstrap through the system cache.
 	SystemResolver.ClearCache()

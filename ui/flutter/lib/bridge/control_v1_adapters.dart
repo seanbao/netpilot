@@ -12,6 +12,7 @@ import 'models.dart';
 const _maximumReadableProfileBytes = 1024 * 1024;
 const _maximumStoredProfileBytes = 1024 * 1024;
 const _maximumProfileItems = 4096;
+const _maximumProfileRuleItems = 8192;
 final _profileContentSha256Pattern = RegExp(r'^sha256:[0-9a-f]{64}$');
 
 LiveSelectorGroupsView controlV1LiveSelectorGroups(
@@ -134,7 +135,7 @@ ProfileSummaryView controlV1ProfileSummaryView(pb.ProfileSummary summary) {
       !_profileContentSha256Pattern.hasMatch(summary.contentSha256) ||
       summary.nodeCount > _maximumProfileItems ||
       summary.proxyGroupCount > _maximumProfileItems ||
-      summary.ruleCount > _maximumProfileItems ||
+      summary.ruleCount > _maximumProfileRuleItems ||
       summary.warningCount > _maximumProfileItems) {
     throw const FormatException(
       'profile summary response omitted required bounded metadata',

@@ -144,7 +144,7 @@ func (doh *dnsOverHTTPS) ExchangeContext(ctx context.Context, m *D.Msg) (msg *D.
 	// the case when the connection was closed (due to inactivity for example)
 	// AND the server refuses to open a 0-RTT connection.
 	for i := 0; isCached && doh.shouldRetry(err) && i < 2; i++ {
-		client, err = doh.resetClient(ctx, err)
+		client, err = doh.resetClient(ctx, client, err)
 		if err != nil {
 			return nil, fmt.Errorf("failed to reset http client: %w", err)
 		}
@@ -154,7 +154,7 @@ func (doh *dnsOverHTTPS) ExchangeContext(ctx context.Context, m *D.Msg) (msg *D.
 
 	if err != nil && !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded) {
 		// If the request failed anyway, make sure we don't use this client.
-		_, resErr := doh.resetClient(ctx, err)
+		_, resErr := doh.resetClient(ctx, client, err)
 
 		return nil, fmt.Errorf("%w (resErr:%v)", err, resErr)
 	}
@@ -178,14 +178,12 @@ func (doh *dnsOverHTTPS) Close() (err error) {
 
 func (doh *dnsOverHTTPS) ResetConnection() {
 	doh.clientMu.Lock()
-	defer doh.clientMu.Unlock()
-
-	if doh.client == nil {
-		return
-	}
-
-	_ = doh.closeClient(doh.client)
+	old := doh.client
 	doh.client = nil
+	doh.clientMu.Unlock()
+	if old != nil {
+		go doh.closeClient(old)
+	}
 }
 
 // closeClient cleans up resources used by client if necessary.
@@ -294,9 +292,12 @@ func (doh *dnsOverHTTPS) shouldRetry(err error) (ok bool) {
 // resetClient triggers re-creation of the *http.Client that is used by this
 // upstream.  This method accepts the error that caused resetting client as
 // depending on the error we may also reset the QUIC config.
-func (doh *dnsOverHTTPS) resetClient(ctx context.Context, resetErr error) (client *http.Client, err error) {
+func (doh *dnsOverHTTPS) resetClient(ctx context.Context, failed *http.Client, resetErr error) (client *http.Client, err error) {
 	doh.clientMu.Lock()
 	defer doh.clientMu.Unlock()
+	if doh.client != failed {
+		return nil, context.Canceled // An earlier request cannot reset a replacement transport.
+	}
 
 	if errors.Is(resetErr, quic.Err0RTTRejected) {
 		// Reset the TokenStore only if 0-RTT was rejected.

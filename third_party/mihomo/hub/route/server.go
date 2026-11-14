@@ -1,6 +1,7 @@
 package route
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"crypto/subtle"
@@ -525,14 +526,20 @@ func getLogs(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	ctx := r.Context()
 	var wsConn net.Conn
 	if r.Header.Get("Upgrade") == "websocket" {
+		var rw *bufio.ReadWriter
 		var err error
-		wsConn, _, err = wsUpgrade(r, w)
+		wsConn, rw, err = wsUpgrade(r, w)
 		if err != nil {
 			return
 		}
 		defer wsConn.Close()
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithCancel(ctx)
+		defer cancel()
+		go watchWebSocketPeer(rw.Reader, cancel)
 	}
 
 	if wsConn == nil {
@@ -558,7 +565,7 @@ func getLogs(w http.ResponseWriter, r *http.Request) {
 	for {
 		var logM log.Event
 		select {
-		case <-r.Context().Done():
+		case <-ctx.Done():
 			return
 		case event, ok := <-ch:
 			if !ok {

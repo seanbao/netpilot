@@ -7,8 +7,7 @@ import (
 )
 
 func FlushCacheWithDefaultResolver() {
-	resolver.ClearCacheSync()
-	resolver.ResetConnection()
+	resolver.FlushUnderlay()
 }
 
 // systemResolverStore publishes immutable snapshots of Android's current

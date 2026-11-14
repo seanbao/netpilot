@@ -655,7 +655,7 @@ func TestValidateProfileCatalogSnapshotRejectsMalformedAuthorityFields(t *testin
 		{
 			name: "rule count overflow",
 			mutate: func(catalog *model.ProfileList) {
-				catalog.Profiles[0].RuleCount = 4097
+				catalog.Profiles[0].RuleCount = model.MaxProfileRuleItems + 1
 			},
 		},
 		{

@@ -125,15 +125,15 @@ rules: []
 func TestImportRuleListBudgets(t *testing.T) {
 	const profile = "proxies: [{name: local, type: direct}]\nproxy-groups: [{name: group, type: select, proxies: [local]}]\n"
 	for _, table := range []string{"rules", "sub-rules.my_table"} {
-		for _, count := range []int{5000, 32768, 32769} {
+		for _, count := range []int{5000, 8191, 8192, 8193} {
 			t.Run(fmt.Sprintf("%s/%d", table, count), func(t *testing.T) {
 				header, row := "rules:\n", "  - MATCH,DIRECT\n"
 				if table != "rules" {
 					header, row = "rules: ['SUB-RULE,(NETWORK,TCP),my_table']\nsub-rules:\n  my_table:\n", "    - MATCH,DIRECT\n"
 				}
 				p, cfg, err := ImportProfile("rules.yaml", []byte(profile+header+strings.Repeat(row, count)))
-				if count == 32769 {
-					if err == nil || !strings.Contains(err.Error(), "sequence exceeds 32768-item limit") {
+				if count == 8193 || table != "rules" && count == 8192 {
+					if err == nil || !strings.Contains(err.Error(), "8192-item limit") {
 						t.Fatalf("oversized list error = %v", err)
 					}
 					return
@@ -152,6 +152,15 @@ func TestImportRuleListBudgets(t *testing.T) {
 					t.Fatalf("imported %d rules, want %d", n, count)
 				}
 			})
+		}
+	}
+}
+
+func TestAggregateBudgetCountsAliasedAndMergedTables(t *testing.T) {
+	source := "rules: ['MATCH,DIRECT']\nsub-rules:\n  first: &rows\n" + strings.Repeat("    - MATCH,DIRECT\n", 4096)
+	for _, extra := range []string{"  second: *rows\n", "  <<: {second: *rows}\n", "  2: *rows\n"} {
+		if _, _, err := ImportProfile("aliases.yaml", []byte(source+extra)); err == nil || !strings.Contains(err.Error(), "8192-item limit") {
+			t.Fatalf("aggregate with alias: %v", err)
 		}
 	}
 }

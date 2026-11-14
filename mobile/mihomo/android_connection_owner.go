@@ -17,6 +17,7 @@ const androidOwnerTimeout = 100 * time.Millisecond
 
 type ownerTuple struct {
 	protocol            int32
+	packet              uint64 // distinct for each UDP ingress in this generation
 	source, destination netip.AddrPort
 }
 
@@ -29,8 +30,9 @@ type ownerLookup struct {
 
 // state.mu protects the current generation and its in-flight lookups.
 type androidOwnerCache struct {
-	pending map[ownerTuple]*ownerLookup
-	started chan struct{} // wakes waiters that can now share a Binder call
+	udpSequence uint64
+	pending     map[ownerTuple]*ownerLookup
+	started     chan struct{} // wakes waiters that can now share a Binder call
 }
 
 // ClearConnectionOwnerCache retires in-flight Android owner resolutions,
@@ -53,7 +55,7 @@ func resolveAndroidConnectionOwner(ctx context.Context, network C.NetWork, sourc
 	if (network != C.UDP && network != C.TCP) || ctx.Err() != nil {
 		return 0, ""
 	}
-	key := ownerTuple{6, source, destination}
+	key := ownerTuple{protocol: 6, source: source, destination: destination}
 	if network == C.UDP {
 		key.protocol = 17
 	}
@@ -70,6 +72,10 @@ func resolveAndroidConnectionOwner(ctx context.Context, network C.NetWork, sourc
 		state.owners = &androidOwnerCache{pending: make(map[ownerTuple]*ownerLookup), started: make(chan struct{})}
 	}
 	cache := state.owners
+	if network == C.UDP {
+		cache.udpSequence++
+		key.packet = cache.udpSequence
+	}
 	lookup := cache.pendingLocked(key)
 	for lookup == nil {
 		started := cache.started
@@ -100,8 +106,10 @@ func resolveAndroidConnectionOwner(ctx context.Context, network C.NetWork, sourc
 		}
 		lookup = &ownerLookup{done: make(chan struct{}), deadline: deadline}
 		cache.pending[key] = lookup
-		close(cache.started)
-		cache.started = make(chan struct{})
+		if network == C.TCP {
+			close(cache.started)
+			cache.started = make(chan struct{})
+		}
 		lookup.timer = time.AfterFunc(time.Until(lookup.deadline), func() {
 			state.mu.Lock()
 			defer state.mu.Unlock()

@@ -2,6 +2,7 @@ package route
 
 import (
 	"bufio"
+	"context"
 	"encoding/binary"
 	"errors"
 	"io"
@@ -14,6 +15,8 @@ import (
 
 	N "github.com/metacubex/mihomo/common/net"
 
+	"github.com/gobwas/ws"
+	"github.com/gobwas/ws/wsutil"
 	"github.com/metacubex/chi"
 	"github.com/metacubex/http"
 )
@@ -179,6 +182,30 @@ func wsUpgrade(r *http.Request, w http.ResponseWriter) (conn net.Conn, rw *bufio
 	}
 
 	return conn, rw, err
+}
+
+// watchWebSocketPeer ends an idle stream on a close frame or disconnect.
+// A peer can send small control or data messages while viewing the stream.
+func watchWebSocketPeer(src io.Reader, cancel context.CancelFunc) {
+	defer cancel()
+	const limit = 4096
+	reader := wsutil.NewServerSideReader(src)
+	reader.MaxFrameSize = limit
+	reader.OnIntermediate = func(h ws.Header, _ io.Reader) error {
+		if h.OpCode == ws.OpClose {
+			return net.ErrClosed
+		}
+		return nil
+	}
+	for {
+		header, err := reader.NextFrame()
+		if err != nil || header.OpCode == ws.OpClose {
+			return
+		}
+		if n, err := io.Copy(io.Discard, io.LimitReader(reader, limit+1)); err != nil || n > limit {
+			return
+		}
+	}
 }
 
 // wsWriteServerMessage writes message to w, considering that caller represents server side.

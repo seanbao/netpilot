@@ -42,6 +42,55 @@ func TestControllerShutdownClosesConnectionsWebSocket(t *testing.T) {
 	}
 }
 
+func TestIdleLogsWebSocketReleasesHandlerAndSocket(t *testing.T) {
+	for _, end := range []string{"disconnect", "close-frame", "controller-stop", "oversized-frame"} {
+		t.Run(end, func(t *testing.T) {
+			listener, err := net.Listen("tcp4", "127.0.0.1:0")
+			if err != nil {
+				t.Fatal(err)
+			}
+			exited := make(chan struct{})
+			handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				getLogs(w, r)
+				close(exited) // Deferred unsubscribe and socket close have both run.
+			})
+			stop := launchController(&http.Server{Handler: handler}, listener, "test")
+			t.Cleanup(stop)
+			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+			defer cancel()
+			conn, _, _, err := ws.Dial(ctx, "ws://"+listener.Addr().String()+"/logs?level=silent")
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer conn.Close()
+			switch end {
+			case "disconnect":
+				conn.Close()
+			case "controller-stop":
+				stop()
+			case "close-frame":
+				err = ws.WriteFrame(conn, ws.MaskFrameInPlace(ws.NewCloseFrame(nil)))
+			case "oversized-frame":
+				err = ws.WriteHeader(conn, ws.Header{Fin: true, OpCode: ws.OpBinary, Masked: true, Length: 4097})
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			select {
+			case <-exited:
+			case <-ctx.Done():
+				t.Fatal("idle logs handler still subscribed")
+			}
+			if end != "disconnect" {
+				conn.SetReadDeadline(time.Now().Add(time.Second))
+				if _, err := ws.ReadFrame(conn); !errors.Is(err, io.EOF) {
+					t.Fatalf("expected closed socket, got %v", err)
+				}
+			}
+		})
+	}
+}
+
 type closeTestTracker struct {
 	statistic.Tracker
 	err   error

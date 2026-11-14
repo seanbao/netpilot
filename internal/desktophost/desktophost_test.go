@@ -21,8 +21,11 @@ import (
 	"time"
 
 	"github.com/metacubex/mihomo/transport/socks5"
+	"github.com/metacubex/mihomo/tunnel"
 	pb "github.com/seanbao/netpilot/internal/contract/gen/netpilot/v1"
 	"github.com/seanbao/netpilot/internal/controlv1"
+	"github.com/seanbao/netpilot/internal/model"
+	"github.com/seanbao/netpilot/internal/routing"
 	"golang.org/x/net/proxy"
 	"golang.org/x/sync/errgroup"
 	"google.golang.org/protobuf/proto"
@@ -234,6 +237,44 @@ func (m memoryProxy) settings(a *net.TCPAddr) []proxyValue {
 	return []proxyValue{{Key: "server", Value: a.String(), Present: true}, {Key: "enable", Value: "1", Present: true}}
 }
 func (memoryProxy) notify() error { return nil }
+func TestOverBudgetCompiledReloadPreservesServingSession(t *testing.T) {
+	if routing.MaxRouteCatalogRules != tunnel.MaxRouteAuthorityRules || tunnel.MaxRouteAuthorityRules != model.MaxProfileRuleItems+1024 {
+		t.Fatal("compiled catalog limits disagree with user capacity and overlay headroom")
+	}
+	s := startTest(t, isolated(t))
+	c := connect(t, s.Ready(), 'C')
+	id := saveProfile(t, c)
+	status := startProfile(t, c, id)
+	origin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { io.WriteString(w, "serving") }))
+	defer origin.Close()
+	s.host.mu.Lock()
+	address := s.host.engine.in.listener.Address()
+	s.host.mu.Unlock()
+	checkProxy := func() {
+		t.Helper()
+		if body, err := httpThrough(address, origin.URL); err != nil || body != "serving" {
+			t.Fatalf("active mixed listener returned %q, %v", body, err)
+		}
+	}
+	checkProxy()
+	candidate := &pb.PrepareTunnelArtifactResponse{ConfigYaml: "mode: rule\nprofile: {store-selected: false}\nrules: ['SUB-RULE,(NETWORK,TCP),nested']\nsub-rules:\n  nested:\n" +
+		strings.Repeat("    - MATCH,REJECT\n", tunnel.MaxRouteAuthorityRules)}
+	s.host.mu.Lock()
+	before := s.host.engine.in
+	err := s.host.applyDesktopArtifact(context.Background(), id, nil, "", "rejected-reload", &model.RuntimeConfig{}, candidate)
+	sameListener := before == s.host.engine.in
+	s.host.mu.Unlock()
+	if !errors.Is(err, tunnel.ErrRouteAuthorityCapacity) || !sameListener {
+		t.Fatalf("reload error %v, same listener %t", err, sameListener)
+	}
+	current := result(t, c, request(t, 214, &pb.TunnelStatusRequest{})).GetGetTunnelStatus()
+	if !proto.Equal(status.Lifecycle.Session, current.Lifecycle.Session) || !current.Runtime.GetIngressActive() {
+		t.Fatal("rejected candidate changed the running session")
+	}
+	checkProxy()
+	stopProfile(t, c, current)
+}
+
 func TestBinaryDesktopLifecycle(t *testing.T) {
 	o := isolated(t)
 	s := startTest(t, o)

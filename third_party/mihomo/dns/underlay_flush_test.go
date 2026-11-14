@@ -2,11 +2,14 @@ package dns
 
 import (
 	"context"
+	"io"
 	"net"
+	"sync"
 	"sync/atomic"
 	"testing"
-	"testing/synctest"
 	"time"
+
+	"github.com/metacubex/http"
 
 	"github.com/metacubex/mihomo/component/resolver"
 	"github.com/metacubex/mihomo/component/trie"
@@ -39,48 +42,126 @@ func TestResetConnectionIncludesDistinctPolicyClients(t *testing.T) {
 	}
 }
 
+type switchingDNSClient struct {
+	systemResolverStoreTestClient
+	detached               atomic.Bool
+	oldStarted, releaseOld chan struct{}
+	requests               atomic.Int32
+}
+
+func (c *switchingDNSClient) ResetConnection() { c.detached.Store(true) }
+
+func (c *switchingDNSClient) ExchangeContext(ctx context.Context, q *D.Msg) (*D.Msg, error) {
+	n := c.requests.Add(1)
+	answer := byte(2)
+	if !c.detached.Load() {
+		answer = 1
+		if n == 1 {
+			close(c.oldStarted)
+			select {
+			case <-c.releaseOld:
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			}
+		}
+	}
+	reply := new(D.Msg)
+	reply.SetReply(q)
+	reply.Answer = []D.RR{&D.A{Hdr: D.RR_Header{Name: q.Question[0].Name, Rrtype: D.TypeA, Class: D.ClassINET, Ttl: 60}, A: net.IPv4(192, 0, 2, answer)}}
+	return reply, nil
+}
+
 type flushTestResolver struct {
-	resolver.Resolver
-	cleared atomic.Bool
-	reset   chan bool
-	gate    <-chan struct{}
+	*Resolver
+	published, resume chan struct{}
 }
 
 func (r *flushTestResolver) ClearCache() {
-	if r.gate != nil {
-		<-r.gate
-	}
-	r.cleared.Store(true)
+	r.Resolver.ClearCache()
+	close(r.published)
+	<-r.resume
 }
-func (r *flushTestResolver) ResetConnection() { r.reset <- r.cleared.Load() }
 
-func TestFlushCacheWithDefaultResolverClearsBeforeReturnAndReset(t *testing.T) {
+func TestUnderlayFlushDetachesBeforeConcurrentQueryCanFillNewGeneration(t *testing.T) {
+	client := &switchingDNSClient{oldStarted: make(chan struct{}), releaseOld: make(chan struct{})}
+	r := &flushTestResolver{NewResolverFromClient(client), make(chan struct{}), make(chan struct{})}
 	oldDefault, oldSystem := resolver.DefaultResolver, resolver.SystemResolver
 	defer func() { resolver.DefaultResolver, resolver.SystemResolver = oldDefault, oldSystem }()
-	synctest.Test(t, func(t *testing.T) {
-		gate, returned := make(chan struct{}), make(chan struct{})
-		def := &flushTestResolver{gate: gate, reset: make(chan bool, 1)}
-		sys := &flushTestResolver{reset: make(chan bool, 1)}
-		resolver.DefaultResolver, resolver.SystemResolver = def, sys
-		go func() {
-			FlushCacheWithDefaultResolver()
-			close(returned)
-		}()
-		synctest.Wait()
-		select {
-		case <-returned:
-			t.Error("flush returned while the configured cache was blocked")
-		default:
+	systemClient := &resetCountingClient{}
+	resolver.DefaultResolver, resolver.SystemResolver = r, NewResolverFromClient(systemClient)
+	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Second)
+	defer cancel()
+	lookup := func() string {
+		ips, err := r.LookupIPv4(ctx, "split.test")
+		if err != nil || len(ips) != 1 {
+			return ""
 		}
-		if !sys.cleared.Load() || len(sys.reset) != 0 || len(def.reset) != 0 {
-			t.Error("system bootstrap must be cleared first, then all caches before any reset")
-		}
-		close(gate)
-		<-returned
-		if !def.cleared.Load() || !<-def.reset || !<-sys.reset {
-			t.Fatal("a cache clear or subsequent connection reset was lost")
-		}
-	})
+		return ips[0].String()
+	}
+	old := make(chan string, 1)
+	go func() { old <- lookup() }()
+	select {
+	case <-client.oldStarted:
+	case <-ctx.Done():
+		t.Fatal("old transport did not receive the request")
+	}
+	var flush sync.WaitGroup
+	flush.Add(1)
+	go func() { defer flush.Done(); FlushCacheWithDefaultResolver() }()
+	<-r.published
+	fresh := lookup() // Cache is already visible, but Flush has not returned yet.
+	close(client.releaseOld)
+	prior := <-old
+	close(r.resume)
+	flush.Wait()
+	if prior != "192.0.2.1" || fresh != "192.0.2.2" || lookup() != fresh || client.requests.Load() != 2 || systemClient.resets != 1 {
+		t.Fatalf("old reply %q, post-switch reply %q, requests %d", prior, fresh, client.requests.Load())
+	}
+}
+
+type slowIdleTransport struct {
+	http.RoundTripper
+	started, release, closed chan struct{}
+}
+
+func (tr *slowIdleTransport) CloseIdleConnections() {
+	close(tr.started)
+	<-tr.release
+	close(tr.closed)
+}
+
+func TestDoHResetDetachesWithoutWaitingForOldIdleConnections(t *testing.T) {
+	old := &slowIdleTransport{started: make(chan struct{}), release: make(chan struct{}), closed: make(chan struct{})}
+	doh := &dnsOverHTTPS{client: &http.Client{Transport: old}}
+	defer func() { close(old.release); <-old.closed }()
+	reset := make(chan struct{})
+	go func() { doh.ResetConnection(); close(reset) }()
+	<-old.started
+	select {
+	case <-reset:
+	case <-time.After(time.Second):
+		t.Fatal("detaching the client waited for idle connection cleanup")
+	}
+	if doh.client != nil {
+		t.Fatal("old DoH client still published")
+	}
+}
+
+func TestDoTConnectionBorrowedBeforeFlushCannotRejoinPool(t *testing.T) {
+	client := &dnsOverTLS{}
+	old, peer := net.Pipe()
+	defer peer.Close()
+	generation := client.generation
+	client.ResetConnection()
+	client.returnConnection(old, generation)
+	if client.connections.Len() != 0 {
+		t.Fatal("old TLS connection returned to new pool")
+	}
+	_ = peer.SetReadDeadline(time.Now().Add(time.Second))
+	var buf [1]byte
+	if _, err := peer.Read(buf[:]); err != io.EOF {
+		t.Fatalf("old TLS connection remained open: %v", err)
+	}
 }
 
 func TestClearCacheRetiresBootstrapAndInflightAnswers(t *testing.T) {

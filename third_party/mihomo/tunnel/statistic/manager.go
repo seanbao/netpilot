@@ -88,39 +88,67 @@ func (m *Manager) ActiveTrackers() []Tracker {
 type TrackerCloseBatch struct {
 	mu                      sync.Mutex
 	closed, failed, pending int
+	workers                 int
+	queue                   []Tracker
+	captured                map[string]struct{}
 	done                    chan struct{}
 }
 
 func CloseTrackers(trackers []Tracker) *TrackerCloseBatch {
-	b := &TrackerCloseBatch{pending: len(trackers), done: make(chan struct{})}
-	if len(trackers) == 0 {
-		close(b.done)
-		return b
-	}
-	jobs := make(chan Tracker, len(trackers))
-	for _, t := range trackers {
-		jobs <- t
-	}
-	close(jobs)
-	for i := 0; i < 16 && i < len(trackers); i++ {
-		go func() {
-			for t := range jobs {
-				err := t.Close()
-				b.mu.Lock()
-				if err == nil {
-					b.closed++
-				} else {
-					b.failed++
-				}
-				b.pending--
-				if b.pending == 0 {
-					close(b.done)
-				}
-				b.mu.Unlock()
-			}
-		}()
-	}
+	b := &TrackerCloseBatch{done: make(chan struct{}), captured: make(map[string]struct{})}
+	b.Merge(trackers)
 	return b
+}
+
+// Merge adds newly observed tracker IDs to an active close. A completed batch is immutable.
+func (b *TrackerCloseBatch) Merge(trackers []Tracker) bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.captured == nil {
+		return false
+	}
+	for _, tracker := range trackers {
+		id := tracker.ID()
+		if _, exists := b.captured[id]; exists {
+			continue
+		}
+		b.captured[id] = struct{}{}
+		b.queue = append(b.queue, tracker)
+		b.pending++
+	}
+	if b.pending == 0 {
+		b.captured = nil
+		close(b.done)
+	}
+	for i := 0; i < len(b.queue) && b.workers < 16; i++ {
+		b.workers++
+		go b.run()
+	}
+	return true
+}
+
+func (b *TrackerCloseBatch) run() {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	defer func() { b.workers-- }()
+	for len(b.queue) > 0 {
+		tracker := b.queue[0]
+		b.queue[0] = nil
+		b.queue = b.queue[1:]
+		b.mu.Unlock()
+		err := tracker.Close()
+		b.mu.Lock()
+		if err != nil {
+			b.failed++
+		} else {
+			b.closed++
+		}
+		b.pending--
+		if b.pending == 0 {
+			b.captured, b.queue = nil, nil
+			close(b.done)
+		}
+	}
 }
 
 func (b *TrackerCloseBatch) Done() <-chan struct{} { return b.done }

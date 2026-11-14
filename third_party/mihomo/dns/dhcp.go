@@ -28,6 +28,7 @@ type dhcpClient struct {
 
 	ifaceAddr netip.Prefix
 	done      chan struct{}
+	cancel    context.CancelFunc
 	clients   []dnsClient
 	err       error
 }
@@ -60,73 +61,63 @@ func (d *dhcpClient) currentClients() []dnsClient {
 }
 
 func (d *dhcpClient) ResetConnection() {
-	for _, client := range d.currentClients() {
+	d.lock.Lock()
+	if d.done != nil {
+		d.cancel()
+		close(d.done)
+		d.done, d.cancel = nil, nil
+	}
+	clients := d.clients
+	d.clients, d.err = nil, nil
+	d.ifaceInvalidate, d.dnsInvalidate = time.Time{}, time.Time{}
+	d.lock.Unlock()
+	for _, client := range clients {
 		client.ResetConnection()
 	}
 }
 
 func (d *dhcpClient) resolve(ctx context.Context) ([]dnsClient, error) {
-	d.lock.Lock()
-
-	invalidated, err := d.invalidate()
-	if err != nil {
-		d.err = err
-	} else if invalidated {
-		done := make(chan struct{})
-
-		d.done = done
-
-		go func() {
-			ctx, cancel := context.WithTimeout(context.Background(), DHCPTimeout)
-			defer cancel()
-
-			var res []dnsClient
-			dns, err := dhcp.ResolveDNSFromDHCP(ctx, d.ifaceName)
-			// dns never empty if err is nil
-			if err == nil {
-				nameserver := make([]NameServer, 0, len(dns))
-				for _, item := range dns {
-					nameserver = append(nameserver, NameServer{
-						Addr:      net.JoinHostPort(item.String(), "53"),
-						ProxyName: d.ifaceName,
-					})
-				}
-
-				res = transform(nameserver, nil)
-			}
-
-			d.lock.Lock()
-			defer d.lock.Unlock()
-
-			close(done)
-
-			d.done = nil
-			d.clients = res
-			d.err = err
-		}()
-	}
-
-	d.lock.Unlock()
-
 	for {
 		d.lock.Lock()
-
-		res, err, done := d.clients, d.err, d.done
-
-		d.lock.Unlock()
-
-		// initializing
-		if res == nil && err == nil {
-			select {
-			case <-done:
-				continue
-			case <-ctx.Done():
-				return nil, ctx.Err()
-			}
+		invalidated, err := d.invalidate()
+		if err != nil {
+			d.err = err
+		} else if invalidated {
+			discoveryCtx, cancel := context.WithTimeout(context.Background(), DHCPTimeout)
+			done := make(chan struct{})
+			d.done, d.cancel = done, cancel
+			go d.discover(discoveryCtx, done, cancel)
 		}
+		res, err, done := d.clients, d.err, d.done
+		d.lock.Unlock()
+		if res != nil || err != nil {
+			return res, err
+		}
+		select {
+		case <-done:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+}
 
-		// dirty return
-		return res, err
+func (d *dhcpClient) discover(ctx context.Context, done chan struct{}, cancel context.CancelFunc) {
+	defer cancel()
+	servers, err := dhcp.ResolveDNSFromDHCP(ctx, d.ifaceName)
+	var clients []dnsClient
+	if err == nil {
+		nameservers := make([]NameServer, 0, len(servers))
+		for _, ip := range servers {
+			nameservers = append(nameservers, NameServer{Addr: net.JoinHostPort(ip.String(), "53"), ProxyName: d.ifaceName})
+		}
+		clients = transform(nameservers, nil)
+	}
+	d.lock.Lock()
+	defer d.lock.Unlock()
+	if d.done == done {
+		d.clients, d.err = clients, err
+		d.done, d.cancel = nil, nil
+		close(done)
 	}
 }
 

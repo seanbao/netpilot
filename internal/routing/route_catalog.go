@@ -18,7 +18,7 @@ import (
 
 const (
 	RouteCatalogSchemaVersion   uint32 = 1
-	MaxRouteCatalogRules               = 8_192
+	MaxRouteCatalogRules               = 9_216 // Includes compiled rules in addition to the user profile.
 	MaxRouteCatalogBindings            = 32_768
 	MaxRouteCatalogDependencies        = 64
 	MaxRouteCatalogBytes               = 8 * 1024 * 1024

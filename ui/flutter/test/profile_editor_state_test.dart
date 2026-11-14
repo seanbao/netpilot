@@ -15,13 +15,14 @@ void main() {
         'sha256:b6edb02cf84b140b1b71f7aeda408fc35f5157f451ac846cac88d21e04ef42d9';
     final workspace = _workspace(contentSha256: baseHash);
     final hashed = <String>[];
+    final bound = BoundProfileEditorContent('profile-a', base);
+    final other = BoundProfileEditorContent('profile-a', edit);
     ProfileEditorSnapshot snapshot(ProfileWorkspaceSnapshot owner, String text,
-            {String? boundHash = baseHash}) =>
+            {bool useOtherRevision = false}) =>
         profileEditorSnapshot(
           workspace: owner,
           content: text,
-          boundContent: base,
-          boundContentSha256: boundHash,
+          boundContent: useOtherRevision ? other : bound,
           hashContent: (value) {
             hashed.add(value);
             return profileEditorContentSha256(value);
@@ -51,7 +52,7 @@ void main() {
     expect(hashed, [edit, edit, edit, ' \n']);
 
     hashed.clear();
-    final staleBase = snapshot(workspace, base, boundHash: editHash);
+    final staleBase = snapshot(workspace, base, useOtherRevision: true);
     expect(staleBase.isSaved, isTrue);
     expect(hashed, [base]);
     expect(staleBase.contentSha256, baseHash);
@@ -62,12 +63,12 @@ void main() {
     final base = '#'.padRight(512 * 1024, 'x');
     final digest = profileEditorContentSha256(base);
     final workspace = _workspace(contentSha256: digest);
+    final bound = BoundProfileEditorContent('profile-a', base);
     for (final suffix in ['a', 'ab', 'abc', '']) {
       final snapshot = profileEditorSnapshot(
         workspace: workspace,
         content: base + suffix,
-        boundContent: base,
-        boundContentSha256: digest,
+        boundContent: bound,
         hashContent: (_) => fail('status-only edit hashed the profile'),
       );
       expect(snapshot.canPreview, isTrue);

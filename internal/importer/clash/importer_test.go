@@ -10,6 +10,23 @@ import (
 	"testing"
 )
 
+func TestNodeProjectionUsesDecodedOutboundName(t *testing.T) {
+	for _, tc := range []struct{ field, name string }{{"Name: Office", "Office"}, {"name: 101", "101"}} {
+		source := "proxies: [{" + tc.field + ", type: direct}]\nrules: ['MATCH," + tc.name + "']\n"
+		profile, cfg, err := ImportProfile("nodes.yaml", []byte(source))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := cfg.ValidateRuleTargets(); err != nil {
+			t.Fatal(err)
+		}
+		canonical := nodeFromProxy("nodes.yaml", map[string]any{"name": tc.name, "type": "direct"})
+		if len(profile.Nodes) != 1 || profile.Nodes[0].DisplayName != tc.name || profile.Nodes[0].ID != canonical.ID {
+			t.Fatalf("%s projected to %+v", tc.field, profile.Nodes)
+		}
+	}
+}
+
 func TestProviderOnlyProfileWarning(t *testing.T) {
 	for _, tc := range []struct {
 		providers   string

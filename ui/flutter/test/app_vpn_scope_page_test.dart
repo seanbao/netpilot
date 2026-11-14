@@ -175,6 +175,37 @@ void main() {
       }
     });
   }
+  for (final enabled in [true, false, null]) {
+    testWidgets('scope confirmation reflects lockdown $enabled',
+        (tester) async {
+      await tester.pumpWidget(
+          _app(_Client(), readLockdownEnabled: () async => enabled));
+      await tester.pumpAndSettle();
+      final tile = find.byKey(const ValueKey('app-scope-mode-exclude'));
+      await _reveal(tester, tile);
+      await tester.tap(tile);
+      await tester.pumpAndSettle();
+      const conditional =
+          'Apps outside the VPN use the system network unless “Block connections without VPN” is enabled. When enabled, Android blocks their connections.';
+      expect(find.text(conditional),
+          enabled == null ? findsOneWidget : findsNothing);
+      final save = find.byKey(const Key('app-scope-save'));
+      await _reveal(tester, save);
+      await tester.tap(save);
+      await tester.pumpAndSettle();
+      final copy = switch (enabled) {
+        true =>
+          'Lockdown is enabled. Android blocks connections from apps outside the VPN.',
+        false => 'Apps outside the VPN use the system network.',
+        null => conditional,
+      };
+      expect(
+          find.descendant(
+              of: find.byType(AlertDialog),
+              matching: find.textContaining(copy)),
+          findsOneWidget);
+    });
+  }
   for (final fast in [true, false]) {
     testWidgets(
         'application inventory $fast respects the 150ms loading threshold',
@@ -558,6 +589,12 @@ void main() {
     await tester.pump(const Duration(milliseconds: 150));
     expect(find.text('Refreshing'), findsOneWidget);
     expect(find.byKey(const Key('experience-load-skeleton')), findsNothing);
+    await tester.scrollUntilVisible(browser, 140,
+        scrollable: find
+            .descendant(
+                of: find.byKey(const Key('app-scope-scroll')),
+                matching: find.byType(Scrollable))
+            .first);
     expect(tester.widget<CheckboxListTile>(browser).value, isTrue);
     reload.complete();
     await tester.pumpAndSettle();
@@ -1069,10 +1106,12 @@ void main() {
             await tester.pumpWidget(_app(client,
                 language: language,
                 scale: scale,
-                controller: controller, loadAppIcon: (package, {uid}) async {
-              loadedIcons.add(package);
-              return iconBytes;
-            }));
+                readLockdownEnabled: () async => false,
+                controller: controller,
+                loadAppIcon: (package, {uid}) async {
+                  loadedIcons.add(package);
+                  return iconBytes;
+                }));
             await tester.pumpAndSettle();
 
             Rect? previous;

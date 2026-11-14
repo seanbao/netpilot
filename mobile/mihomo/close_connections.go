@@ -41,13 +41,10 @@ func closeBatchForOwner(expectedOwnerEpoch string) *statistic.TrackerCloseBatch 
 	if owner == nil || expectedOwnerEpoch == "" || owner.OwnerEpoch != expectedOwnerEpoch || !owner.currentLocked() {
 		return nil
 	}
-	if batch := owner.closeBatch; batch != nil {
-		select {
-		case <-batch.Done():
-		default:
-			return batch
-		}
+	trackers := statistic.DefaultManager.ActiveTrackers()
+	if batch := owner.closeBatch; batch != nil && batch.Merge(trackers) {
+		return batch
 	}
-	owner.closeBatch = statistic.CloseTrackers(statistic.DefaultManager.ActiveTrackers())
+	owner.closeBatch = statistic.CloseTrackers(trackers)
 	return owner.closeBatch
 }
