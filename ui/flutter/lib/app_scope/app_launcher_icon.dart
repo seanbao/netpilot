@@ -44,7 +44,7 @@ class AppLauncherIcon extends StatefulWidget {
           .then((bytes) {
         if (bytes != null && identical(_inFlight[key], request)) {
           _cache[key] = bytes;
-          if (_cache.length > 64) _cache.remove(_cache.keys.first);
+          if (_cache.length > 192) _cache.remove(_cache.keys.first);
         }
         return bytes;
       }).whenComplete(() {

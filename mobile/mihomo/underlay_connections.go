@@ -3,9 +3,13 @@ package mihomo
 import (
 	"context"
 	"errors"
+	"net/http"
 	"sync"
 	"time"
 
+	mhttp "github.com/metacubex/http"
+	C "github.com/metacubex/mihomo/constant"
+	mdns "github.com/metacubex/mihomo/dns"
 	"github.com/metacubex/mihomo/tunnel"
 	"github.com/metacubex/mihomo/tunnel/statistic"
 )
@@ -53,6 +57,71 @@ func CaptureUnderlayConnectionCutoff() *UnderlayConnectionCutoff {
 	}
 	// Android has suspended new physical binds until this generation is published.
 	return &UnderlayConnectionCutoff{session: state.underlay, generation: statistic.AdvanceUnderlayGeneration()}
+}
+
+// UnderlayRecoverySession pins the TUN observed by an Android broadcast. Capturing
+// it does no network work and does not advance the tracker generation.
+type UnderlayRecoverySession struct{ session *underlaySession }
+
+func CaptureUnderlayRecoverySession() *UnderlayRecoverySession {
+	state.mu.RLock()
+	defer state.mu.RUnlock()
+	if state.tun == nil || state.underlay == nil {
+		return nil
+	}
+	return &UnderlayRecoverySession{state.underlay}
+}
+
+// PrepareWakeRecoveryCutoff also handles a route restored with unchanged DNS.
+func PrepareWakeRecoveryCutoff() *UnderlayConnectionCutoff {
+	return CaptureUnderlayRecoverySession().PrepareWakeRecoveryCutoff()
+}
+
+func (owner *UnderlayRecoverySession) PrepareWakeRecoveryCutoff() *UnderlayConnectionCutoff {
+	if owner == nil {
+		return nil
+	}
+	// Serialize resolver/proxy access with LoadConfig, system DNS updates and TUN retirement.
+	operations.Lock()
+	defer operations.Unlock()
+	if !owner.session.current() {
+		return nil
+	}
+	mdns.FlushCacheWithDefaultResolver()
+	closeIdlePool(http.DefaultTransport)
+	closeIdlePool(mhttp.DefaultTransport)
+	seen := make(map[C.Proxy]bool)
+	resetProxy := func(p C.Proxy) {
+		if p == nil || seen[p] {
+			return
+		}
+		seen[p] = true
+		if !closeIdlePool(p) {
+			closeIdlePool(p.Adapter())
+		}
+	}
+	for _, p := range tunnel.Proxies() {
+		resetProxy(p)
+	}
+	for _, provider := range tunnel.Providers() {
+		for _, p := range provider.Proxies() {
+			resetProxy(p)
+		}
+	}
+	return &UnderlayConnectionCutoff{session: owner.session, generation: statistic.AdvanceUnderlayGeneration()}
+}
+
+// Only use reusable pool operations. Closing a ProxyAdapter retires the adapter.
+func closeIdlePool(pool any) bool {
+	switch p := pool.(type) {
+	case interface{ CloseIdleConnections() }:
+		p.CloseIdleConnections()
+	case interface{ ResetConnections() }:
+		p.ResetConnections()
+	default:
+		return false
+	}
+	return true
 }
 
 func (s *underlaySession) current() bool {

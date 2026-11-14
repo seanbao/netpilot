@@ -12,6 +12,8 @@ import app.netpilot.contract.v1.InstalledApp
 import app.netpilot.contract.v1.ListInstalledAppsResponse
 import java.io.ByteArrayOutputStream
 import java.util.Locale
+import java.util.concurrent.ExecutionException
+import java.util.concurrent.FutureTask
 
 internal data class AndroidInstalledApp(
     val packageName: String,
@@ -25,22 +27,42 @@ internal class AndroidPackageCache<T>(capacity: Int) {
         override fun removeEldestEntry(eldest: Map.Entry<String, Pair<Int, T>?>) = size > capacity
     }
 
-    @Synchronized
+    private val inFlight = mutableMapOf<String, FutureTask<Pair<Int, T>?>>()
+    private var generation = 0L
+
     fun get(packageName: String, expectedUid: Int?, read: (String) -> Pair<Int, T>?): T? {
         if (!AndroidInstalledAppsProvider.validPackageName(packageName)) return null
-        if (packageName !in entries) {
-            entries[packageName] = try {
-                read(packageName)
-            } catch (_: PackageManager.NameNotFoundException) {
-                null
+        fun checked(entry: Pair<Int, T>?) = entry?.takeIf { expectedUid == null || it.first == expectedUid }?.second
+        val (epoch, task) = synchronized(this) {
+            if (entries.containsKey(packageName)) return checked(entries[packageName])
+            generation to inFlight.getOrPut(packageName) {
+                FutureTask {
+                    try { read(packageName) } catch (_: PackageManager.NameNotFoundException) { null }
+                }
             }
         }
-        val (uid, value) = entries[packageName] ?: return null
-        return value.takeIf { expectedUid == null || expectedUid == uid }
+        // FutureTask grants one caller the loader; only callers for this package wait on get().
+        task.run()
+        val entry = try { task.get() } catch (e: ExecutionException) {
+            synchronized(this) { if (inFlight[packageName] === task) inFlight.remove(packageName) }
+            throw e.cause ?: e
+        }
+        return synchronized(this) {
+            if (epoch != generation) return null
+            if (inFlight[packageName] === task) {
+                entries[packageName] = entry
+                inFlight.remove(packageName)
+            }
+            checked(entry)
+        }
     }
 
     @Synchronized
-    fun clear() = entries.clear()
+    fun clear() {
+        generation++
+        entries.clear()
+        inFlight.clear()
+    }
 }
 
 /** A bounded launcher inventory shared by the two local app-list readers. */
@@ -54,18 +76,21 @@ internal class AndroidInstalledAppsProvider(
     private data class Snapshot(val locale: String, val atMs: Long, val apps: List<AndroidInstalledApp>)
     private var snapshot: Snapshot? = null
     val ownerPackages = AndroidUidPackageCache()
-    val iconCache = AndroidPackageCache<ByteArray>(64)
-    private val labels = AndroidPackageCache<String>(MAX_APPS)
+    val iconCache = AndroidPackageCache<ByteArray>(192)
+    private var labels = AndroidPackageCache<String>(MAX_APPS)
     private var labelLocale: String? = null
 
-    @Synchronized
     fun appLabelForPackage(packageName: String, expectedUid: Int? = null): String? {
         val language = locale()
-        if (labelLocale != language) {
-            labels.clear()
-            labelLocale = language
+        val cache = synchronized(this) {
+            if (labelLocale != language) {
+                labels.clear()
+                labels = AndroidPackageCache(MAX_APPS)
+                labelLocale = language
+            }
+            labels
         }
-        return labels.get(packageName, expectedUid, readLabel)
+        return cache.get(packageName, expectedUid, readLabel)
     }
 
     fun listInstalledApps(refresh: Boolean = false): ListInstalledAppsResponse {
@@ -110,13 +135,16 @@ internal class AndroidInstalledAppsProvider(
     companion object {
         const val MAX_APPS = 512
         const val MAX_LABEL = 200
-        private const val SNAPSHOT_TTL_MS = 5_000L
+        private const val SNAPSHOT_TTL_MS = 60_000L
         private val PACKAGE = Regex("[A-Za-z][A-Za-z0-9_]*(\\.[A-Za-z][A-Za-z0-9_]*)+")
 
         fun validPackageName(value: String): Boolean =
             value.length <= 255 && PACKAGE.matches(value)
 
         private val providers = mutableMapOf<Int, AndroidInstalledAppsProvider>()
+
+        @Synchronized
+        fun trimIconCaches() = providers.values.forEach { it.iconCache.clear() }
 
         fun production(context: Context): AndroidInstalledAppsProvider {
             val application = context.applicationContext
@@ -157,7 +185,7 @@ internal class AndroidInstalledAppsProvider(
                 addAction(Intent.ACTION_PACKAGE_CHANGED)
                 addDataScheme("package")
             }
-            application.registerReceiver(object : BroadcastReceiver() {
+            application.registerInternalReceiver(object : BroadcastReceiver() {
                 override fun onReceive(context: Context, intent: Intent) {
                     provider.ownerPackages.clear()
                     NetpilotRuntime.clearConnectionOwnersIfLoaded()

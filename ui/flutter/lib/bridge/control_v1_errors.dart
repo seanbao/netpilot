@@ -2,6 +2,23 @@ import 'package:netpilot/bridge/gen/netpilot/v1/common.pb.dart' as common;
 
 import 'models.dart';
 
+enum SubscriptionHttpFailure {
+  auth('HTTP_AUTH'),
+  notFound('HTTP_NOT_FOUND'),
+  rateLimited('HTTP_RATE_LIMITED'),
+  serverError('HTTP_SERVER_ERROR');
+
+  const SubscriptionHttpFailure(this.wireName);
+  final String wireName;
+
+  static SubscriptionHttpFailure? fromMetadata(String? value) {
+    for (final failure in values) {
+      if (value == failure.wireName) return failure;
+    }
+    return null;
+  }
+}
+
 class NetPilotControlV1Exception implements Exception {
   const NetPilotControlV1Exception(
     this.message, {
@@ -9,6 +26,7 @@ class NetPilotControlV1Exception implements Exception {
     this.origin,
     this.retryable = false,
     this.activityRequestBrokerCode,
+    this.subscriptionHttpFailure,
   }) : fieldViolations = const {};
 
   NetPilotControlV1Exception.withFieldViolations(
@@ -17,6 +35,7 @@ class NetPilotControlV1Exception implements Exception {
     this.origin,
     this.retryable = false,
     this.activityRequestBrokerCode,
+    this.subscriptionHttpFailure,
     required Map<String, String> fieldViolations,
   }) : fieldViolations = Map<String, String>.unmodifiable(fieldViolations);
 
@@ -27,6 +46,7 @@ class NetPilotControlV1Exception implements Exception {
 
   /// Stable Host Activity failure code, preserved independently of display text.
   final String? activityRequestBrokerCode;
+  final SubscriptionHttpFailure? subscriptionHttpFailure;
   final Map<String, String> fieldViolations;
 
   @override

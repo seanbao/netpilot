@@ -1,6 +1,8 @@
 package clash
 
 import (
+	"bytes"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"reflect"
@@ -9,6 +11,39 @@ import (
 	"strings"
 	"testing"
 )
+
+func TestImportUTF8BOMPreservesExactContentIdentity(t *testing.T) {
+	yaml := []byte("proxies: []\nrules: ['MATCH,DIRECT']\n")
+	content := append([]byte("\xef\xbb\xbf"), yaml...)
+	original := bytes.Clone(content)
+	profile, cfg, err := ImportProfile("subscription", content)
+	if err != nil || len(cfg.Rules) != 1 || !bytes.Equal(content, original) ||
+		profile.ConfigHash != shortHash(original) || profile.ConfigHash == shortHash(yaml) {
+		t.Fatalf("BOM import lost content or identity: %v", err)
+	}
+}
+
+func TestParseSubscriptionFormats(t *testing.T) {
+	uris := "ss://secret@fixture.test:443\ncustom://fixture.test/secret\n"
+	encoded := base64.StdEncoding.EncodeToString([]byte(uris))
+	for _, tc := range []struct{ content, diagnostic string }{
+		{"  <!DoCtYpE HtMl>\n<html>secret</html>", "document looks like an HTML page instead of Mihomo YAML"},
+		{"<HTML>secret: [", "document looks like an HTML page instead of Mihomo YAML"},
+		{"<?xml version='1.0'?>", "document looks like an HTML page instead of Mihomo YAML"},
+		{encoded[:12] + "\r\n" + encoded[12:], "document looks like a base64 proxy list instead of Mihomo YAML"},
+		{base64.StdEncoding.EncodeToString([]byte(strings.Repeat(uris, 1100))), "document looks like a base64 proxy list instead of Mihomo YAML"},
+		{"'" + base64.RawURLEncoding.EncodeToString([]byte("vless://secret@fixture.test")) + "'", "document looks like a base64 proxy list instead of Mihomo YAML"},
+		{base64.StdEncoding.EncodeToString([]byte("anytls://secret@fixture.test")), "document looks like a base64 proxy list instead of Mihomo YAML"},
+		{base64.StdEncoding.EncodeToString([]byte("ordinary words")), "document root must be a mapping"},
+		{encoded + "!", "document root must be a mapping"},
+		{encoded + "\n---\nproxies: []", "multiple documents are not supported"},
+		{"\xef\xbb\xbf", "empty document"},
+	} {
+		if _, err := Parse([]byte(tc.content)); err == nil || err.Error() != "parse clash yaml: "+tc.diagnostic {
+			t.Errorf("expected fixed diagnosis %q, got %v", tc.diagnostic, err)
+		}
+	}
+}
 
 func TestNodeProjectionUsesDecodedOutboundName(t *testing.T) {
 	for _, tc := range []struct{ field, name string }{{"Name: Office", "Office"}, {"name: 101", "101"}} {

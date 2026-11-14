@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 
+import '../app_scope/app_launcher_icon.dart';
 import '../app_strings.dart';
 import '../bridge/android_launch_handoff.dart';
 import '../bridge/netpilot_bridge.dart';
@@ -49,7 +50,7 @@ class NetPilotApp extends StatefulWidget {
   State<NetPilotApp> createState() => _NetPilotAppState();
 }
 
-class _NetPilotAppState extends State<NetPilotApp> {
+class _NetPilotAppState extends State<NetPilotApp> with WidgetsBindingObserver {
   late final NetPilotBridge _bridge;
   late final AppLanguageController _language;
   late final HomeController _home;
@@ -57,6 +58,7 @@ class _NetPilotAppState extends State<NetPilotApp> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _bridge = widget.bridge;
     _home = HomeController(
       bridge: _bridge,
@@ -72,7 +74,11 @@ class _NetPilotAppState extends State<NetPilotApp> {
   }
 
   @override
+  void didHaveMemoryPressure() => AppLauncherIcon.clearCache();
+
+  @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _language.dispose();
     _home.dispose();
     super.dispose();

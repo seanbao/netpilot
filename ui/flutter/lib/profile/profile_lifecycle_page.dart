@@ -575,6 +575,22 @@ class _ProfileLifecyclePageState extends State<ProfileLifecyclePage>
       return _t('未能确认后台检查设置。请刷新查看当前状态。',
           'Could not confirm background check settings. Refresh to read the current setting.');
     }
+    if ((operation == _ProfileOperation.importSubscription ||
+            operation == _ProfileOperation.updateSubscription) &&
+        error is NetPilotControlV1Exception) {
+      final message = switch (error.subscriptionHttpFailure) {
+        SubscriptionHttpFailure.auth => _t('订阅链接鉴权失败，请检查链接是否已过期。',
+            'Subscription authentication failed. Check whether the link has expired.'),
+        SubscriptionHttpFailure.notFound => _t('找不到该订阅，请检查链接是否正确。',
+            'Subscription not found. Check that the link is correct.'),
+        SubscriptionHttpFailure.rateLimited => _t('订阅请求过于频繁，请稍后重试。',
+            'Too many subscription requests. Try again later.'),
+        SubscriptionHttpFailure.serverError => _t('订阅服务器暂时无法处理请求，请稍后重试。',
+            'The subscription server could not complete the request. Try again later.'),
+        null => null,
+      };
+      if (message != null) return message;
+    }
     if (operation == _ProfileOperation.exportBackup) {
       if (error is NetPilotControlV1Exception &&
           (error.code == common.ErrorCode.ERROR_CODE_CONFLICT ||

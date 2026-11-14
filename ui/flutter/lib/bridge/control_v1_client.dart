@@ -6081,6 +6081,13 @@ class NetPilotControlV1Client
             origin: error.origin,
             retryable: error.retryable,
             activityRequestBrokerCode: error.metadata['broker_code'],
+            subscriptionHttpFailure:
+                request.execute.hasFetchProfileSubscription() &&
+                        error.origin ==
+                            common.ErrorOrigin.ERROR_ORIGIN_PLATFORM_HOST
+                    ? SubscriptionHttpFailure.fromMetadata(
+                        error.metadata['subscription_failure_types'])
+                    : null,
             fieldViolations: {
               for (final violation in error.fieldViolations)
                 violation.field_1: violation.description,

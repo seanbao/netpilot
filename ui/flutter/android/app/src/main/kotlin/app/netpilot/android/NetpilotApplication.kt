@@ -24,6 +24,7 @@ class NetpilotApplication : Application(), Configuration.Provider {
 
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
+        AndroidInstalledAppsProvider.trimIconCaches()
         trimLoadedMihomo(level, NetpilotRuntime.initialized) { Mihomo.trimMemory() }
     }
 

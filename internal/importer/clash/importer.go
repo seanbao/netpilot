@@ -3,11 +3,13 @@ package clash
 import (
 	"bytes"
 	"crypto/sha256"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"net/url"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -50,10 +52,15 @@ func Parse(content []byte) (*Config, error) {
 		return nil, fmt.Errorf("parse clash yaml: document is not valid UTF-8")
 	}
 
+	// Parse a view of the bytes. ImportProfile and the content lease hash the original input.
+	content = bytes.TrimPrefix(content, []byte("\xef\xbb\xbf"))
 	decoder := yaml.NewDecoder(bytes.NewReader(content))
 	var document yaml.Node
 	if err := decoder.Decode(&document); err != nil {
-		return nil, fmt.Errorf("parse clash yaml: %w", err)
+		if errors.Is(err, io.EOF) {
+			return nil, errors.New("parse clash yaml: empty document")
+		}
+		return nil, fmt.Errorf("parse clash yaml: %w", subscriptionFormatError(content, err))
 	}
 	if len(document.Content) == 0 {
 		return nil, fmt.Errorf("parse clash yaml: empty document")
@@ -66,6 +73,14 @@ func Parse(content []byte) (*Config, error) {
 		return nil, fmt.Errorf("parse clash yaml: trailing document: %w", err)
 	}
 	if err := validateDocument(&document); err != nil {
+		// A subscription can be one scalar larger than the YAML scalar budget.
+		// It still fails admission, with the format diagnosis when recognizable.
+		if root := document.Content[0]; root.Kind == yaml.ScalarNode {
+			err = subscriptionFormatError(content, err)
+			if root.Style != 0 {
+				err = subscriptionFormatError([]byte(root.Value), err)
+			}
+		}
 		return nil, fmt.Errorf("parse clash yaml: %w", err)
 	}
 
@@ -107,6 +122,50 @@ func Parse(content []byte) (*Config, error) {
 	}
 	cfg.prepareLocalDirectDefault()
 	return cfg, nil
+}
+
+func subscriptionFormatError(content []byte, fallback error) error {
+	content = bytes.TrimSpace(content)
+	for _, marker := range []string{"<!doctype html", "<html", "<?xml"} {
+		if len(content) >= len(marker) && bytes.EqualFold(content[:len(marker)], []byte(marker)) {
+			return errors.New("document looks like an HTML page instead of Mihomo YAML")
+		}
+	}
+	encoding := base64.StdEncoding
+	if bytes.ContainsAny(content, "-_") {
+		encoding = base64.URLEncoding
+	}
+	if !bytes.HasSuffix(content, []byte("=")) {
+		encoding = encoding.WithPadding(base64.NoPadding)
+	}
+	decoded := make([]byte, encoding.DecodedLen(len(content)))
+	n, err := encoding.Strict().Decode(decoded, content)
+	if err != nil || !utf8.Valid(decoded[:n]) {
+		return fallback
+	}
+	lines := 0
+	proxyScheme := false
+	for line := range bytes.SplitSeq(bytes.TrimSpace(decoded[:n]), []byte("\n")) {
+		line = bytes.TrimSpace(line)
+		if len(line) == 0 {
+			continue
+		}
+		uri, err := url.Parse(string(line))
+		if err != nil || uri.Scheme == "" || uri.Host == "" {
+			return fallback
+		}
+		lines++
+		switch uri.Scheme {
+		case "ss", "ssr", "vmess", "vless", "trojan", "hysteria", "hysteria2", "hy2",
+			"hysteria2+realm", "hy2+realm", "tuic", "socks", "socks4", "socks4a", "socks5",
+			"socks5h", "http", "https", "wireguard", "anytls", "mierus":
+			proxyScheme = true
+		}
+	}
+	if proxyScheme || lines > 1 {
+		return errors.New("document looks like a base64 proxy list instead of Mihomo YAML")
+	}
+	return fallback
 }
 
 func subRuleEntryCount[K comparable](tables map[K]any) int {

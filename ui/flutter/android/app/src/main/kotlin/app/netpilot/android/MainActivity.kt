@@ -2,14 +2,27 @@ package app.netpilot.android
 
 import android.app.Activity
 import android.content.Intent
+import android.os.Build
 import android.os.Bundle
 import android.view.MotionEvent
+import android.view.WindowInsetsController
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
 private const val LAUNCH_HANDOFF_KEY = "netpilot.launchHandoffInbox"
+
+internal inline fun configureAndroidLightBars(
+    sdk: Int, disableNavigationContrast: () -> Unit, setLightAppearance: (Int, Int) -> Unit,
+) {
+    if (sdk >= Build.VERSION_CODES.Q) disableNavigationContrast()
+    if (sdk >= Build.VERSION_CODES.R) {
+        val lightBars = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or
+            WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
+        setLightAppearance(lightBars, lightBars)
+    }
+}
 
 class MainActivity : FlutterActivity() {
     private val composition by lazy { AndroidMainActivityComposition.create(this) }
@@ -47,6 +60,7 @@ class MainActivity : FlutterActivity() {
             // with a complete broker receipt instead of creating an orphan pending request.
             activityRequestLifecycle = AndroidNetpilotActivityRequestProcessRuntime.attachActivity(this)
             super.onCreate(savedInstanceState)
+            applyLightBars()
             composition.vpnPermissionLifecycle.frameworkCreated(generation)
             if (
                 launchIntent != null && savedInstanceState == null &&
@@ -71,6 +85,16 @@ class MainActivity : FlutterActivity() {
         val isHandoff = launchHandoffs.handles(intent)
         super.onNewIntent(if (isHandoff) Intent(this, MainActivity::class.java) else intent)
         if (isHandoff) launchHandoffs.receive(intent, applicationContext.contentResolver)
+    }
+
+    private fun applyLightBars() = configureAndroidLightBars(Build.VERSION.SDK_INT,
+        { window.isNavigationBarContrastEnforced = false },
+        { appearance, mask -> window.insetsController?.setSystemBarsAppearance(appearance, mask) })
+
+    override fun onPostResume() {
+        super.onPostResume()
+        // FlutterActivity reapplies its system overlays in super.onPostResume().
+        applyLightBars()
     }
 
     override fun onResume() {

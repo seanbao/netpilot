@@ -11,6 +11,7 @@ import app.netpilot.contract.v1.ProfileContentLease
 import app.netpilot.contract.v1.ProfileUpdateCommand
 import app.netpilot.contract.v1.RequestEnvelope
 import java.io.File
+import java.io.ByteArrayOutputStream
 import java.net.ConnectException
 import java.net.ProtocolException
 import java.io.IOException
@@ -27,6 +28,7 @@ import java.util.concurrent.Executors
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
+import java.util.zip.GZIPOutputStream
 import javax.net.SocketFactory
 import javax.net.ssl.SNIHostName
 import javax.net.ssl.SNIMatcher
@@ -106,7 +108,7 @@ class AndroidProfileSubscriptionFetcherTest {
         }
         val uploader = Upload()
         val directory = Files.createTempDirectory("subscription-test").toFile()
-        AndroidProfileSubscriptionFetcher(directory, { network }, uploader).use { fetcher ->
+        AndroidProfileSubscriptionFetcher(directory, { network }, uploader, versionName = "2.4.1").use { fetcher ->
             val request = request("https://example.com/feed?token=fixture")
             val response = fetcher.fetch(request)
             assertEquals(request.expectedUrlSha256, response.sourceUrlSha256)
@@ -118,7 +120,8 @@ class AndroidProfileSubscriptionFetcherTest {
         assertEquals("/feed", opened.single().url.encodedPath)
         assertEquals("token=fixture", opened.single().url.encodedQuery)
         assertEquals("8.8.8.8", pinned.single().single().hostAddress)
-        assertEquals("identity", opened.single().header("Accept-Encoding"))
+        assertEquals("gzip, identity", opened.single().header("Accept-Encoding"))
+        assertEquals("NetPilot/2.4.1 mihomo", opened.single().header("User-Agent"))
         assertTrue(connection.closed)
         assertTrue(directory.listFiles().orEmpty().isEmpty())
     }
@@ -476,7 +479,8 @@ class AndroidProfileSubscriptionFetcherTest {
             val received = requireNotNull(fixture.server.takeRequest(1, TimeUnit.SECONDS))
             assertEquals("subscription.example", received.getHeader("Host"))
             assertEquals("/feed?token=fixture", received.path)
-            assertEquals("identity", received.getHeader("Accept-Encoding"))
+            assertEquals("gzip, identity", received.getHeader("Accept-Encoding"))
+            assertEquals("NetPilot/0.1.1 mihomo", received.getHeader("User-Agent"))
             assertTrue(directory.listFiles().orEmpty().isEmpty())
         }
     }
@@ -601,8 +605,8 @@ class AndroidProfileSubscriptionFetcherTest {
                     val error = assertThrows(AndroidSubscriptionDownloadException::class.java) {
                         fetcher.fetch(request("https://subscription.example/feed?token=fixture"))
                     }
-                    assertEquals(AndroidSubscriptionDownloadPhase.HTTP_TRANSPORT, error.phase)
-                    assertEquals(listOf(AndroidSubscriptionFailureType.PROTOCOL), error.failureTypes)
+                    assertEquals(if (status == 503) AndroidSubscriptionDownloadPhase.RESPONSE_HEADERS else AndroidSubscriptionDownloadPhase.HTTP_TRANSPORT, error.phase)
+                    assertEquals(listOf(if (status == 503) AndroidSubscriptionFailureType.HTTP_SERVER_ERROR else AndroidSubscriptionFailureType.PROTOCOL), error.failureTypes)
                 }
                 assertEquals(1, fixture.server.requestCount)
                 assertEquals(1, fixture.httpSends.get())
@@ -716,6 +720,73 @@ class AndroidProfileSubscriptionFetcherTest {
         }
     }
 
+    @Test fun validatedNetworksOutrankUnvalidatedOnesAndPreferTheExactLiveUnderlay() {
+        val wifi = AndroidSubscriptionNetworkCandidate(1, false)
+        val mobile = AndroidSubscriptionNetworkCandidate(2, true)
+        val ethernet = AndroidSubscriptionNetworkCandidate(3, true)
+        val candidates = listOf(wifi, mobile, ethernet)
+        assertEquals(2L, selectSubscriptionNetwork(candidates, wifi.handle, wifi.handle, false))
+        assertEquals(3L, selectSubscriptionNetwork(candidates, ethernet.handle, mobile.handle, false))
+        assertEquals(3L, selectSubscriptionNetwork(candidates, 999, ethernet.handle, false))
+        assertEquals(1L, selectSubscriptionNetwork(listOf(wifi), null, null, false))
+        val unvalidated = listOf(wifi, mobile.copy(validatedInternet = false))
+        assertEquals(2L, selectSubscriptionNetwork(unvalidated, 2, 1, false))
+        assertNull(selectSubscriptionNetwork(unvalidated, null, null, true))
+        assertNull(selectSubscriptionNetwork(emptyList(), 1, 1, false))
+    }
+
+    @Test fun gzipHashesAndUploadsOnlyBoundedDecodedBytes() {
+        fun gzip(bytes: ByteArray) = ByteArrayOutputStream().also { buffer ->
+            GZIPOutputStream(buffer).use { it.write(bytes) }
+        }.toByteArray()
+        val max = AndroidProfileSubscriptionFetcher.MAX_CONTENT_BYTES.toInt()
+        val exact = ByteArray(max).also { java.util.Random(42).nextBytes(it) }
+        val compressed = gzip(exact)
+        assertTrue(compressed.size > max) // The bound applies to the decoded content.
+        val request = request("https://fixture.test/feed")
+        for ((body, encoding, valid) in listOf(
+            Triple(compressed, "GZip", true),
+            Triple(gzip(ByteArray(max * 8)), "gzip", false),
+            Triple(compressed.copyOf(compressed.size - 2), "gzip", false),
+            Triple(gzip(byteArrayOf(1)), "br", false),
+        )) {
+            val connection = Connection(200, body, encoding = encoding)
+            val uploader = Upload()
+            val directory = Files.createTempDirectory("subscription-gzip").toFile()
+            AndroidProfileSubscriptionFetcher(directory, { network(connection) }, uploader).use { fetcher ->
+                if (valid) {
+                    val response = fetcher.fetch(request)
+                    assertArrayEquals(exact, uploader.body)
+                    assertEquals(subscriptionSHA256(exact), response.lease.descriptor.contentSha256)
+                } else {
+                    assertThrows(AndroidSubscriptionDownloadException::class.java) { fetcher.fetch(request) }
+                    assertNull(uploader.body)
+                }
+            }
+            assertTrue(connection.closed)
+            assertTrue(directory.listFiles().orEmpty().isEmpty())
+        }
+    }
+
+    @Test fun httpStatusMetadataContainsOnlyFixedFailureClasses() {
+        val directory = Files.createTempDirectory("subscription-http-classes").toFile()
+        for ((status, expected) in mapOf(401 to "HTTP_AUTH", 403 to "HTTP_AUTH", 404 to "HTTP_NOT_FOUND",
+            410 to "HTTP_NOT_FOUND", 429 to "HTTP_RATE_LIMITED", 500 to "HTTP_SERVER_ERROR", 599 to "HTTP_SERVER_ERROR")) {
+            val connection = Connection(status, "private-body".toByteArray())
+            val uploader = Upload()
+            AndroidProfileSubscriptionFetcher(directory, { network(connection) }, uploader).use { fetcher ->
+                val failure = assertThrows(AndroidSubscriptionDownloadException::class.java) {
+                    fetcher.fetch(request("https://fixture.test/feed?token=private-url"))
+                }
+                assertEquals(mapOf("subscription_failure_phase" to "RESPONSE_HEADERS", "subscription_failure_types" to expected), failure.safeMetadata())
+                assertNull(failure.cause)
+                assertFalse(failure.message.contains("private"))
+            }
+            assertTrue(connection.closed)
+            assertNull(uploader.body)
+        }
+    }
+
     private class Upload : AndroidProfileContentUploader {
         var body: ByteArray? = null
         override fun upload(staged: AndroidStagedProfileFileActivityResult): AndroidPickedProfileFileActivityResult {
@@ -724,7 +795,7 @@ class AndroidProfileSubscriptionFetcherTest {
         }
     }
 
-    private class Connection(private val status: Int, private val body: ByteArray, private val location: String? = null, private val declared: Long = body.size.toLong()) {
+    private class Connection(private val status: Int, private val body: ByteArray, private val location: String? = null, private val declared: Long = body.size.toLong(), private val encoding: String? = null) {
         var closed = false
         fun response(request: Request): Response {
             val source = object : ForwardingSource(Buffer().write(body)) {
@@ -732,6 +803,7 @@ class AndroidProfileSubscriptionFetcherTest {
             }.buffer()
             return Response.Builder().request(request).protocol(Protocol.HTTP_1_1).code(status).message("fixture")
                 .apply { location?.let { header("Location", it) } }
+                .apply { encoding?.let { header("Content-Encoding", it) } }
                 .body(object : ResponseBody() {
                     override fun contentType(): MediaType? = null
                     override fun contentLength() = declared

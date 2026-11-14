@@ -117,7 +117,6 @@ class _AppVpnScopePageState extends State<AppVpnScopePage>
 
   Future<void> _load() async {
     _refreshLockdown();
-    AppLauncherIcon.clearCache();
     final generation = ++_readGeneration;
     setState(() {
       _loading = true;
@@ -336,7 +335,10 @@ class _AppVpnScopePageState extends State<AppVpnScopePage>
   Future<void> _requestReload() async {
     if (_editingBlocked) return;
     if (_dirty && !await _confirmDiscard(reload: true)) return;
-    if (mounted) await _load();
+    if (mounted) {
+      AppLauncherIcon.clearCache();
+      await _load();
+    }
   }
 
   void _setAppSelected(String package, bool selected) {

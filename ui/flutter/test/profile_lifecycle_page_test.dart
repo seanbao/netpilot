@@ -1223,6 +1223,41 @@ void main() {
     expect(h.saved, isEmpty);
     expect(h.client.subscriptions, isEmpty);
   });
+
+  for (final language in AppLanguage.values) {
+    testWidgets('HTTP subscription failures are actionable in ${language.name}',
+        (tester) async {
+      final h = _Harness(language: language);
+      await h.mount(tester, creationSource: ProfileCreationSource.subscription);
+      await tester.enterText(find.byKey(const Key('subscription-import-url')),
+          'https://fixture.test/feed');
+      final download = find.byKey(const Key('subscription-import-download'));
+      for (final (code, en, zh) in [
+        ('HTTP_AUTH', 'Subscription authentication failed', '订阅链接鉴权失败'),
+        ('HTTP_NOT_FOUND', 'Subscription not found', '找不到该订阅'),
+        ('HTTP_RATE_LIMITED', 'Too many subscription requests', '订阅请求过于频繁'),
+        (
+          'HTTP_SERVER_ERROR',
+          'The subscription server could not complete',
+          '订阅服务器暂时无法处理请求'
+        ),
+      ]) {
+        final pending = Completer<ProfileContentLeaseView>();
+        h.client.subscriptionContent = pending.future;
+        await h.reveal(tester, download);
+        await tester.tap(download);
+        await _frame(tester);
+        pending.completeError(NetPilotControlV1Exception('private response',
+            subscriptionHttpFailure:
+                SubscriptionHttpFailure.fromMetadata(code)));
+        await _frame(tester);
+        expect(find.textContaining(language == AppLanguage.en ? en : zh),
+            findsWidgets);
+        expect(find.textContaining('private response'), findsNothing);
+      }
+      expect(h.client.previews, isEmpty);
+    });
+  }
   testWidgets(
       'replace restore carries repair state and explains pending inputs and permissions',
       (tester) async {

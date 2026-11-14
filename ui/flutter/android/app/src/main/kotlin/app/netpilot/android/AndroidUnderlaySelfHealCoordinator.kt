@@ -11,6 +11,7 @@ internal class AndroidUnderlaySelfHealCoordinator(
     private val captureConnectionClose: () -> (() -> Int)?,
     private val isSessionLive: () -> Boolean,
     private val recordEvent: (String) -> Unit,
+    val powerWake: AndroidPowerWakeSelfHealCoordinator? = null,
 ) {
     private data class Underlay(val handle: Long, val transport: AndroidRoutingNetworkTransport)
 
@@ -93,6 +94,7 @@ internal class AndroidUnderlaySelfHealCoordinator(
     }
 
     fun retire() = synchronized(lock) {
+        powerWake?.retire()
         retired = true
         pending = null
         cancelScheduledLocked()
@@ -101,7 +103,7 @@ internal class AndroidUnderlaySelfHealCoordinator(
     private fun scheduleLocked() {
         val work = pending ?: return
         if (!routeReady || inFlight || scheduled != null) return
-        val allowedAt = lastStartedMs?.plus(COOLDOWN_MS) ?: work.settleAtMs
+        val allowedAt = lastStartedMs?.plus(RETRY_BASE_MS) ?: work.settleAtMs
         val delay = (maxOf(work.settleAtMs, allowedAt) - nowMs()).coerceAtLeast(0L)
         val ticket = Ticket()
         scheduled = ticket
@@ -143,7 +145,7 @@ internal class AndroidUnderlaySelfHealCoordinator(
             val incomplete = result?.getOrNull() == -1 || result?.exceptionOrNull() is SocketTimeoutException
             val retry = pending === work && incomplete && work.attempts < MAX_ATTEMPTS
             if (retry) {
-                work.settleAtMs = nowMs() + (COOLDOWN_MS shl (work.attempts - 1))
+                work.settleAtMs = nowMs() + (RETRY_BASE_MS shl (work.attempts - 1))
             } else if (pending === work) {
                 pending = null
             }
@@ -159,11 +161,11 @@ internal class AndroidUnderlaySelfHealCoordinator(
         }
     }
 
-    private companion object {
-        const val MIN_SUSPENSION_MS = 3_000L
+    companion object {
+        private const val MIN_SUSPENSION_MS = 3_000L
         const val MAX_ATTEMPTS = 4
-        const val SETTLE_MS = 300L
-        const val COOLDOWN_MS = 1_500L
+        private const val SETTLE_MS = 300L
+        const val RETRY_BASE_MS = 1_500L
     }
 }
 

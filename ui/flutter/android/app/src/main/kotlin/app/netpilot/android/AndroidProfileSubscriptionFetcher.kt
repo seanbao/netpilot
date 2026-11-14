@@ -23,6 +23,7 @@ import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
+import java.util.zip.GZIPInputStream
 import javax.net.SocketFactory
 import javax.net.ssl.SSLSocket
 import javax.net.ssl.SSLSocketFactory
@@ -50,6 +51,7 @@ internal class AndroidProfileSubscriptionFetcher(
     private val monotonicMs: () -> Long = { System.nanoTime() / 1_000_000L },
     private val deadlineMs: Long = TOTAL_DEADLINE_MS,
     private val lanNetwork: (() -> AndroidSubscriptionNetwork)? = null,
+    private val versionName: String = DEFAULT_VERSION,
 ) : AutoCloseable {
     private val worker = ThreadPoolExecutor(
         1, 1, 0L, TimeUnit.MILLISECONDS, ArrayBlockingQueue(1),
@@ -132,7 +134,8 @@ internal class AndroidProfileSubscriptionFetcher(
                 // it cannot resolve the hostname again or follow a redirect.
                 val request = Request.Builder().url(target.toURL())
                     .header("Accept", "text/yaml, text/plain, application/octet-stream")
-                    .header("Accept-Encoding", "identity")
+                    .header("User-Agent", "NetPilot/$versionName mihomo")
+                    .header("Accept-Encoding", "gzip, identity")
                     .header("Cache-Control", "no-cache")
                     .build()
                 phase.set(AndroidSubscriptionDownloadPhase.HTTP_TRANSPORT)
@@ -150,12 +153,16 @@ internal class AndroidProfileSubscriptionFetcher(
                         target = publicSubscriptionUri(target.resolve(location).toString())
                         continue
                     }
+                    AndroidSubscriptionHttpFailure.forStatus(status)?.let { throw it }
                     check(status == 200) { "subscription server did not return a configuration" }
                     val body = checkNotNull(response.body) { "subscription response has no body" }
                     val declared = body.contentLength()
-                    check(declared <= MAX_CONTENT_BYTES && declared != 0L) { "subscription response exceeds its byte limit" }
-                    val encoding = response.header("Content-Encoding")
-                    check(encoding.isNullOrBlank() || encoding.equals("identity", ignoreCase = true)) { "subscription transfer encoding is unsupported" }
+                    val encodings = response.headers.values("Content-Encoding")
+                    val gzip = encodings.singleOrNull()?.equals("gzip", ignoreCase = true) == true
+                    check(encodings.isEmpty() || gzip || encodings.singleOrNull()?.equals("identity", ignoreCase = true) == true) {
+                        "subscription transfer encoding is unsupported"
+                    }
+                    check(declared != 0L && (gzip || declared <= MAX_CONTENT_BYTES)) { "subscription response exceeds its byte limit" }
                     phase.set(AndroidSubscriptionDownloadPhase.PRIVATE_STORAGE)
                     // Context.filesDir can use Android's /data/user/0 alias. Resolve that
                     // trusted private directory before creating the file, as OP211 does;
@@ -171,11 +178,13 @@ internal class AndroidProfileSubscriptionFetcher(
                     val buffer = ByteArray(16 * 1024)
                     try {
                         phase.set(AndroidSubscriptionDownloadPhase.READ_BODY)
-                        body.byteStream().use { input ->
+                        val stream = body.byteStream()
+                        (if (gzip) GZIPInputStream(stream) else stream).use { input ->
                             FileOutputStream(file).use { output ->
                                 while (true) {
                                     remaining()
-                                    val count = input.read(buffer)
+                                    val limit = minOf(buffer.size.toLong(), MAX_CONTENT_BYTES + 1 - received).toInt()
+                                    val count = input.read(buffer, 0, limit)
                                     remaining()
                                     if (count < 0) break
                                     if (count == 0) continue
@@ -190,7 +199,7 @@ internal class AndroidProfileSubscriptionFetcher(
                         }
                     } finally { buffer.fill(0) }
                     phase.set(AndroidSubscriptionDownloadPhase.BODY_VALIDATION)
-                    check(received > 0 && (declared < 0 || declared == received)) { "subscription response is incomplete" }
+                    check(received > 0 && (gzip || declared < 0 || declared == received)) { "subscription response is incomplete" }
                     staged = AndroidStagedProfileFileActivityResult("subscription.yaml", file, received, "sha256:" + digest.digest().joinToString("") { "%02x".format(it) })
                     remaining()
                     phase.set(AndroidSubscriptionDownloadPhase.CORE_UPLOAD)
@@ -222,6 +231,7 @@ internal class AndroidProfileSubscriptionFetcher(
     override fun close() { worker.shutdownNow() }
 
     companion object {
+        private const val DEFAULT_VERSION = "0.1.1"
         const val MAX_CONTENT_BYTES = 1L * 1024 * 1024
         const val TOTAL_DEADLINE_MS = 20_000L
         const val MAX_REDIRECTS = 3
@@ -231,9 +241,13 @@ internal class AndroidProfileSubscriptionFetcher(
         fun production(context: Context, uploader: AndroidProfileContentUploader): AndroidProfileSubscriptionFetcher {
             val application = context.applicationContext
             val connectivity = application.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+            @Suppress("DEPRECATION")
+            val version = runCatching { application.packageManager.getPackageInfo(application.packageName, 0).versionName }
+                .getOrNull()?.takeIf { it.isNotBlank() } ?: DEFAULT_VERSION
             return AndroidProfileSubscriptionFetcher(File(application.filesDir, "subscription-staging"),
                 { physicalSubscriptionNetwork(connectivity, false) }, uploader,
-                lanNetwork = { physicalSubscriptionNetwork(connectivity, true) })
+                lanNetwork = { physicalSubscriptionNetwork(connectivity, true) },
+                versionName = version)
         }
     }
 }
@@ -298,6 +312,17 @@ internal fun isPrivateSubscriptionAddress(address: InetAddress): Boolean {
     return metadataIPv6Prefixes.none { prefix -> prefix.indices.all { bytes[it] == prefix[it] } }
 }
 
+internal data class AndroidSubscriptionNetworkCandidate(val handle: Long, val validatedInternet: Boolean)
+
+internal fun selectSubscriptionNetwork(
+    candidates: List<AndroidSubscriptionNetworkCandidate>, underlay: Long?, active: Long?, trustedLan: Boolean,
+): Long? {
+    val preferred = candidates.filter { it.validatedInternet }.ifEmpty { candidates }
+    return preferred.firstOrNull { it.handle == underlay }?.handle
+        ?: preferred.firstOrNull { it.handle == active }?.handle
+        ?: (if (trustedLan) preferred.singleOrNull() else preferred.firstOrNull())?.handle
+}
+
 private fun physicalSubscriptionNetwork(connectivity: ConnectivityManager, trustedLan: Boolean): AndroidSubscriptionNetwork {
     fun eligible(capabilities: NetworkCapabilities?): Boolean {
         if (capabilities == null || !capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN) ||
@@ -306,9 +331,16 @@ private fun physicalSubscriptionNetwork(connectivity: ConnectivityManager, trust
         return capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_TRUSTED) &&
             (capabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) || capabilities.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET))
     }
-    val candidates = connectivity.allNetworks.filter { eligible(connectivity.getNetworkCapabilities(it)) }
-    val selected = candidates.firstOrNull { it == connectivity.activeNetwork }
-        ?: (if (trustedLan) candidates.singleOrNull() else candidates.firstOrNull())
+    val networks = connectivity.allNetworks
+    val candidates = networks.mapNotNull { network ->
+        val caps = connectivity.getNetworkCapabilities(network) ?: return@mapNotNull null
+        if (!eligible(caps)) return@mapNotNull null
+        AndroidSubscriptionNetworkCandidate(network.networkHandle, caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+            caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED))
+    }
+    val underlay = AndroidVpnProcessController.physicalUnderlaySnapshot()?.takeIf { it.running && it.ready && !it.cleanupPending }
+    val handle = selectSubscriptionNetwork(candidates, underlay?.networkHandle, connectivity.activeNetwork?.networkHandle, trustedLan)
+    val selected = networks.firstOrNull { it.networkHandle == handle }
         ?: error("physical subscription network is unavailable")
     return object : AndroidSubscriptionNetwork {
         override fun resolve(host: String): List<InetAddress> {
@@ -426,7 +458,13 @@ internal fun subscriptionHttpClient(
             if (!fence.started.compareAndSet(false, true)) {
                 throw ProtocolException("subscription HTTP request cannot be resent")
             }
-            chain.proceed(chain.request())
+            val response = chain.proceed(chain.request())
+            // Stop at the first response, including a 503 with Retry-After: 0.
+            AndroidSubscriptionHttpFailure.forStatus(response.code)?.let {
+                response.close()
+                throw it
+            }
+            response
         }
         .cache(null)
         .connectionPool(ConnectionPool(0, 1, TimeUnit.SECONDS))

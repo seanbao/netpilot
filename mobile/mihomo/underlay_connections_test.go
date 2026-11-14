@@ -7,14 +7,19 @@ import (
 	"io"
 	"maps"
 	"net"
+	"net/http"
 	"net/netip"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/metacubex/mihomo/adapter/outbound"
+	"github.com/metacubex/mihomo/component/resolver"
 	C "github.com/metacubex/mihomo/constant"
+	mdns "github.com/metacubex/mihomo/dns"
 	"github.com/metacubex/mihomo/tunnel"
 	"github.com/metacubex/mihomo/tunnel/statistic"
+	D "github.com/miekg/dns"
 )
 
 type underlayTestTun struct{ generation int }
@@ -47,6 +52,11 @@ func trackUnderlayTestTCP(t *testing.T, manager *statistic.Manager, conn net.Con
 }
 
 func TestUnderlayCutoffClosesOnlyPreCutoverTCPAndUDP(t *testing.T) {
+	checkUnderlayCutoff(t, CaptureUnderlayConnectionCutoff)
+}
+
+func checkUnderlayCutoff(t *testing.T, capture func() *UnderlayConnectionCutoff) {
+	t.Helper()
 	setUnderlayTestTun(t, 1)
 	manager := &statistic.Manager{}
 	oldTCP, oldPeer := net.Pipe()
@@ -58,7 +68,7 @@ func TestUnderlayCutoffClosesOnlyPreCutoverTCPAndUDP(t *testing.T) {
 	}
 	defer udp.Close()
 	staleUDP := statistic.NewUDPTracker(outbound.NewPacketConn(udp, outbound.NewDirect()), manager, &C.Metadata{UnderlayGeneration: statistic.UnderlayGeneration()}, nil, 0, 0, false)
-	cutoff := CaptureUnderlayConnectionCutoff()
+	cutoff := capture()
 
 	newTCP, newPeer := net.Pipe()
 	defer newPeer.Close()
@@ -76,6 +86,86 @@ func TestUnderlayCutoffClosesOnlyPreCutoverTCPAndUDP(t *testing.T) {
 	}
 	if _, err := udp.WriteTo([]byte{1}, udp.LocalAddr()); !errors.Is(err, net.ErrClosed) {
 		t.Fatalf("stale UDP transport survived the close: %v", err)
+	}
+}
+
+type wakeDNSClient struct {
+	generation atomic.Int32
+	queries    atomic.Int32
+}
+
+func (c *wakeDNSClient) Address() string  { return "wake.test" }
+func (c *wakeDNSClient) ResetConnection() { c.generation.Add(1) }
+func (c *wakeDNSClient) ExchangeContext(_ context.Context, q *D.Msg) (*D.Msg, error) {
+	c.queries.Add(1)
+	reply := new(D.Msg).SetReply(q)
+	reply.Answer = []D.RR{&D.A{
+		Hdr: D.RR_Header{Name: q.Question[0].Name, Rrtype: D.TypeA, Class: D.ClassINET, Ttl: 600},
+		A:   net.IPv4(192, 0, 2, byte(c.generation.Load()+1)),
+	}}
+	return reply, nil
+}
+
+type wakeHTTPPool struct {
+	http.RoundTripper
+	closed int
+}
+
+func (p *wakeHTTPPool) CloseIdleConnections() { p.closed++ }
+
+type wakeProxy struct {
+	C.Proxy
+	resets int
+}
+
+func (p *wakeProxy) ResetConnections() { p.resets++ }
+
+func TestWakeRecoveryFlushesDNSAndIdlePoolsBeforeClosingPreWakeTrackers(t *testing.T) {
+	configured, system, pool, proxy := &wakeDNSClient{}, &wakeDNSClient{}, &wakeHTTPPool{}, &wakeProxy{}
+	oldResolver, oldSystem, oldHTTP := resolver.DefaultResolver, resolver.SystemResolver, http.DefaultTransport
+	oldProxies, oldProviders := tunnel.Proxies(), tunnel.Providers()
+	resolver.DefaultResolver = mdns.NewResolverFromClient(configured)
+	resolver.SystemResolver = mdns.NewResolverFromClient(system)
+	http.DefaultTransport = pool
+	tunnel.UpdateProxies(map[string]C.Proxy{"fixture": proxy}, nil)
+	defer func() {
+		resolver.DefaultResolver, resolver.SystemResolver, http.DefaultTransport = oldResolver, oldSystem, oldHTTP
+		tunnel.UpdateProxies(oldProxies, oldProviders)
+	}()
+	checkAnswers := func(want string, queries int32) {
+		t.Helper()
+		for _, r := range []resolver.Resolver{resolver.DefaultResolver, resolver.SystemResolver} {
+			ips, err := r.LookupIPv4(t.Context(), "wake.test")
+			if err != nil || len(ips) != 1 || ips[0].String() != want {
+				t.Fatalf("wanted %s from resolver, got %v, %v", want, ips, err)
+			}
+		}
+		if configured.queries.Load() != queries || system.queries.Load() != queries {
+			t.Fatalf("expected %d upstream exchanges per resolver", queries)
+		}
+	}
+	checkAnswers("192.0.2.1", 1)
+	checkAnswers("192.0.2.1", 1)
+	checkUnderlayCutoff(t, PrepareWakeRecoveryCutoff)
+	checkAnswers("192.0.2.2", 2)
+	if pool.closed != 1 || proxy.resets != 1 {
+		t.Fatalf("HTTP pool closes = %d, proxy resets = %d", pool.closed, proxy.resets)
+	}
+}
+
+func TestWakeRetiredAndStoppedSessionsCannotAdvanceGeneration(t *testing.T) {
+	setUnderlayTestTun(t, 1)
+	previous := CaptureUnderlayRecoverySession()
+	setUnderlayTestTun(t, 2)
+	before := statistic.UnderlayGeneration()
+	if previous.PrepareWakeRecoveryCutoff() != nil {
+		t.Fatal("retired broadcast recovered replacement TUN")
+	}
+	state.mu.Lock()
+	state.tun = nil
+	state.mu.Unlock()
+	if PrepareWakeRecoveryCutoff() != nil || statistic.UnderlayGeneration() != before {
+		t.Fatal("stopped or retired session advanced the generation")
 	}
 }
 

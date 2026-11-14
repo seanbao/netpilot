@@ -3997,6 +3997,46 @@ void main() {
         reason: 'structured Host errors must not trigger transport replay');
   });
 
+  test('subscription HTTP failures survive the binary Host exchange', () async {
+    final host = _FakeControlV1Host();
+    var sequence = 0;
+    var failureType = '';
+    const fetch = common.Operation.OPERATION_FETCH_PROFILE_SUBSCRIPTION;
+    final client = testControlV1Client(
+      exchange: (bytes, timeout) async {
+        final request = control.RequestEnvelope.fromBuffer(bytes);
+        if (request.hasNegotiate()) {
+          final response = control.ResponseEnvelope.fromBuffer(
+              await host.exchange(bytes, timeout));
+          response.negotiate.operations.add(common.OperationCapability(
+              operation: fetch,
+              owner: controlV1OperationOwner(fetch),
+              enabled: true,
+              maxRequestBytes: 64 * 1024,
+              maxResponseBytes: 2 * 1024 * 1024));
+          return response.writeToBuffer();
+        }
+        expect(request.execute.hasFetchProfileSubscription(), isTrue);
+        final error = common.StructuredError(
+            code: common.ErrorCode.ERROR_CODE_UNAVAILABLE,
+            origin: common.ErrorOrigin.ERROR_ORIGIN_PLATFORM_HOST,
+            message: 'subscription download failed');
+        error.metadata['subscription_failure_types'] = failureType;
+        return host._response(request, error: error).writeToBuffer();
+      },
+      nowMs: () => _now,
+      requestId: () => 'subscription-http-${++sequence}',
+    );
+    for (final expected in [...SubscriptionHttpFailure.values, null]) {
+      failureType = expected?.wireName ?? 'OTHER';
+      await expectLater(
+          client.dailyUse!.fetchSubscription(
+              'https://fixture.test/feed', 'sha256:${'a' * 64}'),
+          throwsA(isA<NetPilotControlV1Exception>().having(
+              (e) => e.subscriptionHttpFailure, 'HTTP class', expected)));
+    }
+  });
+
   test('cancel is queryable but negotiation never claims cancellation support',
       () async {
     final host = _FakeControlV1Host();

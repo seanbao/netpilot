@@ -1,7 +1,10 @@
 package app.netpilot.android
 
 import android.annotation.SuppressLint
+import android.content.BroadcastReceiver
+import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.ServiceInfo
 import android.net.ConnectivityManager
 import android.net.VpnService
@@ -9,6 +12,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.os.PowerManager
 import android.os.SystemClock
 import android.widget.Toast
 import app.netpilot.contract.v1.ReadLiveSelectorGroupsResponse
@@ -1512,18 +1516,30 @@ class NetpilotVpnService : VpnService() {
                 binder.protectorForOwner(routeOwner)
             },
             createSelfHeal = {
+                val power = getSystemService(Context.POWER_SERVICE) as PowerManager
                 AndroidUnderlaySelfHealCoordinator(
                     scheduler = AndroidUnderlaySelfHealWorker,
                     nowMs = SystemClock::elapsedRealtime,
                     captureConnectionClose = {
-                        Mihomo.captureUnderlayConnectionCutoff()?.let { it::closeStaleConnections }
+                        Mihomo.prepareWakeRecoveryCutoff()?.let { it::closeStaleConnections }
                     },
-                    isSessionLive = {
-                        activeService === this && durableAdmission.ownerActive &&
-                            !platformOwnershipFence.isRevoked() && durableLifecycle.canPublishSuccess() &&
-                            commandServerCoordinator.active
-                    },
+                    isSessionLive = ::isUnderlaySessionLive,
                     recordEvent = ::recordEvent,
+                    powerWake = AndroidPowerWakeSelfHealCoordinator(
+                        elapsedRealtimeMs = SystemClock::elapsedRealtime,
+                        uptimeMs = SystemClock::uptimeMillis,
+                        isDeviceIdle = { Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && power.isDeviceIdleMode },
+                        scheduler = AndroidUnderlaySelfHealWorker,
+                        captureWakeRecovery = {
+                            Mihomo.captureUnderlayRecoverySession()?.let { session ->
+                                AndroidWakeRecoverySession {
+                                    session.prepareWakeRecoveryCutoff()?.let { it::closeStaleConnections }
+                                }
+                            }
+                        },
+                        isSessionLive = ::isUnderlaySessionLive,
+                        recordEvent = ::recordEvent,
+                    ).also { if (!power.isInteractive) it.onScreenOff() },
                 )
             },
         )
@@ -1879,8 +1895,33 @@ class NetpilotVpnService : VpnService() {
         onConnectionFailed = ::handleRuntimeMonitorDisconnected,
         logError = { message, error -> NetpilotLog.e(TAG, message, error) },
     )
+    private fun isUnderlaySessionLive(): Boolean =
+        activeService === this && durableAdmission.ownerActive && !platformOwnershipFence.isRevoked() &&
+            durableLifecycle.canPublishSuccess() && commandServerCoordinator.active
+
+    private var powerReceiverRegistered = false
+    private val powerReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            if (!physicalUnderlayRuntimeOwner.isInitialized()) return
+            val wake = physicalUnderlayRuntime.powerWakeCoordinator() ?: return
+            when (intent.action) {
+                PowerManager.ACTION_DEVICE_IDLE_MODE_CHANGED -> wake.onDeviceIdleModeChanged()
+                Intent.ACTION_SCREEN_OFF -> wake.onScreenOff()
+                Intent.ACTION_SCREEN_ON -> wake.onScreenOn()
+                Intent.ACTION_USER_PRESENT -> wake.onUserPresent()
+            }
+        }
+    }
+
     override fun onCreate() {
         super.onCreate()
+        registerInternalReceiver(powerReceiver, IntentFilter().apply {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) addAction(PowerManager.ACTION_DEVICE_IDLE_MODE_CHANGED)
+            addAction(Intent.ACTION_SCREEN_OFF)
+            addAction(Intent.ACTION_SCREEN_ON)
+            addAction(Intent.ACTION_USER_PRESENT)
+        })
+        powerReceiverRegistered = true
         val dispatched = AndroidNetpilotTunnelTransitions.dispatch(
             name = "service-created",
             onAcceptedFailure = { terminal ->
@@ -4218,6 +4259,10 @@ class NetpilotVpnService : VpnService() {
     }
 
     override fun onDestroy() {
+        if (powerReceiverRegistered) {
+            powerReceiverRegistered = false
+            unregisterReceiver(powerReceiver)
+        }
         retireLanProxySharing()
         val durableControl = durableAdmission.close()
         if (alwaysOnBootEnrollment.isInitialized()) alwaysOnBootEnrollment.value.close()

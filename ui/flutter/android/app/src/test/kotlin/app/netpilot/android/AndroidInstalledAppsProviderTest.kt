@@ -1,6 +1,13 @@
 package app.netpilot.android
 
+import android.content.Context
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Assert.assertThrows
 import org.junit.Test
 
@@ -24,12 +31,94 @@ class AndroidInstalledAppsProviderTest {
         assertEquals(1, scans)
         language = "zh"
         assertEquals("zh 2", provider.listInstalledApps().appsList.single().label)
-        now += 5_000
+        now += 59_999
+        assertEquals(false, provider.installedAppKinds()["org.test.browser"])
+        assertEquals(2, scans)
+        now++
         assertEquals(true, provider.installedAppKinds()["org.test.browser"])
         provider.clearCaches()
         assertEquals(false, provider.installedAppKinds()["org.test.browser"])
         assertEquals("zh 5", provider.listInstalledApps(refresh = true).appsList.single().label)
         assertEquals(5, scans)
+    }
+
+    @Test fun oneLoadPerPackageDoesNotBlockOtherIconsAndChecksEachCallersUid() {
+        val cache = AndroidPackageCache<String>(192)
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val loads = AtomicInteger()
+        val pool = Executors.newFixedThreadPool(3)
+        try {
+            fun load(uid: Int) = cache.get("fixture.slow", uid) {
+                loads.incrementAndGet()
+                entered.countDown()
+                assertTrue(release.await(5, TimeUnit.SECONDS))
+                10 to "slow"
+            }
+            val first = pool.submit<String?> { load(10) }
+            assertTrue(entered.await(3, TimeUnit.SECONDS))
+            val second = pool.submit<String?> { load(11) }
+            val other = pool.submit<String?> { cache.get("fixture.fast", 20) { 20 to "fast" } }
+            assertEquals("fast", other.get(3, TimeUnit.SECONDS))
+            release.countDown()
+            assertEquals("slow", first.get(3, TimeUnit.SECONDS))
+            assertNull(second.get(3, TimeUnit.SECONDS))
+            assertEquals(1, loads.get())
+        } finally {
+            release.countDown()
+            pool.shutdownNow()
+        }
+    }
+
+    @Test fun invalidationDuringLoadCannotPublishOldPackageOrEraseItsReplacement() {
+        val cache = AndroidPackageCache<String>(192)
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val pool = Executors.newSingleThreadExecutor()
+        try {
+            val stale = pool.submit<String?> {
+                cache.get("fixture.icon", null) {
+                    entered.countDown()
+                    assertTrue(release.await(5, TimeUnit.SECONDS))
+                    10 to "old"
+                }
+            }
+            assertTrue(entered.await(3, TimeUnit.SECONDS))
+            cache.clear()
+            assertEquals("new", cache.get("fixture.icon", 11) { 11 to "new" })
+            release.countDown()
+            assertNull(stale.get(3, TimeUnit.SECONDS))
+            assertEquals("new", cache.get("fixture.icon", 11) { error("lost current entry") })
+        } finally {
+            release.countDown()
+            pool.shutdownNow()
+        }
+    }
+
+    @Test fun iconLruEvictsAt192AndTrimClearsUserCaches() {
+        val cache = AndroidInstalledAppsProvider.forUser(9012345) {
+            AndroidInstalledAppsProvider("fixture.self") { emptyList() }
+        }.iconCache
+        var reads = 0
+        fun read(i: Int) = cache.get("fixture.app$i", null) { reads++; i to byteArrayOf(1) }
+        for (i in 0 until 192) read(i)
+        read(0)
+        assertEquals(192, reads)
+        read(192)
+        read(0)
+        read(1)
+        assertEquals(194, reads)
+        AndroidInstalledAppsProvider.trimIconCaches()
+        read(0)
+        assertEquals(195, reads)
+    }
+
+    @Test fun internalReceiversUseNonExportedRegistrationStartingAtApi33() {
+        for (sdk in listOf(23, 32, 33, 35, 36)) {
+            val calls = mutableListOf<Int?>()
+            registerInternalReceiver(sdk, { calls.add(null) }, { calls.add(it) })
+            assertEquals(listOf(if (sdk >= 33) Context.RECEIVER_NOT_EXPORTED else null), calls)
+        }
     }
 
     @Test fun packageChangesInvalidateBothLabelsAndIconsIncludingUidMetadata() {

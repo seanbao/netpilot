@@ -100,6 +100,7 @@ internal class AndroidVpnPhysicalUnderlayRuntime<NetworkValue : Any>(
         val coordinator: AndroidPhysicalUnderlayCoordinator<Any, NetworkValue>,
         val protectSocket: (Int) -> Boolean,
         val socketRouteTelemetry: AndroidExactSocketRouteTelemetrySource?,
+        val powerWake: AndroidPowerWakeSelfHealCoordinator?,
         var tunOpenPhase: TunOpenPhase = TunOpenPhase.RESERVED,
     )
 
@@ -209,6 +210,7 @@ internal class AndroidVpnPhysicalUnderlayRuntime<NetworkValue : Any>(
                 routeOwner = routeOwner,
                 coordinator = coordinator,
                 protectSocket = protectSocket,
+                powerWake = selfHeal?.powerWake,
                 socketRouteTelemetry =
                     protectSocket as? AndroidExactSocketRouteTelemetrySource,
             ).also {
@@ -350,6 +352,8 @@ internal class AndroidVpnPhysicalUnderlayRuntime<NetworkValue : Any>(
         val coordinator = synchronized(lifecycleLock) { active?.coordinator ?: retiring?.lease?.coordinator }
         coordinator?.retireSelfHeal()
     }
+
+    fun powerWakeCoordinator() = synchronized(lifecycleLock) { active?.powerWake }
 
     fun snapshot(): AndroidVpnPhysicalUnderlayRuntimeSnapshot {
         val (lease, cleanup) = synchronized(lifecycleLock) {

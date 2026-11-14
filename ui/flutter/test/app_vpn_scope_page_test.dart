@@ -1072,6 +1072,38 @@ void main() {
           await File('android/app/src/main/res/mipmap-mdpi/ic_launcher.png')
               .readAsBytes();
     });
+    testWidgets('save and scope re-read keep the loaded row icon visible',
+        (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(1000, 1100);
+      addTearDown(tester.view.reset);
+      final client = _Client()..failUpdate = false;
+      var reads = 0;
+      final gate = Completer<void>();
+      await tester.pumpWidget(_app(client, loadAppIcon: (package, {uid}) async {
+        if (package == 'org.browser.app') reads++;
+        return iconBytes;
+      }, onSaved: (_) async {
+        client.readGate = gate;
+      }));
+      await tester.pumpAndSettle();
+      final row = find.byKey(const ValueKey('app-scope-org.browser.app'));
+      final image = find.descendant(of: row, matching: find.byType(Image));
+      expect(image, findsOneWidget);
+      await tester.tap(row);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('app-scope-save')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('app-scope-confirm')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+      expect(client.readGate, same(gate));
+      expect(image, findsOneWidget);
+      gate.complete();
+      await tester.pumpAndSettle();
+      expect(image, findsOneWidget);
+      expect(reads, 1);
+    });
     for (final size in const [
       Size(850, 600),
       Size(760, 540),

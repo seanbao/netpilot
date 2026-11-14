@@ -58,7 +58,7 @@ void main() {
   });
 
   testWidgets(
-      '64-entry LRU respects package, UID, and invalidation during a pending load',
+      '192-entry LRU respects package, UID, and invalidation during a pending load',
       (tester) async {
     final calls = <(String, int?)>[];
     final old = Completer<Uint8List?>();
@@ -81,11 +81,11 @@ void main() {
     AppLauncherIcon.clearCache();
     await row(0);
     old.complete(null);
-    for (var i = 1; i < 64; i++) {
+    for (var i = 1; i < 192; i++) {
       await row(i);
     }
     await row(0); // Make zero the most recently used.
-    await row(64);
+    await row(192);
     await row(0);
     expect(calls.where((key) => key == ('org.app.x0', 17)).length, 2);
     await row(1);
