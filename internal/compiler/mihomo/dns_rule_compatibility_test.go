@@ -21,6 +21,46 @@ func (providers configuredRuleProviders) RuleProviders() map[string]P.RuleProvid
 	return providers.rules
 }
 
+func TestWeakGroupNamesReachNativeRuleTargets(t *testing.T) {
+	source := []byte(`proxy-groups:
+  - {name: 100, type: select, proxies: [DIRECT]}
+  - {Name: Auto, type: select, proxies: ['100']}
+rules: ['DOMAIN,group.example,100', 'MATCH,Auto']
+`)
+	profile, cfg, err := clash.ImportProfile("groups.yaml", source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cfg.ValidateRuleTargets(); err != nil {
+		t.Fatal(err)
+	}
+	if err := cfg.ValidateProxyGroupTargets(); err != nil {
+		t.Fatal(err)
+	}
+	if profile.ProxyGroups[0].Name != "100" || profile.ProxyGroups[1].Name != "Auto" ||
+		!reflect.DeepEqual(cfg.SelectorGroupMembers(), map[string][]string{"100": {"DIRECT"}, "Auto": {"100"}}) {
+		t.Fatalf("group names disagree across projections: %v, %v", profile.ProxyGroups, cfg.SelectorGroupMembers())
+	}
+	before := copyMap(cfg.Raw)
+	artifact, err := CompileTunnel(profile, cfg, Options{
+		SmartRouting: true, EvaluationUnixSeconds: 1, HostExecutionCapability: tunnelCapabilityForTest(),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(cfg.Raw, before) {
+		t.Fatal("group name normalization modified the source")
+	}
+	native, err := engineconfig.Parse([]byte(artifact.ConfigYAML))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if native.Proxies["100"] == nil || native.Proxies["Auto"] == nil ||
+		len(native.Rules) != 2 || native.Rules[0].Adapter() != "100" || native.Rules[1].Adapter() != "Auto" {
+		t.Fatal("native rules did not retain both group targets")
+	}
+}
+
 func TestTunnelConfigPreservesNestedRuleSetAndDNSBehavior(t *testing.T) {
 	source := []byte(`
 mode: rule

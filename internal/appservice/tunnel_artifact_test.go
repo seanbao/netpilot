@@ -210,9 +210,17 @@ func TestPrepareTunnelArtifactDoesNotMislabelPendingRuntimeBatch(t *testing.T) {
 	})
 	if err == nil {
 		err = store.mutateAndSaveRuntimeLocked(func() {
-			setTunnelArtifactOverlayValue(store, profile.ID, "pending-runtime.example")
-			store.state.AppVpnScopes[profile.ID] = model.AppVpnScope{Mode: model.AppVpnScopeInclude, PackageNames: []string{"org.netpilot.pending.runtime"}}
+			store.state.Observations[profile.ID] = storedRuntimeObservationsForTest(
+				profile.ID, store.version, []model.RuntimeObservation{{ID: "pending-artifact"}},
+			)
 		})
+	}
+	if err == nil && store.runtimeSavePending {
+		// Stage divergent desired state independently of the telemetry callback
+		// to exercise the artifact reader's committed-version guarantee.
+		store.setPendingBaselineBusinessLocked(cloneStateFile(store.state), false)
+		setTunnelArtifactOverlayValue(store, profile.ID, "pending-runtime.example")
+		store.state.AppVpnScopes[profile.ID] = model.AppVpnScope{Mode: model.AppVpnScopeInclude, PackageNames: []string{"org.netpilot.pending.runtime"}}
 	}
 	version := store.versionLocked()
 	pending := store.runtimeSavePending
@@ -232,6 +240,7 @@ func TestPrepareTunnelArtifactDoesNotMislabelPendingRuntimeBatch(t *testing.T) {
 		}
 		store.runtimeSavePending = false
 		store.runtimeSaveBaseline = nil
+		store.runtimeSaveBaselineSharedBusiness = false
 		store.mu.Unlock()
 	})
 

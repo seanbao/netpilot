@@ -28,24 +28,36 @@ const (
 	groupOutbound
 )
 
+var outboundNameDecoder = structure.NewDecoder(structure.Option{
+	TagName: "proxy", WeaklyTypedInput: true, KeyReplacer: structure.DefaultKeyReplacer,
+})
+
+// OutboundName reads a source name with Mihomo's weak scalar and key conversion.
+func OutboundName(entry map[string]any) string {
+	if name, ok := entry["name"].(string); ok {
+		return name
+	}
+	var fields struct {
+		Name string `proxy:"name"`
+	}
+	if outboundNameDecoder.Decode(entry, &fields) != nil {
+		return ""
+	}
+	return fields.Name
+}
+
 func (cfg *Config) declaredOutbounds() map[string]outboundKind {
 	outbounds := map[string]outboundKind{
 		"DIRECT": proxyOutbound, "REJECT": proxyOutbound, "REJECT-DROP": proxyOutbound,
 		"COMPATIBLE": proxyOutbound, "PASS": proxyOutbound, "PASS-RULE": proxyOutbound,
 	}
-	// ParseProxy weakly decodes proxy names, so numeric names and the native
-	// decoder's case-insensitive field lookup must use the same conversion.
-	decoder := structure.NewDecoder(structure.Option{TagName: "proxy", WeaklyTypedInput: true, KeyReplacer: structure.DefaultKeyReplacer})
 	for _, proxy := range cfg.Proxies {
-		var fields struct {
-			Name string `proxy:"name"`
-		}
-		if decoder.Decode(proxy, &fields) == nil && fields.Name != "" {
-			outbounds[fields.Name] = proxyOutbound
+		if name := OutboundName(proxy); name != "" {
+			outbounds[name] = proxyOutbound
 		}
 	}
 	for _, group := range cfg.ProxyGroups {
-		if name, ok := group["name"].(string); ok && name != "" {
+		if name := OutboundName(group); name != "" {
 			outbounds[name] = groupOutbound
 		}
 	}

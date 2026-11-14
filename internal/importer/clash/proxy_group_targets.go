@@ -34,14 +34,14 @@ func (cfg *Config) SelectorGroupMembers() map[string][]string {
 	decoder := structure.NewDecoder(structure.Option{TagName: "group", WeaklyTypedInput: true})
 	for _, group := range cfg.ProxyGroups {
 		groupType, _ := group["type"].(string)
-		if !strings.EqualFold(groupType, "select") || group["name"] == nil {
+		name := OutboundName(group)
+		if !strings.EqualFold(groupType, "select") || name == "" {
 			continue
 		}
 		var options proxyGroupMembers
 		if err := decoder.Decode(group, &options); err != nil {
 			continue
 		}
-		name := fmt.Sprint(group["name"])
 		if len(options.Use) != 0 || options.IncludeAll || options.IncludeAllProviders || options.IncludeAllProxies {
 			groups[name] = nil
 		} else {

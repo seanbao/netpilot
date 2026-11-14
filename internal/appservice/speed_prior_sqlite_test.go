@@ -3,6 +3,8 @@ package appservice
 import (
 	"fmt"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/seanbao/netpilot/internal/routing"
 )
@@ -11,6 +13,60 @@ func sqlitePriorTestRow(profile string, number int, at int64) speedPriorRow {
 	hash := speedPriorHash("test")
 	lookup := speedPriorLookup{speedPriorScope{profile, "s1:1234567890abcdef1234567890abcdef", hash, hash, routing.TargetTCP}, routing.SpeedPriorTarget, hash}
 	return speedPriorRow{speedPriorKey: speedPriorKey{lookup, hash, hash, hash, fmt.Sprintf("sha256:%064x", number)}, lower: 100, upper: 150, samples: 3, observed: at, used: at, expires: at + speedPriorLifetimeMS}
+}
+
+func TestSQLiteSpeedPriorCoalescesTouchesAndFlushesOnClose(t *testing.T) {
+	directory := t.TempDir()
+	synctest.Test(t, func(t *testing.T) {
+		service, err := Open(directory)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer service.Close()
+		core := service.stateStore().coreState
+		row := sqlitePriorTestRow("profile", 1, 1000)
+		if err := core.writeSpeedPriors([]speedPriorRow{row}, 1000, nil); err != nil {
+			t.Fatal(err)
+		}
+		checkUsed := func(want int64) {
+			t.Helper()
+			var got int64
+			if err := core.history.db.QueryRow("SELECT last_used_ms FROM core_speed_prior").Scan(&got); err != nil || got != want {
+				t.Fatalf("persisted use time = %d, want %d, error %v", got, want, err)
+			}
+		}
+		keys := []speedPriorKey{row.speedPriorKey}
+		core.usedSpeedPriors(keys, 1010)
+		time.Sleep(14 * time.Second)
+		synctest.Wait()
+		checkUsed(1000)
+		core.usedSpeedPriors(keys, 1020)
+		core.usedSpeedPriors(keys, 1015)
+		time.Sleep(time.Second)
+		synctest.Wait()
+		checkUsed(1020)
+
+		core.usedSpeedPriors(keys, 1030)
+		if err := core.flushSpeedPriorUse(); err != nil {
+			t.Fatal(err)
+		}
+		checkUsed(1030)
+		core.usedSpeedPriors(keys, 1040)
+		core.usedSpeedPriors(keys, 1035)
+		checkUsed(1030)
+		if err := service.Close(); err != nil {
+			t.Fatal(err)
+		}
+	})
+	reopened, err := Open(directory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reopened.Close()
+	var used int64
+	if err := reopened.stateStore().coreState.history.db.QueryRow("SELECT last_used_ms FROM core_speed_prior").Scan(&used); err != nil || used != 1040 {
+		t.Fatalf("use time after close and reopen = %d, want 1040, error %v", used, err)
+	}
 }
 
 func TestSQLiteSpeedPriorAtomicReplayTTLAndUse(t *testing.T) {

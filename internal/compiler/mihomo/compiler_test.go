@@ -275,9 +275,12 @@ secret: imported-secret
 		!reflect.DeepEqual(dns["nameserver"], []any{"https://dns.example/dns-query"}) {
 		t.Fatalf("imported DNS semantics changed: %#v", dns)
 	}
+	want := copyMap(before)
+	want["rule-providers"].(map[string]any)["private"].(map[string]any)["path"] = "rules/private.yaml"
+	want["proxy-providers"].(map[string]any)["subscription"].(map[string]any)["path"] = "providers/subscription.yaml"
 	for _, field := range []string{"rule-providers", "proxy-providers", "proxies", "proxy-groups"} {
-		if !reflect.DeepEqual(compiled[field], before[field]) {
-			t.Fatalf("imported %s changed: got=%#v want=%#v", field, compiled[field], before[field])
+		if !reflect.DeepEqual(compiled[field], want[field]) {
+			t.Fatalf("imported %s changed: got=%#v want=%#v", field, compiled[field], want[field])
 		}
 	}
 	tun := compiled["tun"].(map[string]any)

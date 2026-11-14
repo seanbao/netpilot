@@ -158,6 +158,7 @@ func (s *Service) runtimeOptions(profile *model.Profile, req model.CompileProfil
 			if options.RuntimePolicy == nil {
 				if stored {
 					policy := runtimePolicyForProfile(store, profile.ID, paths)
+					store.state.RuntimePolicy[profile.ID] = policy
 					options.RuntimePolicy = &policy
 				} else if policy, ok := store.state.RuntimePolicy[profile.ID]; ok {
 					policy = normalizeRuntimePolicy(policy, profile.ID, paths)

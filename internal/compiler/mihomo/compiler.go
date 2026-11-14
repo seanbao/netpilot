@@ -8,7 +8,7 @@ import (
 	"net"
 	"net/netip"
 	"net/url"
-	"path/filepath"
+	"path"
 	"sort"
 	"strings"
 	"time"
@@ -117,9 +117,19 @@ func compile(profile *model.Profile, cfg *clash.Config, options *Options) (*mode
 		out["rules"] = cfg.Rules
 		groups := make([]any, len(cfg.ProxyGroups))
 		for i, group := range cfg.ProxyGroups {
-			groups[i] = group
+			groups[i] = copyMap(group)
 		}
 		out["proxy-groups"] = groups
+	}
+	// Mihomo indexes the literal string "name" before decoding group options.
+	groups, _ := out["proxy-groups"].([]any)
+	for _, raw := range groups {
+		group, _ := raw.(map[string]any)
+		if _, canonical := group["name"].(string); !canonical {
+			if name := clash.OutboundName(group); name != "" {
+				group["name"] = name
+			}
+		}
 	}
 	if _, ok := out["mode"]; !ok {
 		out["mode"] = "rule"
@@ -171,6 +181,8 @@ func compile(profile *model.Profile, cfg *clash.Config, options *Options) (*mode
 		if err != nil {
 			return nil, fmt.Errorf("compile mihomo execution summary: %w", err)
 		}
+	} else if err := visitProviderMaps(out, false, normalizeProviderPath); err != nil {
+		return nil, fmt.Errorf("compile mihomo: %w", err)
 	}
 
 	encoded, err := yaml.Marshal(out)
@@ -448,7 +460,7 @@ func knownMihomoPaths(cfg *clash.Config) (map[string]struct{}, error) {
 	known := map[string]struct{}{"DIRECT": {}}
 	for _, collection := range [][]map[string]any{cfg.Proxies, cfg.ProxyGroups} {
 		for _, item := range collection {
-			name := strings.TrimSpace(fmt.Sprint(item["name"]))
+			name := strings.TrimSpace(clash.OutboundName(item))
 			if name == "" || name == "<nil>" {
 				return nil, fmt.Errorf("proxy or group has an empty name")
 			}
@@ -506,6 +518,10 @@ func mihomoRuntimeRule(kind, value, target string) (string, string, string, erro
 }
 
 func validateManagedProviders(out map[string]any) error {
+	return visitProviderMaps(out, true, validateManagedProvider)
+}
+
+func visitProviderMaps(out map[string]any, requireMappings bool, visit func(string, string, map[string]any) error) error {
 	for _, field := range []string{"rule-providers", "proxy-providers"} {
 		value, exists := out[field]
 		if !exists || value == nil {
@@ -513,14 +529,20 @@ func validateManagedProviders(out map[string]any) error {
 		}
 		providers, ok := value.(map[string]any)
 		if !ok {
+			if !requireMappings {
+				continue
+			}
 			return fmt.Errorf("%s must be a mapping", field)
 		}
 		for name, raw := range providers {
 			provider, ok := raw.(map[string]any)
 			if !ok {
+				if !requireMappings {
+					continue
+				}
 				return fmt.Errorf("%s %q must be a mapping", field, name)
 			}
-			if err := validateManagedProvider(field, name, provider); err != nil {
+			if err := visit(field, name, provider); err != nil {
 				return err
 			}
 		}
@@ -544,17 +566,56 @@ func validateManagedProvider(field, name string, provider map[string]any) error 
 	default:
 		return fmt.Errorf("%s %q has unsupported type %q", field, name, providerType)
 	}
-	if pathValue, ok := provider["path"]; ok {
-		path := strings.TrimSpace(fmt.Sprint(pathValue))
-		if path == "" || filepath.IsAbs(path) {
-			return fmt.Errorf("%s %q path must stay inside the Mihomo home directory", field, name)
-		}
-		cleaned := filepath.Clean(path)
-		if cleaned == ".." || strings.HasPrefix(cleaned, ".."+string(filepath.Separator)) {
-			return fmt.Errorf("%s %q path must stay inside the Mihomo home directory", field, name)
+	return normalizeProviderPath(field, name, provider)
+}
+
+func normalizeProviderPath(field, name string, provider map[string]any) error {
+	rawType, _ := provider["type"].(string)
+	providerType := strings.ToLower(strings.TrimSpace(rawType))
+	if providerType != "http" && providerType != "file" && providerType != "inline" {
+		return nil
+	}
+	// The native decoder also accepts case variants of "path".
+	pathKey := ""
+	for key := range provider {
+		if strings.EqualFold(key, "path") {
+			if pathKey != "" {
+				return fmt.Errorf("%s %q has ambiguous path fields", field, name)
+			}
+			pathKey = key
 		}
 	}
+	rawPath := ""
+	if value := provider[pathKey]; pathKey != "" && value != nil {
+		s, ok := value.(string)
+		if !ok {
+			return fmt.Errorf("%s %q path must be a string", field, name)
+		}
+		rawPath = strings.TrimSpace(s)
+	}
+	if rawPath == "" {
+		if providerType == "file" {
+			return fmt.Errorf("%s %q file provider requires a path", field, name)
+		}
+		if pathKey != "" {
+			delete(provider, pathKey)
+		}
+		return nil
+	}
+	cleaned := path.Clean(strings.ReplaceAll(rawPath, "\\", "/"))
+	if strings.ContainsRune(rawPath, '\x00') || hasWindowsDrivePrefix(rawPath) || hasWindowsDrivePrefix(cleaned) ||
+		cleaned == "." || cleaned == ".." || strings.HasPrefix(cleaned, "../") || path.IsAbs(cleaned) {
+		return fmt.Errorf("%s %q path must stay inside the Mihomo home directory", field, name)
+	}
+	if pathKey != "path" {
+		delete(provider, pathKey)
+	}
+	provider["path"] = cleaned
 	return nil
+}
+
+func hasWindowsDrivePrefix(s string) bool {
+	return len(s) >= 2 && s[1] == ':' && ('A' <= s[0] && s[0] <= 'Z' || 'a' <= s[0] && s[0] <= 'z')
 }
 
 func mapValue(value any, field string) (map[string]any, error) {

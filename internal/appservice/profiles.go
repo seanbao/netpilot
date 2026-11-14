@@ -83,16 +83,15 @@ func (s *Service) SaveProfile(ctx context.Context, req model.ImportProfileReques
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	candidate := cloneStateFile(store.state)
-	explicitUpdate := req.ProfileID != nil
-	profile, err = s.applyImportedProfileSave(&candidate, req, profile, cfg, time.Now())
+	err = store.mutateAndSaveErrLocked(func() error {
+		var saveErr error
+		profile, saveErr = s.applyImportedProfileSave(&store.state, req, profile, cfg, time.Now())
+		return saveErr
+	})
 	if err != nil {
 		return nil, err
 	}
-	if err := store.mutateAndSaveLocked(func() { store.state = candidate }); err != nil {
-		return nil, err
-	}
-	if explicitUpdate {
+	if req.ProfileID != nil {
 		delete(store.liveObservations, profile.ID)
 	}
 	return cloneProfile(profile), nil

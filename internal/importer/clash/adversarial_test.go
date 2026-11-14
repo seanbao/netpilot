@@ -122,6 +122,66 @@ rules: []
 	}
 }
 
+func TestImportRuleListBudgets(t *testing.T) {
+	const profile = "proxies: [{name: local, type: direct}]\nproxy-groups: [{name: group, type: select, proxies: [local]}]\n"
+	for _, table := range []string{"rules", "sub-rules.my_table"} {
+		for _, count := range []int{5000, 32768, 32769} {
+			t.Run(fmt.Sprintf("%s/%d", table, count), func(t *testing.T) {
+				header, row := "rules:\n", "  - MATCH,DIRECT\n"
+				if table != "rules" {
+					header, row = "rules: ['SUB-RULE,(NETWORK,TCP),my_table']\nsub-rules:\n  my_table:\n", "    - MATCH,DIRECT\n"
+				}
+				p, cfg, err := ImportProfile("rules.yaml", []byte(profile+header+strings.Repeat(row, count)))
+				if count == 32769 {
+					if err == nil || !strings.Contains(err.Error(), "sequence exceeds 32768-item limit") {
+						t.Fatalf("oversized list error = %v", err)
+					}
+					return
+				}
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := cfg.ValidateRuleTargets(); err != nil {
+					t.Fatal(err)
+				}
+				n := len(p.Rules)
+				if table != "rules" {
+					n = len(cfg.subRules["my_table"].Content)
+				}
+				if n != count {
+					t.Fatalf("imported %d rules, want %d", n, count)
+				}
+			})
+		}
+	}
+}
+
+func TestRuleBudgetDoesNotExtendToOtherCollections(t *testing.T) {
+	list := "[" + strings.Repeat("'MATCH,DIRECT',", 4097) + "]\n"
+	for name, source := range map[string]string{
+		"proxies":          "proxies: " + list,
+		"nested rules":     "extension:\n  rules: " + list,
+		"nested sub-rules": "sub-rules:\n  table:\n    rules: " + list,
+		"sub-rules list":   "sub-rules: " + list,
+		"alias to rules":   "rules: &list " + list + "proxies: *list\n",
+		"alias to tables":  "sub-rules: &tables\n  table: " + list + "extension: *tables\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			if _, err := Parse([]byte(source)); err == nil || !strings.Contains(err.Error(), "sequence exceeds 4096-item limit") {
+				t.Fatalf("expected ordinary sequence limit, got %v", err)
+			}
+		})
+	}
+	var mapping strings.Builder
+	mapping.WriteString("sub-rules:\n")
+	for i := 0; i < 4097; i++ {
+		fmt.Fprintf(&mapping, "  table%d: []\n", i)
+	}
+	if _, err := Parse([]byte(mapping.String())); err == nil || !strings.Contains(err.Error(), "mapping exceeds 4096-item limit") {
+		t.Fatalf("expected mapping limit, got %v", err)
+	}
+}
+
 func TestImportProfileAcceptsLargeProfileWithinAllBudgets(t *testing.T) {
 	t.Parallel()
 

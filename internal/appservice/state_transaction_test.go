@@ -3,15 +3,169 @@ package appservice
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"reflect"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/seanbao/netpilot/internal/model"
 )
+
+func TestPendingRuntimeBaselineIsolatesBusinessTransactions(t *testing.T) {
+	directory := t.TempDir()
+	svc, err := Open(directory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = svc.Close() })
+	store := svc.stateStore()
+	profile := saveTransactionProfileForTest(t, svc, transactionProfileContent(t))
+	now := time.Now()
+	request := mutationRequestForTest(t, now, 970001, CoreMutationRenameProfile, model.RenameProfileRequest{
+		ProfileID: profile.ID, SourceName: "committed.yaml", Owner: profileCatalogMutationOwnerForTest(t, svc, profile.ID),
+	})
+	receipt := executeMutationForTest(t, svc, request, now)
+	if receipt.State != MutationStateCommitted {
+		t.Fatalf("seed journal: %v", receipt.State)
+	}
+	committed := stateSnapshotForTest(store)
+	pendingCombinationObservation(t, svc, profile.ID, "deferred", 19)
+	pending := stateSnapshotForTest(store)
+	func() {
+		store.mu.Lock()
+		defer store.mu.Unlock()
+		checkShared := func() {
+			t.Helper()
+			b := store.runtimeSaveBaseline
+			if b == nil || !store.runtimeSaveBaselineSharedBusiness ||
+				!sameMapHeader(b.Profiles, store.state.Profiles) || !sameMapHeader(b.MutationJournal, store.state.MutationJournal) ||
+				!reflect.DeepEqual(*b, committed.state) {
+				t.Fatal("pending baseline does not share the intact committed business state")
+			}
+		}
+		checkShared()
+		if err := store.mutateAndSaveIfChangedLocked(func() bool {
+			// A no-op can replace a map by an equivalent value.
+			store.state.Profiles = cloneStateMap(store.state.Profiles)
+			return false
+		}); err != nil {
+			t.Fatal(err)
+		}
+		checkShared()
+		changeBusiness := func() {
+			store.state.Profiles[profile.ID].Profile.SourceName = "rejected.yaml"
+			store.state.MutationJournal[request.LogicalID].Payload[0] = '!'
+			delete(store.state.MutationJournal, request.LogicalID)
+			if store.runtimeSaveBaselineSharedBusiness || !reflect.DeepEqual(*store.runtimeSaveBaseline, committed.state) {
+				t.Fatal("business mutation reached the pending rollback baseline")
+			}
+		}
+		rejected := errors.New("rejected candidate")
+		if err := store.mutateAndSaveErrLocked(func() error {
+			changeBusiness()
+			return rejected
+		}); !errors.Is(err, rejected) {
+			t.Fatalf("candidate error = %v", err)
+		}
+		checkShared()
+		if err := store.mutateAndSaveIfChangedLocked(func() bool {
+			changeBusiness()
+			store.state.MutationJournalGeneration = 0 // SQLite must reject this write.
+			return true
+		}); err == nil || persistenceWasInstalled(err) {
+			t.Fatalf("expected pre-install failure, got %v", err)
+		}
+		checkShared()
+	}()
+	assertStoreStateForTest(t, store, pending)
+	if err := svc.Flush(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	flushed := stateSnapshotForTest(store)
+	if flushed.stateVersion.Generation != committed.stateVersion.Generation+1 || !reflect.DeepEqual(flushed.state, pending.state) {
+		t.Fatal("flush did not commit exactly the pending telemetry")
+	}
+
+	// An invalid telemetry row forces a second batch to roll back at flush.
+	func() {
+		store.mu.Lock()
+		defer store.mu.Unlock()
+		if store.runtimeSaveBaselineSharedBusiness {
+			t.Fatal("installed batch retained the sharing flag")
+		}
+		store.lastRuntimeSaveAt = time.Now()
+		if err := store.mutateAndSaveRuntimeLocked(func() {
+			store.state.Observations[profile.ID] = []model.RuntimeObservation{{ID: "missing-profile"}}
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if err := store.flushPendingRuntimeSaveLocked(); err == nil || persistenceWasInstalled(err) || store.runtimeSaveBaselineSharedBusiness {
+			t.Fatalf("invalid telemetry rollback: %v, shared=%t", err, store.runtimeSaveBaselineSharedBusiness)
+		}
+	}()
+	assertStoreStateForTest(t, store, flushed)
+	if err := svc.Close(); err != nil {
+		t.Fatal(err)
+	}
+	reopened, err := Open(directory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reopened.Close()
+	assertPendingCombinationSQL(t, reopened.stateStore(), runtimeHistoryFromState(flushed.state), flushed.stateVersion)
+	assertPendingCombinationReceipt(t, reopened, request, receipt)
+	if got := reopened.stateStore().state.Profiles[profile.ID].Profile.SourceName; got != "committed.yaml" {
+		t.Fatalf("persisted profile name = %q", got)
+	}
+}
+
+func TestRuntimeBaselineAllocationsIndependentOfBusinessSize(t *testing.T) {
+	allocations := func(profiles, receipts int) float64 {
+		state := emptyState()
+		state.Observations["runtime"] = []model.RuntimeObservation{{ID: "one"}}
+		state.MetricSamples["runtime"] = []model.MetricSample{{ID: "sample"}}
+		for i := range profiles {
+			id := fmt.Sprint(i)
+			state.Profiles[id] = storedProfile{Profile: &model.Profile{ID: id, Rules: []model.RouteRule{{Kind: "MATCH"}}}}
+		}
+		for i := range receipts {
+			state.MutationJournal[fmt.Sprint(i)] = storedMutationRecord{Payload: []byte("{}")}
+		}
+		var clone stateFile
+		allocs := testing.AllocsPerRun(50, func() { clone = cloneStateFileForRuntimeMutation(state) })
+		if !sameMapHeader(clone.Profiles, state.Profiles) || !sameMapHeader(clone.MutationJournal, state.MutationJournal) ||
+			sameMapHeader(clone.Observations, state.Observations) || sameMapHeader(clone.MetricSamples, state.MetricSamples) {
+			t.Fatal("incorrect ownership of runtime or business maps")
+		}
+		return allocs
+	}
+	small, large := allocations(1, 1), allocations(256, 4096)
+	t.Logf("1 profile / 1 receipt: %.0f allocs/clone; 256 profiles / 4096 receipts: %.0f allocs/clone", small, large)
+	if large != small {
+		t.Fatal("profile or journal size changed runtime baseline allocations")
+	}
+}
+
+func TestMetricLearningReadsUnnormalizedBusinessState(t *testing.T) {
+	svc := New()
+	profile := saveTransactionProfileForTest(t, svc, transactionProfileContent(t))
+	store := svc.stateStore()
+	store.mu.Lock()
+	defer store.mu.Unlock()
+	store.state.RuntimePolicy[profile.ID] = model.RuntimePolicy{Enabled: true}
+	store.state.RuleOverlays[profile.ID] = []model.RuleOverlay{{Kind: "domain", Value: "sample.example"}}
+	before := cloneStateFile(store.state)
+	// The learning path needs defaults even when reading a legacy projection.
+	svc.rebuildDecisionCachesLockedAt(store, profile.ID, 1000)
+	if !reflect.DeepEqual(store.state.RuntimePolicy, before.RuntimePolicy) ||
+		!reflect.DeepEqual(store.state.RuleOverlays, before.RuleOverlays) {
+		t.Fatal("telemetry wrote normalized policy or overlays back to desired state")
+	}
+}
 
 func TestStateTransactionRollsBackSynchronousServiceMutations(t *testing.T) {
 	content := transactionProfileContent(t)

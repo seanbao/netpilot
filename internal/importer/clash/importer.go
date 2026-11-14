@@ -18,13 +18,14 @@ import (
 )
 
 const (
-	maxDocumentBytes   = 4 * 1024 * 1024
-	maxDocumentDepth   = 64
-	maxDocumentNodes   = 100_000
-	maxExpandedNodes   = 200_000
-	maxCollectionItems = 4096
-	maxScalarBytes     = 64 * 1024
-	maxAliasReferences = 1024
+	maxDocumentBytes     = 4 * 1024 * 1024
+	maxDocumentDepth     = 64
+	maxDocumentNodes     = 100_000
+	maxExpandedNodes     = 200_000
+	maxCollectionItems   = 4096
+	maxRuleSequenceItems = 32768
+	maxScalarBytes       = 64 * 1024
+	maxAliasReferences   = 1024
 )
 
 type Config struct {
@@ -32,6 +33,7 @@ type Config struct {
 	LocalDirectDefault bool
 	Proxies            []map[string]any
 	ProxyGroups        []map[string]any
+	ProxyProviders     map[string]map[string]any
 	RuleProviders      map[string]map[string]any
 	Rules              []any
 	subRules           map[string]yaml.Node
@@ -78,6 +80,7 @@ func Parse(content []byte) (*Config, error) {
 	cfg := &Config{Raw: raw}
 	cfg.Proxies = mapSlice(raw["proxies"])
 	cfg.ProxyGroups = mapSlice(raw["proxy-groups"])
+	cfg.ProxyProviders = mapMap(raw["proxy-providers"])
 	cfg.RuleProviders = mapMap(raw["rule-providers"])
 	cfg.Rules = anySlice(raw["rules"])
 	// Keep source positions for sub-rule diagnostics. A malformed table may
@@ -97,6 +100,49 @@ func Parse(content []byte) (*Config, error) {
 type documentBudget struct {
 	nodes   int
 	aliases int
+}
+
+type yamlPosition uint8
+
+const (
+	ordinaryValue yamlPosition = iota
+	documentRoot
+	subRuleTables
+	ruleList
+)
+
+func (p yamlPosition) child(node *yaml.Node, index int) yamlPosition {
+	if node.Kind == yaml.DocumentNode {
+		return documentRoot
+	}
+	if node.Kind == yaml.MappingNode && index%2 == 1 {
+		key := node.Content[index-1]
+		switch p {
+		case documentRoot:
+			switch key.Value {
+			case "rules":
+				return ruleList
+			case "sub-rules":
+				return subRuleTables
+			}
+		case subRuleTables:
+			if key.ShortTag() != "!!merge" && key.Value != "" {
+				return ruleList
+			}
+		}
+	}
+	return ordinaryValue
+}
+
+func (p yamlPosition) checkSequence(node *yaml.Node) error {
+	limit := maxCollectionItems
+	if p == ruleList {
+		limit = maxRuleSequenceItems
+	}
+	if node.Kind == yaml.SequenceNode && len(node.Content) > limit {
+		return fmt.Errorf("sequence exceeds %d-item limit", limit)
+	}
+	return nil
 }
 
 func validateDocument(document *yaml.Node) error {
@@ -119,6 +165,10 @@ func validateDocument(document *yaml.Node) error {
 }
 
 func validateSyntaxNode(node *yaml.Node, depth int, budget *documentBudget) error {
+	return documentRoot.validateSyntaxNode(node, depth, budget)
+}
+
+func (p yamlPosition) validateSyntaxNode(node *yaml.Node, depth int, budget *documentBudget) error {
 	if node == nil {
 		return fmt.Errorf("document contains an unresolved alias")
 	}
@@ -161,12 +211,12 @@ func validateSyntaxNode(node *yaml.Node, depth int, budget *documentBudget) erro
 			keys[identity] = struct{}{}
 		}
 	case yaml.SequenceNode:
-		if len(node.Content) > maxCollectionItems {
-			return fmt.Errorf("sequence exceeds %d-item limit", maxCollectionItems)
+		if err := p.checkSequence(node); err != nil {
+			return err
 		}
 	}
-	for _, child := range node.Content {
-		if err := validateSyntaxNode(child, depth+1, budget); err != nil {
+	for i, child := range node.Content {
+		if err := p.child(node, i).validateSyntaxNode(child, depth+1, budget); err != nil {
 			return err
 		}
 	}
@@ -174,6 +224,10 @@ func validateSyntaxNode(node *yaml.Node, depth int, budget *documentBudget) erro
 }
 
 func countExpandedNodes(node *yaml.Node, depth int, stack map[*yaml.Node]bool, count *int) error {
+	return documentRoot.countExpandedNodes(node, depth, stack, count)
+}
+
+func (p yamlPosition) countExpandedNodes(node *yaml.Node, depth int, stack map[*yaml.Node]bool, count *int) error {
 	if node == nil {
 		return fmt.Errorf("document contains an unresolved alias")
 	}
@@ -190,10 +244,14 @@ func countExpandedNodes(node *yaml.Node, depth int, stack map[*yaml.Node]bool, c
 	stack[node] = true
 	defer delete(stack, node)
 	if node.Kind == yaml.AliasNode {
-		return countExpandedNodes(node.Alias, depth+1, stack, count)
+		// An anchor on a large rule list must also fit the budget at each use.
+		return p.countExpandedNodes(node.Alias, depth+1, stack, count)
 	}
-	for _, child := range node.Content {
-		if err := countExpandedNodes(child, depth+1, stack, count); err != nil {
+	if err := p.checkSequence(node); err != nil {
+		return err
+	}
+	for i, child := range node.Content {
+		if err := p.child(node, i).countExpandedNodes(child, depth+1, stack, count); err != nil {
 			return err
 		}
 	}
@@ -221,7 +279,7 @@ func ImportProfile(sourceName string, content []byte) (*model.Profile, *Config, 
 		Warnings:   make([]string, 0),
 	}
 
-	if len(cfg.Proxies) == 0 {
+	if len(cfg.Proxies) == 0 && len(cfg.ProxyProviders) == 0 {
 		profile.Warnings = append(profile.Warnings, "no proxies found")
 	}
 	if len(cfg.ProxyGroups) == 0 {
@@ -301,7 +359,7 @@ func nodeFromProxy(sourceName string, proxy map[string]any) model.Node {
 func groupFromMap(group map[string]any) model.ProxyGroup {
 	defaultSelected, _ := group["default-selected"].(string)
 	return model.ProxyGroup{
-		Name:            redaction.DisplayValue(group["name"]),
+		Name:            redaction.DisplayValue(OutboundName(group)),
 		Type:            redaction.DisplayValue(group["type"]),
 		Proxies:         stringSlice(group["proxies"]),
 		DefaultSelected: redaction.String(strings.TrimSpace(defaultSelected)),

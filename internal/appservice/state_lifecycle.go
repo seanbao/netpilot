@@ -8,8 +8,9 @@ import (
 )
 
 var (
-	ErrServiceClosed         = errors.New("appservice: state service is closed")
-	ErrServiceReinitializing = errors.New("appservice: state service is being reinitialized")
+	ErrServiceClosed              = errors.New("appservice: state service is closed")
+	ErrServiceReinitializing      = errors.New("appservice: state service is being reinitialized")
+	errMissingRuntimeSaveBaseline = errors.New("state: pending runtime batch has no durable baseline")
 )
 
 type stateLifecycle uint8
@@ -77,9 +78,11 @@ func (s *stateStore) ensureWritableLocked() error {
 		return ErrServiceClosed
 	case stateLifecycleFrozen:
 		return ErrServiceReinitializing
-	default:
-		return nil
 	}
+	if s.runtimeSavePending && s.runtimeSaveBaseline == nil {
+		return errMissingRuntimeSaveBaseline
+	}
+	return nil
 }
 
 func (s *stateStore) flushLocked() error {
@@ -102,6 +105,9 @@ func (s *stateStore) flushLocked() error {
 
 func (s *stateStore) flushPendingRuntimeSaveLocked() error {
 	defer publishRuntimeEnhancementAuthorityLocked(s)
+	if s.runtimeSavePending && s.runtimeSaveBaseline == nil {
+		return errMissingRuntimeSaveBaseline
+	}
 	if s.runtimeSaveTimer != nil {
 		s.runtimeSaveTimer.Stop()
 		s.runtimeSaveTimer = nil
@@ -119,6 +125,7 @@ func (s *stateStore) flushPendingRuntimeSaveLocked() error {
 	s.runtimeSavePending = false
 	baseline := s.runtimeSaveBaseline
 	s.runtimeSaveBaseline = nil
+	s.runtimeSaveBaselineSharedBusiness = false
 	err := s.writeLockedFrom(baseline)
 	if err != nil && !persistenceWasInstalled(err) && baseline != nil {
 		s.state = *baseline

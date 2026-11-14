@@ -209,7 +209,7 @@ func (s *Service) rebuildDecisionCachesLockedAt(store *stateStore, profileID str
 		key := strings.ToUpper(normalized.MatchKind) + "\x00" + normalized.MatchValue
 		grouped[key] = append(grouped[key], normalized)
 	}
-	overlays := ruleOverlaysForProfileAt(store, profileID, paths, nowUnixSeconds)
+	overlays := normalizeRequestRuleOverlaysAt(profileID, paths, store.state.RuleOverlays[profileID], nowUnixSeconds)
 	existingCaches := activeCachesAt(store.state.DecisionCache[profileID], nowUnixSeconds)
 	existingByID := make(map[string]model.DecisionCache, len(existingCaches))
 	for _, cache := range existingCaches {
@@ -320,13 +320,9 @@ func sameCacheRoute(left model.DecisionCache, right model.DecisionCache) bool {
 func runtimePolicyForProfile(store *stateStore, profileID string, paths []model.PathRef) model.RuntimePolicy {
 	policy, exists := store.state.RuntimePolicy[profileID]
 	if !exists {
-		policy = defaultRuntimePolicy(profileID, paths)
-		store.state.RuntimePolicy[profileID] = policy
-		return policy
+		return defaultRuntimePolicy(profileID, paths)
 	}
-	policy = normalizeRuntimePolicy(policy, profileID, paths)
-	store.state.RuntimePolicy[profileID] = policy
-	return policy
+	return normalizeRuntimePolicy(policy, profileID, paths)
 }
 
 func ruleOverlaysForProfileAt(

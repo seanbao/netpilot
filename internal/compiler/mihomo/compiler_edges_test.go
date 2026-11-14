@@ -9,6 +9,93 @@ import (
 	"github.com/seanbao/netpilot/internal/model"
 )
 
+func TestCompileNormalizesPathsInExportedProviderMaps(t *testing.T) {
+	source := []byte("proxy-providers:\n  remote: {type: http, path: null}\nrule-providers:\n  local: {type: file, Path: 'providers\\rules.yaml'}\n")
+	p, cfg, err := clash.ImportProfile("export.yaml", source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	before := copyMap(cfg.Raw)
+	result, err := Compile(p, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := decodeYAMLMap(t, result.ConfigYAML)
+	remote := out["proxy-providers"].(map[string]any)["remote"].(map[string]any)
+	local := out["rule-providers"].(map[string]any)["local"].(map[string]any)
+	if _, ok := remote["path"]; ok || !reflect.DeepEqual(local, map[string]any{"type": "file", "path": "providers/rules.yaml"}) ||
+		!reflect.DeepEqual(before, cfg.Raw) {
+		t.Fatal("export did not preserve the source and normalize the provider paths")
+	}
+	cfg.RuleProviders["local"]["Path"] = "..\\outside"
+	if _, err := Compile(p, cfg); err == nil {
+		t.Fatal("export accepted a provider path outside the home directory")
+	}
+}
+
+func TestCompileTunnelManagedProviderPaths(t *testing.T) {
+	for _, field := range []string{"proxy-providers", "rule-providers"} {
+		for _, tc := range []struct {
+			name, kind string
+			path       any
+			want       string
+			reject     bool
+		}{
+			{"http null", "http", nil, "", false},
+			{"http empty", "http", "", "", false},
+			{"inline null", "inline", nil, "", false},
+			{"inline empty", "inline", "", "", false},
+			{"inline blank", "inline", " \t", "", false},
+			{"file null", "file", nil, "", true},
+			{"file empty", "file", "", "", true},
+			{"file missing", "file", nil, "", true},
+			{"file relative", "file", "  providers\\list.yaml  ", "providers/list.yaml", false},
+			{"clean relative", "http", "a\\..\\providers/./list.yaml", "providers/list.yaml", false},
+			{"backslash escape", "file", "..\\secret.yaml", "", true},
+			{"nested escape", "inline", "a/../../secret.yaml", "", true},
+			{"absolute", "http", "/rules/list.yaml", "", true},
+			{"drive absolute", "file", "C:\\foo.yaml", "", true},
+			{"drive relative", "http", "c:foo.yaml", "", true},
+			{"drive after clean", "file", "dir/../C:foo.yaml", "", true},
+			{"unc", "inline", "\\\\server\\share", "", true},
+			{"nul", "http", "prefix\x00/../file", "", true},
+			{"dot", "file", "unused/..", "", true},
+			{"parent", "file", "..", "", true},
+			{"map", "inline", map[string]any{"key": "value"}, "", true},
+			{"sequence", "http", []any{"a"}, "", true},
+		} {
+			t.Run(field+"/"+tc.name, func(t *testing.T) {
+				provider := map[string]any{"type": tc.kind, "url": "https://feed.example/list.yaml"}
+				if tc.name != "file missing" {
+					provider["path"] = tc.path
+				}
+				cfg := &clash.Config{Raw: map[string]any{field: map[string]any{"feed": provider}}}
+				source := copyMap(cfg.Raw)
+				result, err := CompileTunnel(&model.Profile{ID: "source"}, cfg, Options{
+					EvaluationUnixSeconds: 1, HostExecutionCapability: tunnelCapabilityForTest(),
+				})
+				if !reflect.DeepEqual(cfg.Raw, source) {
+					t.Fatal("compiler changed the caller's provider")
+				}
+				if tc.reject {
+					if err == nil || !strings.Contains(err.Error(), "path") {
+						t.Fatalf("expected provider path error, got %v", err)
+					}
+					return
+				}
+				if err != nil {
+					t.Fatal(err)
+				}
+				out := decodeYAMLMap(t, result.ConfigYAML)
+				got, present := out[field].(map[string]any)["feed"].(map[string]any)["path"]
+				if present != (tc.want != "") || present && got != tc.want {
+					t.Fatalf("compiled path = %v (present %t), want %q", got, present, tc.want)
+				}
+			})
+		}
+	}
+}
+
 func TestCompileTunnelRejectsInvalidExecutionOptions(t *testing.T) {
 	t.Parallel()
 

@@ -15,11 +15,12 @@ import (
 )
 
 const (
-	speedPriorProfileLimit       = 512
-	speedPriorGlobalLimit        = 4096
-	speedPriorLifetimeMS   int64 = 86_400_000
-	speedPriorPK                 = "profile_id, lineage, config_revision, network_scope, protocol, tier, key_hash, path_identity, source_grant, source_target, cohort_id"
-	speedPriorColumns            = speedPriorPK + ", lower_bps, upper_bps, sample_count, won, observed_ms, expires_ms, last_used_ms"
+	speedPriorProfileLimit        = 512
+	speedPriorGlobalLimit         = 4096
+	speedPriorUseFlushDelay       = 15 * time.Second
+	speedPriorLifetimeMS    int64 = 86_400_000
+	speedPriorPK                  = "profile_id, lineage, config_revision, network_scope, protocol, tier, key_hash, path_identity, source_grant, source_target, cohort_id"
+	speedPriorColumns             = speedPriorPK + ", lower_bps, upper_bps, sample_count, won, observed_ms, expires_ms, last_used_ms"
 )
 
 var speedPriorSchema = []struct{ name, ddl string }{
@@ -292,7 +293,7 @@ func (s *sqliteCoreStateStore) usedSpeedPriors(keys []speedPriorKey, at int64) {
 		}
 	}
 	if p.timer == nil {
-		p.timer = time.AfterFunc(time.Second, func() {
+		p.timer = time.AfterFunc(speedPriorUseFlushDelay, func() {
 			p.mu.Lock()
 			p.timer = nil
 			p.mu.Unlock()

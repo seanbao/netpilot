@@ -552,7 +552,10 @@ func (store *sqliteCoreStateStore) Commit(
 	if after.RuntimeHistoryRef != reference {
 		return errCoreStateIdentity
 	}
-	if err := validateCoreStateCandidate(&after, targetVersion, coreProfileContentReferencesOnly, false); err != nil {
+	if err := materializeCommitRoutingPolicy(before, &after); err != nil {
+		return err
+	}
+	if err := validateMaterializedCoreStateCandidate(&after, targetVersion, coreProfileContentReferencesOnly, false); err != nil {
 		return err
 	}
 	if err := validateSQLiteVersion("expected", expectedVersion); err != nil {
@@ -583,7 +586,7 @@ func (store *sqliteCoreStateStore) Commit(
 	var businessPayload []byte
 	var err error
 	if businessChanged {
-		businessPayload, err = encodeCoreBusinessState(after)
+		businessPayload, err = encodeCoreBusinessStateV13(coreBusinessStateV13FromState(after))
 		if err != nil {
 			return err
 		}
@@ -685,6 +688,28 @@ func (store *sqliteCoreStateStore) Commit(
 	return nil
 }
 
+// A runtime batch shares the routing inputs of its committed predecessor.
+// Rebuilding the compatibility projection would write through those maps.
+func materializeCommitRoutingPolicy(before stateFile, after *stateFile) error {
+	sharedPolicy := sameMapHeader(before.RuntimePolicy, after.RuntimePolicy)
+	sharedRouting := sameMapHeader(before.RoutingPolicy, after.RoutingPolicy)
+	if sharedPolicy && sharedRouting && sameMapHeader(before.Profiles, after.Profiles) &&
+		before.RoutingPolicyAuthority.Version == routingPolicyAuthorityVersion &&
+		before.RoutingPolicyAuthority == after.RoutingPolicyAuthority {
+		ensureStateMaps(after)
+		return nil
+	}
+	// A candidate may replace only one of the inputs. Materialize its changes
+	// without rewriting any map still owned by the recovery predecessor.
+	if sharedPolicy {
+		after.RuntimePolicy = cloneStateMap(after.RuntimePolicy)
+	}
+	if sharedRouting {
+		after.RoutingPolicy = cloneStateMap(after.RoutingPolicy)
+	}
+	return materializeRoutingPolicyState(after)
+}
+
 func validateCoreStateCandidate(
 	state *stateFile,
 	version model.StateVersion,
@@ -694,6 +719,15 @@ func validateCoreStateCandidate(
 	if err := materializeRoutingPolicyState(state); err != nil {
 		return err
 	}
+	return validateMaterializedCoreStateCandidate(state, version, profileContentValidation, normalizeJournal)
+}
+
+func validateMaterializedCoreStateCandidate(
+	state *stateFile,
+	version model.StateVersion,
+	profileContentValidation coreProfileContentValidation,
+	normalizeJournal bool,
+) error {
 	if err := validateEnhancementGrantBindings(state, version.Lineage); err != nil {
 		return err
 	}
@@ -993,6 +1027,10 @@ func encodeCoreBusinessState(state stateFile) ([]byte, error) {
 	if err := validateEnhancementGrantState(&state); err != nil {
 		return nil, err
 	}
+	// Recovery also encodes the predecessor. Its routing maps must stay frozen
+	// while the encoder materializes its private compatibility projection.
+	state.RuntimePolicy = cloneStateMap(state.RuntimePolicy)
+	state.RoutingPolicy = cloneStateMap(state.RoutingPolicy)
 	if err := materializeRoutingPolicyState(&state); err != nil {
 		return nil, err
 	}
@@ -1021,21 +1059,39 @@ func decodeCoreBusinessStateV12(payload []byte) (coreBusinessStateFile, error) {
 	return business, nil
 }
 
+func sameMapHeader[K comparable, V any](a, b map[K]V) bool {
+	if a == nil || b == nil {
+		return a == nil && b == nil
+	}
+	return len(a) == len(b) && reflect.ValueOf(a).Pointer() == reflect.ValueOf(b).Pointer()
+}
+
+func stateMapEqual[K comparable, V any](a, b map[K]V) bool {
+	return sameMapHeader(a, b) || reflect.DeepEqual(a, b)
+}
+
+func statePointerEqual[T any](a, b *T) bool {
+	return a == b || reflect.DeepEqual(a, b)
+}
+
 func coreBusinessStateEqual(left, right stateFile) bool {
 	if left.LastProfileID != right.LastProfileID ||
-		!reflect.DeepEqual(left.EnhancementGrants, right.EnhancementGrants) ||
-		!reflect.DeepEqual(left.RuntimeScopedTargetCache, right.RuntimeScopedTargetCache) ||
-		!reflect.DeepEqual(left.RoutingPolicy, right.RoutingPolicy) ||
-		!reflect.DeepEqual(left.RoutingPolicyAuthority, right.RoutingPolicyAuthority) ||
-		!reflect.DeepEqual(left.RuleOverlays, right.RuleOverlays) ||
-		!reflect.DeepEqual(left.AppVpnScopes, right.AppVpnScopes) ||
-		!reflect.DeepEqual(left.RuntimeTargetLearning, right.RuntimeTargetLearning) ||
-		!reflect.DeepEqual(left.RuntimeTemporaryTargetRoutes, right.RuntimeTemporaryTargetRoutes) ||
-		!reflect.DeepEqual(left.RuntimePersistentRepairs, right.RuntimePersistentRepairs) ||
-		!reflect.DeepEqual(left.RuntimeDNSEvidence, right.RuntimeDNSEvidence) ||
-		!reflect.DeepEqual(left.DecisionCache, right.DecisionCache) ||
+		!statePointerEqual(left.EnhancementGrants, right.EnhancementGrants) ||
+		!statePointerEqual(left.RuntimeScopedTargetCache, right.RuntimeScopedTargetCache) ||
+		!stateMapEqual(left.RoutingPolicy, right.RoutingPolicy) ||
+		(left.RoutingPolicyAuthority != right.RoutingPolicyAuthority && !reflect.DeepEqual(left.RoutingPolicyAuthority, right.RoutingPolicyAuthority)) ||
+		!stateMapEqual(left.RuleOverlays, right.RuleOverlays) ||
+		!stateMapEqual(left.AppVpnScopes, right.AppVpnScopes) ||
+		!statePointerEqual(left.RuntimeTargetLearning, right.RuntimeTargetLearning) ||
+		!statePointerEqual(left.RuntimeTemporaryTargetRoutes, right.RuntimeTemporaryTargetRoutes) ||
+		!statePointerEqual(left.RuntimePersistentRepairs, right.RuntimePersistentRepairs) ||
+		!statePointerEqual(left.RuntimeDNSEvidence, right.RuntimeDNSEvidence) ||
+		!stateMapEqual(left.DecisionCache, right.DecisionCache) ||
 		len(left.Profiles) != len(right.Profiles) {
 		return false
+	}
+	if sameMapHeader(left.Profiles, right.Profiles) {
+		return true
 	}
 	for profileID, leftProfile := range left.Profiles {
 		rightProfile, ok := right.Profiles[profileID]
@@ -1551,6 +1607,9 @@ func coreMutationJournalEqual(
 	left map[string]storedMutationRecord,
 	right map[string]storedMutationRecord,
 ) bool {
+	if sameMapHeader(left, right) {
+		return true
+	}
 	if len(left) != len(right) {
 		return false
 	}

@@ -129,7 +129,7 @@ func persistRuntimeEnhancementTargetLearningView(ctx context.Context, store *sta
 	}
 	evidenceMutation := beginRuntimeEnhancementAuthorityRuntimeEvidenceMutationLocked(store)
 	defer endRuntimeEnhancementAuthorityRuntimeEvidenceMutationLocked(store, evidenceMutation)
-	before := cloneStateFile(store.state)
+	before := cloneStateFileForRuntimeMutation(store.state)
 	next := runtimeEnhancementTargetCacheStateFromView(view)
 	if len(savedOverride) != 0 {
 		next.Saved = savedOverride[0]

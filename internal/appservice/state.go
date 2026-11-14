@@ -140,15 +140,16 @@ type stateStore struct {
 	configProjectionVersion uint64
 	// businessVersion names the JSON snapshot in committedSnapshot. Runtime
 	// history can advance the combined Core version independently in SQLite.
-	businessVersion     model.StateVersion
-	committedSnapshot   []byte
-	lastRuntimeSaveAt   time.Time
-	runtimeSavePending  bool
-	runtimeSaveTimer    *time.Timer
-	runtimeSaveErr      error
-	runtimeSaveBaseline *stateFile
-	durabilityUncertain bool
-	lifecycle           stateLifecycle
+	businessVersion                   model.StateVersion
+	committedSnapshot                 []byte
+	lastRuntimeSaveAt                 time.Time
+	runtimeSavePending                bool
+	runtimeSaveTimer                  *time.Timer
+	runtimeSaveErr                    error
+	runtimeSaveBaseline               *stateFile
+	runtimeSaveBaselineSharedBusiness bool
+	durabilityUncertain               bool
+	lifecycle                         stateLifecycle
 	// Tests may lower these limits. Zero selects the production default. Limits
 	// are deliberately not persisted: opening a snapshot always applies the
 	// current binary's fail-closed policy.
@@ -431,7 +432,7 @@ func (s *stateStore) saveLockedFrom(before *stateFile) error {
 	// derive the successful write from the batch's persisted predecessor.
 	if before != nil && s.runtimeSavePending {
 		if s.runtimeSaveBaseline == nil {
-			return errors.New("state: pending runtime batch has no durable baseline")
+			return errMissingRuntimeSaveBaseline
 		}
 		before = s.runtimeSaveBaseline
 	}
@@ -447,6 +448,7 @@ func (s *stateStore) markSaveInstalledLocked() {
 	s.lastRuntimeSaveAt = time.Now()
 	s.runtimeSavePending = false
 	s.runtimeSaveBaseline = nil
+	s.runtimeSaveBaselineSharedBusiness = false
 	if s.runtimeSaveTimer != nil {
 		s.runtimeSaveTimer.Stop()
 		s.runtimeSaveTimer = nil

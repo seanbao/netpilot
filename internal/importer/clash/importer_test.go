@@ -4,10 +4,30 @@ import (
 	"encoding/json"
 	"fmt"
 	"reflect"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
 )
+
+func TestProviderOnlyProfileWarning(t *testing.T) {
+	for _, tc := range []struct {
+		providers   string
+		wantWarning bool
+	}{
+		{"{feed: {type: inline, payload: []}}", false},
+		{"{}", true},
+	} {
+		content := "proxies: []\nproxy-providers: " + tc.providers + "\nrules: ['MATCH,DIRECT']\n"
+		profile, _, err := ImportProfile("providers.yaml", []byte(content))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if slices.Contains(profile.Warnings, "no proxies found") != tc.wantWarning {
+			t.Fatalf("providers %s: warnings %v", tc.providers, profile.Warnings)
+		}
+	}
+}
 
 func TestParseRejectsInvalidDocuments(t *testing.T) {
 	t.Parallel()

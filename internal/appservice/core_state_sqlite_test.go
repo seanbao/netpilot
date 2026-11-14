@@ -16,6 +16,84 @@ import (
 	"github.com/seanbao/netpilot/internal/model"
 )
 
+func TestCoreBusinessStateEqualKeepsStorageSemantics(t *testing.T) {
+	var zero stateFile
+	for name, other := range map[string]stateFile{
+		"routing":      {RoutingPolicy: map[string]model.RoutingPolicyBundle{}},
+		"overlays":     {RuleOverlays: map[string][]model.RuleOverlay{}},
+		"vpn scopes":   {AppVpnScopes: map[string]model.AppVpnScope{}},
+		"decisions":    {DecisionCache: map[string][]model.DecisionCache{}},
+		"grants":       {EnhancementGrants: &model.EnhancementGrantCollection{}},
+		"target cache": {RuntimeScopedTargetCache: &runtimeEnhancementTargetCacheState{}},
+	} {
+		if coreBusinessStateEqual(zero, other) || coreBusinessStateEqual(other, zero) {
+			t.Fatalf("%s lost the difference between nil and present", name)
+		}
+	}
+	// Profiles compare their persisted entries. An absent and empty catalog
+	// both contain zero entries, and hydrated Content is outside the projection.
+	if !coreBusinessStateEqual(zero, stateFile{Profiles: map[string]storedProfile{}}) {
+		t.Fatal("empty profile catalog changed the business projection")
+	}
+	source := emptyState()
+	source.Profiles["id"] = storedProfile{Profile: &model.Profile{ID: "id"}, Content: "hydrated"}
+	source.RoutingPolicyAuthority.AdoptedCoreStateVersion = &model.StateVersion{Generation: 1}
+	other := cloneStateFile(source)
+	entry := other.Profiles["id"]
+	entry.Content = ""
+	other.Profiles["id"] = entry
+	if !coreBusinessStateEqual(source, source) || !coreBusinessStateEqual(source, other) {
+		t.Fatal("identical business projections compared unequal")
+	}
+	other.Profiles["id"].Profile.SourceName = "changed"
+	if coreBusinessStateEqual(source, other) {
+		t.Fatal("a detached profile edit was missed")
+	}
+}
+
+func TestSQLiteRuntimeCommitKeepsPredecessorRoutingMapsReadOnly(t *testing.T) {
+	service, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer service.Close()
+	id := saveTransactionProfileForTest(t, service, transactionProfileContent(t)).ID
+	store := service.stateStore()
+	before := store.state
+	want := cloneStateFile(before)
+	policyPath := &before.RuntimePolicy[id].CandidatePaths[0]
+	routingPath := &before.RoutingPolicy[id].RuntimePolicy.CandidatePaths[0]
+	checkBefore := func() {
+		t.Helper()
+		if &before.RuntimePolicy[id].CandidatePaths[0] != policyPath ||
+			&before.RoutingPolicy[id].RuntimePolicy.CandidatePaths[0] != routingPath ||
+			!reflect.DeepEqual(before, want) {
+			t.Fatal("SQLite rewrote its predecessor's routing projection")
+		}
+	}
+	for _, editPolicy := range []bool{false, true} {
+		after := cloneStateFileForRuntimeMutation(before)
+		if editPolicy {
+			after.RuntimePolicy = cloneStateMap(before.RuntimePolicy)
+			policy := after.RuntimePolicy[id]
+			policy.Enabled = !policy.Enabled
+			after.RuntimePolicy[id] = policy
+		}
+		after.MutationJournalGeneration = 0
+		target := store.version
+		target.Generation++
+		err := store.coreState.Commit(store.runtimeHistoryRef, before, after, store.version, target)
+		if err == nil || !strings.Contains(err.Error(), "mutation journal generation is invalid") {
+			t.Fatalf("expected candidate validation failure, got %v", err)
+		}
+		checkBefore()
+	}
+	if _, err := encodeCoreBusinessState(before); err != nil {
+		t.Fatal(err)
+	}
+	checkBefore()
+}
+
 func TestSQLiteSpeedPriorMigrationRetainsPopulatedCore(t *testing.T) {
 	for _, phase := range []string{"physical-6", "retained-31", "interrupted-7", "rollback-at-metadata", "pre30-current", "pre30-recovery", "future"} {
 		t.Run(phase, func(t *testing.T) {
