@@ -12,10 +12,20 @@ namespace {
 bool shell_available = true;
 UINT tray_message;
 std::wstring tooltip;
+SIZE tray_size{};
 
 BOOL WINAPI Notify(DWORD operation, PNOTIFYICONDATAW icon) {
   if (operation == NIM_ADD) tray_message = icon->uCallbackMessage;
-  if (operation == NIM_MODIFY) tooltip = icon->szTip;
+  if (operation == NIM_MODIFY) {
+    tooltip = icon->szTip;
+    ICONINFO image{};
+    if (GetIconInfo(icon->hIcon, &image)) {
+      BITMAP bits{};
+      if (GetObjectW(image.hbmColor, sizeof(bits), &bits)) tray_size = {bits.bmWidth, bits.bmHeight};
+      DeleteObject(image.hbmColor);
+      DeleteObject(image.hbmMask);
+    }
+  }
   return shell_available ? TRUE : FALSE;
 }
 
@@ -28,11 +38,13 @@ class TestWindow : public Win32Window {
   bool associated_at_destroy = false;
   int menus = 0;
   int quit_actions = 0;
+  int wakes = 0;
   bool dart_ready = false;
   bool accept_handoff = true;
   std::vector<std::string> handoff;
 
  protected:
+  void OnPowerResume() override { ++wakes; }
   void ShowTrayMenu(POINT) override { ++menus; }
   bool OnLaunchHandoff(std::vector<std::string> args) override {
     if (!accept_handoff) return false;
@@ -110,6 +122,31 @@ bool TestTrayAndSession() {
   const auto create = [&]() { return window.Create(L"NetPilot tray test", {10, 10}, {800, 600}); };
   if (!create()) return false;
   const auto hwnd = window.GetHandle();
+  SendMessageW(hwnd, WM_POWERBROADCAST, PBT_APMSUSPEND, 0);
+  SendMessageW(hwnd, WM_POWERBROADCAST, PBT_APMPOWERSTATUSCHANGE, 0);
+  if (window.wakes != 0) return false;
+  SendMessageW(hwnd, WM_POWERBROADCAST, PBT_APMRESUMEAUTOMATIC, 0);
+  SendMessageW(hwnd, WM_POWERBROADCAST, PBT_APMRESUMESUSPEND, 0);
+  if (window.wakes != 1) return false;
+  SendMessageW(hwnd, WM_POWERBROADCAST, PBT_APMSUSPEND, 0);
+  SendMessageW(hwnd, WM_POWERBROADCAST, PBT_APMRESUMESUSPEND, 0);
+  if (window.wakes != 2) return false;
+
+  const auto metrics = reinterpret_cast<int(WINAPI*)(int, UINT)>(
+      reinterpret_cast<void*>(GetProcAddress(GetModuleHandleW(L"user32.dll"), "GetSystemMetricsForDpi")));
+  const auto taskbar = FindWindowW(L"Shell_TrayWnd", nullptr);
+  MONITORINFO monitor{};
+  monitor.cbSize = sizeof(monitor);
+  if (!GetMonitorInfoW(MonitorFromWindow(taskbar ? taskbar : hwnd, MONITOR_DEFAULTTONEAREST), &monitor))
+    return false;
+  RECT bounds = monitor.rcWork;
+  for (const UINT dpi : {96u, 192u}) {
+    tray_size = {};
+    SendMessageW(hwnd, WM_DPICHANGED, MAKEWPARAM(dpi, dpi), reinterpret_cast<LPARAM>(&bounds));
+    if (tray_size.cx != (metrics ? metrics(SM_CXSMICON, dpi) : GetSystemMetrics(SM_CXSMICON)) ||
+        tray_size.cy != (metrics ? metrics(SM_CYSMICON, dpi) : GetSystemMetrics(SM_CYSMICON)))
+      return false;
+  }
   window.SetQuitOnClose(true);
   TrayState state;
   state.tooltip = std::wstring(126, L'x') + L"\U0001F4BB";
@@ -215,6 +252,13 @@ bool TestElevationPolicy() {
   ElevationLaunch launch;
   if (launch.Start(nullptr, true) != ERROR_BAD_PATHNAME) return false;
   const auto portable = std::filesystem::temp_directory_path() / L"netpilot.exe";
+  if (CheckProtectedInstallBeforeAppDlls(portable.native(), false) !=
+          (portable.parent_path() / L"flutter_windows.dll").native() ||
+      !CheckProtectedInstallBeforeAppDlls(portable.native(), true).empty() ||
+      !CheckProtectedInstallBeforeAppDlls(portable.native(), std::nullopt).empty() ||
+      !CheckProtectedInstallBeforeAppDlls(L"netpilot.exe", false).empty() ||
+      !CheckProtectedInstallBeforeAppDlls(L"C:\\portable\\..\\netpilot.exe", false).empty())
+    return false;
   // User environment variables cannot designate a protected installation.
   if (!SetEnvironmentVariableW(L"ProgramFiles", portable.parent_path().c_str()) ||
       !SetEnvironmentVariableW(L"NETPILOT_DESKTOPD_BIN", L"checkout\\netpilot-desktopd.exe") ||

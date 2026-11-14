@@ -8,6 +8,9 @@
 std::optional<bool> ProcessIsElevated();
 // Empty on any uncertainty about the image, its sibling or their ACLs.
 std::wstring ProtectedDaemonPath(const std::wstring& gui);
+// Returns the absolute engine path allowed for this token, or empty on refusal.
+std::wstring CheckProtectedInstallBeforeAppDlls(const std::wstring& gui,
+                                               std::optional<bool> elevated);
 bool ClearDaemonOverride();
 
 class ElevationLaunch {

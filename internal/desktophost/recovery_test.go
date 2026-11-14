@@ -209,7 +209,9 @@ func TestElevationKeepsLiveProxyUntilApprovedHandoff(t *testing.T) {
 		t.Fatal("failed readiness rollback")
 	}
 	checkLive()
-	if !prepare(before.Owner, true) {
+	if !prepare(before.Owner, true) || !inspection[bool](t, s, 'P', map[string]any{
+		"owner_epoch": before.Owner, "elevation_acknowledged": true,
+	}) {
 		t.Fatal("handoff refused")
 	}
 	if err := s.Close(); err != nil {
@@ -222,6 +224,79 @@ func TestElevationKeepsLiveProxyUntilApprovedHandoff(t *testing.T) {
 	}
 }
 
+func TestElevationProxyRestoredOnFailedHandoff(t *testing.T) {
+	for _, failure := range []string{"before-child-ack", "port-in-use", "ipc-listen", "coordinator-open"} {
+		t.Run(failure, func(t *testing.T) {
+			t.Setenv("XDG_CONFIG_HOME", privateTestDir(t))
+			t.Setenv("LOCALAPPDATA", privateTestDir(t))
+			o := isolated(t)
+			o.SystemProxy = true
+			prior := proxyValue{Key: "server", Value: "previous.example:8080", Present: true}
+			backend := memoryProxy{map[string]proxyValue{"server": prior}}
+			old, err := startWithProxy(o, backend, true)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer old.Close()
+			c := connect(t, old.Ready(), 'C')
+			startProfile(t, c, saveProfile(t, c))
+			event, _ := old.host.event()
+			journal := old.host.engine.proxy.journal
+			if err := old.host.prepareElevation(t.Context(), event.Owner, elevationPrepared); err != nil {
+				t.Fatal(err)
+			}
+			if failure != "before-child-ack" {
+				if err := old.host.prepareElevation(t.Context(), event.Owner, elevationAcknowledged); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := old.Close(); err != nil {
+				t.Fatal(err)
+			}
+			if failure != "before-child-ack" {
+				if backend.values["server"].Value != event.Mixed {
+					t.Fatal("outgoing daemon lost the acknowledged proxy")
+				}
+				o.ResumeSession = true
+				canProxy := failure != "coordinator-open"
+				if failure == "ipc-listen" {
+					o.Listen = "invalid"
+				}
+				if failure == "port-in-use" {
+					blocked, err := net.Listen("tcp4", event.Mixed)
+					if err != nil {
+						t.Fatal(err)
+					}
+					defer blocked.Close()
+				}
+				successor, err := startWithProxy(o, backend, canProxy)
+				if err == nil {
+					successor.Close()
+					t.Fatal("unexpectedly resumed")
+				}
+				if failure == "port-in-use" {
+					// Keep the real port occupied across supervisor retries.
+					if successor, err = startWithProxy(o, backend, true); err == nil {
+						successor.Close()
+						t.Fatal("retry unexpectedly acquired the port")
+					}
+				}
+			}
+			if backend.values["server"] != prior || backend.values["enable"].Present {
+				t.Fatal("failed handoff left the login proxy changed", backend.values)
+			}
+			if _, err := os.Stat(journal); !errors.Is(err, os.ErrNotExist) {
+				t.Fatal("recovered journal not retired", err)
+			}
+			lock, err := lockDirectory(filepath.Dir(journal))
+			if err != nil {
+				t.Fatal("account proxy lock not released", err)
+			}
+			lock.Close()
+		})
+	}
+}
+
 func TestApprovedElevationResumesExactProfileAndPort(t *testing.T) {
 	o := isolated(t)
 	s := startTest(t, o)
@@ -229,8 +304,10 @@ func TestApprovedElevationResumesExactProfileAndPort(t *testing.T) {
 	profile := saveProfile(t, c)
 	startProfile(t, c, profile)
 	before, _ := s.host.event()
-	if err := s.host.prepareElevation(t.Context(), before.Owner, true); err != nil {
-		t.Fatal(err)
+	for _, phase := range []elevationPhase{elevationPrepared, elevationAcknowledged} {
+		if err := s.host.prepareElevation(t.Context(), before.Owner, phase); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if err := s.Close(); err != nil {
 		t.Fatal(err)

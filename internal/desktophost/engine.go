@@ -94,14 +94,18 @@ var (
 )
 
 func buildCapability() *pb.TunnelArtifactHostExecutionCapability {
+	return buildCapabilityFor(platformID())
+}
+
+func buildCapabilityFor(platform pb.Platform) *pb.TunnelArtifactHostExecutionCapability {
 	return &pb.TunnelArtifactHostExecutionCapability{
-		CapabilityId: "netpilot.desktop.mihomo", Revision: 2, Platform: platformID(),
+		CapabilityId: "netpilot.desktop.mihomo", Revision: 2, Platform: platform,
 		IngressMode: pb.TunnelArtifactIngressMode_TUNNEL_ARTIFACT_INGRESS_MODE_TUN,
 		Tun: &pb.TunnelArtifactTunExecutionCapability{
 			Addresses: []string{desktopTunIPv4.String(), desktopTunIPv6.String()}, Mtu: 1500, Stack: "system",
 			DnsCaptureMode: pb.TunnelArtifactDNSCaptureMode_TUNNEL_ARTIFACT_DNS_CAPTURE_MODE_HIJACK,
 			DnsAddresses:   []string{desktopTunIPv4.Addr().Next().String(), desktopTunIPv6.Addr().Next().String()},
-			AutoRoute:      proto.Bool(true), StrictRoute: proto.Bool(false),
+			AutoRoute:      proto.Bool(true), StrictRoute: proto.Bool(platform == pb.Platform_PLATFORM_WINDOWS),
 		},
 		RouteAutoDetectInterface: proto.Bool(true),
 		RuleSetPolicy:            pb.TunnelArtifactRuleSetPolicy_TUNNEL_ARTIFACT_RULE_SET_POLICY_ENGINE_MANAGED_REMOTE,

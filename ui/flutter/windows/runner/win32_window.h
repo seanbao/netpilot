@@ -79,6 +79,7 @@ class Win32Window {
 
   // Called when Destroy is called.
   virtual void OnDestroy();
+  virtual void OnPowerResume() {}
   virtual bool OnTrayAction(const char* action);
   virtual bool OnLaunchHandoff(std::vector<std::string> args);
   virtual void ShowTrayMenu(POINT location);
@@ -108,7 +109,7 @@ class Win32Window {
   static void UpdateTheme(HWND const window);
 
   void AddTrayIcon();
-  void LoadTrayIcon();
+  void LoadTrayIcon(UINT window_dpi = 0);
   void CopyTooltip();
   void DropFiles(HDROP drop);
   void ReceiveHandoff();
@@ -125,6 +126,7 @@ class Win32Window {
   bool hidden_to_tray_ = false;
   bool quitting_ = false;
   bool ending_session_ = false;
+  bool automatic_resume_ = false;
   WinHandle handoff_pipe_;
   ULONGLONG handoff_deadline_ = 0;
   SIZE normal_size_{};

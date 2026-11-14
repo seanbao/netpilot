@@ -187,6 +187,7 @@ typedef DesktopSchemeOwnership = ({
   bool owned,
   bool registered,
   bool foreign,
+  bool active,
   bool machineOwned
 });
 
@@ -199,8 +200,8 @@ final class DesktopProtocolStatus {
   bool get allOwned =>
       netpilot.registered &&
       clash.registered &&
-      !netpilot.foreign &&
-      !clash.foreign;
+      netpilot.active &&
+      clash.active;
 
   static DesktopProtocolStatus decode(Object? value) {
     // The original H channel returned a boolean.
@@ -209,6 +210,7 @@ final class DesktopProtocolStatus {
         owned: value,
         registered: value,
         foreign: false,
+        active: value,
         machineOwned: false
       );
       return DesktopProtocolStatus(scheme, scheme);
@@ -221,10 +223,16 @@ final class DesktopProtocolStatus {
             'foreign': final bool foreign,
             'machine_owned': final bool machineOwned
           } when !registered || owned) {
+        final active =
+            entry['active'] ?? (!foreign && (registered || machineOwned));
+        if (active is! bool || (active && foreign)) {
+          throw const FormatException('Invalid effective protocol handler');
+        }
         return (
           owned: owned,
           registered: registered,
           foreign: foreign,
+          active: active,
           machineOwned: machineOwned
         );
       }
@@ -405,10 +413,28 @@ final class DesktopControlV1Transport
       DesktopProtocolStatus.decode(await exchangeInspection(
           'H', {'details': true, if (enabled != null) 'enabled': enabled}));
 
-  Future<void> prepareElevation(String? owner, bool commit) async {
-    if (!await _setting(
-        'P', {'owner_epoch': owner ?? '', 'elevation_handoff': commit})) {
+  Future<void> prepareElevation(
+      String? owner, DesktopElevationStep step) async {
+    if (!await _setting('P', {
+      'owner_epoch': owner ?? '',
+      if (step == DesktopElevationStep.acknowledge)
+        'elevation_acknowledged': true
+      else
+        'elevation_handoff': step == DesktopElevationStep.prepare,
+    })) {
       throw StateError('Could not hand off the current desktop session');
+    }
+  }
+
+  Future<void> notifyPowerResume() async {
+    final owner = latestSnapshot?.owner;
+    if (_closed || interruption != null || owner == null) return;
+    try {
+      await _setting('W', {'owner_epoch': owner});
+    } on Exception {
+      // The daemon also detects resume while the GUI is reconnecting.
+    } on StateError {
+      // The supervisor may have started shutting down.
     }
   }
 

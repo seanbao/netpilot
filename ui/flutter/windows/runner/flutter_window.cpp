@@ -138,6 +138,7 @@ bool FlutterWindow::OnCreate() {
       UpdateTrayState(std::move(state), close_to_tray);
       result->Success();
       dart_ready_ = true;
+      if (std::exchange(pending_resume_, false)) OnPowerResume();
       if (!pending_args_.empty()) {
         pending_bytes_ = 0;
         OnLaunchHandoff(std::exchange(pending_args_, {}));
@@ -221,9 +222,18 @@ bool FlutterWindow::OnCreate() {
 
 void FlutterWindow::OnDestroy() {
   dart_ready_ = false;
+  pending_resume_ = false;
   // A modal file dialog can dispatch WM_ENDSESSION inside a channel callback.
   // Keep the messenger and its handler alive until the outer run loop unwinds.
   Win32Window::OnDestroy();
+}
+
+void FlutterWindow::OnPowerResume() {
+  if (channel_ && dart_ready_) {
+    channel_->InvokeMethod("powerResume", nullptr);
+  } else {
+    pending_resume_ = true;
+  }
 }
 
 bool FlutterWindow::OnTrayAction(const char* action) {

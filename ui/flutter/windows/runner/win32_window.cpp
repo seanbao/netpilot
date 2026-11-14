@@ -27,7 +27,10 @@ constexpr wchar_t kSettings[] = L"Software\\NetPilot\\Desktop";
 constexpr UINT kTrayMessage = WM_APP + 1;
 constexpr UINT kActivateMessage = WM_APP + 2;
 constexpr UINT kQuitMessage = WM_APP + 3;
-const UINT kTaskbarCreated = RegisterWindowMessageW(L"TaskbarCreated");
+UINT TaskbarCreated() {
+  static const UINT message = RegisterWindowMessageW(L"TaskbarCreated");
+  return message;
+}
 enum TrayCommand : UINT { kShow = 1, kToggleConnection, kToggleProxy, kQuit };
 
 RECT WorkArea(HMONITOR monitor) {
@@ -50,20 +53,20 @@ static int g_active_window_count = 0;
 
 using EnableNonClientDpiScaling = BOOL __stdcall(HWND hwnd);
 
+template <typename Function>
+Function ModuleFunction(HMODULE module, const char* name) {
+  return module ? reinterpret_cast<Function>(reinterpret_cast<void*>(GetProcAddress(module, name)))
+                : nullptr;
+}
+
 // Dynamically loads the |EnableNonClientDpiScaling| from the User32 module.
 // This API is only needed for PerMonitor V1 awareness mode.
 void EnableFullDpiSupportIfAvailable(HWND hwnd) {
-  HMODULE user32_module = LoadLibraryA("User32.dll");
-  if (!user32_module) {
-    return;
-  }
-  auto enable_non_client_dpi_scaling =
-      reinterpret_cast<EnableNonClientDpiScaling*>(reinterpret_cast<void*>(
-          GetProcAddress(user32_module, "EnableNonClientDpiScaling")));
+  static const auto enable_non_client_dpi_scaling = ModuleFunction<EnableNonClientDpiScaling*>(
+      GetModuleHandleW(L"user32.dll"), "EnableNonClientDpiScaling");
   if (enable_non_client_dpi_scaling != nullptr) {
     enable_non_client_dpi_scaling(hwnd);
   }
-  FreeLibrary(user32_module);
 }
 
 }  // namespace
@@ -139,6 +142,7 @@ bool Win32Window::Create(const std::wstring& title,
   Destroy();
   quitting_ = false;
   ending_session_ = false;
+  automatic_resume_ = false;
   hidden_to_tray_ = false;
   close_to_tray_ = false;
 
@@ -188,8 +192,8 @@ bool Win32Window::Create(const std::wstring& title,
                         filter.ExtStatus != MSGFLTINFO_ALLOWED_HIGHER;
   }
   DragAcceptFiles(window, allow_file_drops_);
-  if (kTaskbarCreated) {
-    ChangeWindowMessageFilterEx(window, kTaskbarCreated, MSGFLT_ALLOW, nullptr);
+  if (TaskbarCreated()) {
+    ChangeWindowMessageFilterEx(window, TaskbarCreated(), MSGFLT_ALLOW, nullptr);
   }
   DWORD maximized = 0;
   bytes = sizeof(maximized);
@@ -348,10 +352,43 @@ void Win32Window::UpdateTrayState(TrayState state, bool close_to_tray) {
   if (tray_added_) notify_icon_(NIM_MODIFY, &tray_);
 }
 
-void Win32Window::LoadTrayIcon() {
+void Win32Window::LoadTrayIcon(UINT window_dpi) {
+  // The notification area and the application window may be on different monitors.
+  static const auto user32 = GetModuleHandleW(L"user32.dll");
+  static const auto metrics = ModuleFunction<int(WINAPI*)(int, UINT)>(user32, "GetSystemMetricsForDpi");
+  static const auto window_dpi_for = ModuleFunction<UINT(WINAPI*)(HWND)>(user32, "GetDpiForWindow");
+  const auto window_monitor = MonitorFromWindow(tray_.hWnd, MONITOR_DEFAULTTONEAREST);
+  auto monitor = window_monitor;
+  NOTIFYICONIDENTIFIER id{};
+  id.cbSize = sizeof(id);
+  id.hWnd = tray_.hWnd;
+  id.uID = tray_.uID;
+  RECT rect{};
+  if (SUCCEEDED(Shell_NotifyIconGetRect(&id, &rect))) {
+    monitor = MonitorFromRect(&rect, MONITOR_DEFAULTTONEAREST);
+  } else if (const HWND taskbar = FindWindowW(L"Shell_TrayWnd", nullptr)) {
+    monitor = MonitorFromWindow(taskbar, MONITOR_DEFAULTTONEAREST);
+  }
+  UINT dpi = 0;
+  if (monitor == window_monitor) {
+    dpi = window_dpi;
+    if (!dpi && window_dpi_for) dpi = window_dpi_for(tray_.hWnd);
+  }
+  if (!dpi && metrics) {
+    // GetDpiForMonitor is exported by Shcore on Windows 8.1 and later.
+    static const auto shcore = LoadLibraryExW(L"shcore.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
+    static const auto monitor_dpi = ModuleFunction<HRESULT(WINAPI*)(HMONITOR, int, UINT*, UINT*)>(
+        shcore, "GetDpiForMonitor");
+    UINT x = 0, y = 0;
+    if (monitor_dpi && SUCCEEDED(monitor_dpi(monitor, 0 /* MDT_EFFECTIVE_DPI */, &x, &y))) dpi = x;
+  }
+  const auto size = [dpi](int which) {
+    const int value = dpi && metrics ? metrics(which, dpi) : 0;
+    return value > 0 ? value : GetSystemMetrics(which);
+  };
   HICON icon = static_cast<HICON>(
       LoadImageW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(IDI_APP_ICON), IMAGE_ICON,
-                 GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON), LR_DEFAULTCOLOR));
+                 size(SM_CXSMICON), size(SM_CYSMICON), LR_DEFAULTCOLOR));
   if (owned_tray_icon_) DestroyIcon(owned_tray_icon_);
   owned_tray_icon_ = icon;
   tray_.hIcon = icon ? icon : LoadIconW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(IDI_APP_ICON));
@@ -453,6 +490,7 @@ LRESULT CALLBACK Win32Window::WndProc(HWND const window,
       return DefWindowProc(window, message, wparam, lparam);
     }
     if (message == WM_DROPFILES || message == kActivateMessage ||
+        message == WM_POWERBROADCAST ||
         message == WM_QUERYENDSESSION || message == WM_ENDSESSION) {
       return that->Win32Window::MessageHandler(window, message, wparam, lparam);
     }
@@ -467,7 +505,7 @@ Win32Window::MessageHandler(HWND hwnd,
                             UINT const message,
                             WPARAM const wparam,
                             LPARAM const lparam) noexcept {
-  if (kTaskbarCreated && message == kTaskbarCreated) {
+  if (TaskbarCreated() && message == TaskbarCreated()) {
     AddTrayIcon();
     return 0;
   }
@@ -485,6 +523,16 @@ Win32Window::MessageHandler(HWND hwnd,
     case WM_ENDSESSION:
       if (wparam != FALSE && !ending_session_) EndSession();
       return 0;
+    case WM_POWERBROADCAST:
+      if (wparam == PBT_APMSUSPEND) {
+        automatic_resume_ = false;
+      } else if (wparam == PBT_APMRESUMEAUTOMATIC || wparam == PBT_APMRESUMESUSPEND) {
+        if (!quitting_ && (wparam == PBT_APMRESUMEAUTOMATIC || !automatic_resume_)) OnPowerResume();
+        automatic_resume_ = wparam == PBT_APMRESUMEAUTOMATIC;
+      } else {
+        break;
+      }
+      return TRUE;
     case WM_DROPFILES:
       if (allow_file_drops_) DropFiles(reinterpret_cast<HDROP>(wparam));
       else DragFinish(reinterpret_cast<HDROP>(wparam));
@@ -522,12 +570,18 @@ Win32Window::MessageHandler(HWND hwnd,
       SetWindowPos(hwnd, nullptr, newRectSize->left, newRectSize->top, newWidth,
                    newHeight, SWP_NOZORDER | SWP_NOACTIVATE);
       if (tray_added_) {
-        LoadTrayIcon();
+        LoadTrayIcon(LOWORD(wparam));
         notify_icon_(NIM_MODIFY, &tray_);
       }
 
       return 0;
     }
+    case WM_DISPLAYCHANGE:
+      if (tray_added_) {
+        LoadTrayIcon();
+        notify_icon_(NIM_MODIFY, &tray_);
+      }
+      break;
     case WM_MOVE:
       RememberNormalBounds(hwnd);
       return 0;

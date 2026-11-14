@@ -38,6 +38,7 @@ class _DesktopNetPilotAppState extends State<DesktopNetPilotApp> {
   late final _window = DesktopWindowChannel(
       beforeQuit: _transport.dispose,
       beforeEndSession: _transport.endSession,
+      onPowerResume: _transport.notifyPowerResume,
       elevationOwner: () {
         final snapshot = _transport.latestSnapshot;
         if (snapshot == null ||

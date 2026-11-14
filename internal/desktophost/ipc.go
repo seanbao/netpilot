@@ -47,11 +47,16 @@ type Server struct {
 }
 
 func Start(opts Options) (*Server, error) {
+	backend, canProxy := desktopProxyBackend()
+	return startWithProxy(opts, backend, canProxy)
+}
+
+func startWithProxy(opts Options, backend proxyBackend, canProxy bool) (*Server, error) {
 	o, err := paths(opts)
 	if err != nil {
 		return nil, err
 	}
-	h, err := openCoordinator(o)
+	h, err := openCoordinator(o, backend, canProxy)
 	if err != nil {
 		return nil, err
 	}
@@ -229,6 +234,25 @@ func (s *Server) serve(c net.Conn) {
 		}
 	case 'E':
 		s.events(c)
+	case 'W':
+		c.SetDeadline(time.Now().Add(4 * time.Second))
+		data, err := readFrame(c, 256)
+		var q struct {
+			Owner string `json:"owner_epoch"`
+		}
+		if err != nil || json.Unmarshal(data, &q) != nil {
+			return
+		}
+		h := s.host
+		h.mu.Lock()
+		active := !h.closed && h.elevation == elevationIdle && h.engine.in != nil && q.Owner != "" && q.Owner == h.engine.epoch
+		if active {
+			h.engine.refreshNetworkPlan(s.ctx, true, observeNetwork)
+			h.signal()
+		}
+		h.mu.Unlock()
+		reply, _ := json.Marshal(active)
+		_ = writeFrame(c, reply)
 	case 'S', 'K', 'U', 'L':
 		limit := uint32(512)
 		if mode[0] == 'S' {
@@ -288,15 +312,22 @@ func (s *Server) serve(c net.Conn) {
 			Owner            string `json:"owner_epoch"`
 			Enabled          *bool  `json:"enabled"`
 			ElevationHandoff *bool  `json:"elevation_handoff"`
+			Acknowledged     bool   `json:"elevation_acknowledged"`
 		}
 		ok := false
 		if json.Unmarshal(data, &q) == nil {
 			switch {
-			case q.ElevationHandoff != nil && q.Enabled == nil:
+			case (q.ElevationHandoff != nil) != q.Acknowledged && q.Enabled == nil:
 				ctx, cancel := singleRequestContext(s.ctx, c)
 				defer cancel()
-				ok = s.host.prepareElevation(ctx, q.Owner, *q.ElevationHandoff) == nil
-			case q.Enabled != nil && q.ElevationHandoff == nil:
+				phase := elevationIdle
+				if q.Acknowledged {
+					phase = elevationAcknowledged
+				} else if *q.ElevationHandoff {
+					phase = elevationPrepared
+				}
+				ok = s.host.prepareElevation(ctx, q.Owner, phase) == nil
+			case q.Enabled != nil && q.ElevationHandoff == nil && !q.Acknowledged:
 				ok = s.host.setSystemProxy(s.ctx, q.Owner, *q.Enabled) == nil
 			}
 		}

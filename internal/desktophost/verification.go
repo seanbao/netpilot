@@ -24,6 +24,7 @@ import (
 )
 
 type networkObservation struct {
+	lastWake         time.Time
 	verification     *pb.RuntimeTargetVerificationContext
 	nextAttempt      time.Time
 	signature        string
@@ -165,7 +166,16 @@ func (e *engine) refreshPlan(ctx context.Context) {
 }
 
 func (e *engine) refreshPlanAfterTick(ctx context.Context, wallSeconds int64, observe func() (string, bool, bool, error)) {
-	if wallSeconds > 15 {
+	e.refreshNetworkPlan(ctx, wallSeconds > 15, observe)
+}
+
+func (e *engine) refreshNetworkPlan(ctx context.Context, wake bool, observe func() (string, bool, bool, error)) {
+	// Windows' power notification and the wall-clock tick can report the same
+	// wake. Compare wall time because monotonic time can omit the sleep itself.
+	nowWall := time.Now().Round(0)
+	sinceWake := nowWall.Sub(e.network.lastWake)
+	if wake && (sinceWake < 0 || sinceWake >= 5*time.Second) {
+		e.network.lastWake = nowWall
 		// Detach DNS transports and flush their caches before publishing the
 		// new generation. Slow tracker closes stay bound to the old ingress.
 		if cutoff := native.PrepareWakeRecoveryCutoff(); cutoff != nil {

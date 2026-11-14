@@ -34,6 +34,15 @@ target_compile_definitions(${BINARY_NAME} PRIVATE "NOMINMAX")
 # Add dependency libraries and include directories. Add any application-specific
 # dependencies here.
 target_link_libraries(${BINARY_NAME} PRIVATE flutter flutter_wrapper_app)
+if(MSVC)
+  # The bootstrap and its static wrapper must start even on a clean machine
+  # without importing the bundled VC runtime before checking the install.
+  set_property(TARGET ${BINARY_NAME} flutter_wrapper_app PROPERTY
+    MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+  target_link_options(${BINARY_NAME} PRIVATE
+    "/DELAYLOAD:flutter_windows.dll" "/DEPENDENTLOADFLAG:0x800")
+  target_link_libraries(${BINARY_NAME} PRIVATE delayimp.lib)
+endif()
 target_link_libraries(${BINARY_NAME} PRIVATE "dwmapi.lib" "shell32.lib" "advapi32.lib" "ole32.lib" "uuid.lib")
 target_include_directories(${BINARY_NAME} PRIVATE "${CMAKE_SOURCE_DIR}")
 

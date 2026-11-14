@@ -1,6 +1,10 @@
 #include <flutter/dart_project.h>
 #include <flutter/flutter_view_controller.h>
 #include <windows.h>
+#ifdef _MSC_VER
+#include <delayimp.h>
+#include <cstring>
+#endif
 
 #include <charconv>
 #include <filesystem>
@@ -12,6 +16,18 @@
 
 namespace {
 constexpr wchar_t kInstanceMutex[] = L"Local\\NetPilotDesktopSingleInstance";
+HMODULE flutter_engine = nullptr;
+
+#ifdef _MSC_VER
+FARPROC WINAPI ResolveDelayImport(unsigned notification, PDelayLoadInfo info) {
+  if (notification == dliNotePreLoadLibrary &&
+      _stricmp(info->szDll, "flutter_windows.dll") == 0) {
+    if (!flutter_engine) ExitProcess(EXIT_FAILURE);
+    return reinterpret_cast<FARPROC>(flutter_engine);
+  }
+  return nullptr;
+}
+#endif
 
 int RunFlutter(const std::vector<std::string>& args, bool takeover) {
   const auto data = std::filesystem::path(ExecutablePath()).parent_path() / L"data";
@@ -39,11 +55,17 @@ int RunFlutter(const std::vector<std::string>& args, bool takeover) {
 }
 }  // namespace
 
+#ifdef _MSC_VER
+extern "C" const PfnDliHook __pfnDliNotifyHook2 = ResolveDelayImport;
+#endif
+
 int APIENTRY wWinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ wchar_t*, _In_ int) {
-  const auto args = GetCommandLineArguments();
+  if (!SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32)) return EXIT_FAILURE;
+  const auto gui = ExecutablePath();
   const auto elevated = ProcessIsElevated();
-  if (!elevated.has_value() || (*elevated && !ClearDaemonOverride())) return EXIT_FAILURE;
-  if (*elevated && ProtectedDaemonPath(ExecutablePath()).empty()) {
+  const auto engine_path = CheckProtectedInstallBeforeAppDlls(gui, elevated);
+  if (engine_path.empty()) {
+    if (elevated != true) return EXIT_FAILURE;
     const bool zh = PRIMARYLANGID(GetUserDefaultUILanguage()) == LANG_CHINESE;
     MessageBoxW(
         nullptr,
@@ -55,9 +77,12 @@ int APIENTRY wWinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ wchar_t*, _In_ in
         L"NetPilot", MB_OK | MB_ICONINFORMATION);
     return EXIT_FAILURE;
   }
-  if (*elevated &&
-      !SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_APPLICATION_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32))
-    return EXIT_FAILURE;
+  if (*elevated && !ClearDaemonOverride()) return EXIT_FAILURE;
+  // Keep the verified module alive for every delay-loaded import and destructor.
+  flutter_engine = LoadLibraryExW(engine_path.c_str(), nullptr,
+                                  LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32);
+  if (!flutter_engine) return EXIT_FAILURE;
+  const auto args = GetCommandLineArguments();
   WinHandle instance_mutex;
   bool takeover = false;
   constexpr std::string_view prefix = "--handoff-parent=";
@@ -71,7 +96,7 @@ int APIENTRY wWinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ wchar_t*, _In_ in
     if (!instance_mutex || parsed.ec != std::errc{} || parsed.ptr != end ||
         args.front() != "--enable-tun" ||
         !(args.size() == 2 || (args.size() == 3 && args[1] == "--resume-session")) ||
-        !AwaitElevationCommit(parent, ProtectedDaemonPath(ExecutablePath())))
+        !AwaitElevationCommit(parent, ProtectedDaemonPath(gui)))
       return EXIT_FAILURE;
     takeover = true;
   }

@@ -81,6 +81,8 @@ class DesktopProtectedInstallRequired implements Exception {
 
 typedef DesktopFileSelection = ({String path, bool allowOverwrite});
 
+enum DesktopElevationStep { prepare, acknowledge, cancel }
+
 class DesktopWindowTransport {
   const DesktopWindowTransport({required this.name, this.messenger});
   final String name;
@@ -100,7 +102,8 @@ class DesktopWindowTransport {
                   final call = _codec.decodeMethodCall(bytes);
                   if (call.method != 'trayAction' &&
                       call.method != 'launchHandoff' &&
-                      call.method != 'dropRejected') {
+                      call.method != 'dropRejected' &&
+                      call.method != 'powerResume') {
                     return null;
                   }
                   await handler(call.method, call.arguments);

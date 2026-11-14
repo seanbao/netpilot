@@ -179,9 +179,15 @@ class _DesktopRegistrationTileState extends State<_DesktopRegistrationTile> {
         ('netpilot://', protocols.netpilot),
         ('clash://', protocols.clash)
       ]) {
-        if (state.registered) registered.add(name);
-        if (state.foreign) foreign.add(name);
-        if (state.machineOwned && !state.owned) machine.add(name);
+        if (state.foreign) {
+          foreign.add(name);
+        } else if (state.active) {
+          if (state.machineOwned && !state.owned) {
+            machine.add(name);
+          } else {
+            registered.add(name);
+          }
+        }
       }
       final parts = <String>[
         if (registered.isNotEmpty)

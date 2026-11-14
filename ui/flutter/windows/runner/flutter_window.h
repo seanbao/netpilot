@@ -21,6 +21,7 @@ class FlutterWindow : public Win32Window {
   // Win32Window:
   bool OnCreate() override;
   void OnDestroy() override;
+  void OnPowerResume() override;
   bool OnTrayAction(const char* action) override;
   bool OnLaunchHandoff(std::vector<std::string> args) override;
   LRESULT MessageHandler(HWND window, UINT const message, WPARAM const wparam,
@@ -37,6 +38,7 @@ class FlutterWindow : public Win32Window {
   std::vector<std::string> pending_args_;
   size_t pending_bytes_ = 0;
   bool dart_ready_ = false;
+  bool pending_resume_ = false;
   bool start_minimized_ = false;
 };
 

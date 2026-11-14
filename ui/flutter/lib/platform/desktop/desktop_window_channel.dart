@@ -8,7 +8,8 @@ import 'package:flutter/foundation.dart';
 import '../../bridge/android_launch_handoff.dart';
 import '../../bridge/control_v1_profile_file_adapter.dart'
     show validateProfileSourceName;
-import '../../bridge/control_v1_transport.dart' show DesktopWindowTransport;
+import '../../bridge/control_v1_transport.dart'
+    show DesktopElevationStep, DesktopWindowTransport;
 import '../../bridge/subscription_url_prefill.dart';
 import 'desktop_handoff_file.dart';
 
@@ -122,6 +123,7 @@ class DesktopWindowChannel {
         const DesktopWindowTransport(name: 'netpilot/desktop-window'),
     this.beforeQuit,
     this.beforeEndSession,
+    this.onPowerResume,
     this.elevationOwner,
     this.prepareElevation,
     this.parseHandoff = parseDesktopLaunchHandoff,
@@ -130,8 +132,10 @@ class DesktopWindowChannel {
   final DesktopWindowTransport transport;
   final Future<void> Function()? beforeQuit;
   final Future<void> Function()? beforeEndSession;
+  final Future<void> Function()? onPowerResume;
   final String? Function()? elevationOwner;
-  final Future<void> Function(String? owner, bool commit)? prepareElevation;
+  final Future<void> Function(String? owner, DesktopElevationStep step)?
+      prepareElevation;
   Future<bool> Function()? _confirmExit;
   bool get elevationPending => _elevating != null;
   final Future<AndroidLaunchHandoff?> Function(String) parseHandoff;
@@ -196,6 +200,8 @@ class DesktopWindowChannel {
           _arrival = null;
         }
         if (args.length > room) onHandoffLimit?.call(false);
+      } else if (method == 'powerResume' && !_disposed && _quitting == null) {
+        await onPowerResume?.call();
       } else if (method == 'dropRejected') {
         onHandoffLimit?.call(true);
       } else if (method == 'trayAction' &&
@@ -246,17 +252,23 @@ class DesktopWindowChannel {
         await transport.finishElevation(false);
         return false;
       }
-      await prepare(owner, true);
+      await prepare(owner, DesktopElevationStep.prepare);
       await transport.finishElevation(true);
     } catch (_) {
       try {
         await transport.finishElevation(false);
       } finally {
-        await prepare(owner, false);
+        await prepare(owner, DesktopElevationStep.cancel);
       }
       rethrow;
     }
-    await quitApplication();
+    // The child has acknowledged the handoff and is waiting for our mutex.
+    // If the daemon misses this acknowledgement, its normal quit restores the proxy.
+    try {
+      await prepare(owner, DesktopElevationStep.acknowledge);
+    } finally {
+      await quitApplication();
+    }
     return true;
   }
 

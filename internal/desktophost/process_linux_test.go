@@ -413,15 +413,17 @@ func TestElevationTransfersLiveProxyJournalAcrossCoordinators(t *testing.T) {
 			t.Fatal("proxy ceased to be manual", mode, err)
 		}
 	}
-	if err := old.host.prepareElevation(t.Context(), before.Owner, true); err != nil {
-		t.Fatal(err)
+	for _, phase := range []elevationPhase{elevationPrepared, elevationAcknowledged} {
+		if err := old.host.prepareElevation(t.Context(), before.Owner, phase); err != nil {
+			t.Fatal(err)
+		}
 	}
 	assertProxy()
 	if err := old.Close(); err != nil {
 		t.Fatal(err)
 	}
 	assertProxy()
-	// Even a failed attempt to rebind must retain the original settings for retry.
+	// A failed successor restores the original settings before a later retry.
 	blocked, err := net.Listen("tcp4", before.Mixed)
 	if err != nil {
 		t.Fatal(err)
@@ -433,14 +435,44 @@ func TestElevationTransfersLiveProxyJournalAcrossCoordinators(t *testing.T) {
 		failed.Close()
 		t.Fatal("resumed without owning the original port")
 	}
-	assertProxy()
+	if _, err := os.Stat(journal); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("failed bind retained the proxy journal", err)
+	}
+	if mode, err := (nativeProxy{}).read(t.Context(), "org.gnome.system.proxy mode"); err != nil || mode.Present {
+		t.Fatal("failed bind did not restore the original mode", mode, err)
+	}
 	replacement := startTest(t, o)
 	after, _ := replacement.host.event()
 	if after.Mixed != before.Mixed || !after.SystemProxy || replacement.host.engine.profile != profile {
 		t.Fatal(after)
 	}
 	assertProxy()
+	// Transfer the recovered session once more with the port available.
+	// Pin the file so a restore/re-enable cannot reuse its inode unnoticed.
+	original, err := os.Open(journal)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer original.Close()
+	originalInfo, err := original.Stat()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, phase := range []elevationPhase{elevationPrepared, elevationAcknowledged} {
+		if err := replacement.host.prepareElevation(t.Context(), after.Owner, phase); err != nil {
+			t.Fatal(err)
+		}
+	}
 	if err := replacement.Close(); err != nil {
+		t.Fatal(err)
+	}
+	next := startTest(t, o)
+	adopted, err := os.Stat(journal)
+	if err != nil || !os.SameFile(originalInfo, adopted) {
+		t.Fatal("successful handoff replaced the original recovery journal", err)
+	}
+	assertProxy()
+	if err := next.Close(); err != nil {
 		t.Fatal(err)
 	}
 	mode, err := (nativeProxy{}).read(t.Context(), "org.gnome.system.proxy mode")

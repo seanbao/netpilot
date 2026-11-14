@@ -378,7 +378,7 @@ final class DesktopDaemonSupervisor {
   }
 
   Future<Socket> connect(String channel) async {
-    if (!const {'C', 'E', 'P', 'T', 'A', 'H', 'S', 'K', 'U', 'L'}
+    if (!const {'C', 'E', 'P', 'T', 'A', 'H', 'S', 'K', 'U', 'L', 'W'}
         .contains(channel)) {
       throw ArgumentError.value(channel);
     }

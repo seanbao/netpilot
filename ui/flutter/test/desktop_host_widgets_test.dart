@@ -429,8 +429,10 @@ void main() {
             'machine_owned': false
           },
           'clash': {
-            'owned': false,
-            'registered': false,
+            // A foreign UserChoice overrides our removable per-user command.
+            'owned': true,
+            'registered': true,
+            'active': false,
             'foreign': true,
             'machine_owned': false
           },

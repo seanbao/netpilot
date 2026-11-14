@@ -1,6 +1,8 @@
 # Run from a Windows x64 Flutter/Visual Studio development environment.
 # For administrator/TUN mode, install the entire bundle together under Program Files\NetPilot
 # with inherited administrator-only write access. Portable, user-writable copies support ordinary proxy mode.
+param([switch]$BuildInstaller)
+
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot
 $oldOS, $oldArch, $oldCgo = $env:GOOS, $env:GOARCH, $env:CGO_ENABLED
@@ -22,7 +24,7 @@ try {
     $bundle = 'ui/flutter/build/windows/x64/runner/Release'
     $required = @('netpilot.exe', 'netpilot-desktopd.exe', 'flutter_windows.dll',
                   'data/app.so', 'data/icudtl.dat', 'data/flutter_assets/AssetManifest.bin')
-    # Flutter's runner links the Visual C++ runtime. Ship the x64
+    # Flutter's engine uses the Visual C++ runtime. Ship the x64
     # redistributable from the build toolchain for clean portable installs.
     $runtime = @('msvcp140.dll', 'vcruntime140.dll', 'vcruntime140_1.dll')
     $redist = $env:VCToolsRedistDir
@@ -65,6 +67,38 @@ try {
         Move-Item -Force $temp $zip
         Write-Output "Verified $zip. For TUN, install the full bundle in a protected Program Files directory."
     } finally { if (Test-Path $temp) { Remove-Item $temp } }
+
+    if ($BuildInstaller) {
+        $iscc = Get-Command ISCC.exe -CommandType Application -ErrorAction SilentlyContinue |
+            Select-Object -First 1 -ExpandProperty Source
+        if (!$iscc) {
+            $candidates = foreach ($programs in @($env:ProgramFiles, ${env:ProgramFiles(x86)})) {
+                if ($programs) {
+                    Join-Path $programs 'Inno Setup 7/ISCC.exe'
+                    Join-Path $programs 'Inno Setup 6/ISCC.exe'
+                }
+            }
+            $iscc = $candidates | Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } | Select-Object -First 1
+            if (!$iscc) {
+                throw 'Install Inno Setup 6.3 or later and add ISCC.exe to PATH.'
+            }
+        }
+        $stage = New-Item -ItemType Directory (Join-Path $build ('installer-' + [guid]::NewGuid()))
+        try {
+            # Compile from the exact archive that passed the package checks.
+            $source = Join-Path $stage.FullName 'bundle'
+            [IO.Compression.ZipFile]::ExtractToDirectory($zip, $source)
+            $name = "netpilot_${version}_windows_amd64_setup"
+            & $iscc "/DBundleDir=$source" "/DAppVersion=$version" "/O$($stage.FullName)" "/F$name" (Join-Path $PSScriptRoot 'netpilot_windows_installer.iss')
+            if ($LASTEXITCODE -ne 0) { throw 'Windows installer build failed' }
+            $setup = Join-Path $stage.FullName "$name.exe"
+            if (!(Test-Path -LiteralPath $setup -PathType Leaf) -or (Get-Item -LiteralPath $setup).Length -eq 0) {
+                throw 'Inno Setup did not produce the Windows installer'
+            }
+            Move-Item -LiteralPath $setup -Destination $build -Force
+            Write-Output "Built $(Join-Path $build "$name.exe")"
+        } finally { Remove-Item -LiteralPath $stage.FullName -Recurse -Force }
+    }
 } finally {
     $env:GOOS, $env:GOARCH, $env:CGO_ENABLED = $oldOS, $oldArch, $oldCgo
     Pop-Location

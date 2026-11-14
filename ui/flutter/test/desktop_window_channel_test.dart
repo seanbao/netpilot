@@ -78,9 +78,9 @@ void main() {
     final window = DesktopWindowChannel(
         transport: const DesktopWindowTransport(name: 'test/uac-order'),
         elevationOwner: () => owner,
-        prepareElevation: (observed, commit) async {
+        prepareElevation: (observed, step) async {
           expect(observed, owner);
-          order.add(commit ? 'prepare' : 'rollback');
+          order.add(step.name);
         },
         beforeQuit: () async => order.add('stop daemon'));
     window.listen((_) async {}, confirmExit: () async {
@@ -108,7 +108,7 @@ void main() {
       'prepare',
       'finishElevation',
       'finishElevation',
-      'rollback'
+      'cancel'
     ]);
     order.clear();
     commitWorks = true;
@@ -118,6 +118,7 @@ void main() {
       'relaunchElevated',
       'prepare',
       'finishElevation',
+      'acknowledge',
       'stop daemon',
       'quitApplication'
     ]);
@@ -311,6 +312,7 @@ void main() {
     final calls = <MethodCall>[];
     final order = <String>[];
     final release = Completer<void>();
+    var wakes = 0;
     messenger.setMockMethodCallHandler(wire, (call) async {
       calls.add(call);
       order.add(call.method);
@@ -319,6 +321,7 @@ void main() {
     addTearDown(() => messenger.setMockMethodCallHandler(wire, null));
     final window = DesktopWindowChannel(
         transport: const DesktopWindowTransport(name: 'test/desktop-window'),
+        onPowerResume: () async => wakes++,
         beforeQuit: () async {
           order.add('dispose');
           await release.future;
@@ -326,9 +329,11 @@ void main() {
     addTearDown(window.dispose);
     final actions = <String>[];
     window.listen((action) async => actions.add(action));
-    Future<void> send(String method, Object args) =>
+    Future<void> send(String method, Object? args) =>
         messenger.handlePlatformMessage(wire.name,
             wire.codec.encodeMethodCall(MethodCall(method, args)), null);
+    await send('powerResume', null);
+    expect(wakes, 1);
     await send('launchHandoff',
         ['clash://install-config?url=https://cold.invalid', 'invalid']);
     final delivered = window.launchHandoffs.take(2).toList();

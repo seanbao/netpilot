@@ -216,7 +216,7 @@ func TestWindowsProtocolRegistrationOwnership(t *testing.T) {
 	classes := `Software\NetPilotTest-` + randomHex(10)
 	exe := filepath.Join(t.TempDir(), "NetPilot 应用.exe")
 	on, off := true, false
-	if _, err := windowsProtocolHandlers(registry.LOCAL_MACHINE, classes, exe, &on); err == nil {
+	if _, err := windowsProtocolHandlers(registry.LOCAL_MACHINE, classes, classes+`\Choices`, exe, &on); err == nil {
 		t.Fatal("registered a missing executable")
 	}
 	if err := os.WriteFile(exe, nil, 0700); err != nil {
@@ -224,7 +224,7 @@ func TestWindowsProtocolRegistrationOwnership(t *testing.T) {
 	}
 	check := func(enable *bool, want bool) {
 		t.Helper()
-		if got, err := windowsProtocolHandlers(registry.LOCAL_MACHINE, classes, exe, enable); err != nil || got.allOwned() != want {
+		if got, err := windowsProtocolHandlers(registry.LOCAL_MACHINE, classes, classes+`\Choices`, exe, enable); err != nil || got.allOwned() != want {
 			t.Fatalf("registered = %v, %v; want %v", got, err, want)
 		}
 	}
@@ -233,7 +233,7 @@ func TestWindowsProtocolRegistrationOwnership(t *testing.T) {
 	if err := os.WriteFile(unsafePath, nil, 0700); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := windowsProtocolHandlers(registry.LOCAL_MACHINE, classes, unsafePath, &on); err == nil {
+	if _, err := windowsProtocolHandlers(registry.LOCAL_MACHINE, classes, classes+`\Choices`, unsafePath, &on); err == nil {
 		t.Fatal("registered an executable path subject to shell expansion")
 	}
 	check(&on, true)
@@ -261,7 +261,7 @@ func TestWindowsProtocolRegistrationOwnership(t *testing.T) {
 	if current, _, err := key.GetStringValue(""); err != nil || current != foreign {
 		t.Fatal("foreign handler changed", err)
 	}
-	if _, err := windowsProtocolHandlers(registry.LOCAL_MACHINE, classes, exe, &on); err == nil {
+	if _, err := windowsProtocolHandlers(registry.LOCAL_MACHINE, classes, classes+`\Choices`, exe, &on); err == nil {
 		t.Fatal("foreign registration replaced")
 	}
 	if leftover, err := registry.OpenKey(registry.CURRENT_USER, classes+`\netpilot`, registry.READ); !errors.Is(err, registry.ErrNotExist) {
@@ -316,7 +316,7 @@ func TestWindowsProtocolMachineConflict(t *testing.T) {
 		_ = registry.DeleteKey(registry.CURRENT_USER, base)
 		_ = registry.DeleteKey(registry.CURRENT_USER, classes)
 	})
-	state, err := windowsProtocolHandlers(machine, classes, exe, &on)
+	state, err := windowsProtocolHandlers(machine, classes, classes+`\Choices`, exe, &on)
 	if !errors.Is(err, errProtocolInUse) || !state.Clash.Foreign || state.NetPilot.Owned || state.Clash.Owned {
 		t.Fatal(state, err)
 	}
@@ -340,11 +340,11 @@ func TestWindowsProtocolMachineConflict(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	state, err = windowsProtocolHandlers(machine, classes, exe, nil)
+	state, err = windowsProtocolHandlers(machine, classes, classes+`\Choices`, exe, nil)
 	if err != nil || !state.NetPilot.Owned || state.allOwned() || !state.Clash.Foreign {
 		t.Fatal(state, err)
 	}
-	state, err = windowsProtocolHandlers(machine, classes, exe, &off)
+	state, err = windowsProtocolHandlers(machine, classes, classes+`\Choices`, exe, &off)
 	if err != nil || state.NetPilot.Owned || !state.Clash.Foreign {
 		t.Fatal(state, err)
 	}
@@ -356,6 +356,58 @@ func TestWindowsProtocolMachineConflict(t *testing.T) {
 			shadow.Close()
 		}
 		t.Fatal("machine registration shadowed", err)
+	}
+	// An older machine handler can coexist with a valid per-user command.
+	// Windows selects the latter until the user explicitly chooses another app.
+	path := classes + `\clash`
+	user, _, err = registry.CreateKey(registry.CURRENT_USER, path, registry.ALL_ACCESS)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := user.SetStringValue("URL Protocol", ""); err != nil {
+		t.Fatal(err)
+	}
+	user.Close()
+	handler, _, err = registry.CreateKey(registry.CURRENT_USER, path+`\`+protocolCommandKey, registry.ALL_ACCESS)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := handler.SetStringValue("", `"`+exe+`" "%1"`); err != nil {
+		t.Fatal(err)
+	}
+	handler.Close()
+	choices := classes + `\Choices`
+	state, err = windowsProtocolHandlers(machine, classes, choices, exe, &on)
+	if err != nil || !state.allOwned() || !state.Clash.Owned || state.Clash.Foreign {
+		t.Fatal("owned HKCU handler was hidden by HKLM", state, err)
+	}
+	choiceKey := choices + `\clash\UserChoice`
+	choice, _, err := registry.CreateKey(registry.CURRENT_USER, choiceKey, registry.ALL_ACCESS)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer choice.Close()
+	t.Cleanup(func() {
+		for _, name := range []string{choiceKey, choices + `\clash`, choices} {
+			_ = registry.DeleteKey(registry.CURRENT_USER, name)
+		}
+	})
+	if err := choice.SetStringValue("ProgId", "Other.URL"); err != nil {
+		t.Fatal(err)
+	}
+	state, err = windowsProtocolHandlers(machine, classes, choices, exe, &on)
+	if !errors.Is(err, errProtocolInUse) || !state.Clash.Foreign || !state.Clash.Owned || state.Clash.Active {
+		t.Fatal("foreign UserChoice ignored", state, err)
+	}
+	state, err = windowsProtocolHandlers(machine, classes, choices, exe, &off)
+	if err != nil || state.NetPilot.Owned || state.Clash.Owned || !state.Clash.Foreign {
+		t.Fatal("could not remove just our commands", state, err)
+	}
+	if selected, _, err := choice.GetStringValue("ProgId"); err != nil || selected != "Other.URL" {
+		t.Fatal("UserChoice changed during removal", selected, err)
+	}
+	if value, _, err := key.GetStringValue(""); err != nil || value != foreign {
+		t.Fatal("machine command changed during removal", value, err)
 	}
 }
 

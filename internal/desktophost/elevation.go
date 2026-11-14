@@ -19,9 +19,18 @@ type elevationSession struct {
 	SmartRouting *bool
 }
 
+type elevationPhase uint8
+
+const (
+	elevationIdle elevationPhase = iota
+	elevationPrepared
+	elevationAcknowledged
+	elevationAdoptingProxy
+)
+
 // The GUI calls this only after the launched child proves readiness. Compare
 // the displayed session again, since it could change while consent was open.
-func (h *Coordinator) prepareElevation(ctx context.Context, owner string, commit bool) error {
+func (h *Coordinator) prepareElevation(ctx context.Context, owner string, next elevationPhase) error {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	h.proxyMu.Lock()
@@ -30,14 +39,21 @@ func (h *Coordinator) prepareElevation(ctx context.Context, owner string, commit
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if !commit && !h.handoffProxy {
+	if next == elevationIdle && h.elevation == elevationIdle {
 		return nil
 	}
 	if h.closed || h.proxyClosing || e.epoch != owner || e.proxy.restorePending {
 		return conflict("desktop session changed during elevation")
 	}
+	if next == elevationAcknowledged {
+		if h.elevation != elevationPrepared {
+			return conflict("no prepared desktop handoff")
+		}
+		h.elevation = next
+		return nil
+	}
 	var session *elevationSession
-	if commit && e.in != nil {
+	if next == elevationPrepared && e.in != nil {
 		address, err := netip.ParseAddrPort(e.in.listener.Address())
 		if err != nil || !address.Addr().IsLoopback() || owner == "" {
 			return conflict("desktop listener unavailable")
@@ -51,8 +67,10 @@ func (h *Coordinator) prepareElevation(ctx context.Context, owner string, commit
 		}
 		session = &elevationSession{Profile: e.profile, Port: int(address.Port()), SystemProxy: e.options.SystemProxy, SmartRouting: e.applied.SmartRouting}
 		if session.SystemProxy {
-			if err := e.proxy.checkHandoffJournal(session.Port); err != nil {
+			if present, err := e.proxy.handoffJournal(session.Port); err != nil {
 				return err
+			} else if !present {
+				return errProxyRecoverySetting
 			}
 		}
 	}
@@ -65,25 +83,25 @@ func (h *Coordinator) prepareElevation(ctx context.Context, owner string, commit
 		h.state.ElevationHandoff = previous
 		return err
 	}
-	h.handoffProxy = commit
+	h.elevation = next
 	return nil
 }
 
-func (p systemProxy) checkHandoffJournal(port int) error {
+func (p systemProxy) handoffJournal(port int) (bool, error) {
 	changes, err := p.recoveryChanges()
-	if err != nil {
-		return err
+	if err != nil || changes == nil {
+		return false, err
 	}
 	applied := p.backend.settings(&net.TCPAddr{IP: net.IPv4(127, 0, 0, 1), Port: port})
 	if len(changes) != len(applied) || len(applied) == 0 {
-		return errProxyRecoverySetting
+		return false, errProxyRecoverySetting
 	}
 	for i, c := range changes {
 		if c.Applied != applied[i] {
-			return errProxyRecoverySetting
+			return false, errProxyRecoverySetting
 		}
 	}
-	return nil
+	return true, nil
 }
 
 // The old listener and the replacement use the same port. Until the new
@@ -102,7 +120,7 @@ func (h *Coordinator) resumeElevation(ctx context.Context) error {
 		h.state.ElevationHandoff = session
 		return errors.Join(err, h.retireSession(ctx))
 	}
-	h.handoffProxy = false
+	h.elevation = elevationIdle
 	return nil
 }
 

@@ -69,8 +69,8 @@ func New(options Options) (WinTun, error) {
 	nativeTun.readWait = session.ReadWaitEvent()
 	err = nativeTun.configure()
 	if err != nil {
-		session.End()
-		adapter.Close()
+		// Configuration may already own a dynamic WFP session and filters.
+		nativeTun.Close()
 		return nil, err
 	}
 	return nativeTun, nil

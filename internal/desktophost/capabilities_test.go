@@ -16,18 +16,31 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
 
 	LC "github.com/metacubex/mihomo/listener/config"
+	singtun "github.com/metacubex/sing-tun"
 	pb "github.com/seanbao/netpilot/internal/contract/gen/netpilot/v1"
 	core "github.com/seanbao/netpilot/mobile/netpilot"
 	"google.golang.org/protobuf/proto"
 )
 
 type unavailableTun struct{ t *testing.T }
+
+func TestStrictRoutingOnlyForWindowsDesktopTUN(t *testing.T) {
+	for _, platform := range []pb.Platform{pb.Platform_PLATFORM_WINDOWS, pb.Platform_PLATFORM_LINUX} {
+		c := buildCapabilityFor(platform)
+		if c.Platform != platform || c.Tun.StrictRoute == nil || c.Tun.GetStrictRoute() != (platform == pb.Platform_PLATFORM_WINDOWS) ||
+			!c.Tun.GetAutoRoute() || !c.GetRouteAutoDetectInterface() ||
+			!slices.Equal(c.Tun.DnsAddresses, []string{"198.18.0.2", "fdfe:dcba:9876::2"}) {
+			t.Fatal("unexpected desktop TUN policy", c)
+		}
+	}
+}
 
 func TestWindowsTUNReadinessDoesNotRetryRejectedDLL(t *testing.T) {
 	calls := 0
@@ -238,8 +251,19 @@ func TestRuntimeTUNPreferenceAndLiveIngress(t *testing.T) {
 	}
 	config := device.configs[0]
 	if !reflect.DeepEqual(config.Inet4Address, []netip.Prefix{netip.MustParsePrefix("198.18.0.1/30")}) ||
-		!reflect.DeepEqual(config.Inet6Address, []netip.Prefix{netip.MustParsePrefix("fdfe:dcba:9876::1/126")}) || !config.AutoRoute {
+		!reflect.DeepEqual(config.Inet6Address, []netip.Prefix{netip.MustParsePrefix("fdfe:dcba:9876::1/126")}) || !config.AutoRoute ||
+		config.StrictRoute != (platformID() == pb.Platform_PLATFORM_WINDOWS) || !slices.Equal(config.DNSHijack, []string{"any:53"}) {
 		t.Fatal("missing dual-stack TUN auto-route", config)
+	}
+	// The adapter installs only default routes. More-specific on-link LAN
+	// and loopback routes keep precedence when Windows enables its DNS filters.
+	routes, err := (&singtun.Options{AutoRoute: config.AutoRoute, StrictRoute: config.StrictRoute,
+		Inet4Address: config.Inet4Address, Inet6Address: config.Inet6Address,
+		Inet4RouteAddress: config.Inet4RouteAddress, Inet6RouteAddress: config.Inet6RouteAddress,
+		Inet4RouteExcludeAddress: config.Inet4RouteExcludeAddress, Inet6RouteExcludeAddress: config.Inet6RouteExcludeAddress,
+	}).BuildAutoRouteRanges(false)
+	if err != nil || !slices.Equal(routes, []netip.Prefix{netip.MustParsePrefix("0.0.0.0/0"), netip.MustParsePrefix("::/0")}) {
+		t.Fatal("TUN unexpectedly competes with local routes", routes, err)
 	}
 	toggle(`{"enabled":true}`, ok(true, true))
 	s.host.mu.Lock()

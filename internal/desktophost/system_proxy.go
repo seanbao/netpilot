@@ -353,7 +353,7 @@ func (h *Coordinator) enableSessionProxy(ctx context.Context, address *net.TCPAd
 	if h.proxyClosing {
 		return conflict("system proxy is shutting down")
 	}
-	if h.handoffProxy {
+	if h.elevation == elevationAdoptingProxy {
 		return nil // The resumed listener already owns this endpoint and its original journal.
 	}
 	return h.engine.proxy.enable(ctx, address)
@@ -368,7 +368,7 @@ func (h *Coordinator) restoreSystemProxy(shutdown bool) error {
 	if shutdown {
 		h.proxyClosing = true
 	}
-	if h.handoffProxy {
+	if h.elevation == elevationAcknowledged {
 		return nil
 	}
 	e := &h.engine
@@ -388,7 +388,7 @@ func (h *Coordinator) setSystemProxy(ctx context.Context, owner string, enabled 
 	h.proxyMu.Lock()
 	defer h.proxyMu.Unlock()
 	e := &h.engine
-	if h.proxyClosing || h.handoffProxy || h.closed || !h.canProxy || e.epoch != owner || (e.in == nil && (enabled || !e.proxy.restorePending)) {
+	if h.proxyClosing || h.elevation != elevationIdle || h.closed || !h.canProxy || e.epoch != owner || (e.in == nil && (enabled || !e.proxy.restorePending)) {
 		return conflict("system proxy session unavailable")
 	}
 	if enabled == e.options.SystemProxy && !e.proxy.restorePending {

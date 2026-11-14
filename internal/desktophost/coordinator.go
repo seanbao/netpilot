@@ -79,7 +79,7 @@ type Coordinator struct {
 	// Proxy ownership must remain accessible even if a tracker blocks under mu.
 	proxyMu            sync.Mutex
 	proxyClosing       bool
-	handoffProxy       bool // Keep OS settings and their original recovery journal across an approved handoff.
+	elevation          elevationPhase
 	requestMu          sync.Mutex
 	pending            map[string]bool
 	completed          []string
@@ -108,7 +108,7 @@ func (h *Coordinator) setTUNEnabled(ctx context.Context, enabled bool) (bool, er
 	if err := ctx.Err(); err != nil {
 		return false, err
 	}
-	if h.closed || h.handoffProxy {
+	if h.closed || h.elevation != elevationIdle {
 		return false, errors.New("unavailable")
 	}
 	var closeErr error
@@ -138,18 +138,21 @@ func (h *Coordinator) setTUNEnabled(ctx context.Context, enabled bool) (bool, er
 	return e.tun != nil, nil
 }
 
-func openCoordinator(o Options) (*Coordinator, error) {
+func openCoordinator(o Options, backend proxyBackend, canProxy bool) (ready *Coordinator, openErr error) {
 	if !processOwner.TryLock() {
 		return nil, errors.New("Mihomo already belongs to a desktop coordinator")
 	}
-	backend, canProxy := desktopProxyBackend()
 	h := &Coordinator{changed: make(chan struct{}), activity: make(map[string]*activityRecord), pending: make(map[string]bool),
 		canProxy: canProxy, picker: pickerAvailable(), pick: pickFile, subscriptionClient: fetchClient, statePath: filepath.Join(o.DataDir, "desktop-host.json")}
 	h.engine = engine{options: o, tunAdapter: nativeTun{}, proxy: systemProxy{backend: backend}, lanInterfaces: detectDesktopLanInterfaces}
 	h.quotas = make(subscriptionQuotas)
-	success := false
 	defer func() {
-		if !success {
+		if ready == nil {
+			// Taking the account lock transfers recovery responsibility even
+			// if initialization fails before Start can call Close.
+			if o.ResumeSession && h.proxyLock != nil {
+				openErr = errors.Join(openErr, h.restoreSystemProxy(true))
+			}
 			h.releaseLocks()
 		}
 	}()
@@ -171,11 +174,16 @@ func openCoordinator(o Options) (*Coordinator, error) {
 		}
 		h.engine.options.MixedPort = session.Port
 		h.engine.options.SystemProxy = session.SystemProxy
-		h.handoffProxy = true
 		if session.SystemProxy {
 			h.proxyLock, err = h.engine.proxy.claim(true)
 			if err == nil {
-				err = h.engine.proxy.checkHandoffJournal(session.Port)
+				// A failed attempt may already have restored the journal.
+				// Only an intact handoff can skip applying the proxy after bind.
+				var present bool
+				present, err = h.engine.proxy.handoffJournal(session.Port)
+				if present {
+					h.elevation = elevationAdoptingProxy
+				}
 			}
 		}
 	} else {
@@ -206,7 +214,6 @@ func openCoordinator(o Options) (*Coordinator, error) {
 			return nil, errors.Join(err, appservice.DefaultService().Close())
 		}
 	}
-	success = true
 	return h, nil
 }
 
@@ -508,7 +515,7 @@ func (h *Coordinator) Execute(ctx context.Context, input []byte) []byte {
 	if ctx.Err() != nil {
 		return errorBytes(r, failure(pb.ErrorCode_ERROR_CODE_DEADLINE_EXCEEDED, "request deadline elapsed"))
 	}
-	if h.closed || h.handoffProxy {
+	if h.closed || h.elevation != elevationIdle {
 		return errorBytes(r, unavailable("desktop host is closing"))
 	}
 	op, payload := operation(r.GetExecute())

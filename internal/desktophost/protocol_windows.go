@@ -12,6 +12,7 @@ import (
 )
 
 const protocolCommandKey = `shell\open\command`
+const urlAssociations = `Software\Microsoft\Windows\Shell\Associations\UrlAssociations`
 
 var (
 	ktm                = windows.NewLazySystemDLL("ktmw32.dll")
@@ -31,7 +32,7 @@ func (h *Coordinator) protocolHandlers(enabled *bool) (protocolStatus, error) {
 	if err != nil {
 		return protocolStatus{}, err
 	}
-	return windowsProtocolHandlers(registry.LOCAL_MACHINE, `Software\Classes`, path, enabled)
+	return windowsProtocolHandlers(registry.LOCAL_MACHINE, `Software\Classes`, urlAssociations, path, enabled)
 }
 
 // Both schemes change in one transaction. A competing registration conflicts
@@ -102,6 +103,22 @@ func (tx protocolTransaction) inspect(hive registry.Key, path, command string) (
 	return claim, err
 }
 
+func (tx protocolTransaction) userChoice(associations, scheme string) (string, error) {
+	key, _, err := tx.open(registry.CURRENT_USER, associations+`\`+scheme+`\UserChoice`, registry.QUERY_VALUE, false)
+	if errors.Is(err, os.ErrNotExist) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	defer key.Close()
+	progID, _, err := key.GetStringValue("ProgId")
+	if errors.Is(err, os.ErrNotExist) {
+		return "", nil
+	}
+	return progID, err
+}
+
 func (tx protocolTransaction) update(path, command string, enabled, wasOwned bool) error {
 	const access = registry.READ | registry.SET_VALUE
 	root, existed, err := tx.open(registry.CURRENT_USER, path, access, enabled)
@@ -166,7 +183,7 @@ func (tx protocolTransaction) prune(path string) error {
 	return nil
 }
 
-func windowsProtocolHandlers(machine registry.Key, classes, exe string, enabled *bool) (protocolStatus, error) {
+func windowsProtocolHandlers(machine registry.Key, classes, associations, exe string, enabled *bool) (protocolStatus, error) {
 	var status protocolStatus
 	if enabled != nil && *enabled && strings.Contains(exe, "%") {
 		return status, errors.New("protocol executable path contains a shell placeholder")
@@ -188,6 +205,8 @@ func windowsProtocolHandlers(machine registry.Key, classes, exe string, enabled 
 				hive = machine
 			}
 			return tx.inspect(hive, classes+`\`+scheme, command)
+		}, func(scheme string) (string, error) {
+			return tx.userChoice(associations, scheme)
 		})
 	}
 	if enabled == nil {
@@ -204,7 +223,7 @@ func windowsProtocolHandlers(machine registry.Key, classes, exe string, enabled 
 	if err != nil {
 		return status, err
 	}
-	if *enabled && (status.NetPilot.Foreign || status.Clash.Foreign) {
+	if *enabled && (status.NetPilot.registrationBlocked || status.Clash.registrationBlocked) {
 		return status, errProtocolInUse
 	}
 	for _, scheme := range []struct {

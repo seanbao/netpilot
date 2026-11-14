@@ -157,9 +157,19 @@ bool ClearDaemonOverride() {
   return SetEnvironmentVariableW(kOverride, nullptr) || GetLastError() == ERROR_ENVVAR_NOT_FOUND;
 }
 
+std::wstring CheckProtectedInstallBeforeAppDlls(const std::wstring& gui,
+                                               std::optional<bool> elevated) {
+  const path image(gui);
+  if (!elevated.has_value() || !image.is_absolute() || !image.has_filename() ||
+      image != image.lexically_normal() || (*elevated && ProtectedDaemonPath(gui).empty()))
+    return {};
+  return (image.parent_path() / L"flutter_windows.dll").native();
+}
+
 DWORD ElevationLaunch::Start(HWND owner, bool resume) {
   const auto gui = ExecutablePath();
   if (ProtectedDaemonPath(gui).empty()) return ERROR_BAD_PATHNAME;
+  if (ProcessIsElevated() != false) return ERROR_ACCESS_DENIED;
   pipe_ = CreateHandoffPipe(DesktopPipe::elevation);
   if (!pipe_) return ERROR_PIPE_BUSY;
   const auto dir = path(gui).parent_path();

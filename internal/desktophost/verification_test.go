@@ -53,6 +53,7 @@ func TestWakeOnSameWiFiRefreshesSocketsDNSAndPlan(t *testing.T) {
 	}
 	e.refreshPlanAfterTick(t.Context(), 16, observe)
 	after := e.network.verification
+	e.refreshNetworkPlan(t.Context(), true, observe) // Power broadcast for the same wake.
 	if after == nil || e.network.signature != signature || after.Source.DnsEpoch <= before.Source.DnsEpoch ||
 		after.RouteSnapshotSha256 == before.RouteSnapshotSha256 || after.Source.CaptureId == before.Source.CaptureId {
 		t.Fatal("wake did not republish DNS and the route snapshot", before, after)
@@ -66,6 +67,27 @@ func TestWakeOnSameWiFiRefreshesSocketsDNSAndPlan(t *testing.T) {
 	_ = peer.SetReadDeadline(time.Now().Add(2 * time.Second))
 	if _, err := peer.Read(make([]byte, 1)); err != io.EOF || statistic.DefaultManager.Get(stale.ID()) != nil || statistic.DefaultManager.Get(fresh.ID()) != fresh {
 		t.Fatal("incorrect post-wake socket ownership", err)
+	}
+}
+
+func TestPowerResumeIPCOnlyRecoversCurrentSessionOnce(t *testing.T) {
+	s := startTest(t, isolated(t))
+	wake := func(owner string) bool {
+		return inspection[bool](t, s, 'W', map[string]string{"owner_epoch": owner})
+	}
+	if wake("") {
+		t.Fatal("idle daemon accepted wake")
+	}
+	c := connect(t, s.Ready(), 'C')
+	startProfile(t, c, saveProfile(t, c))
+	event, _ := s.host.event()
+	generation := statistic.UnderlayGeneration()
+	if wake("retired") || statistic.UnderlayGeneration() != generation || !wake(event.Owner) {
+		t.Fatal("wake did not respect the session owner")
+	}
+	recovered := statistic.UnderlayGeneration()
+	if recovered <= generation || !wake(event.Owner) || statistic.UnderlayGeneration() != recovered {
+		t.Fatal("duplicate wake retired newly opened connections")
 	}
 }
 
