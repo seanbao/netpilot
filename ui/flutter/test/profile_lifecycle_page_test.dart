@@ -616,6 +616,56 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  for (final language in AppLanguage.values) {
+    testWidgets(
+        'desktop drop queue stays bounded and cancels unread files in ${language.name}',
+        (tester) async {
+      MockBridge.reset();
+      final bridge = _LaunchBridge();
+      final opened = <String>[];
+      final window = DesktopWindowChannel(parseHandoff: (name) async {
+        opened.add(name);
+        return AndroidYamlHandoff(name: name, content: sampleConfig);
+      });
+      addTearDown(window.dispose);
+      const wire = MethodChannel('netpilot/desktop-window');
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(wire, (_) async => null);
+      addTearDown(() => messenger.setMockMethodCallHandler(wire, null));
+      Future<void> send(List<String> files) async {
+        await messenger.handlePlatformMessage(
+            wire.name,
+            wire.codec.encodeMethodCall(MethodCall('launchHandoff', files)),
+            null);
+        await tester.pumpAndSettle();
+      }
+
+      await tester.pumpWidget(NetPilotApp(
+          bridge: bridge,
+          desktopPlatform: TargetPlatform.linux,
+          desktopWindow: window));
+      await tester.pumpAndSettle();
+      tester.element(find.byType(HomeShell)).setAppLanguage(language);
+      await send(['first.yaml']);
+      await send(List.generate(25, (i) => 'pending-$i.yaml'));
+      expect(opened, ['first.yaml']);
+      expect(window.remainingFiles.value, 15);
+      final zh = language == AppLanguage.zh;
+      expect(find.textContaining(zh ? '已跳过多余文件' : 'Extra files were skipped'),
+          findsOneWidget);
+      await tester.tap(find.text(zh ? '取消剩余 15 个' : 'Cancel remaining (15)'));
+      await tester.pumpAndSettle();
+      expect(find.byType(ImportProfilePreviewDialog), findsNothing);
+      expect(window.remainingFiles.value, 0);
+      expect(opened, ['first.yaml']);
+      expect((await bridge.listProfiles()).profiles, isEmpty);
+      await send(['later.yaml']);
+      expect(opened, ['first.yaml', 'later.yaml']);
+      expect(find.byType(ImportProfilePreviewDialog), findsOneWidget);
+    });
+  }
+
   testWidgets('Android shortcuts select the existing cold and warm routes',
       (tester) async {
     MockBridge.reset();

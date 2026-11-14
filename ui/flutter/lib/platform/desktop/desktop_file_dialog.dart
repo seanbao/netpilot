@@ -54,7 +54,8 @@ class DesktopFileDialogs {
     String? error;
     if (selected != null) {
       try {
-        return await saveDesktopDocument(File(selected), text);
+        return await saveDesktopDocument(File(selected), text,
+            pickedForSave: true);
       } on FileSystemException catch (e) {
         error = e.osError?.message ?? e.message;
       }
@@ -239,7 +240,11 @@ Future<String?> _chooseNativePath(String? suggestedSavePath) async {
       [
         '--file-selection',
         '--title=NetPilot',
-        if (saving) ...['--save', '--filename=$suggestedSavePath'] else
+        if (saving) ...[
+          '--save',
+          '--confirm-overwrite',
+          '--filename=$suggestedSavePath'
+        ] else
           '--file-filter=YAML (*.yaml *.yml) | *.yaml *.yml',
         '--file-filter=All files | *',
       ]

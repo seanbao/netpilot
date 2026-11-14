@@ -84,7 +84,8 @@ class DesktopWindowTransport {
                 try {
                   final call = _codec.decodeMethodCall(bytes);
                   if (call.method != 'trayAction' &&
-                      call.method != 'launchHandoff') {
+                      call.method != 'launchHandoff' &&
+                      call.method != 'dropRejected') {
                     return null;
                   }
                   await handler(call.method, call.arguments);

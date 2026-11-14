@@ -210,6 +210,30 @@ void main() {
     });
 
     if (Platform.isLinux) {
+      test(
+          'permission guidance follows the ready child and rejects a retargeted launcher',
+          () async {
+        final dir = await _daemonTestDirectory("np-owner's bundle-");
+        final binary = await File(daemon).copy('${dir.path}/netpilot-desktopd');
+        final launcher = await Link('${dir.path}/launcher').create(binary.path);
+        final supervisor = DesktopDaemonSupervisor(
+            executable: launcher.path,
+            dataDirectory: '${dir.path}/data',
+            runtimeDirectory: '${dir.path}/run');
+        addTearDown(() async {
+          await supervisor.dispose();
+          await dir.delete(recursive: true);
+        });
+        expect(supervisor.verifiedDaemonPath, isNull);
+        await supervisor.ready;
+        expect(
+            supervisor.verifiedDaemonPath, binary.resolveSymbolicLinksSync());
+        await launcher.update('/bin/true');
+        expect(supervisor.verifiedDaemonPath, isNull);
+        await supervisor.dispose();
+        expect(supervisor.verifiedDaemonPath, isNull);
+      });
+
       test('login IPC persists the GUI entry and rejects a replacement symlink',
           () async {
         final dir = await _daemonTestDirectory('np-login-');

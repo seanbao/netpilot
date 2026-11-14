@@ -219,6 +219,7 @@ class StatusNotifierTest(unittest.TestCase):
     def own_watcher(self, registrations, *, hosted=True, registration="accept"):
         self.hosted = hosted
         self.host_reads = 0
+        self.next_host_delay = 0
 
         def register(connection, sender, path, interface, method, args, invocation):
             registrations.append((connection.get_unique_name(), sender, args.unpack()[0]))
@@ -232,6 +233,9 @@ class StatusNotifierTest(unittest.TestCase):
         def get_property(connection, sender, path, interface, name):
             self.assertEqual(name, "IsStatusNotifierHostRegistered")
             self.host_reads += 1
+            if self.next_host_delay:
+                delay, self.next_host_delay = self.next_host_delay, 0
+                time.sleep(delay)
             return GLib.Variant("b", self.hosted)
 
         info = Gio.DBusNodeInfo.new_for_xml(WATCHER_XML)
@@ -312,7 +316,66 @@ class StatusNotifierTest(unittest.TestCase):
         self.check_unusable_tray("reject")
 
     def test_registration_pending(self):
-        self.check_unusable_tray("pending")
+        self.start_bus()
+        registrations = []
+        self.own_watcher(registrations, registration="pending")
+        self.start_app()
+        wait_for(lambda: registrations, "pending registration")
+        self.request_close()
+        self.wait_for_review(("The system tray did not respond", "托盘未响应"))
+        self.assertIsNone(self.app.poll())
+        self.assertEqual(self.window.get_attributes().map_state, X.IsViewable)
+        self.menu_click(7)
+        self.assert_clean_exit()
+
+    def test_slow_host_close_keeps_window_then_retries(self):
+        self.start_bus()
+        self.own_watcher([])
+        self.start_app()
+        wait_for(lambda: self.host_reads, "initial host property")
+        reads = self.host_reads
+        self.request_close()
+        # Withhold the test watcher's GLib dispatch beyond the old 250 ms
+        # deadline while the real GTK runner continues to process X events.
+        time.sleep(0.5)
+        self.assertIsNone(self.app.poll())
+        self.assertEqual(self.window.get_attributes().map_state, X.IsViewable)
+        wait_for(lambda: self.host_reads > reads, "asynchronous close probe")
+        wait_for(lambda: self.window.get_attributes().map_state == X.IsUnmapped, "confirmed tray hide")
+        self.menu_click(3)
+        wait_for(lambda: self.window.get_attributes().map_state == X.IsViewable, "tray activation")
+        reads = self.host_reads
+        self.next_host_delay = 3.3
+        self.request_close()
+        self.wait_for_review(("The system tray did not respond", "托盘未响应"))
+        wait_for(lambda: self.host_reads >= reads + 2, "retry after the host property timed out")
+        self.assertIsNone(self.app.poll())
+        self.assertEqual(self.window.get_attributes().map_state, X.IsViewable)
+        self.request_close()
+        wait_for(lambda: self.window.get_attributes().map_state == X.IsUnmapped, "close after host recovery")
+        self.menu_click(7)
+        self.assert_clean_exit()
+
+    def test_window_close_reviews_and_preserves_a_cancelled_yaml_draft(self):
+        self.start_bus()
+        self.start_app()
+        self.press(self.window, "3", control=True)
+        self.wait_for_review(("Raw YAML (sensitive)", "原始 YAML（敏感）"), click=True)
+        self.wait_for_review(("Clash/mihomo YAML",), click=True)
+        self.press(self.window, "a")
+        draft = ("Expand to continue editing or save the draft", "展开继续编辑或保存草稿")
+        self.wait_for_review(draft)
+        self.request_close()
+        prompt = ("Save profile draft before quitting?", "退出前保存配置草稿？")
+        self.wait_for_review(prompt)
+        self.request_close()
+        self.wait_for_review(("Cancel", "取消"), click=True)
+        self.wait_for_review(draft)
+        self.assertTrue(self.socket.is_socket())
+        self.request_close()
+        self.wait_for_review(prompt)
+        self.wait_for_review(("Discard", "丢弃"), click=True)
+        self.assert_clean_exit()
 
     def test_registered_item_without_host(self):
         self.check_unusable_tray("accept", hosted=False)
@@ -363,6 +426,7 @@ class StatusNotifierTest(unittest.TestCase):
         a11y = Gio.DBusConnection.new_for_address_sync(self.a11y, flags, None, None)
         self.addCleanup(a11y.close_sync, None)
         accessible = "org.a11y.atspi.Accessible"
+        labels = (text,) if isinstance(text, str) else text
 
         def visit(service, path):
             def read(interface, method, args=None):
@@ -374,14 +438,14 @@ class StatusNotifierTest(unittest.TestCase):
                 interfaces = read(accessible, "GetInterfaces")
                 if click:
                     label = name.partition("\n")[0]
-                    if (label in text and (role is None or read(accessible, "GetRoleName") == role)
+                    if (label in labels and (role is None or read(accessible, "GetRoleName") == role)
                             and "org.a11y.atspi.Action" in interfaces):
                         return read("org.a11y.atspi.Action", "DoAction", GLib.Variant("(i)", (0,)))
-                elif text in name:
+                elif any(label in name for label in labels):
                     return True
                 elif "org.a11y.atspi.Text" in interfaces:
                     value = read("org.a11y.atspi.Text", "GetText", GLib.Variant("(ii)", (0, -1)))
-                    if text in value:
+                    if any(label in value for label in labels):
                         return True
             return any(visit(*child) for child in read(accessible, "GetChildren"))
 
@@ -449,16 +513,13 @@ class StatusNotifierTest(unittest.TestCase):
             wait_for(lambda: not mapped_dialog(), "cancelled file chooser")
         self.close_app()
 
-    def test_portal_file_chooser_returns_a_file_for_review(self):
-        self.start_bus()
+    def register_file_portal(self, method, chosen):
         portal = "org.freedesktop.portal.Desktop"
         chooser = "org.freedesktop.portal.FileChooser"
         interface = Gio.DBusNodeInfo.new_for_xml(f"""<node><interface name="{chooser}">
-            <method name="OpenFile"><arg type="s" direction="in"/><arg type="s" direction="in"/>
+            <method name="{method}"><arg type="s" direction="in"/><arg type="s" direction="in"/>
             <arg type="a{{sv}}" direction="in"/><arg type="o" direction="out"/></method>
             <property name="version" type="u" access="read"/></interface></node>""")
-        chosen = self.root / "Portal Selection.yaml"
-        shutil.copyfile(PROFILE, chosen)
         requests = []
 
         def open_file(bus, sender, path, iface, method, args, invocation):
@@ -474,6 +535,13 @@ class StatusNotifierTest(unittest.TestCase):
                                        lambda *args: GLib.Variant("u", 3), None)
         self.addCleanup(self.bus.unregister_object, obj)
         self.assertEqual(self.bus_call("RequestName", "(su)", (portal, 0)), 1)
+        return requests
+
+    def test_portal_file_chooser_returns_a_file_for_review(self):
+        self.start_bus()
+        chosen = self.root / "Portal Selection.yaml"
+        shutil.copyfile(PROFILE, chosen)
+        requests = self.register_file_portal("OpenFile", chosen)
         self.start_app(use_portal=True)
         next_attempt = 0
 
@@ -493,16 +561,29 @@ class StatusNotifierTest(unittest.TestCase):
         self.wait_for_review("Portal Selection")
         self.close_app()
 
-    def test_uri_list_drop_reviews_each_local_yaml(self):
+    def test_portal_save_writes_only_the_selected_document(self):
         self.start_bus()
-        self.start_app()
-        first = self.root / "First Drop.yaml"
-        second = self.root / "Second Drop.YML"
-        rejected = self.root / "Remote.yaml"
-        for path in (first, second, rejected):
-            shutil.copyfile(PROFILE, path)
-        uris = [f"file://remote.invalid{rejected}", first.as_uri(), (self.root / "ignored.txt").as_uri(),
-                second.as_uri()]
+        chosen = self.root / "run/doc/a11ce/saved.yaml"
+        requests = self.register_file_portal("SaveFile", chosen)
+        self.start_app(str(PROFILE), use_portal=True)
+        chosen.parent.mkdir(parents=True)
+        chosen.write_text("old" * 4096)
+        inode = chosen.stat().st_ino
+        chosen.parent.chmod(0o500)
+        self.addCleanup(chosen.parent.chmod, 0o700)
+        self.wait_for_review(("Import", "确认导入"), click=True)
+        self.wait_for_review(("Updates, backups and history", "更新、备份与历史版本"), click=True)
+        self.wait_for_review(("Backups", "备份"), click=True)
+        self.wait_for_review(("Export raw YAML", "导出原 YAML"), click=True)
+        self.wait_for_review(("Choose location", "选择保存位置"), click=True)
+        wait_for(lambda: requests, "XDG FileChooser.SaveFile")
+        self.assertEqual(requests[0][0], f"x11:{self.window.id:x}")
+        wait_for(lambda: chosen.read_bytes() == PROFILE.read_bytes(), "complete YAML export")
+        self.assertEqual(chosen.stat().st_ino, inode)
+        self.assertEqual(list(chosen.parent.iterdir()), [chosen])
+        self.close_app()
+
+    def drop_uris(self, uris, *, accepted=True):
         atom = self.display.intern_atom
         mime = atom("text/uri-list")
         source = self.xroot.create_window(0, 0, 1, 1, 0, X.CopyFromParent)
@@ -532,14 +613,41 @@ class StatusNotifierTest(unittest.TestCase):
                         target=mime, property=event.property))
                     self.display.flush()
                 elif event.type == X.ClientMessage and event.client_type == atom("XdndFinished"):
-                    self.assertTrue(event.data[1][1] & 1)
+                    self.assertEqual(bool(event.data[1][1] & 1), accepted)
                     return True
             return False
 
         wait_for(exchange, "GTK URI-list drop")
+
+    def test_uri_list_drop_reviews_each_local_yaml(self):
+        self.start_bus()
+        self.start_app()
+        first = self.root / "First Drop.yaml"
+        second = self.root / "Second Drop.YML"
+        rejected = self.root / "Remote.yaml"
+        for path in (first, second, rejected):
+            shutil.copyfile(PROFILE, path)
+        self.drop_uris([f"file://remote.invalid{rejected}", first.as_uri(),
+                        (self.root / "ignored.txt").as_uri(), second.as_uri()])
         self.wait_for_review("First Drop")
         self.wait_for_review(("Cancel", "取消"), click=True)
         self.wait_for_review("Second Drop")
+        self.close_app()
+
+    def test_drop_limits_and_cancel_remaining(self):
+        self.start_bus()
+        self.start_app()
+        paths = [self.root / f"Batch {i}.yaml" for i in range(17)]
+        for path in paths:
+            shutil.copyfile(PROFILE, path)
+        uris = [path.as_uri() for path in paths]
+        self.drop_uris(uris, accepted=False)
+        self.drop_uris([uris[0], "file:///" + "x" * (64 * 1024)], accepted=False)
+        self.drop_uris(uris[:16])
+        self.wait_for_review("Batch 0")
+        self.wait_for_review(("Cancel remaining (15)", "取消剩余 15 个"), click=True)
+        self.drop_uris(uris[16:])
+        self.wait_for_review("Batch 16")
         self.close_app()
 
     def test_xdg_login_launches_the_packaged_gui(self):

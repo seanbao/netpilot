@@ -24,6 +24,65 @@ void main() {
     expect(directory.listSync().map((e) => e.path), [target.path]);
   });
 
+  test(
+      'a selected regular document is replaced atomically and links are refused',
+      () {
+    final target = File('${directory.path}/report.txt')
+      ..writeAsStringSync('old');
+    final original = target.openSync();
+    addTearDown(original.closeSync);
+    stageAndPublishDesktopDocument(target.path, 'replacement',
+        pickedForSave: true,
+        beforePublish: () => expect(target.readAsStringSync(), 'old'));
+    expect(target.readAsStringSync(), 'replacement');
+    expect(original.readSync(8), 'old'.codeUnits);
+    final link = Link('${directory.path}/link')..createSync(target.path);
+    expect(
+        () => stageAndPublishDesktopDocument(link.path, 'bad',
+            pickedForSave: true),
+        throwsA(isA<FileSystemException>()));
+    final victim = File('${directory.path}/victim')
+      ..writeAsStringSync('untouched');
+    expect(
+        () => stageAndPublishDesktopDocument(target.path, 'bad',
+                pickedForSave: true, beforePublish: () {
+              target.deleteSync();
+              Link(target.path).createSync(victim.path);
+            }),
+        throwsA(isA<FileSystemException>()));
+    expect(victim.readAsStringSync(), 'untouched');
+  }, skip: !Platform.isLinux);
+
+  test('a single-file grant writes the selected inode in a restricted parent',
+      () {
+    final parent = Directory('${directory.path}/doc/a11ce')
+      ..createSync(recursive: true);
+    final target = File('${parent.path}/report.txt')
+      ..writeAsStringSync('long original content');
+    final original = target.openSync();
+    addTearDown(original.closeSync);
+    expect(Process.runSync('chmod', ['0500', parent.path]).exitCode, 0);
+    try {
+      stageAndPublishDesktopDocument(target.path, 'new',
+          pickedForSave: true, runtimeDirectory: directory.path);
+      expect(original.readSync(64), 'new'.codeUnits);
+      expect(parent.listSync().map((entry) => entry.path), [target.path]);
+    } finally {
+      Process.runSync('chmod', ['0700', parent.path]);
+    }
+    final victim = File('${directory.path}/victim')
+      ..writeAsStringSync('unchanged');
+    expect(
+        () => stageAndPublishDesktopDocument(target.path, 'bad',
+                pickedForSave: true,
+                runtimeDirectory: directory.path, beforePublish: () {
+              target.deleteSync();
+              Link(target.path).createSync(victim.path);
+            }),
+        throwsA(isA<FileSystemException>()));
+    expect(victim.readAsStringSync(), 'unchanged');
+  }, skip: !Platform.isLinux);
+
   test('concurrent exports publish one complete document and remove staging',
       () async {
     final target = File.fromUri(directory.uri.resolve('report.txt'));

@@ -7,16 +7,21 @@ import 'dart:math';
 import 'package:ffi/ffi.dart';
 import 'package:flutter/foundation.dart' show visibleForTesting;
 
-/// Publishes a complete, flushed document only if the selected name is free.
-Future<File> saveDesktopDocument(File file, String text) async {
+/// A Linux save chooser can authorize replacement of an existing document.
+Future<File> saveDesktopDocument(File file, String text,
+    {bool pickedForSave = false}) async {
   final path = file.absolute.path;
-  await Isolate.run(() => stageAndPublishDesktopDocument(path, text));
+  await Isolate.run(() =>
+      stageAndPublishDesktopDocument(path, text, pickedForSave: pickedForSave));
   return file;
 }
 
 @visibleForTesting
 void stageAndPublishDesktopDocument(String path, String text,
-    {void Function()? beforePublish, bool allowAnonymousFile = true}) {
+    {void Function()? beforePublish,
+    bool allowAnonymousFile = true,
+    bool pickedForSave = false,
+    String? runtimeDirectory}) {
   if (path.contains('\x00')) {
     throw FileSystemException('Invalid export path', path);
   }
@@ -28,7 +33,9 @@ void stageAndPublishDesktopDocument(String path, String text,
       _saveWindows(path, data, bytes.length, arena, beforePublish);
     } else {
       _savePosix(path, data, bytes.length, arena, beforePublish,
-          allowAnonymousFile: allowAnonymousFile);
+          allowAnonymousFile: allowAnonymousFile,
+          pickedForSave: pickedForSave,
+          runtimeDirectory: runtimeDirectory);
     }
   });
 }
@@ -60,15 +67,62 @@ void _writePosix(int fd, Pointer<Uint8> data, int length, String path) {
   var offset = 0;
   while (offset < length) {
     final n = write(fd, data + offset, length - offset);
-    if (n <= 0) _posixError('Write staging file', path);
+    if (n <= 0) _posixError('Write document', path);
     offset += n;
   }
-  if (sync(fd) != 0) _posixError('Flush staging file', path);
+  if (sync(fd) != 0) _posixError('Flush document', path);
+}
+
+bool _singleFileGrant(String path, String? runtimeDirectory) {
+  final uid =
+      _libc.lookupFunction<Uint32 Function(), int Function()>('getuid')();
+  final roots = {
+    '/run/user/$uid',
+    runtimeDirectory ?? Platform.environment['XDG_RUNTIME_DIR']
+  };
+  for (final root in roots.whereType<String>()) {
+    if (!root.startsWith('/')) continue;
+    final prefix = '$root/doc/';
+    if (!path.startsWith(prefix)) continue;
+    final parts = path.substring(prefix.length).split('/');
+    if (parts.length == 2 &&
+        RegExp(r'^[A-Za-z0-9_-]+$').hasMatch(parts.first) &&
+        parts.last.isNotEmpty &&
+        parts.last != '.' &&
+        parts.last != '..') {
+      return true;
+    }
+  }
+  return false;
+}
+
+void _writePortalDocument(String path, Pointer<Utf8> target,
+    Pointer<Uint8> data, int length, int noFollow, int closeOnExec) {
+  // A single-file grant permits access to this name only. Pin the file before
+  // truncation so that even a link substituted during the save is refused.
+  const writeCreateNonblock = 0x841; // O_WRONLY | O_CREAT | O_NONBLOCK
+  final fd =
+      _openAt(-1, target, writeCreateNonblock | noFollow | closeOnExec, 0x180);
+  if (fd < 0) _posixError('Open selected document', path);
+  try {
+    if (FileSystemEntity.typeSync('/proc/self/fd/$fd') !=
+        FileSystemEntityType.file) {
+      throw FileSystemException('Expected a regular document', path);
+    }
+    final truncate = _libc.lookupFunction<Int32 Function(Int32, IntPtr),
+        int Function(int, int)>('ftruncate');
+    if (truncate(fd, 0) != 0) _posixError('Truncate selected document', path);
+    _writePosix(fd, data, length, path);
+  } finally {
+    if (_close(fd) != 0) _posixError('Close selected document', path);
+  }
 }
 
 void _savePosix(String path, Pointer<Uint8> data, int length, Arena arena,
     void Function()? beforePublish,
-    {required bool allowAnonymousFile}) {
+    {required bool allowAnonymousFile,
+    required bool pickedForSave,
+    required String? runtimeDirectory}) {
   final parent = File(path).parent;
   final target = path.toNativeUtf8(allocator: arena);
   const privateMode = 0x180; // 0600
@@ -76,7 +130,21 @@ void _savePosix(String path, Pointer<Uint8> data, int length, Arena arena,
   final directoryFlag = Platform.isMacOS ? 0x100000 : (arm ? 0x4000 : 0x10000);
   final noFollow = Platform.isMacOS ? 0x100 : (arm ? 0x8000 : 0x20000);
   final closeOnExec = Platform.isMacOS ? 0x1000000 : 0x80000;
-  if (Platform.isLinux && allowAnonymousFile) {
+  final selected = Platform.isLinux && pickedForSave;
+  if (selected && _singleFileGrant(path, runtimeDirectory)) {
+    beforePublish?.call();
+    _writePortalDocument(path, target, data, length, noFollow, closeOnExec);
+    return;
+  }
+  final existing = selected
+      ? FileSystemEntity.typeSync(path, followLinks: false)
+      : FileSystemEntityType.notFound;
+  if (existing != FileSystemEntityType.notFound &&
+      existing != FileSystemEntityType.file) {
+    throw FileSystemException('Expected a regular document', path);
+  }
+  final replace = existing == FileSystemEntityType.file;
+  if (Platform.isLinux && allowAnonymousFile && !replace) {
     // O_TMPFILE | O_WRONLY: an unnamed private inode on this volume. Closing
     // its only descriptor also cleans up a failed or interrupted export.
     final fd = _openAt(-1, parent.path.toNativeUtf8(allocator: arena),
@@ -137,8 +205,15 @@ void _savePosix(String path, Pointer<Uint8> data, int length, Arena arena,
         Int32 Function(Int32, Pointer<Utf8>, Int32, Pointer<Utf8>, Uint32),
         int Function(int, Pointer<Utf8>, int, Pointer<Utf8>,
             int)>(Platform.isMacOS ? 'renameatx_np' : 'renameat2');
-    // RENAME_EXCL / RENAME_NOREPLACE. An absolute target ignores its dirfd.
-    if (rename(directory, name, -1, target, Platform.isMacOS ? 4 : 1) != 0) {
+    if (replace &&
+        FileSystemEntity.typeSync(path, followLinks: false) !=
+            FileSystemEntityType.file) {
+      throw FileSystemException(
+          'Selected document changed before replacement', path);
+    }
+    // An unoccupied name still requires RENAME_EXCL / RENAME_NOREPLACE.
+    final renameFlags = replace ? 0 : (Platform.isMacOS ? 4 : 1);
+    if (rename(directory, name, -1, target, renameFlags) != 0) {
       _posixError('Publish export', path);
     }
     owned = false;

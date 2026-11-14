@@ -303,6 +303,9 @@ func (s *Server) serve(c net.Conn) {
 			ctx, cancel := singleRequestContext(timed, c)
 			defer cancel()
 			active, err := s.host.setTUNEnabled(ctx, enabled)
+			if ctx.Err() != nil {
+				return // The single-request peer or its deadline has gone away.
+			}
 			if err != nil {
 				reply["reason"] = err.Error()
 			} else {

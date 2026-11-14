@@ -143,6 +143,7 @@ final class DesktopDaemonSupervisor {
   final _proxyRestored = Completer<void>();
   Future<void> get proxyRestored => _proxyRestored.future;
   Process? _child;
+  String? _launchPath;
   DesktopDaemonReady? _endpoint;
   static const _restartLimit = 2;
   int _restarts = 0;
@@ -151,6 +152,33 @@ final class DesktopDaemonSupervisor {
       StreamController<DesktopDaemonInterruption>.broadcast();
 
   int? get processId => _child?.pid;
+  String? get verifiedDaemonPath {
+    final pid = _child?.pid;
+    final launchPath = _launchPath;
+    if (!Platform.isLinux ||
+        pid == null ||
+        launchPath == null ||
+        _endpoint == null ||
+        _closing != null) {
+      return null;
+    }
+    try {
+      // procfs identifies the executable of this ready child, including when
+      // the launch path was a symlink or the binary has since been replaced.
+      final running = Link('/proc/$pid/exe').targetSync();
+      if (!running.startsWith('/') ||
+          !running.endsWith('/netpilot-desktopd') ||
+          RegExp(r'[\x00-\x1f\x7f-\x9f\u2028\u2029\u202a-\u202e\u2066-\u2069]')
+              .hasMatch(running) ||
+          File(launchPath).resolveSymbolicLinksSync() != running) {
+        return null;
+      }
+      return running;
+    } on FileSystemException {
+      return null;
+    }
+  }
+
   DesktopDaemonInterruption? get interruption => _interruption;
   Stream<DesktopDaemonInterruption> get interruptions => _interruptions.stream;
 
@@ -224,8 +252,9 @@ final class DesktopDaemonSupervisor {
     try {
       // The daemon creates and locks its own private per-user XDG/LocalAppData
       // directories, including Windows DACLs. Never pre-create them from Dart.
+      final path = executable ?? locateExecutable();
       child = await Process.start(
-          executable ?? locateExecutable(),
+          path,
           [
             '--print-ready-json',
             '--exit-on-stdin-close',
@@ -242,6 +271,7 @@ final class DesktopDaemonSupervisor {
           ],
           environment: environment);
       _child = child;
+      _launchPath = path;
       final line = Completer<String>();
       final pending = BytesBuilder();
       final stderrDone = child.stderr.listen((bytes) {

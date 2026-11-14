@@ -42,7 +42,7 @@ class _DesktopTrayState extends State<DesktopTray> {
   @override
   void initState() {
     super.initState();
-    widget.window.listen(_action);
+    widget.window.listen(_action, onHandoffLimit: _handoffLimit);
     widget.home.presentationChanges.addListener(_publish);
   }
 
@@ -139,6 +139,13 @@ class _DesktopTrayState extends State<DesktopTray> {
 
   Future<void> _action(String action) async {
     if (!mounted || _quitting) return;
+    if (action == 'tray_host_unknown') {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text(_strings.isZh
+              ? '托盘未响应。再次关闭窗口以重试，或按 Ctrl+Q 退出。'
+              : 'The system tray did not respond. Close the window to retry, or press Ctrl+Q to quit.')));
+      return;
+    }
     if (action == 'quit' || action == 'end_session') {
       if (action == 'quit' &&
           widget.home.state.profileEditor.hasUnsavedChanges) {
@@ -191,6 +198,21 @@ class _DesktopTrayState extends State<DesktopTray> {
       _busy = false;
       _publish();
     }
+  }
+
+  void _handoffLimit(bool rejectedDrop) {
+    if (!mounted) return;
+    final zh = _strings.isZh;
+    final message = rejectedDrop
+        ? (zh
+            ? '请每次最多拖入 16 个文件，路径总计不超过 64 KiB。'
+            : 'Drop up to 16 files at a time, with paths totaling at most 64 KiB.')
+        : (zh
+            ? '最多可排队 16 个文件，已跳过多余文件。'
+            : 'Up to 16 files can be queued. Extra files were skipped.');
+    ScaffoldMessenger.of(context)
+      ..clearSnackBars()
+      ..showSnackBar(SnackBar(content: Text(message)));
   }
 
   Future<bool> _confirmDraftQuit() async {

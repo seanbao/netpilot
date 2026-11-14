@@ -103,6 +103,7 @@ class _Proxy implements DesktopProxyController {
       bool tunActive = false,
       bool tunEnabled = false,
       bool? tunAvailable = false,
+      this.verifiedDaemonPath,
       String? tunReason = 'requires_elevation'})
       : latestSnapshot = DesktopProxySnapshot.decode(
             Uint8List.fromList(utf8.encode(jsonEncode({
@@ -120,6 +121,8 @@ class _Proxy implements DesktopProxyController {
           'upload_bytes': 107,
           'download_bytes': 15500,
         }))));
+  @override
+  final String? verifiedDaemonPath;
   @override
   final DesktopProxySnapshot latestSnapshot;
   @override
@@ -1310,7 +1313,9 @@ void main() {
               expect(tester.takeException(), isNull);
             }
 
-            await show(_Proxy());
+            final customPath =
+                width == 320 ? null : "/tmp/owner's bundle/netpilot-desktopd";
+            await show(_Proxy(verifiedDaemonPath: customPath));
             expect(tester.widget<SwitchListTile>(toggle).onChanged, isNull);
             final restart = find.byKey(const Key('desktop-tun-relaunch-admin'));
             if (platform == TargetPlatform.windows) {
@@ -1353,13 +1358,21 @@ void main() {
               });
               await tester.tap(copy);
               await tester.pump();
-              expect(copied,
-                  'sudo setcap cap_net_admin+ep /opt/netpilot/netpilot-desktopd');
+              final command = customPath == null
+                  ? "sudo setcap cap_net_admin=ep '/opt/netpilot/netpilot-desktopd'"
+                  : r"sudo setcap cap_net_admin=ep '/tmp/owner'\''s bundle/netpilot-desktopd'";
+              expect(copied, command);
+              expect(find.textContaining(command), findsOneWidget);
+              expect(
+                  find.textContaining(language == AppLanguage.zh
+                      ? '重启 NetPilot'
+                      : 'restart NetPilot'),
+                  findsOneWidget);
               expect(find.byType(SnackBar), findsOneWidget);
               messenger.setMockMethodCallHandler(SystemChannels.platform, null);
             }
             final hint = platform == TargetPlatform.linux
-                ? 'setcap cap_net_admin+ep'
+                ? 'setcap cap_net_admin=ep'
                 : language == AppLanguage.zh
                     ? '需要管理员权限'
                     : 'Run as Administrator';

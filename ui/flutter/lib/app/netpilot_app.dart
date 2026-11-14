@@ -85,7 +85,7 @@ class _NetPilotAppState extends State<NetPilotApp> {
     Widget home(VoidCallback? onQuit) => HomeScreen.withController(
           controller: _home,
           androidLaunchHandoffs: widget.androidLaunchHandoffs,
-          desktopLaunchHandoffs: window?.launchHandoffs,
+          desktopWindow: window,
           onQuit: onQuit,
           enableDevelopmentSampleProfile: widget.enableDevelopmentSampleProfile,
         );

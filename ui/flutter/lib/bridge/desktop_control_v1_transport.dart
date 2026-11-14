@@ -184,6 +184,7 @@ final class DesktopProxySnapshot {
 }
 
 abstract interface class DesktopProxyController {
+  String? get verifiedDaemonPath;
   DesktopProxySnapshot? get latestSnapshot;
   Stream<DesktopProxySnapshot> get events;
   DesktopDaemonInterruption? get interruption;
@@ -211,6 +212,8 @@ final class DesktopControlV1Transport
   }
 
   final DesktopDaemonSupervisor supervisor;
+  @override
+  String? get verifiedDaemonPath => supervisor.verifiedDaemonPath;
   late final StreamSubscription<DesktopDaemonInterruption> _interruptions;
   @override
   DesktopDaemonInterruption? get interruption => supervisor.interruption;

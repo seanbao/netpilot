@@ -17,6 +17,7 @@ import '../diagnostics/tunnel_status_refresh_coordinator.dart'
     show tunnelAuthoritySyncBusyPhase;
 import '../diagnostics/connection_readiness.dart';
 import '../profile/profile_lifecycle_page.dart';
+import '../platform/desktop/desktop_window_channel.dart';
 import 'home_controller.dart';
 import 'home_dialogs.dart';
 import 'home_connection_controls.dart';
@@ -32,7 +33,7 @@ class HomeScreen extends StatefulWidget {
     this.controllerFactory,
     this.enableDevelopmentSampleProfile = false,
     this.androidLaunchHandoffs,
-    this.desktopLaunchHandoffs,
+    this.desktopWindow,
     this.onQuit,
   })  : controller = null,
         assert((bridge == null) != (controllerFactory == null));
@@ -42,7 +43,7 @@ class HomeScreen extends StatefulWidget {
       required HomeController this.controller,
       this.enableDevelopmentSampleProfile = false,
       this.androidLaunchHandoffs,
-      this.desktopLaunchHandoffs,
+      this.desktopWindow,
       this.onQuit})
       : bridge = null,
         controllerFactory = null;
@@ -52,7 +53,7 @@ class HomeScreen extends StatefulWidget {
   final HomeController? controller;
   final bool enableDevelopmentSampleProfile;
   final Stream<AndroidLaunchDelivery>? androidLaunchHandoffs;
-  final Stream<AndroidLaunchDelivery>? desktopLaunchHandoffs;
+  final DesktopWindowChannel? desktopWindow;
   final VoidCallback? onQuit;
 
   @override
@@ -207,7 +208,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               .openProfileMaintenance(context,
                   creationSource: ProfileCreationSource.subscription,
                   initialSubscription: (url: url, name: name));
-      if (widget.desktopLaunchHandoffs != null) await review;
+      if (widget.desktopWindow != null) await review;
     } else if (handoff case AndroidYamlHandoff(:final name, :final content)) {
       final importing = _controller.pickProfileFile(
         openedFile: (name: name, content: content),
@@ -216,6 +217,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         confirmPreview: (preview) async {
           if (!_currentLaunch(id)) return null;
           final decision = dialogs.confirmProfileImport(preview,
+              remainingFiles: widget.desktopWindow?.remainingFiles,
+              cancelRemaining: widget.desktopWindow?.cancelRemaining,
               authority: _controller.profileMaintenanceChanges,
               canConfirm: () =>
                   _currentLaunch(id) &&
@@ -250,8 +253,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         unawaited(_controller.start());
         // Pausing the desktop stream also defers reading the next file's bytes.
         // Android uses delivery receipts and replaces superseded intents.
-        _launchSubscription = widget.desktopLaunchHandoffs
-                ?.asyncMap(_receiveLaunch)
+        _launchSubscription = widget.desktopWindow?.launchHandoffs
+                .asyncMap(_receiveLaunch)
                 .listen(null) ??
             widget.androidLaunchHandoffs?.listen(_receiveLaunch);
       }

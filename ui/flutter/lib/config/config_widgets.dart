@@ -984,12 +984,16 @@ class ImportProfilePreviewDialog extends StatefulWidget {
     required this.profile,
     this.exactDuplicateProfiles = const [],
     this.canConfirm = true,
+    this.remainingFiles = 0,
+    this.cancelRemaining,
     this.androidConnectionOwnerRulesAvailable = false,
   });
 
   final ProfileView profile;
   final List<ProfileSummaryView> exactDuplicateProfiles;
   final bool canConfirm;
+  final int remainingFiles;
+  final VoidCallback? cancelRemaining;
   final bool androidConnectionOwnerRulesAvailable;
 
   @override
@@ -1344,6 +1348,16 @@ class _ImportProfilePreviewDialogState
                   ),
       ),
       actions: [
+        if (widget.remainingFiles > 0 && widget.cancelRemaining != null)
+          TextButton(
+            onPressed: () {
+              widget.cancelRemaining!();
+              Navigator.of(context).pop();
+            },
+            child: Text(t.isZh
+                ? '取消剩余 ${widget.remainingFiles} 个'
+                : 'Cancel remaining (${widget.remainingFiles})'),
+          ),
         Semantics(
           identifier: importProfilePreviewCancelSemanticsIdentifier,
           child: TextButton(

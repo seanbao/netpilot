@@ -57,8 +57,8 @@ class _DesktopNetPilotAppState extends State<DesktopNetPilotApp> {
     }
     _lifecycle = AppLifecycleListener(
         onExitRequested: () async {
-          await _transport.dispose();
-          return AppExitResponse.exit;
+          unawaited(_window.requestQuit());
+          return AppExitResponse.cancel;
         },
         onDetach: () => unawaited(_transport.dispose()));
   }

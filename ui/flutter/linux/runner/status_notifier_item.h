@@ -18,6 +18,8 @@ struct TrayState {
 };
 
 using TrayAction = void (*)(GApplication*, const char*);
+enum class TrayHost { available, unavailable, unknown };
+using TrayHostChanged = void (*)(GApplication*, TrayHost);
 struct TrayExport;
 struct StatusNotifierItem {
   TrayExport* exported;
@@ -30,11 +32,11 @@ struct StatusNotifierItem {
 
 void status_notifier_item_start(StatusNotifierItem* item, GApplication* app,
                                 TrayAction action = nullptr,
-                                void (*watcher_lost)(GApplication*) = nullptr);
+                                TrayHostChanged host_changed = nullptr);
 void status_notifier_item_update(StatusNotifierItem* item,
                                  const TrayState& state);
-bool status_notifier_item_has_watcher(const StatusNotifierItem* item);
-bool status_notifier_item_can_hide(const StatusNotifierItem* item);
+TrayHost status_notifier_item_host(const StatusNotifierItem* item);
+void status_notifier_item_refresh_host(const StatusNotifierItem* item);
 void status_notifier_item_stop(StatusNotifierItem* item);
 
 #endif  // NETPILOT_STATUS_NOTIFIER_ITEM_H_

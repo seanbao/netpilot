@@ -9,7 +9,6 @@ constexpr char kMenu[] = "com.canonical.dbusmenu";
 constexpr char kItem[] = "org.kde.StatusNotifierItem";
 constexpr char kWatcher[] = "org.kde.StatusNotifierWatcher";
 std::vector<std::string> actions;
-int host_losses = 0;
 
 struct Watcher {
   GDBusMethodInvocation* pending = nullptr;
@@ -203,13 +202,14 @@ int main() {
   Reply pending_menu, pending_item;
   {
     StatusNotifierItem tray = {};
-    status_notifier_item_start(
-        &tray, app,
-        [](GApplication*, const char* action) { actions.emplace_back(action); },
-        [](GApplication*) { ++host_losses; });
+    status_notifier_item_start(&tray, app,
+                               [](GApplication*, const char* action) {
+                                 actions.emplace_back(action);
+                               });
     g_assert_cmpuint(tray.object_id, !=, 0);
     g_assert_cmpuint(tray.menu_id, !=, 0);
-    g_assert_false(status_notifier_item_has_watcher(&tray));
+    auto host = [&] { return status_notifier_item_host(&tray); };
+    g_assert_true(host() == TrayHost::unknown);
     Watcher mock;
     guint object = export_watcher(tray.connection, &mock);
     g_assert_cmpuint(object, !=, 0);
@@ -220,7 +220,7 @@ int main() {
     };
     guint watcher = own();
     wait_for([&] { return mock.pending != nullptr; });
-    g_assert_false(status_notifier_item_has_watcher(&tray));
+    g_assert_true(host() == TrayHost::unknown);
     g_dbus_method_invocation_return_dbus_error(g_steal_pointer(&mock.pending),
                                                "org.kde.Error.Rejected",
                                                "Fixture registration failure");
@@ -229,8 +229,8 @@ int main() {
     wait_for([&] { return mock.pending != nullptr; });
     g_dbus_method_invocation_return_value(g_steal_pointer(&mock.pending),
                                           nullptr);
-    wait_for([&] { return mock.queries > 0; });
-    g_assert_false(status_notifier_item_has_watcher(&tray));
+    wait_for(
+        [&] { return mock.queries > 0 && host() == TrayHost::unavailable; });
     auto set_host = [&](bool hosted) {
       mock.hosted = hosted;
       g_dbus_connection_emit_signal(tray.connection, nullptr,
@@ -240,15 +240,13 @@ int main() {
                                     nullptr, nullptr);
     };
     set_host(true);
-    wait_for([&] { return status_notifier_item_has_watcher(&tray); });
+    wait_for([&] { return host() == TrayHost::available; });
     set_host(false);
-    wait_for([&] { return host_losses == 1; });
-    g_assert_false(status_notifier_item_has_watcher(&tray));
+    wait_for([&] { return host() == TrayHost::unavailable; });
     set_host(true);
-    wait_for([&] { return status_notifier_item_has_watcher(&tray); });
+    wait_for([&] { return host() == TrayHost::available; });
     g_bus_unown_name(watcher);
-    wait_for([&] { return host_losses == 2; });
-    g_assert_false(status_notifier_item_has_watcher(&tray));
+    wait_for([&] { return host() == TrayHost::unavailable; });
     check_menu(tray.connection, &tray);
     actions.clear();
     watcher = own();

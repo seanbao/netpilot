@@ -224,7 +224,7 @@ func (h *Coordinator) load(ctx context.Context, id string, smart *bool, policy s
 		return err
 	}
 	if e.options.TUN && e.tun == nil {
-		if err = e.openTUN(); err != nil {
+		if err = e.openTUN(ctx); err != nil {
 			return errors.New("could not open desktop TUN")
 		}
 	}
@@ -263,7 +263,7 @@ func (h *Coordinator) load(ctx context.Context, id string, smart *bool, policy s
 
 // Route authority is bound to e.in and the loaded artifact. The optional OS
 // listener uses that same tunnel and owns only its device, routes and monitors.
-func (e *engine) openTUN() error {
+func (e *engine) openTUN(ctx context.Context) error {
 	c := buildCapability()
 	device, err := e.tunAdapter.Open(LC.Tun{
 		Enable: true, Stack: C.TunSystem, Device: "NetPilot", MTU: c.Tun.Mtu,
@@ -273,10 +273,15 @@ func (e *engine) openTUN() error {
 		Inet6Address:        []netip.Prefix{desktopTunIPv6},
 		DNSHijack:           []string{"any:53"},
 	})
-	if err == nil {
-		e.tun = device
+	if err != nil {
+		return errors.New("open_failed")
 	}
-	return err
+	// Open owns the routes until this commit point under Coordinator.mu.
+	if err := ctx.Err(); err != nil {
+		return errors.Join(err, device.Close())
+	}
+	e.tun = device
+	return nil
 }
 
 func (h *Coordinator) stop(ctx context.Context) error {

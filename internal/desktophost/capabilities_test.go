@@ -17,6 +17,7 @@ import (
 	"reflect"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	LC "github.com/metacubex/mihomo/listener/config"
@@ -79,6 +80,63 @@ type testTun struct {
 	closes   int
 	fail     bool
 	closeErr error
+}
+
+type openingTun struct {
+	testTun
+	opened  chan struct{}
+	release chan struct{}
+	routed  bool
+}
+
+func (d *openingTun) Open(config LC.Tun) (io.Closer, error) {
+	d.routed = config.AutoRoute
+	close(d.opened)
+	<-d.release
+	return d, nil
+}
+
+func (d *openingTun) Close() error {
+	d.routed = false
+	return d.testTun.Close()
+}
+
+func TestAbandonedTUNRollsBackAfterOpen(t *testing.T) {
+	for _, reason := range []string{"disconnect", "deadline"} {
+		t.Run(reason, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				server, peer := net.Pipe()
+				defer server.Close()
+				defer peer.Close()
+				parent, stop := context.WithTimeout(t.Context(), time.Minute)
+				defer stop()
+				ctx, cancel := singleRequestContext(parent, server)
+				defer cancel()
+				d := &openingTun{testTun: testTun{tunCapability: tunCapability{true, "ready"}},
+					opened: make(chan struct{}), release: make(chan struct{})}
+				h := &Coordinator{engine: engine{in: &ingress{}, tunAdapter: d}, changed: make(chan struct{})}
+				done := make(chan error, 1)
+				go func() {
+					_, err := h.setTUNEnabled(ctx, true)
+					done <- err
+				}()
+				<-d.opened
+				if !d.routed {
+					t.Fatal("fixture did not acquire the requested routes")
+				}
+				if reason == "disconnect" {
+					peer.Close()
+				}
+				<-ctx.Done()
+				close(d.release)
+				if err := <-done; !errors.Is(err, ctx.Err()) || d.closes != 1 || d.routed ||
+					h.engine.tun != nil || h.engine.options.TUN {
+					t.Fatalf("abandoned open: err=%v closes=%d routed=%t engine=%v enabled=%t",
+						err, d.closes, d.routed, h.engine.tun, h.engine.options.TUN)
+				}
+			})
+		})
+	}
 }
 
 func (t *testTun) Readiness() tunCapability { return t.tunCapability }

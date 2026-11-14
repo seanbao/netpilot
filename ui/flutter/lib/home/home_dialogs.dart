@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/material.dart';
 
 import '../app/netpilot_theme.dart';
@@ -52,10 +53,14 @@ class HomeDialogs {
     ProfileImportPreviewResult preview, {
     Listenable? authority,
     bool Function()? canConfirm,
+    ValueListenable<int>? remainingFiles,
+    VoidCallback? cancelRemaining,
   }) {
     Widget dialog() => ImportProfilePreviewDialog(
           profile: preview.profile,
           canConfirm: canConfirm?.call() ?? true,
+          remainingFiles: remainingFiles?.value ?? 0,
+          cancelRemaining: cancelRemaining,
           exactDuplicateProfiles: preview.exactContentMatches,
           androidConnectionOwnerRulesAvailable:
               androidConnectionOwnerRulesAvailable?.call() ?? false,
@@ -63,10 +68,11 @@ class HomeDialogs {
     return _showDialog<ProfileImportDecision>(
       context: context,
       scrollableContent: true,
-      builder: (_) => authority == null
+      builder: (_) => authority == null && remainingFiles == null
           ? dialog()
           : ListenableBuilder(
-              listenable: authority, builder: (_, __) => dialog()),
+              listenable: Listenable.merge([authority, remainingFiles]),
+              builder: (_, __) => dialog()),
     );
   }
 

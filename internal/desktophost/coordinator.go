@@ -120,8 +120,8 @@ func (h *Coordinator) setTUNEnabled(ctx context.Context, enabled bool) (bool, er
 			return false, err
 		}
 		if e.in != nil && e.tun == nil {
-			if err := e.openTUN(); err != nil {
-				return false, errors.New("open_failed")
+			if err := e.openTUN(ctx); err != nil {
+				return false, err
 			}
 		}
 	} else if e.tun != nil {

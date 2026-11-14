@@ -15,7 +15,7 @@ LAUNCHER = """[Desktop Entry]
 Type=Application
 Name=NetPilot
 DBusActivatable=true
-Exec=/usr/bin/gapplication launch {app_id} %U
+Exec=/usr/bin/netpilot %U
 MimeType=x-scheme-handler/clash;x-scheme-handler/netpilot;application/x-yaml;text/yaml;
 Icon=netpilot
 Terminal=false
@@ -102,7 +102,7 @@ def main() -> None:
         (binaries / "netpilot").symlink_to("/opt/netpilot/netpilot")
         desktop = root / "usr/share/applications" / launcher_filename(bundle / "netpilot")
         desktop.parent.mkdir(parents=True)
-        desktop.write_text(LAUNCHER.format(app_id=desktop.stem))
+        desktop.write_text(LAUNCHER)
         service = root / "usr/share/dbus-1/services" / f"{desktop.stem}.service"
         service.parent.mkdir(parents=True)
         service.write_text(f"[D-BUS Service]\nName={desktop.stem}\nExec=/usr/bin/netpilot --gapplication-service\n")

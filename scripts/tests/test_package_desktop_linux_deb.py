@@ -42,6 +42,8 @@ class DesktopPackageTest(unittest.TestCase):
                     deb.binary_dependencies(self.work, self.root)
 
     def test_launcher_filename_matches_gtk_application_and_rejects_old_runner(self):
+        self.assertIn("DBusActivatable=true", deb.LAUNCHER.splitlines())
+        self.assertIn("Exec=/usr/bin/netpilot %U", deb.LAUNCHER.splitlines())
         runner = self.bundle / "netpilot"
         runner.write_bytes(b"\0app.netpilot.NetPilot\0")
         self.assertEqual(deb.launcher_filename(runner), "app.netpilot.NetPilot.desktop")

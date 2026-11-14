@@ -1,6 +1,9 @@
 import 'dart:async';
+import 'dart:collection';
 import 'dart:convert';
 import 'dart:io';
+
+import 'package:flutter/foundation.dart';
 
 import '../../bridge/android_launch_handoff.dart';
 import '../../bridge/control_v1_profile_file_adapter.dart'
@@ -128,28 +131,71 @@ class DesktopWindowChannel {
   final Future<void> Function()? beforeEndSession;
   final Future<void> Function(bool)? pauseProxyForElevation;
   final Future<AndroidLaunchHandoff?> Function(String) parseHandoff;
-  final _arguments = StreamController<List<String>>();
+  static const maxQueuedFiles = 16;
+  final _pending = Queue<String>();
+  final _remaining = ValueNotifier<int>(0);
+  ValueListenable<int> get remainingFiles => _remaining;
+  Completer<void>? _arrival;
+  bool _active = false;
+  bool _disposed = false;
   int _nextId = 0;
   Future<void>? _quitting;
   Future<bool>? _elevating;
+  Future<void> Function(String)? _trayAction;
 
-  late final Stream<AndroidLaunchDelivery> launchHandoffs =
-      _arguments.stream.asyncExpand((args) async* {
-    for (final arg in args) {
-      final handoff = await parseHandoff(arg);
-      if (handoff != null) yield (handoffId: ++_nextId, handoff: handoff);
+  Future<void> requestQuit() async => _trayAction?.call('quit');
+
+  late final Stream<AndroidLaunchDelivery> launchHandoffs = _readHandoffs();
+
+  Stream<AndroidLaunchDelivery> _readHandoffs() async* {
+    while (!_disposed) {
+      if (_pending.isEmpty) {
+        _arrival = Completer<void>();
+        await _arrival!.future;
+        continue;
+      }
+      final arg = _pending.removeFirst();
+      _active = true;
+      _remaining.value = _pending.length;
+      try {
+        final handoff = await parseHandoff(arg);
+        if (!_disposed && handoff != null) {
+          // The home screen pauses here until the current review finishes.
+          yield (handoffId: ++_nextId, handoff: handoff);
+        }
+      } finally {
+        _active = false;
+      }
     }
-  });
+  }
 
-  void listen(Future<void> Function(String) onTrayAction) {
+  void cancelRemaining() {
+    _pending.clear();
+    _remaining.value = 0;
+  }
+
+  void listen(Future<void> Function(String) onTrayAction,
+      {void Function(bool rejectedDrop)? onHandoffLimit}) {
+    _trayAction = onTrayAction;
     transport.listen((method, args) async {
-      if (method == 'launchHandoff' &&
-          args is List &&
-          args.every((v) => v is String)) {
-        _arguments.add(args.cast<String>());
+      if (method == 'launchHandoff' && args is List && !_disposed) {
+        final room = maxQueuedFiles - _pending.length - (_active ? 1 : 0);
+        final accepted = args.take(room);
+        if (accepted.any((arg) => arg is! String)) return;
+        _pending.addAll(
+            accepted.cast<String>().where((arg) => arg.length <= 16 * 1024));
+        _remaining.value = _pending.length;
+        if (_pending.isNotEmpty) {
+          _arrival?.complete();
+          _arrival = null;
+        }
+        if (args.length > room) onHandoffLimit?.call(false);
+      } else if (method == 'dropRejected') {
+        onHandoffLimit?.call(true);
       } else if (method == 'trayAction' &&
           (args == 'toggle_connection' ||
               args == 'toggle_system_proxy' ||
+              args == 'tray_host_unknown' ||
               args == 'quit' ||
               args == 'end_session')) {
         await onTrayAction(args as String);
@@ -202,7 +248,12 @@ class DesktopWindowChannel {
   }
 
   void dispose() {
+    _trayAction = null;
     transport.listen(null);
-    unawaited(_arguments.close());
+    _disposed = true;
+    _pending.clear();
+    _arrival?.complete();
+    _arrival = null;
+    _remaining.dispose();
   }
 }

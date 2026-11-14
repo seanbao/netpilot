@@ -22,10 +22,13 @@ struct _MyApplication {
   GtkFileChooserNative* chooser;
   FlMethodCall* chooser_call;
   FlValue* pending_args;
+  gboolean drop_rejected;
   gboolean dart_ready;
   gboolean system_proxy;
   gboolean minimized;
   gboolean close_to_tray;
+  gboolean checking_tray_close;
+  gboolean pending_quit;
   gboolean hidden_to_tray;
   gboolean quitting;
   gboolean maximized;
@@ -138,22 +141,11 @@ static void quit_application(MyApplication* self) {
   g_application_quit(G_APPLICATION(self));
 }
 
-static gboolean delete_event(GtkWindow* window, GdkEvent*,
-                             MyApplication* self) {
-  if (self->close_to_tray && !self->quitting &&
-      status_notifier_item_can_hide(&self->tray)) {
-    self->hidden_to_tray = TRUE;
-    gtk_widget_hide(GTK_WIDGET(window));
-    return TRUE;
-  }
-  return FALSE;
-}
-
 static void tray_action(GApplication* application, const char* action) {
   auto* self = MY_APPLICATION(application);
   if (self->quitting) return;
   if (!self->dart_ready) {
-    if (g_str_equal(action, "quit")) quit_application(self);
+    if (g_str_equal(action, "quit")) self->pending_quit = TRUE;
     return;
   }
   g_autoptr(FlValue) value = fl_value_new_string(action);
@@ -161,8 +153,44 @@ static void tray_action(GApplication* application, const char* action) {
                                   nullptr, nullptr);
 }
 
+static void tray_host_changed(GApplication* app, TrayHost host) {
+  auto* self = MY_APPLICATION(app);
+  if (self->quitting || !self->window) return;
+  if (self->hidden_to_tray && host != TrayHost::available)
+    g_application_activate(app);
+  if (!self->checking_tray_close) return;
+  self->checking_tray_close = FALSE;
+  if (host == TrayHost::unknown) {
+    tray_action(app, "tray_host_unknown");
+    status_notifier_item_refresh_host(&self->tray);
+  } else if (self->close_to_tray && host == TrayHost::available) {
+    self->hidden_to_tray = TRUE;
+    gtk_widget_hide(GTK_WIDGET(self->window));
+  } else {
+    tray_action(app, "quit");
+  }
+}
+
+static gboolean delete_event(GtkWindow*, GdkEvent*, MyApplication* self) {
+  if (self->quitting) return FALSE;
+  if (self->close_to_tray &&
+      status_notifier_item_host(&self->tray) != TrayHost::unavailable) {
+    self->checking_tray_close = TRUE;
+    status_notifier_item_refresh_host(&self->tray);
+  } else {
+    tray_action(G_APPLICATION(self), "quit");
+  }
+  return TRUE;
+}
+
 static void forward_handoffs(MyApplication* self) {
-  if (!self->dart_ready || !self->pending_args) return;
+  if (!self->dart_ready) return;
+  if (self->drop_rejected) {
+    self->drop_rejected = FALSE;
+    fl_method_channel_invoke_method(self->channel, "dropRejected", nullptr,
+                                    nullptr, nullptr, nullptr);
+  }
+  if (!self->pending_args) return;
   g_autoptr(FlValue) args = g_steal_pointer(&self->pending_args);
   fl_method_channel_invoke_method(self->channel, "launchHandoff", args, nullptr,
                                   nullptr, nullptr);
@@ -174,8 +202,16 @@ static bool yaml_filename(const gchar* name) {
                  !g_ascii_strcasecmp(ext, ".yml"));
 }
 
+constexpr gsize kMaxHandoffFiles = 16;
+constexpr gint kMaxDropBytes = 64 * 1024;
+
 static void queue_handoff(MyApplication* self, const gchar* arg) {
   if (!self->pending_args) self->pending_args = fl_value_new_list();
+  if (fl_value_get_length(self->pending_args) >= kMaxHandoffFiles ||
+      strlen(arg) > kMaxDropBytes) {
+    self->drop_rejected = TRUE;
+    return;
+  }
   fl_value_append_take(self->pending_args, fl_value_new_string(arg));
 }
 
@@ -190,7 +226,17 @@ static gboolean drag_drop(GtkWidget* widget, GdkDragContext* drag, gint, gint,
 static void drag_data_received(GtkWidget*, GdkDragContext* drag, gint, gint,
                                GtkSelectionData* data, guint, guint time,
                                MyApplication* self) {
-  g_auto(GStrv) uris = gtk_selection_data_get_uris(data);
+  const gint bytes = gtk_selection_data_get_length(data);
+  g_auto(GStrv) uris = bytes > 0 && bytes <= kMaxDropBytes
+                           ? gtk_selection_data_get_uris(data)
+                           : nullptr;
+  if (bytes > kMaxDropBytes ||
+      (uris && g_strv_length(uris) > kMaxHandoffFiles)) {
+    gtk_drag_finish(drag, FALSE, FALSE, time);
+    self->drop_rejected = TRUE;
+    forward_handoffs(self);
+    return;
+  }
   bool accepted = false;
   for (gchar** uri = uris; uri && *uri; ++uri) {
     if (strpbrk(*uri, "?#")) continue;
@@ -254,6 +300,7 @@ static void choose_file(MyApplication* self, FlMethodCall* call, bool save) {
   auto* chooser = GTK_FILE_CHOOSER(self->chooser);
   gtk_file_chooser_set_local_only(chooser, TRUE);
   if (save) {
+    gtk_file_chooser_set_do_overwrite_confirmation(chooser, TRUE);
     const gchar* path = fl_value_get_string(args);
     g_autofree gchar* folder = g_path_get_dirname(path);
     g_autofree gchar* name = g_path_get_basename(path);
@@ -322,6 +369,10 @@ static void window_method(FlMethodChannel*, FlMethodCall* call, gpointer data) {
     fl_method_call_respond_success(call, nullptr, nullptr);
     // Dart installs its incoming handler before publishing the first state.
     self->dart_ready = TRUE;
+    if (self->pending_quit) {
+      self->pending_quit = FALSE;
+      tray_action(G_APPLICATION(self), "quit");
+    }
     forward_handoffs(self);
   } else if (g_str_equal(name, "pickFile") || g_str_equal(name, "saveFile")) {
     choose_file(self, call, g_str_equal(name, "saveFile"));
@@ -341,6 +392,7 @@ static void my_application_activate(GApplication* application) {
   MyApplication* self = MY_APPLICATION(application);
   if (self->quitting) return;
   if (self->window) {
+    self->checking_tray_close = FALSE;
     self->minimized = FALSE;
     self->hidden_to_tray = FALSE;
     gtk_window_deiconify(self->window);
@@ -517,10 +569,7 @@ static void my_application_startup(GApplication* application) {
   G_APPLICATION_CLASS(my_application_parent_class)->startup(application);
   auto* self = MY_APPLICATION(application);
   status_notifier_item_start(&self->tray, application, tray_action,
-                             [](GApplication* app) {
-                               if (MY_APPLICATION(app)->hidden_to_tray)
-                                 g_application_activate(app);
-                             });
+                             tray_host_changed);
   self->sigterm = g_unix_signal_add(SIGTERM, signal_quit, self);
   self->sigint = g_unix_signal_add(SIGINT, signal_quit, self);
 }

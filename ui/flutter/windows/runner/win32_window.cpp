@@ -253,8 +253,16 @@ bool Win32Window::RaiseExisting(const std::vector<std::string>& args) {
 }
 
 void Win32Window::DropFiles(HDROP drop) {
+  if (GlobalSize(reinterpret_cast<HGLOBAL>(drop)) > 64 * 1024) {
+    DragFinish(drop);
+    return;
+  }
   std::vector<std::string> files;
   const UINT count = DragQueryFileW(drop, 0xffffffff, nullptr, 0);
+  if (count > 16) {
+    DragFinish(drop);
+    return;
+  }
   size_t bytes = 0;
   for (UINT i = 0; !quitting_ && i < count && bytes < kMaxLaunchHandoffBytes; ++i) {
     const UINT length = DragQueryFileW(drop, i, nullptr, 0);
