@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:math';
 import 'package:flutter/material.dart';
 import '../app/netpilot_theme.dart';
+import '../bridge/control_v1_transport.dart' show writePlatformClipboardText;
 import '../bridge/models.dart';
 import '../bridge/runtime_dns_models.dart';
 import '../design/connection_controls.dart';
@@ -546,6 +547,32 @@ class _RuntimeDnsDiagnosticsPageState extends State<RuntimeDnsDiagnosticsPage>
                 ])));
   }
 
+  Future<void> _copyHost(String host) async {
+    var copied = false;
+    try {
+      await writePlatformClipboardText(host);
+      copied = true;
+    } catch (_) {
+      // The platform can refuse a clipboard write after losing focus.
+    }
+    if (!mounted) return;
+    final message = copied
+        ? text('已复制域名', 'Hostname copied')
+        : text('未能复制域名', 'Could not copy hostname');
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(message)));
+  }
+
+  Widget _recordList(List<int> indices, {bool compact = false}) =>
+      SliverList.builder(
+        itemCount: indices.length,
+        itemBuilder: (context, position) {
+          final index = indices[position];
+          return _record(_records[index], index, compact: compact);
+        },
+      );
+
   Widget _record(DnsRetainedRecordView record, int index,
       {bool compact = false}) {
     final e = record.facts.event;
@@ -618,16 +645,27 @@ class _RuntimeDnsDiagnosticsPageState extends State<RuntimeDnsDiagnosticsPage>
                       if (!record.eligibleTriggerAt(_now))
                         Text(text('本条不满足当前有限重查的原始触发条件。',
                             'This record does not meet the original bounded-recheck trigger conditions.')),
-                      Align(
-                          alignment: Alignment.centerLeft,
-                          child: TextButton.icon(
-                              key: ValueKey('dns-review-$index'),
-                              onPressed: _canReview(record)
-                                  ? () => _review(record)
-                                  : null,
-                              icon: const Icon(Icons.refresh),
-                              label: Text(
-                                  text('复查此 DNS 记录', 'Review DNS recheck')))),
+                      Row(children: [
+                        Expanded(
+                            child: Align(
+                                alignment: Alignment.centerLeft,
+                                child: TextButton.icon(
+                                    key: ValueKey('dns-review-$index'),
+                                    onPressed: _canReview(record)
+                                        ? () => _review(record)
+                                        : null,
+                                    icon: const Icon(Icons.refresh),
+                                    label: Text(text(
+                                        '复查此 DNS 记录', 'Review DNS recheck'))))),
+                        if (record.host.isNotEmpty && !e.identityOmitted)
+                          IconButton(
+                            tooltip: text('复制域名', 'Copy hostname'),
+                            constraints: const BoxConstraints(
+                                minWidth: 48, minHeight: 48),
+                            onPressed: () => _copyHost(record.host),
+                            icon: const Icon(Icons.copy_outlined, size: 20),
+                          ),
+                      ]),
                       ExpansionTile(
                           key: ValueKey('dns-record-details-$index'),
                           tilePadding: EdgeInsets.zero,
@@ -670,14 +708,139 @@ class _RuntimeDnsDiagnosticsPageState extends State<RuntimeDnsDiagnosticsPage>
     final empty =
         page != null && _records.isEmpty && !_reading && _readError == null;
     final query = _search.text.trim().toLowerCase();
-    final matches = [
-      for (final (i, record) in _records.indexed)
-        if (query.isEmpty || _matchesSearch(record, query)) i,
+    final reviewable = <int>[];
+    final others = <int>[];
+    for (final (i, record) in _records.indexed) {
+      if (query.isNotEmpty && !_matchesSearch(record, query)) continue;
+      (_reviewEligible(record) ? reviewable : others).add(i);
+    }
+    final matchCount = reviewable.length + others.length;
+    final slivers = <Widget>[
+      SliverList.list(children: [
+        ExperienceMessage(
+          icon: Icons.dns_outlined,
+          tone: ExperienceTone.action,
+          title: _profile.sourceName,
+          body: text('最近的解析结果。符合条件的失败可以审阅后重查。',
+              'Recent lookups. Review eligible failures before rechecking.'),
+        ),
+        if (!_owned && (!empty || _command != null)) ...[
+          const SizedBox(height: 12),
+          ExperienceMessage(
+              icon: Icons.history,
+              title: text('当前连接未确认', 'Current connection not confirmed'),
+              body: _command == null
+                  ? text('这里显示保留的历史。核对连接后重新打开本页，再审阅新的重查。',
+                      'Retained history is shown. Check the connection and reopen this page before reviewing a new recheck.')
+                  : text('原重查仍可查询或结束。核对连接后重新打开本页，再审阅新的重查。',
+                      'You can query or end the existing recheck. Check the connection and reopen this page before reviewing a new one.')),
+        ],
+        if (_localTrackingClosed) ...[
+          const SizedBox(height: 12),
+          Text(text('本机跟踪位置已关闭；原重查结果仍未确认，没有取消或重发。',
+              'Local tracking was closed; the original recheck outcome remains unconfirmed. It was not cancelled or resent.')),
+        ],
+        if (_command != null) ...[const SizedBox(height: 12), _operation()],
+        if (_operationError == 'review_expired') ...[
+          const SizedBox(height: 12),
+          ExperienceMessage(
+              icon: Icons.info_outline,
+              title: text('这份审阅已失效', 'This review is no longer valid'),
+              body: text('原失败期限、配置或来源已变化。没有开始新的重查；可重新读取真实记录。',
+                  'The original failure window, configuration or source changed. No new recheck began. You may reload actual records.')),
+        ],
+        if (_reading) const LinearProgressIndicator(),
+        if (_readError != null) ...[
+          const SizedBox(height: 12),
+          ExperienceMessage(
+              icon: Icons.info_outline,
+              tone: ExperienceTone.caution,
+              title:
+                  text('未能完整读取 DNS 记录', 'DNS records could not be fully read'),
+              body: text('已显示的内容仍来自原快照，不代表没有失败。重新读取只读取记录，不重发重查。',
+                  'Displayed content still belongs to the original snapshot and does not establish an absence of failures. Reloading reads records and does not resend a recheck.')),
+        ],
+        if (page != null) ...[
+          const SizedBox(height: 12),
+          if (_records.isNotEmpty)
+            TextField(
+              key: const Key('dns-diagnostics-search'),
+              controller: _search,
+              onChanged: (_) => setState(() {}),
+              textInputAction: TextInputAction.search,
+              autocorrect: false,
+              enableSuggestions: false,
+              enableIMEPersonalizedLearning: false,
+              decoration: InputDecoration(
+                isDense: true,
+                labelText: text('筛选 DNS 记录', 'Filter DNS records'),
+                prefixIcon: const Icon(Icons.search),
+                suffixIcon: _search.text.isEmpty
+                    ? null
+                    : IconButton(
+                        tooltip: text('清除筛选', 'Clear filter'),
+                        onPressed: _clearSearch,
+                        icon: const Icon(Icons.clear)),
+              ),
+            ),
+          if (!empty || page.totalRetainedRecords > 0) ...[
+            const SizedBox(height: 6),
+            Text(text('显示 $matchCount / 共 ${page.totalRetainedRecords} 条',
+                'Showing $matchCount of ${page.totalRetainedRecords} records')),
+            Text(
+                [
+                  if (!page.complete)
+                    text('已读取 ${_records.length} 条',
+                        '${_records.length} loaded'),
+                  targetTimestamp(context, page.snapshotUnixMs),
+                ].join(' · '),
+                style: Theme.of(context).textTheme.bodySmall),
+          ],
+          if (page.facts.retentionSaturated ||
+              page.facts.bufferSnapshotsPartial)
+            Text(text('记录可能因容量或采集范围而不完整，缺失不代表没有问题。',
+                'Capacity or capture limits may leave records incomplete. Missing records do not establish an absence of problems.')),
+          if (empty)
+            ExperienceMessage(
+                icon: Icons.manage_search,
+                title: text('尚无保留的 DNS 记录', 'No retained DNS records'),
+                body: _owned
+                    ? text('在原应用访问后刷新这里的记录。',
+                        'Use the original app, then reload the records.')
+                    : text('核对 VPN 连接并在原应用访问后，再打开本页。',
+                        'Check the VPN, use the original app, then reopen this page.')),
+          if (_records.isNotEmpty && matchCount == 0)
+            ExperienceMessage(
+              icon: Icons.search_off,
+              title: text('没有匹配的 DNS 记录', 'No matching DNS records'),
+              action: TextButton(
+                onPressed: _clearSearch,
+                child: Text(text('清除筛选', 'Clear filter')),
+              ),
+            ),
+        ],
+        if (reviewable.isNotEmpty) ...[
+          const SizedBox(height: 12),
+          ExperienceSectionHeading(
+              text('可审阅的近期失败', 'Recent failures available for review')),
+        ],
+      ]),
+      if (reviewable.isNotEmpty) _recordList(reviewable, compact: true),
+      if (reviewable.isNotEmpty && others.isNotEmpty)
+        SliverList.list(children: [
+          const SizedBox(height: 12),
+          ExperienceSectionHeading(text('其他保留记录', 'Other retained records')),
+        ]),
+      if (others.isNotEmpty) _recordList(others),
+      SliverList.list(children: [
+        if (page != null && page.nextPageToken.isNotEmpty)
+          TextButton(
+              key: const Key('dns-records-more'),
+              onPressed: _reading ? null : () => _read(more: true),
+              child: Text(text('读取更多历史', 'Read more history'))),
+        const SizedBox(height: 24),
+      ]),
     ];
-    final reviewable = <int>{
-      for (final i in matches)
-        if (_reviewEligible(_records[i])) i,
-    };
     return Scaffold(
         appBar: AppBar(title: Text(text('DNS 解析记录', 'DNS records')), actions: [
           IconButton(
@@ -691,141 +854,16 @@ class _RuntimeDnsDiagnosticsPageState extends State<RuntimeDnsDiagnosticsPage>
                 controlsBuilder: widget.connectionControlsBuilder,
                 localOperationInProgress: _acting || _reviewing || _beginning,
                 child: ExperiencePageContent(
-                    child: ListView(
-                        padding: NetPilotLayout.pagePadding,
-                        children: [
-                      ExperienceMessage(
-                        icon: Icons.dns_outlined,
-                        tone: ExperienceTone.action,
-                        title: _profile.sourceName,
-                        body: text('最近的解析结果。符合条件的失败可以审阅后重查。',
-                            'Recent lookups. Review eligible failures before rechecking.'),
-                      ),
-                      if (!_owned && (!empty || _command != null)) ...[
-                        const SizedBox(height: 12),
-                        ExperienceMessage(
-                            icon: Icons.history,
-                            title: text(
-                                '当前连接未确认', 'Current connection not confirmed'),
-                            body: _command == null
-                                ? text('这里显示保留的历史。核对连接后重新打开本页，再审阅新的重查。',
-                                    'Retained history is shown. Check the connection and reopen this page before reviewing a new recheck.')
-                                : text('原重查仍可查询或结束。核对连接后重新打开本页，再审阅新的重查。',
-                                    'You can query or end the existing recheck. Check the connection and reopen this page before reviewing a new one.')),
-                      ],
-                      if (_localTrackingClosed) ...[
-                        const SizedBox(height: 12),
-                        Text(text('本机跟踪位置已关闭；原重查结果仍未确认，没有取消或重发。',
-                            'Local tracking was closed; the original recheck outcome remains unconfirmed. It was not cancelled or resent.')),
-                      ],
-                      if (_command != null) ...[
-                        const SizedBox(height: 12),
-                        _operation()
-                      ],
-                      if (_operationError == 'review_expired') ...[
-                        const SizedBox(height: 12),
-                        ExperienceMessage(
-                            icon: Icons.info_outline,
-                            title: text(
-                                '这份审阅已失效', 'This review is no longer valid'),
-                            body: text('原失败期限、配置或来源已变化。没有开始新的重查；可重新读取真实记录。',
-                                'The original failure window, configuration or source changed. No new recheck began. You may reload actual records.')),
-                      ],
-                      if (_reading) const LinearProgressIndicator(),
-                      if (_readError != null) ...[
-                        const SizedBox(height: 12),
-                        ExperienceMessage(
-                            icon: Icons.info_outline,
-                            tone: ExperienceTone.caution,
-                            title: text('未能完整读取 DNS 记录',
-                                'DNS records could not be fully read'),
-                            body: text('已显示的内容仍来自原快照，不代表没有失败。重新读取只读取记录，不重发重查。',
-                                'Displayed content still belongs to the original snapshot and does not establish an absence of failures. Reloading reads records and does not resend a recheck.')),
-                      ],
-                      if (page != null) ...[
-                        const SizedBox(height: 12),
-                        if (_records.isNotEmpty)
-                          TextField(
-                            key: const Key('dns-diagnostics-search'),
-                            controller: _search,
-                            onChanged: (_) => setState(() {}),
-                            textInputAction: TextInputAction.search,
-                            autocorrect: false,
-                            enableSuggestions: false,
-                            enableIMEPersonalizedLearning: false,
-                            decoration: InputDecoration(
-                              isDense: true,
-                              labelText:
-                                  text('筛选 DNS 记录', 'Filter DNS records'),
-                              prefixIcon: const Icon(Icons.search),
-                              suffixIcon: _search.text.isEmpty
-                                  ? null
-                                  : IconButton(
-                                      tooltip: text('清除筛选', 'Clear filter'),
-                                      onPressed: _clearSearch,
-                                      icon: const Icon(Icons.clear)),
-                            ),
-                          ),
-                        if (!empty || page.totalRetainedRecords > 0) ...[
-                          const SizedBox(height: 6),
-                          Text(text(
-                              '显示 ${matches.length} / 共 ${page.totalRetainedRecords} 条',
-                              'Showing ${matches.length} of ${page.totalRetainedRecords} records')),
-                          Text(
-                              [
-                                if (!page.complete)
-                                  text('已读取 ${_records.length} 条',
-                                      '${_records.length} loaded'),
-                                targetTimestamp(context, page.snapshotUnixMs),
-                              ].join(' · '),
-                              style: Theme.of(context).textTheme.bodySmall),
-                        ],
-                        if (page.facts.retentionSaturated ||
-                            page.facts.bufferSnapshotsPartial)
-                          Text(text('记录可能因容量或采集范围而不完整，缺失不代表没有问题。',
-                              'Capacity or capture limits may leave records incomplete. Missing records do not establish an absence of problems.')),
-                        if (empty)
-                          ExperienceMessage(
-                              icon: Icons.manage_search,
-                              title: text(
-                                  '尚无保留的 DNS 记录', 'No retained DNS records'),
-                              body: _owned
-                                  ? text('在原应用访问后刷新这里的记录。',
-                                      'Use the original app, then reload the records.')
-                                  : text('核对 VPN 连接并在原应用访问后，再打开本页。',
-                                      'Check the VPN, use the original app, then reopen this page.')),
-                        if (_records.isNotEmpty && matches.isEmpty)
-                          ExperienceMessage(
-                            icon: Icons.search_off,
-                            title:
-                                text('没有匹配的 DNS 记录', 'No matching DNS records'),
-                            action: TextButton(
-                              onPressed: _clearSearch,
-                              child: Text(text('清除筛选', 'Clear filter')),
-                            ),
-                          ),
-                      ],
-                      if (reviewable.isNotEmpty) ...[
-                        const SizedBox(height: 12),
-                        ExperienceSectionHeading(text('可审阅的近期失败',
-                            'Recent failures available for review')),
-                        for (final i in reviewable)
-                          _record(_records[i], i, compact: true),
-                        if (reviewable.length < matches.length) ...[
-                          const SizedBox(height: 12),
-                          ExperienceSectionHeading(
-                              text('其他保留记录', 'Other retained records')),
-                        ],
-                      ],
-                      for (final i in matches)
-                        if (!reviewable.contains(i)) _record(_records[i], i),
-                      if (page != null && page.nextPageToken.isNotEmpty)
-                        TextButton(
-                            key: const Key('dns-records-more'),
-                            onPressed:
-                                _reading ? null : () => _read(more: true),
-                            child: Text(text('读取更多历史', 'Read more history'))),
-                      const SizedBox(height: 24),
-                    ])))));
+                    child: CustomScrollView(
+                  key: const Key('dns-records-scroll'),
+                  keyboardDismissBehavior:
+                      ScrollViewKeyboardDismissBehavior.onDrag,
+                  slivers: [
+                    SliverPadding(
+                      padding: NetPilotLayout.pagePadding,
+                      sliver: SliverMainAxisGroup(slivers: slivers),
+                    )
+                  ],
+                )))));
   }
 }

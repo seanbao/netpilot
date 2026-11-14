@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'package:fixnum/fixnum.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:netpilot/activity/runtime_dns_diagnostics_page.dart';
 import 'package:netpilot/app/netpilot_theme.dart';
@@ -278,6 +279,55 @@ List<pb.RuntimeDNSRetainedRecord> recordsWithObscuredFailure(DnsHost host) => [
 
 void main() {
   setUpAll(loadProductTestFonts);
+  testWidgets(
+      'DNS records build on demand, filter, and copy the displayed hostname',
+      (tester) async {
+    viewport(tester);
+    final host = DnsHost();
+    host.records = List.generate(
+        150,
+        (i) => record(host.now,
+            host: 'host-$i.test',
+            operation: 'dns:$i',
+            outcome: i.isEven ? 'failed' : 'resolved'));
+    final writes = <String>[];
+    final messenger = tester.binding.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+      if (call.method == 'Clipboard.setData') {
+        writes.add(call.arguments['text'] as String);
+      }
+      return null;
+    });
+    addTearDown(() =>
+        messenger.setMockMethodCallHandler(SystemChannels.platform, null));
+    await open(tester, host);
+    final scroll = tester
+        .widget<CustomScrollView>(find.byKey(const Key('dns-records-scroll')));
+    expect(scroll.keyboardDismissBehavior,
+        ScrollViewKeyboardDismissBehavior.onDrag);
+    expect(find.byKey(const ValueKey('dns-record-0')), findsOneWidget);
+    expect(find.byKey(const ValueKey('dns-record-148')), findsNothing);
+    expect(find.byKey(const ValueKey('dns-record-149')), findsNothing);
+    expect(find.text('Showing 150 of 150 records'), findsOneWidget);
+    await tester.enterText(
+        find.byKey(const Key('dns-diagnostics-search')), 'HOST-149');
+    await tester.pumpAndSettle();
+    expect(find.text('Showing 1 of 150 records'), findsOneWidget);
+    final row = find.byKey(const ValueKey('dns-record-149'));
+    final copy =
+        find.descendant(of: row, matching: find.byTooltip('Copy hostname'));
+    await tester.ensureVisible(copy);
+    await tester.pumpAndSettle();
+    final size = tester.getSize(copy);
+    expect(size.width, greaterThanOrEqualTo(48));
+    expect(size.height, greaterThanOrEqualTo(48));
+    await tester.tap(copy);
+    await tester.pumpAndSettle();
+    expect(writes, ['host-149.test']);
+    expect(find.text('Hostname copied'), findsOneWidget);
+    expect(host.reads, [null]);
+    expect(host.begins, 0);
+  });
   for (final size in [const Size(360, 640), const Size(1070, 760)]) {
     for (final scale in [1.0, 1.3]) {
       for (final language in AppLanguage.values) {
@@ -762,7 +812,8 @@ void main() {
     await tap(tester, const Key('dns-records-more'));
     expect(h.reads, [null, 'dns-next']);
     expect(find.text('foreign.example'), findsNothing);
-    await tester.drag(find.byType(ListView).first, const Offset(0, 1000));
+    await tester.drag(
+        find.byKey(const Key('dns-records-scroll')), const Offset(0, 1000));
     await tester.pumpAndSettle();
     expect(find.text('DNS records could not be fully read'), findsOneWidget);
     expect(h.begins, 0);

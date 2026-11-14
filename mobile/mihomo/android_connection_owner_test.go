@@ -83,6 +83,69 @@ func TestUDPOwnerAlwaysRechecksReassignedTuple(t *testing.T) {
 	}
 }
 
+func TestOwnerBurstWaitsForAvailableBinderSlots(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		useOwnerSlotsInTestBubble(t)
+		var active, peak atomic.Int32
+		p := installOwnerTestPlatform(t, func() *ConnectionOwner {
+			n := active.Add(1)
+			for old := peak.Load(); old < n && !peak.CompareAndSwap(old, n); old = peak.Load() {
+			}
+			time.Sleep(2 * time.Millisecond)
+			active.Add(-1)
+			return &ConnectionOwner{UID: 42}
+		})
+		var workers sync.WaitGroup
+		for i := range 24 {
+			workers.Go(func() {
+				if uid, _ := lookupTestOwner(C.TCP, uint16(1000+i)); uid != 42 {
+					t.Errorf("burst tuple %d owner = %d", i, uid)
+				}
+			})
+		}
+		workers.Wait()
+		if peak.Load() != 8 || p.calls.Load() != 24 {
+			t.Fatalf("peak active = %d, calls = %d", peak.Load(), p.calls.Load())
+		}
+	})
+}
+
+func TestOwnerSlotWaitSharesLookupDeadline(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		useOwnerSlotsInTestBubble(t)
+		p := installOwnerTestPlatform(t, func() *ConnectionOwner {
+			time.Sleep(80 * time.Millisecond)
+			return &ConnectionOwner{UID: 42}
+		})
+		var workers sync.WaitGroup
+		for i := range 8 {
+			workers.Go(func() { lookupTestOwner(C.UDP, uint16(1000+i)) })
+		}
+		synctest.Wait()
+		start := time.Now()
+		if uid, _ := lookupTestOwner(C.UDP, 2000); uid != 0 || time.Since(start) != androidOwnerTimeout {
+			t.Fatalf("queued owner = %d after %s", uid, time.Since(start))
+		}
+		if p.calls.Load() != 9 || len(androidConnectionOwnerSlots) != 1 {
+			t.Fatal("timed-out Binder call lost its slot")
+		}
+		workers.Wait()
+		time.Sleep(80 * time.Millisecond)
+		synctest.Wait()
+		if len(androidConnectionOwnerSlots) != 0 {
+			t.Fatal("completed Binder call retained its slot")
+		}
+	})
+}
+
+// The virtual clock advances only when every blocked channel belongs to the bubble.
+func useOwnerSlotsInTestBubble(t *testing.T) {
+	t.Helper()
+	original := androidConnectionOwnerSlots
+	androidConnectionOwnerSlots = make(chan struct{}, cap(original))
+	t.Cleanup(func() { androidConnectionOwnerSlots = original })
+}
+
 func TestStalledUDPOwnerExpiresWithoutReleasingBinderSlot(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		first, second := make(chan struct{}), make(chan struct{})

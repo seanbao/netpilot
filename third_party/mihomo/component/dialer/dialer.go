@@ -31,6 +31,14 @@ var (
 
 type dialDestinationGuardKey struct{}
 
+type ipv6DNSUpstreamKey struct{}
+
+// WithIPv6DNSUpstream carries the exact literal through a DNS-selected adapter.
+// Its proxy server and any recursive hostname lookups retain their own dial policy.
+func WithIPv6DNSUpstream(ctx context.Context, upstream netip.AddrPort) context.Context {
+	return context.WithValue(ctx, ipv6DNSUpstreamKey{}, upstream.String())
+}
+
 // WithDialDestinationGuard restricts sockets for an ingress and remains in
 // effect alongside any route-specific destination guard.
 func WithDialDestinationGuard(ctx context.Context, guard ResolvedDestinationGuard) context.Context {
@@ -72,7 +80,7 @@ func DialContext(ctx context.Context, network, address string, options ...Option
 		network = fmt.Sprintf("%s%d", network, opt.network)
 	}
 
-	ips, port, err := parseAddr(ctx, network, address, opt.resolver)
+	ips, port, err := parseAddr(ctx, network, address, opt)
 	if err != nil {
 		return nil, err
 	}
@@ -100,6 +108,9 @@ func DialContext(ctx context.Context, network, address string, options ...Option
 
 func ListenPacket(ctx context.Context, network, address string, rAddrPort netip.AddrPort, options ...Option) (net.PacketConn, error) {
 	opt := applyOptions(options...)
+	if network == "udp" && opt.allowIPv6Literal && rAddrPort.Addr().Unmap().Is6() {
+		network = "udp6"
+	}
 
 	lc := &net.ListenConfig{}
 	if opt.addrReuse {
@@ -403,12 +414,19 @@ type dialResult struct {
 	isPrimary bool
 }
 
-func parseAddr(ctx context.Context, network, address string, preferResolver resolver.Resolver) ([]netip.Addr, string, error) {
+func parseAddr(ctx context.Context, network, address string, opt option) ([]netip.Addr, string, error) {
 	host, port, err := net.SplitHostPort(address)
 	if err != nil {
 		return nil, "-1", err
 	}
 
+	upstream, _ := ctx.Value(ipv6DNSUpstreamKey{}).(string)
+	if (opt.allowIPv6Literal || address == upstream) && network != "tcp4" && network != "udp4" {
+		if ip, err := netip.ParseAddr(host); err == nil && ip.Unmap().Is6() {
+			return []netip.Addr{ip}, port, nil
+		}
+	}
+	preferResolver := opt.resolver
 	if preferResolver == nil {
 		preferResolver = resolver.ProxyServerHostResolver
 	}

@@ -7,6 +7,7 @@ import (
 
 type dnsPolicy interface {
 	Match(domain string) []dnsClient
+	forEachClientList(func([]dnsClient))
 }
 
 type domainTriePolicy struct {
@@ -24,6 +25,20 @@ func (p domainTriePolicy) Match(domain string) []dnsClient {
 type domainMatcherPolicy struct {
 	matcher    C.DomainMatcher
 	dnsClients []dnsClient
+}
+
+func (p domainTriePolicy) forEachClientList(visit func([]dnsClient)) {
+	if p.IsEmpty() {
+		return
+	}
+	p.Foreach(func(_ string, clients []dnsClient) bool {
+		visit(clients)
+		return true
+	})
+}
+
+func (p domainMatcherPolicy) forEachClientList(visit func([]dnsClient)) {
+	visit(p.dnsClients)
 }
 
 func (p domainMatcherPolicy) Match(domain string) []dnsClient {

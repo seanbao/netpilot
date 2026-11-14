@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/netip"
+	"reflect"
 	"sync"
 	"time"
 
@@ -45,7 +46,7 @@ type Resolver struct {
 	fallbackDomainFilters []C.DomainMatcher
 	fallbackIPFilters     []C.IpMatcher
 	fallbackLazyQuery     bool
-	group                 singleflight.Group[*D.Msg]
+	group                 *singleflight.Group[*D.Msg] // belongs to the current cache generation
 	cache                 dnsCache
 	cacheWriteMu          sync.Mutex
 	cacheRevision         uint64
@@ -166,22 +167,26 @@ func (r *Resolver) ExchangeContext(ctx context.Context, m *D.Msg) (msg *D.Msg, e
 	if len(m.Question) == 0 {
 		return nil, errors.New("should have one question at least")
 	}
+	q := m.Question[0]
+	domain := msgToDomain(m)
+	r.cacheWriteMu.Lock()
+	if r.group == nil {
+		r.group = new(singleflight.Group[*D.Msg])
+	}
+	group := r.group
+	msg, expireTime, hit := getMsgFromCache(r.cache, q)
+	r.cacheWriteMu.Unlock()
 	continueFetch := false
 	defer func() {
 		if continueFetch || errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
 			go func() {
 				ctx, cancel := context.WithTimeout(resolver.CarryDNSObservationParent(context.Background(), ctx), resolver.DefaultDNSTimeout)
 				defer cancel()
-				_, _ = r.exchangeWithoutCache(ctx, m) // ignore result, just for putMsgToCache
+				_, _ = r.exchangeWithoutCache(ctx, m, group) // ignore result, just for putMsgToCache
 			}()
 		}
 	}()
 
-	q := m.Question[0]
-	domain := msgToDomain(m)
-	r.cacheWriteMu.Lock()
-	msg, expireTime, hit := getMsgFromCache(r.cache, q)
-	r.cacheWriteMu.Unlock()
 	cacheState = "miss"
 	if hit {
 		cacheState, cacheValidUntil = "fresh", expireTime.UnixMilli()
@@ -197,11 +202,11 @@ func (r *Resolver) ExchangeContext(ctx context.Context, m *D.Msg) (msg *D.Msg, e
 		}
 		return
 	}
-	return r.exchangeWithoutCache(ctx, m)
+	return r.exchangeWithoutCache(ctx, m, group)
 }
 
 // ExchangeWithoutCache a batch of dns request, and it do NOT GET from cache
-func (r *Resolver) exchangeWithoutCache(ctx context.Context, m *D.Msg) (msg *D.Msg, err error) {
+func (r *Resolver) exchangeWithoutCache(ctx context.Context, m *D.Msg, group *singleflight.Group[*D.Msg]) (msg *D.Msg, err error) {
 	q := m.Question[0]
 
 	retryNum := 0
@@ -221,11 +226,14 @@ func (r *Resolver) exchangeWithoutCache(ctx context.Context, m *D.Msg) (msg *D.M
 
 			if cache {
 				r.cacheWriteMu.Lock()
+				defer r.cacheWriteMu.Unlock()
+				if r.group != group {
+					return // An exchange started before the flush cannot refill the cache.
+				}
 				putMsgToCache(r.cache, q, result)
 				if r.cacheRevision != ^uint64(0) {
 					r.cacheRevision++
 				}
-				r.cacheWriteMu.Unlock()
 			}
 		}()
 
@@ -243,7 +251,7 @@ func (r *Resolver) exchangeWithoutCache(ctx context.Context, m *D.Msg) (msg *D.M
 		return
 	}
 
-	ch := r.group.DoChan(q.String(), fn)
+	ch := group.DoChan(q.String(), fn)
 
 	var result singleflight.Result[*D.Msg]
 
@@ -259,7 +267,7 @@ func (r *Resolver) exchangeWithoutCache(ctx context.Context, m *D.Msg) (msg *D.M
 				result := <-ch
 				ret, err, shared := result.Val, result.Err, result.Shared
 				if err != nil && !shared && ret.Opcode < retryMax { // retry
-					r.group.DoChan(q.String(), fn)
+					group.DoChan(q.String(), fn)
 				}
 			}()
 			return nil, ctx.Err()
@@ -268,7 +276,7 @@ func (r *Resolver) exchangeWithoutCache(ctx context.Context, m *D.Msg) (msg *D.M
 
 	ret, err, shared := result.Val, result.Err, result.Shared
 	if err != nil && !shared && ret.Opcode < retryMax { // retry
-		r.group.DoChan(q.String(), fn)
+		group.DoChan(q.String(), fn)
 	}
 
 	if err == nil {
@@ -421,28 +429,11 @@ func (r *Resolver) Invalid() bool {
 }
 
 func (r *Resolver) ClearCache() {
-	if r != nil && r.cache != nil {
-		r.cacheWriteMu.Lock()
-		defer r.cacheWriteMu.Unlock()
-		if r.cacheRevision != ^uint64(0) {
-			r.cacheRevision++
-		}
-		r.cache.Clear()
-	}
+	Resolvers{Resolver: r}.ClearCache()
 }
 
 func (r *Resolver) ResetConnection() {
-	if r != nil {
-		for _, c := range r.main {
-			c.ResetConnection()
-		}
-		for _, c := range r.fallback {
-			c.ResetConnection()
-		}
-		if dr := r.defaultResolver; dr != nil {
-			dr.ResetConnection()
-		}
-	}
+	Resolvers{Resolver: r}.ResetConnection()
 }
 
 type NameServer struct {
@@ -511,16 +502,64 @@ type Resolvers struct {
 	DirectResolver *Resolver
 }
 
+func (rs Resolvers) forEachResolver(visit func(*Resolver)) {
+	seen := make(map[*Resolver]bool)
+	var walk func(*Resolver)
+	walk = func(r *Resolver) {
+		if r == nil || seen[r] {
+			return
+		}
+		seen[r] = true
+		walk(r.defaultResolver)
+		visit(r)
+	}
+	walk(rs.Resolver)
+	walk(rs.ProxyResolver)
+	walk(rs.DirectResolver)
+}
+
 func (rs Resolvers) ClearCache() {
-	rs.Resolver.ClearCache()
-	rs.ProxyResolver.ClearCache()
-	rs.DirectResolver.ClearCache()
+	rs.forEachResolver(func(r *Resolver) {
+		r.cacheWriteMu.Lock()
+		defer r.cacheWriteMu.Unlock()
+		r.group = nil
+		if r.cache != nil {
+			if r.cacheRevision != ^uint64(0) {
+				r.cacheRevision++
+			}
+			r.cache.Clear()
+		}
+	})
 }
 
 func (rs Resolvers) ResetConnection() {
-	rs.Resolver.ResetConnection()
-	rs.ProxyResolver.ResetConnection()
-	rs.DirectResolver.ResetConnection()
+	seen := make(map[dnsClient]bool)
+	reset := func(clients []dnsClient) {
+		for _, c := range clients {
+			value := reflect.ValueOf(c)
+			if !value.IsValid() || value.Kind() == reflect.Pointer && value.IsNil() {
+				continue
+			}
+			// Configured transports have stable identities. NewResolverFromClient
+			// also accepts caller-provided values which need not be comparable.
+			if value.Comparable() {
+				if seen[c] {
+					continue
+				}
+				seen[c] = true
+			}
+			c.ResetConnection()
+		}
+	}
+	rs.forEachResolver(func(r *Resolver) {
+		reset(r.main)
+		reset(r.fallback)
+		for _, policy := range r.policy {
+			if policy != nil {
+				policy.forEachClientList(reset)
+			}
+		}
+	})
 }
 
 func NewResolverFromClient(client dnsClient) *Resolver {

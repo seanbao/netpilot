@@ -382,6 +382,12 @@ class NetPilotAndroidInspections implements NetPilotRuntimeInspections {
     return value is bool ? value : null;
   }
 
+  Future<bool?> readVpnLockdownEnabled() async {
+    final value = await _inspect(
+        const ['vpnLockdownEnabled'], const Duration(seconds: 2));
+    return value is bool ? value : null;
+  }
+
   Future<bool?> setNotificationLiveSpeed(bool enabled) async {
     final value = await _inspect(
         ['setNotificationLiveSpeed', enabled], const Duration(seconds: 3));

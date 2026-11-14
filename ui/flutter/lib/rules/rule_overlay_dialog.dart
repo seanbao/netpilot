@@ -694,6 +694,7 @@ class _RuleOverlayDialogState extends State<RuleOverlayDialog> {
             identifier: 'netpilot.rule_editor.target',
             child: TextField(
               controller: _valueController,
+              enableIMEPersonalizedLearning: false,
               keyboardType: TextInputType.url,
               style: const TextStyle(fontFamily: 'monospace'),
               autocorrect: false,

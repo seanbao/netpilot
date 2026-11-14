@@ -951,6 +951,13 @@ void main() {
 
     await _expandRawYaml(tester);
     expect(find.text('当前配置有未保存的修改。'), findsOneWidget);
+    final yamlField = tester.widget<TextField>(
+        find.byKey(const PageStorageKey('netpilot.config.raw_yaml.editor')));
+    expect(yamlField.enableIMEPersonalizedLearning, isFalse);
+    expect(yamlField.autocorrect, isFalse);
+    expect(yamlField.enableSuggestions, isFalse);
+    expect(yamlField.smartQuotesType, SmartQuotesType.disabled);
+    expect(yamlField.smartDashesType, SmartDashesType.disabled);
     expect(find.widgetWithText(FilledButton, '选择 YAML 文件'), findsNothing);
     expect(
       tester
@@ -1716,9 +1723,50 @@ void main() {
     await tester.pump();
     expect(find.text('0 matching rules'), findsOneWidget);
     expect(find.text('Fallback outbound: Backup'), findsNothing);
-    await tester.enterText(search, '');
+    await tester.tap(find.byTooltip('Clear search'));
     await tester.pump();
     expect(find.text('121 matching rules'), findsOneWidget);
+    expect(tester.widget<TextField>(search).controller!.text, isEmpty);
+    expect(find.byTooltip('Clear search'), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+      'static rule search tolerates detached results and reuses matches during IME layout',
+      (tester) async {
+    final last = _CountingRule();
+    final rules = [...List.generate(40, _rule), last];
+    await tester.pumpWidget(_wrap(
+        SingleChildScrollView(child: StaticRuleList(rules: rules)),
+        language: AppLanguage.en));
+    final trigger = find.byKey(const Key('static-rule-list-view-all'));
+    await tester.ensureVisible(trigger);
+    await tester.tap(trigger);
+    await tester.pumpAndSettle();
+    final field = tester
+        .widget<TextField>(find.widgetWithText(TextField, 'Search rules'));
+    final list = tester.widget<ListView>(find.byType(ListView));
+    expect(
+        list.keyboardDismissBehavior, ScrollViewKeyboardDismissBehavior.onDrag);
+    final scroll = list.controller!;
+    final position = scroll.position;
+    scroll.detach(position);
+    try {
+      field.controller!.text = 'no such rule';
+      field.onChanged!(field.controller!.text);
+    } finally {
+      scroll.attach(position);
+    }
+    await tester.pump();
+    expect(find.text('0 matching rules'), findsOneWidget);
+    final reads = last.reads;
+    expect(reads, greaterThan(0));
+    addTearDown(tester.view.resetViewInsets);
+    for (final bottom in [80.0, 160.0, 200.0]) {
+      tester.view.viewInsets = FakeViewPadding(bottom: bottom);
+      await tester.pump();
+    }
+    expect(last.reads, reads);
     expect(tester.takeException(), isNull);
   });
 
@@ -1932,6 +1980,17 @@ ProfileSummaryView _summary(
       warningCount: 0,
       active: active,
     );
+
+class _CountingRule extends RouteRuleView {
+  _CountingRule()
+      : super(raw: 'raw', kind: 'kind', target: 'target', policy: 'policy');
+  int reads = 0;
+  @override
+  String get raw {
+    reads++;
+    return super.raw;
+  }
+}
 
 RouteRuleView _rule(int index) {
   return RouteRuleView.fromJson({

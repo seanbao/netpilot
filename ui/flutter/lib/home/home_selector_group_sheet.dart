@@ -664,6 +664,7 @@ class _SelectorGroupSheetState extends State<HomeSelectorMemberPicker> {
                   .72)
               .clamp(220.0, 680.0),
           builder: (shrinkWrap) => CustomScrollView(
+            keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
             shrinkWrap: shrinkWrap,
             slivers: [
               SliverToBoxAdapter(
@@ -798,6 +799,9 @@ class _SelectorGroupSheetState extends State<HomeSelectorMemberPicker> {
                         padding: const EdgeInsets.only(bottom: 8),
                         child: TextField(
                           key: const Key('home-selector-search'),
+                          enableIMEPersonalizedLearning: false,
+                          autocorrect: false,
+                          enableSuggestions: false,
                           controller: _search,
                           onChanged: (_) => setState(() {}),
                           textInputAction: TextInputAction.search,

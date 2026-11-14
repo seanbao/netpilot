@@ -86,6 +86,9 @@ internal object AndroidInspections {
                     }
                     "closeConnection" -> closeConnection(request).wireValue
                     "closeAllConnections" -> closeAllConnections(request)
+                    "vpnLockdownEnabled" -> if (request.size == 1) {
+                        AndroidVpnProcessController.activeService?.lockdownEnabled()
+                    } else null
                     "notificationLiveSpeed" -> if (request.size == 1) {
                         AndroidVpnNotificationSpeedPreference.enabled(context)
                     } else null

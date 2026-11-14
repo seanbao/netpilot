@@ -2,16 +2,7 @@
 
 package dns
 
-import (
-	"github.com/metacubex/mihomo/component/resolver"
-)
-
 var systemResolver systemResolverStore
-
-func FlushCacheWithDefaultResolver() {
-	resolver.ClearCache()
-	resolver.ResetConnection()
-}
 
 func UpdateSystemDNS(addr []string) {
 	if len(addr) == 0 {

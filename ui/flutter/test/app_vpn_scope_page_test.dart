@@ -1,10 +1,10 @@
 import 'dart:async';
 import 'dart:io';
-import 'dart:typed_data';
 
 import 'package:fixnum/fixnum.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:netpilot/app/netpilot_theme.dart';
@@ -12,6 +12,7 @@ import 'package:netpilot/app_strings.dart';
 import 'package:netpilot/app_scope/app_launcher_icon.dart';
 import 'package:netpilot/app_scope/app_vpn_scope_page.dart';
 import 'package:netpilot/bridge/control_v1_errors.dart';
+import 'package:netpilot/bridge/control_v1_transport.dart';
 import 'package:netpilot/bridge/daily_use_models.dart';
 import 'package:netpilot/bridge/gen/netpilot/v1/common.pb.dart' as common;
 import 'package:netpilot/bridge/models.dart';
@@ -89,11 +90,13 @@ Widget _app(_Client client,
     bool nested = false,
     HomeController? controller,
     AppLauncherIconLoader? loadAppIcon,
+    Future<bool?> Function()? readLockdownEnabled,
     Future<void> Function(RuntimeMutationCommit)? onSaved}) {
   Widget scopePage() => AppVpnScopePage(
       client: client,
       profileId: 'profile-a',
       loadAppIcon: loadAppIcon,
+      readLockdownEnabled: readLockdownEnabled,
       onSaved: onSaved,
       connectionControlsBuilder: controller == null
           ? null
@@ -132,6 +135,46 @@ Widget _app(_Client client,
 }
 
 void main() {
+  for (final language in AppLanguage.values) {
+    testWidgets(
+        'Android lockdown warning follows live inspection and scope in ${language.name}',
+        (tester) async {
+      const channel = BasicMessageChannel<Object?>(
+          'netpilot/android-inspections', StandardMessageCodec());
+      final messenger = tester.binding.defaultBinaryMessenger;
+      bool? enabled = true;
+      messenger.setMockDecodedMessageHandler<Object?>(channel, (request) async {
+        expect(request, ['vpnLockdownEnabled']);
+        return enabled;
+      });
+      addTearDown(() => messenger.setMockDecodedMessageHandler(channel, null));
+      const inspections = NetPilotAndroidInspections(channel: channel);
+      final warning = find.text(language == AppLanguage.zh
+          ? '系统已开启“阻止未使用 VPN 的连接”（锁定模式）：未走 VPN 的应用将被系统拦截，无法直连。'
+          : 'Android "Block connections without VPN" (Lockdown) is enabled: apps outside the VPN are blocked by the system instead of using direct network.');
+      await tester.pumpWidget(_app(_Client(),
+          language: language,
+          readLockdownEnabled: inspections.readVpnLockdownEnabled));
+      await tester.pumpAndSettle();
+      expect(warning, findsOneWidget); // Initial include scope.
+      for (final mode in ['all', 'exclude']) {
+        final tile = find.byKey(ValueKey('app-scope-mode-$mode'));
+        await _reveal(tester, tile);
+        await tester.tap(tile);
+        await tester.pumpAndSettle();
+        expect(warning, mode == 'all' ? findsNothing : findsOneWidget);
+      }
+      for (final next in [false, true, null]) {
+        enabled = next;
+        tester.binding
+            .handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+        tester.binding
+            .handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+        await tester.pumpAndSettle();
+        expect(warning, next == true ? findsOneWidget : findsNothing);
+      }
+    });
+  }
   for (final fast in [true, false]) {
     testWidgets(
         'application inventory $fast respects the 150ms loading threshold',

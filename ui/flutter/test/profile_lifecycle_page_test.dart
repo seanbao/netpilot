@@ -1385,6 +1385,10 @@ void main() {
     await h.reveal(tester, find.text('Edit URL'));
     await tester.tap(find.text('Edit URL'));
     await _frame(tester);
+    final urlField = tester.widget<TextField>(find.byType(TextField));
+    expect(urlField.enableIMEPersonalizedLearning, isFalse);
+    expect(urlField.autocorrect, isFalse);
+    expect(urlField.enableSuggestions, isFalse);
     await tester.enterText(find.byType(TextField), 'http://example.com/plain');
     await tester.tap(find.text('Save URL'));
     await _frame(tester);

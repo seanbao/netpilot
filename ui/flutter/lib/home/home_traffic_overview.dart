@@ -1911,6 +1911,9 @@ class _HomeNetworkChoicesState<T> extends State<_HomeNetworkChoices<T>> {
           controller: _search,
           enabled: widget.unavailable == null,
           textInputAction: TextInputAction.search,
+          enableIMEPersonalizedLearning: false,
+          autocorrect: false,
+          enableSuggestions: false,
           decoration: InputDecoration(
             isDense: true,
             labelText: widget.searchLabel,

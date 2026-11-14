@@ -48,6 +48,12 @@ func (d *DNSDialer) DialContext(ctx context.Context, network, addr string) (net.
 	if err != nil {
 		return nil, err
 	}
+	if metadata.DstIP.Is6() {
+		opts = append(opts, dialer.WithAllowIPv6Literal())
+		if proxyAdapter != nil || proxyName != "" {
+			ctx = dialer.WithIPv6DNSUpstream(ctx, metadata.AddrPort())
+		}
+	}
 	if !strings.Contains(network, "tcp") {
 		metadata.NetWork = C.UDP
 		if !metadata.Resolved() {
@@ -154,6 +160,9 @@ func (d *DNSDialer) ListenPacket(ctx context.Context, network, addr string) (net
 	err := metadata.SetRemoteAddress(addr)
 	if err != nil {
 		return nil, err
+	}
+	if metadata.DstIP.Is6() {
+		opts = append(opts, dialer.WithAllowIPv6Literal())
 	}
 	if !metadata.Resolved() {
 		// udp must resolve host first

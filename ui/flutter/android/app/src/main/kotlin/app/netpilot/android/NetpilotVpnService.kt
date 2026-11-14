@@ -1409,7 +1409,13 @@ internal fun shouldRetryDurableStandbyExpirationRebase(completedRebases: Int): B
     return completedRebases <= DURABLE_STANDBY_EXPIRATION_REBASES
 }
 
+internal fun readAndroidVpnLockdown(sdkInt: Int, readEnabled: () -> Boolean): Boolean? =
+    if (sdkInt >= Build.VERSION_CODES.Q) runCatching(readEnabled).getOrNull() else null
+
 class NetpilotVpnService : VpnService() {
+    internal fun lockdownEnabled(): Boolean? =
+        readAndroidVpnLockdown(Build.VERSION.SDK_INT) { isLockdownEnabled }
+
     private val processController: AndroidVpnProcessController
         get() = AndroidVpnProcessController
     private val activeService: NetpilotVpnService?

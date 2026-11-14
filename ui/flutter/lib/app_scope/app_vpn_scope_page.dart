@@ -19,6 +19,7 @@ class AppVpnScopePage extends StatefulWidget {
       required this.profileId,
       this.initialSearchQuery,
       this.loadAppIcon,
+      this.readLockdownEnabled,
       this.onSaved,
       this.connectionControlsBuilder});
   final ConnectionControlsBuilder? connectionControlsBuilder;
@@ -26,13 +27,15 @@ class AppVpnScopePage extends StatefulWidget {
   final String profileId;
   final String? initialSearchQuery;
   final AppLauncherIconLoader? loadAppIcon;
+  final Future<bool?> Function()? readLockdownEnabled;
   final Future<void> Function(RuntimeMutationCommit)? onSaved;
 
   @override
   State<AppVpnScopePage> createState() => _AppVpnScopePageState();
 }
 
-class _AppVpnScopePageState extends State<AppVpnScopePage> {
+class _AppVpnScopePageState extends State<AppVpnScopePage>
+    with WidgetsBindingObserver {
   final _scrollController = ScrollController();
   AppVpnScopeView? _baseline;
   List<({InstalledAppView app, String label, String package})> _apps = const [];
@@ -53,6 +56,8 @@ class _AppVpnScopePageState extends State<AppVpnScopePage> {
   bool _leaveApproved = false;
   bool _showingLeavePrompt = false;
   int _readGeneration = 0;
+  int _lockdownRead = 0;
+  bool? _lockdownEnabled;
   ({AppVpnScopeView selection, NetPilotMutationHandle handle})? _pendingSave;
 
   bool get _editingBlocked =>
@@ -78,17 +83,40 @@ class _AppVpnScopePageState extends State<AppVpnScopePage> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _load();
   }
 
   @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) _refreshLockdown();
+  }
+
+  Future<void> _refreshLockdown() async {
+    final read = widget.readLockdownEnabled;
+    if (read == null) return;
+    final generation = ++_lockdownRead;
+    bool? enabled;
+    try {
+      enabled = await read();
+    } catch (_) {
+      // Inspection is optional when the VPN service is unavailable.
+    }
+    if (mounted && generation == _lockdownRead && _lockdownEnabled != enabled) {
+      setState(() => _lockdownEnabled = enabled);
+    }
+  }
+
+  @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _search.dispose();
     _scrollController.dispose();
     super.dispose();
   }
 
   Future<void> _load() async {
+    _refreshLockdown();
     AppLauncherIcon.clearCache();
     final generation = ++_readGeneration;
     setState(() {
@@ -167,9 +195,14 @@ class _AppVpnScopePageState extends State<AppVpnScopePage> {
               scrollable: true,
               title: Text(text('应用到此配置？', 'Apply to this profile?')),
               content: SingleChildScrollView(
-                  child: Text(text(
-                      '如果 VPN 正在运行，将短暂断开并以新的应用名单重新连接。未纳入 VPN 的应用使用系统网络。此设置不会为应用选择不同出口。',
-                      'If the VPN is running, it will briefly disconnect and reconnect with the new application list. Apps outside the VPN use the system network. This does not assign different outbound routes to apps.'))),
+                  child: Text(_lockdownEnabled == true &&
+                          selection.mode != 'all'
+                      ? text(
+                          '如果 VPN 正在运行，将短暂断开并以新的应用名单重新连接。锁定模式会阻止未纳入 VPN 的应用联网。',
+                          'If the VPN is running, it will briefly reconnect with the new application list. Lockdown blocks connections from apps outside the VPN.')
+                      : text(
+                          '如果 VPN 正在运行，将短暂断开并以新的应用名单重新连接。未纳入 VPN 的应用使用系统网络。此设置不会为应用选择不同出口。',
+                          'If the VPN is running, it will briefly disconnect and reconnect with the new application list. Apps outside the VPN use the system network. This does not assign different outbound routes to apps.'))),
               actions: [
                 TextButton(
                     onPressed: () => Navigator.pop(context, false),
@@ -469,6 +502,16 @@ class _AppVpnScopePageState extends State<AppVpnScopePage> {
                                               if (_baseline != null &&
                                                   !openedForApp)
                                                 ...scopeModes,
+                                              if (_baseline != null &&
+                                                  _lockdownEnabled == true &&
+                                                  _mode != 'all')
+                                                ExperienceMessage(
+                                                  icon: Icons.lock_outline,
+                                                  tone: ExperienceTone.caution,
+                                                  title: text(
+                                                      '系统已开启“阻止未使用 VPN 的连接”（锁定模式）：未走 VPN 的应用将被系统拦截，无法直连。',
+                                                      'Android "Block connections without VPN" (Lockdown) is enabled: apps outside the VPN are blocked by the system instead of using direct network.'),
+                                                ),
                                               if (showAppList) ...[
                                                 ExperienceSectionHeading(text(
                                                     '应用名单', 'Applications')),
@@ -675,6 +718,9 @@ class _AppVpnScopePageState extends State<AppVpnScopePage> {
         children: [
           TextField(
             key: const Key('app-scope-search'),
+            enableIMEPersonalizedLearning: false,
+            autocorrect: false,
+            enableSuggestions: false,
             controller: _search,
             enabled: !_editingBlocked,
             textInputAction: TextInputAction.search,
@@ -793,15 +839,21 @@ class _AppVpnScopePageState extends State<AppVpnScopePage> {
         'include',
         Icons.playlist_add_check_rounded,
         text('仅选中的应用', 'Only selected applications'),
-        text('名单以外的应用使用系统网络。',
-            'Applications outside this list use the system network.')
+        _lockdownEnabled == true
+            ? text('名单以外的应用将被系统阻止联网。',
+                'Android blocks connections from applications outside this list.')
+            : text('名单以外的应用使用系统网络。',
+                'Applications outside this list use the system network.')
       ),
       (
         'exclude',
         Icons.alt_route_rounded,
         text('绕过选中的应用', 'Bypass selected applications'),
-        text('名单内的应用使用系统网络，其余纳入 VPN。',
-            'Listed applications use the system network; all others use the VPN.')
+        _lockdownEnabled == true
+            ? text('名单内的应用将被系统阻止联网，其余纳入 VPN。',
+                'Android blocks connections from listed applications. All others use the VPN.')
+            : text('名单内的应用使用系统网络，其余纳入 VPN。',
+                'Listed applications use the system network; all others use the VPN.')
       ),
     ];
     return LayoutBuilder(builder: (context, constraints) {

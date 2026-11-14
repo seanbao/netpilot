@@ -185,6 +185,8 @@ type recoveryTestPolicy struct {
 	clients []dnsClient
 }
 
+func (p recoveryTestPolicy) forEachClientList(visit func([]dnsClient)) { visit(p.clients) }
+
 func (p recoveryTestPolicy) Match(host string) []dnsClient {
 	if host == p.host {
 		return p.clients

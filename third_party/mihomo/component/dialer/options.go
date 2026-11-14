@@ -44,6 +44,7 @@ type option struct {
 	routingMark              int
 	network                  int
 	prefer                   int
+	allowIPv6Literal         bool
 	tfo                      bool
 	mpTcp                    bool
 	resolver                 resolver.Resolver
@@ -82,6 +83,11 @@ func WithResolver(r resolver.Resolver) Option {
 	return func(opt *option) {
 		opt.resolver = r
 	}
+}
+
+// WithAllowIPv6Literal permits an IPv6 upstream endpoint without enabling AAAA lookups.
+func WithAllowIPv6Literal() Option {
+	return func(opt *option) { opt.allowIPv6Literal = true }
 }
 
 func WithPreferIPv4() Option {

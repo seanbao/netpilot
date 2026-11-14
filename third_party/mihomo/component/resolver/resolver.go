@@ -237,6 +237,15 @@ func ClearCache() {
 	go SystemResolver.ClearCache() // SystemResolver unneeded check nil
 }
 
+// ClearCacheSync makes an underlay change visible before the next lookup.
+func ClearCacheSync() {
+	// A configured resolver can bootstrap through the system cache.
+	SystemResolver.ClearCache()
+	if DefaultResolver != nil {
+		DefaultResolver.ClearCache()
+	}
+}
+
 func ResetConnection() {
 	if DefaultResolver != nil {
 		go DefaultResolver.ResetConnection()

@@ -1,5 +1,6 @@
 package app.netpilot.android
 
+import android.app.Notification
 import java.security.MessageDigest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
@@ -8,6 +9,19 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class AndroidPlatformNotificationReceiptTest {
+    @Test
+    fun serviceNotificationSettingsCreateOneBadgelessChannelAndUseImmediateDisplayFromApi31() {
+        for (sdk in listOf(24, 26, 30, 31, 36)) {
+            val badges = mutableListOf<Boolean>()
+            val settings = AndroidVpnNotificationSettings(sdk) { badges.add(it) }
+            repeat(3) { settings.ensureChannel() }
+            assertEquals(if (sdk >= 26) listOf(false) else emptyList(), badges)
+            assertEquals(Notification.CATEGORY_SERVICE, settings.category)
+            assertTrue(settings.onlyAlertOnce)
+            assertEquals(if (sdk >= 31) Notification.FOREGROUND_SERVICE_IMMEDIATE else null, settings.foregroundBehavior)
+        }
+    }
+
     @Test
     fun `persisted applied session after process death needs its exact live owner before the tile is active`() {
         val authority = activeBaseline()

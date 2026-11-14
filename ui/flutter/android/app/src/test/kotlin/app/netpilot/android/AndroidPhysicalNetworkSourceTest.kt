@@ -1,5 +1,8 @@
 package app.netpilot.android
 
+import java.net.Inet4Address
+import java.net.Inet6Address
+import java.net.InetAddress
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -8,6 +11,31 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class AndroidPhysicalNetworkSourceTest {
+    @Test
+    fun onlyUsableUnicastAddressesMakeAPhysicalNetworkReady() {
+        val reducer = reducer()
+        reducer.onAvailable("wifi", 101L)
+        reducer.onCapabilitiesChanged(101L, usable())
+        fun publish(vararg literals: String): AndroidPhysicalNetworkUpdate<String>? {
+            val addresses = literals.map(InetAddress::getByName)
+            return reducer.onLinkPropertiesChanged(101L, link(dnsServers = listOf("fe80::53%wlan0")).copy(
+                ipv4Available = addresses.hasUsableLinkAddress<Inet4Address>(),
+                ipv6Available = addresses.hasUsableLinkAddress<Inet6Address>(),
+            ))
+        }
+        assertInvalidated(publish("fe80::1"), AndroidPhysicalNetworkInvalidationReason.LINK_ADDRESSES_MISSING)
+        val ipv4 = publish("192.0.2.1", "fe80::1") as AndroidPhysicalNetworkReady
+        assertTrue(ipv4.ipv4Available)
+        assertFalse(ipv4.ipv6Available)
+        val ipv6 = publish("fe80::1", "2001:db8::1") as AndroidPhysicalNetworkReady
+        assertFalse(ipv6.ipv4Available)
+        assertTrue(ipv6.ipv6Available)
+        assertEquals(listOf("fe80::53%wlan0"), ipv6.dnsServers)
+        for (address in listOf("0.0.0.0", "::", "127.0.0.1", "::1", "169.254.1.2", "224.0.0.1", "ff02::1")) {
+            assertFalse(address, isUsableUnicastLinkAddress(InetAddress.getByName(address)))
+        }
+    }
+
     @Test
     fun apiPlannerUsesBestMatchingOnlyOnApi31AndDedicatedHandlerFromApi26() {
         assertEquals(

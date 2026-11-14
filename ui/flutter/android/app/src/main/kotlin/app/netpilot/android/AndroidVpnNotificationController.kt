@@ -307,6 +307,17 @@ internal fun nativeNotificationCopyForStatus(language: String?, status: String):
     }
 }
 
+internal class AndroidVpnNotificationSettings(
+    sdkInt: Int,
+    createChannel: (showBadge: Boolean) -> Unit,
+) {
+    private val channel: Unit by lazy { if (sdkInt >= Build.VERSION_CODES.O) createChannel(false) }
+    fun ensureChannel() = channel
+    val category = Notification.CATEGORY_SERVICE
+    val onlyAlertOnce = true
+    val foregroundBehavior = if (sdkInt >= Build.VERSION_CODES.S) Notification.FOREGROUND_SERVICE_IMMEDIATE else null
+}
+
 internal class AndroidVpnNotificationController(
     private val context: Context,
     private val notificationID: Int,
@@ -322,6 +333,15 @@ internal class AndroidVpnNotificationController(
     private val durableStampAdopted = AtomicBoolean(false)
     private val frameworkNotifications = AndroidVpnFrameworkNotificationArbiter<Notification>()
     private var liveSpeedSubtext: Pair<AndroidVpnNotificationStopTarget, String>? = null
+    private val settings = AndroidVpnNotificationSettings(Build.VERSION.SDK_INT) { showBadge ->
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            notificationManager().createNotificationChannel(
+                NotificationChannel(channelID, "NetPilot VPN", NotificationManager.IMPORTANCE_LOW).apply {
+                    setShowBadge(showBadge)
+                },
+            )
+        }
+    }
 
     fun text(key: NativeNotificationText): String {
         return nativeNotificationText(languageProvider(), key)
@@ -416,12 +436,16 @@ internal class AndroidVpnNotificationController(
      * notification with the same ID replaces it after Authority admission.
      */
     fun bootstrapNotification(title: String, text: String): Notification {
-        val manager = notificationManager()
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            manager.createNotificationChannel(
-                NotificationChannel(channelID, "NetPilot VPN", NotificationManager.IMPORTANCE_LOW),
-            )
+        val builder = serviceNotificationBuilder(title, text)
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
+            @Suppress("DEPRECATION")
+            builder.setPriority(Notification.PRIORITY_LOW)
         }
+        return builder.build()
+    }
+
+    private fun serviceNotificationBuilder(title: String, text: String): Notification.Builder {
+        settings.ensureChannel()
         val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             Notification.Builder(context, channelID)
         } else {
@@ -433,12 +457,12 @@ internal class AndroidVpnNotificationController(
             .setContentText(text)
             .setSmallIcon(R.drawable.ic_quick_settings_netpilot)
             .setOngoing(true)
-            .setCategory(Notification.CATEGORY_SERVICE)
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
-            @Suppress("DEPRECATION")
-            builder.setPriority(Notification.PRIORITY_LOW)
+            .setCategory(settings.category)
+            .setOnlyAlertOnce(settings.onlyAlertOnce)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            settings.foregroundBehavior?.let(builder::setForegroundServiceBehavior)
         }
-        return builder.build()
+        return builder
     }
 
     /** Uses a bounded foreground acknowledgement and defers one replay when writers keep churning. */
@@ -640,12 +664,6 @@ internal class AndroidVpnNotificationController(
         preserveExistingStamp: Boolean,
         explicitStopTarget: AndroidVpnNotificationStopTarget? = null,
     ): Notification {
-        val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            manager.createNotificationChannel(
-                NotificationChannel(channelID, "NetPilot VPN", NotificationManager.IMPORTANCE_LOW),
-            )
-        }
         val openFlags = PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         val openIntent = PendingIntent.getActivity(
             context,
@@ -658,18 +676,7 @@ internal class AndroidVpnNotificationController(
         } else {
             null
         }
-        val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            Notification.Builder(context, channelID)
-        } else {
-            @Suppress("DEPRECATION")
-            Notification.Builder(context)
-        }
-        builder
-            .setContentTitle(title)
-            .setContentText(text)
-            .setSmallIcon(R.drawable.ic_quick_settings_netpilot)
-            .setOngoing(true)
-            .setContentIntent(openIntent)
+        val builder = serviceNotificationBuilder(title, text).setContentIntent(openIntent)
         // A normal Start has no UpdateUiPreferences publication claim. Its
         // current logical tunnel still needs Stop; this locator is revalidated
         // by the receiver and is deliberately separate from durable receipts.
@@ -699,7 +706,7 @@ internal class AndroidVpnNotificationController(
         }
         stamp?.let { builder.addExtras(receiptExtras(it)) }
         liveSpeedSubtext?.takeIf { it.first == actionTarget && isRunningTitle(title) }?.let { (_, subtext) ->
-            builder.setSubText(subtext).setOnlyAlertOnce(true)
+            builder.setSubText(subtext)
         }
         return builder.build()
     }

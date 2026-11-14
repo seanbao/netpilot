@@ -2061,6 +2061,7 @@ class _SubscriptionUrlDialogState extends State<_SubscriptionUrlDialog> {
                       _addressError = null;
                     }),
                 maxLength: 4096,
+                enableIMEPersonalizedLearning: false,
                 autocorrect: false,
                 enableSuggestions: false,
                 keyboardType: TextInputType.url,

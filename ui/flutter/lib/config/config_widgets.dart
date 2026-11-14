@@ -587,6 +587,11 @@ class ConfigPage extends StatelessWidget {
                         key: const PageStorageKey(
                             'netpilot.config.raw_yaml.editor'),
                         controller: controller,
+                        enableIMEPersonalizedLearning: false,
+                        autocorrect: false,
+                        enableSuggestions: false,
+                        smartQuotesType: SmartQuotesType.disabled,
+                        smartDashesType: SmartDashesType.disabled,
                         enabled: true,
                         readOnly: profileMutationBlocked,
                         minLines: 10,
@@ -1966,33 +1971,47 @@ class _StaticRuleSheet extends StatefulWidget {
 
 class _StaticRuleSheetState extends State<_StaticRuleSheet> {
   final _results = ScrollController();
+  final _search = TextEditingController();
   String _query = '';
+  late List<RouteRuleView> _matches = widget.rules;
+
+  List<RouteRuleView> _matchingRules() => _query.isEmpty
+      ? widget.rules
+      : widget.rules
+          .where((rule) =>
+              rule.raw.toLowerCase().contains(_query) ||
+              rule.kind.toLowerCase().contains(_query) ||
+              rule.target.toLowerCase().contains(_query) ||
+              rule.policy.toLowerCase().contains(_query))
+          .toList();
+
+  @override
+  void didUpdateWidget(_StaticRuleSheet oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.rules != widget.rules) _matches = _matchingRules();
+  }
 
   @override
   void dispose() {
+    _search.dispose();
     _results.dispose();
     super.dispose();
   }
 
   void _filter(String value) {
     final query = value.trim().toLowerCase();
-    if (query == _query) return;
-    _results.jumpTo(0);
-    setState(() => _query = query);
+    if (query != _query && _results.hasClients) _results.jumpTo(0);
+    setState(() {
+      if (query == _query) return;
+      _query = query;
+      _matches = _matchingRules();
+    });
   }
 
   @override
   Widget build(BuildContext context) {
     final t = context.t;
-    final matches = _query.isEmpty
-        ? widget.rules
-        : widget.rules
-            .where((rule) =>
-                rule.raw.toLowerCase().contains(_query) ||
-                rule.kind.toLowerCase().contains(_query) ||
-                rule.target.toLowerCase().contains(_query) ||
-                rule.policy.toLowerCase().contains(_query))
-            .toList();
+    final matches = _matches;
     final keyboardInset = ConnectionControlsScope.maybeOf(context) == null
         ? MediaQuery.viewInsetsOf(context).bottom
         : 0.0;
@@ -2016,9 +2035,22 @@ class _StaticRuleSheetState extends State<_StaticRuleSheet> {
                   ),
                   const SizedBox(height: 8),
                   TextField(
+                    controller: _search,
+                    enableIMEPersonalizedLearning: false,
+                    autocorrect: false,
+                    enableSuggestions: false,
                     decoration: InputDecoration(
                       prefixIcon: const Icon(Icons.search),
                       labelText: t.isZh ? '搜索规则' : 'Search rules',
+                      suffixIcon: _search.text.isEmpty
+                          ? null
+                          : IconButton(
+                              tooltip: t.isZh ? '清空搜索' : 'Clear search',
+                              icon: const Icon(Icons.close),
+                              onPressed: () {
+                                _search.clear();
+                                _filter('');
+                              }),
                     ),
                     onChanged: _filter,
                   ),
@@ -2033,6 +2065,7 @@ class _StaticRuleSheetState extends State<_StaticRuleSheet> {
             ),
             builder: (shrinkWrap) => ListView.builder(
               controller: _results,
+              keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
               shrinkWrap: shrinkWrap,
               padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
               itemCount: matches.length,

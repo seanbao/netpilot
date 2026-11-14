@@ -1,5 +1,14 @@
 package app.netpilot.android
 
+import java.net.InetAddress
+
+internal fun isUsableUnicastLinkAddress(address: InetAddress): Boolean =
+    !address.isLinkLocalAddress && !address.isLoopbackAddress &&
+        !address.isAnyLocalAddress && !address.isMulticastAddress
+
+internal inline fun <reified T : InetAddress> List<InetAddress>.hasUsableLinkAddress(): Boolean =
+    any { it is T && isUsableUnicastLinkAddress(it) }
+
 internal enum class AndroidPhysicalNetworkEvidence {
     LIFECYCLE,
     ACTIVE_REQUEST_CALLBACK,

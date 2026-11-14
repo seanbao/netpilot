@@ -1,6 +1,15 @@
 package dns
 
-import "sync"
+import (
+	"sync"
+
+	"github.com/metacubex/mihomo/component/resolver"
+)
+
+func FlushCacheWithDefaultResolver() {
+	resolver.ClearCacheSync()
+	resolver.ResetConnection()
+}
 
 // systemResolverStore publishes immutable snapshots of Android's current
 // underlying-network DNS clients. The upstream CMFA hook used a package-level

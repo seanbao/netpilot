@@ -13,6 +13,8 @@ import (
 // the number of goroutines retained if the framework is slow or unresponsive.
 var androidConnectionOwnerSlots = make(chan struct{}, 8)
 
+const androidOwnerTimeout = 100 * time.Millisecond
+
 type ownerTuple struct {
 	protocol            int32
 	source, destination netip.AddrPort
@@ -28,6 +30,7 @@ type ownerLookup struct {
 // state.mu protects the current generation and its in-flight lookups.
 type androidOwnerCache struct {
 	pending map[ownerTuple]*ownerLookup
+	started chan struct{} // wakes waiters that can now share a Binder call
 }
 
 // ClearConnectionOwnerCache retires in-flight Android owner resolutions,
@@ -39,6 +42,9 @@ func ClearConnectionOwnerCache() {
 }
 
 func clearConnectionOwnerCacheLocked() {
+	if state.owners != nil {
+		close(state.owners.started)
+	}
 	state.owners = nil
 	tunnel.InvalidateAndroidOwnerPackets()
 }
@@ -51,6 +57,9 @@ func resolveAndroidConnectionOwner(ctx context.Context, network C.NetWork, sourc
 	if network == C.UDP {
 		key.protocol = 17
 	}
+	deadline := time.Now().Add(androidOwnerTimeout)
+	ctx, cancel := context.WithDeadline(ctx, deadline)
+	defer cancel()
 	state.mu.Lock()
 	platform := state.platform
 	if platform == nil || state.underlay == nil {
@@ -58,23 +67,41 @@ func resolveAndroidConnectionOwner(ctx context.Context, network C.NetWork, sourc
 		return 0, ""
 	}
 	if state.owners == nil {
-		state.owners = &androidOwnerCache{pending: make(map[ownerTuple]*ownerLookup)}
+		state.owners = &androidOwnerCache{pending: make(map[ownerTuple]*ownerLookup), started: make(chan struct{})}
 	}
 	cache := state.owners
-	lookup := cache.pending[key]
-	if lookup != nil && !time.Now().Before(lookup.deadline) {
-		cache.finishLocked(key, lookup)
-		lookup = nil
-	}
-	if lookup == nil {
+	lookup := cache.pendingLocked(key)
+	for lookup == nil {
+		started := cache.started
+		state.mu.Unlock()
+		acquired := false
 		select {
 		case androidConnectionOwnerSlots <- struct{}{}:
-		default:
+			acquired = true
+		case <-started:
+		case <-ctx.Done():
+			return 0, ""
+		}
+		state.mu.Lock()
+		if state.owners != cache || ctx.Err() != nil || !time.Now().Before(deadline) {
+			if acquired {
+				<-androidConnectionOwnerSlots
+			}
 			state.mu.Unlock()
 			return 0, ""
 		}
-		lookup = &ownerLookup{done: make(chan struct{}), deadline: time.Now().Add(100 * time.Millisecond)}
+		lookup = cache.pendingLocked(key)
+		if !acquired {
+			continue
+		}
+		if lookup != nil {
+			<-androidConnectionOwnerSlots
+			break
+		}
+		lookup = &ownerLookup{done: make(chan struct{}), deadline: deadline}
 		cache.pending[key] = lookup
+		close(cache.started)
+		cache.started = make(chan struct{})
 		lookup.timer = time.AfterFunc(time.Until(lookup.deadline), func() {
 			state.mu.Lock()
 			defer state.mu.Unlock()
@@ -94,6 +121,15 @@ func resolveAndroidConnectionOwner(ctx context.Context, network C.NetWork, sourc
 		}
 	}
 	return 0, ""
+}
+
+func (cache *androidOwnerCache) pendingLocked(key ownerTuple) *ownerLookup {
+	lookup := cache.pending[key]
+	if lookup != nil && !time.Now().Before(lookup.deadline) {
+		cache.finishLocked(key, lookup)
+		return nil
+	}
+	return lookup
 }
 
 // Caller holds state.mu. An expired Binder call may finish after a replacement starts.

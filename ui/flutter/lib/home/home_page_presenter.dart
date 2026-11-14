@@ -459,6 +459,8 @@ class HomePagePresenter {
           profileId: profile.id,
           initialSearchQuery: initialSearchQuery,
           loadAppIcon: controller.androidInspections?.loadInstalledAppIcon,
+          readLockdownEnabled:
+              controller.androidInspections?.readVpnLockdownEnabled,
           onSaved: controller.synchronizeProfileMaintenanceCommit,
           connectionControlsBuilder: targetConnectionControls,
         ),

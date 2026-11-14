@@ -48,9 +48,9 @@ func observationClientKind(c dnsClient) string {
 		return "dhcp"
 	case rcodeClient:
 		return "local_rcode"
-	case clientWithEdns0Subnet:
+	case *clientWithEdns0Subnet:
 		return observationClientKind(c.dnsClient)
-	case clientWithDisableTypes:
+	case *clientWithDisableTypes:
 		return "query_type_policy"
 	default:
 		return "unknown"

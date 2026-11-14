@@ -451,8 +451,9 @@ private fun LinkProperties.toPhysicalNetworkLinkProperties(
     bootIdentity: String?,
     networkHandle: Long,
     sdkInt: Int,
-):
-    AndroidPhysicalNetworkLinkProperties = AndroidPhysicalNetworkLinkProperties(
+): AndroidPhysicalNetworkLinkProperties {
+    val addresses = linkAddresses.map { it.address }
+    return AndroidPhysicalNetworkLinkProperties(
         interfaceName = interfaceName?.trim().orEmpty(),
         // Interface lookup is deliberately absent here: callback conversion must remain local to
         // the supplied LinkProperties object and must not perform another mutable system query.
@@ -461,7 +462,8 @@ private fun LinkProperties.toPhysicalNetworkLinkProperties(
             .mapNotNull(InetAddress::getHostAddress)
             .filter(String::isNotBlank)
             .distinct(),
-        ipv4Available = linkAddresses.any { it.address is Inet4Address },
-        ipv6Available = linkAddresses.any { it.address is Inet6Address },
+        ipv4Available = addresses.hasUsableLinkAddress<Inet4Address>(),
+        ipv6Available = addresses.hasUsableLinkAddress<Inet6Address>(),
         stableUnderlaySHA256 = stableUnderlayProof(bootIdentity, networkHandle, sdkInt),
     )
+}

@@ -2,10 +2,21 @@ package app.netpilot.android
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class AndroidAlwaysOnBootWakeTest {
+    @Test
+    fun lockdownInspectionOnlyReadsSupportedFrameworkState() {
+        var reads = 0
+        assertNull(readAndroidVpnLockdown(28) { reads++; true })
+        assertEquals(0, reads)
+        assertEquals(true, readAndroidVpnLockdown(29) { true })
+        assertEquals(false, readAndroidVpnLockdown(36) { false })
+        assertNull(readAndroidVpnLockdown(31) { throw SecurityException() })
+    }
+
     @Test
     fun `an undelivered or duplicated application intent cannot admit a boot start`() {
         val wake = AndroidAlwaysOnBootWake()

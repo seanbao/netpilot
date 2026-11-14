@@ -203,7 +203,7 @@ func warpClientWithDisableTypes(c dnsClient, params map[string]string) dnsClient
 		}
 	}
 	if len(disableTypes) > 0 {
-		return clientWithDisableTypes{c, disableTypes}
+		return &clientWithDisableTypes{c, disableTypes}
 	}
 	return c
 }
@@ -242,7 +242,7 @@ func warpClientWithEdns0Subnet(c dnsClient, params map[string]string) dnsClient 
 		if params["ecs-override"] == "true" {
 			ecsOverride = true
 		}
-		return clientWithEdns0Subnet{c, ecsPrefix, ecsOverride}
+		return &clientWithEdns0Subnet{c, ecsPrefix, ecsOverride}
 	}
 	return c
 }
