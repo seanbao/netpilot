@@ -79,7 +79,7 @@ type Coordinator struct {
 	// Proxy ownership must remain accessible even if a tracker blocks under mu.
 	proxyMu            sync.Mutex
 	proxyClosing       bool
-	proxyPaused        bool // The Windows GUI is awaiting a UAC decision.
+	handoffProxy       bool // Keep OS settings and their original recovery journal across an approved handoff.
 	requestMu          sync.Mutex
 	pending            map[string]bool
 	completed          []string
@@ -108,7 +108,7 @@ func (h *Coordinator) setTUNEnabled(ctx context.Context, enabled bool) (bool, er
 	if err := ctx.Err(); err != nil {
 		return false, err
 	}
-	if h.closed {
+	if h.closed || h.handoffProxy {
 		return false, errors.New("unavailable")
 	}
 	var closeErr error
@@ -160,21 +160,40 @@ func openCoordinator(o Options) (*Coordinator, error) {
 		}
 		h.locks = append(h.locks, f)
 	}
-	proxyLock, err := h.engine.proxy.recoverOrClaim(o.SystemProxy)
+	var err error
+	if o.ResumeSession {
+		if err := h.openState(); err != nil {
+			return nil, err
+		}
+		session := h.state.ElevationHandoff
+		if session == nil || session.Profile == "" || session.Port < 1 || session.Port > 65535 {
+			return nil, errors.New("no committed desktop session to resume")
+		}
+		h.engine.options.MixedPort = session.Port
+		h.engine.options.SystemProxy = session.SystemProxy
+		h.handoffProxy = true
+		if session.SystemProxy {
+			h.proxyLock, err = h.engine.proxy.claim(true)
+			if err == nil {
+				err = h.engine.proxy.checkHandoffJournal(session.Port)
+			}
+		}
+	} else {
+		h.proxyLock, err = h.engine.proxy.recoverOrClaim(o.SystemProxy)
+	}
 	if err != nil {
 		return nil, err
 	}
-	if proxyLock != nil {
-		h.proxyLock = proxyLock
-	}
-	if o.SystemProxy && !h.canProxy {
+	if h.engine.options.SystemProxy && !h.canProxy {
 		return nil, errors.New("system proxy unavailable in this desktop session")
 	}
 	if err := configureEngine(o.DataDir); err != nil {
 		return nil, err
 	}
-	if err := h.openState(); err != nil {
-		return nil, err
+	if !o.ResumeSession {
+		if err := h.openState(); err != nil {
+			return nil, err
+		}
 	}
 	if err := h.loadConnectionReports(); err != nil {
 		return nil, err
@@ -489,7 +508,7 @@ func (h *Coordinator) Execute(ctx context.Context, input []byte) []byte {
 	if ctx.Err() != nil {
 		return errorBytes(r, failure(pb.ErrorCode_ERROR_CODE_DEADLINE_EXCEEDED, "request deadline elapsed"))
 	}
-	if h.closed {
+	if h.closed || h.handoffProxy {
 		return errorBytes(r, unavailable("desktop host is closing"))
 	}
 	op, payload := operation(r.GetExecute())

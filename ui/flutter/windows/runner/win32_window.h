@@ -111,7 +111,8 @@ class Win32Window {
   void LoadTrayIcon();
   void CopyTooltip();
   void DropFiles(HDROP drop);
-  bool ReceiveHandoff(const COPYDATASTRUCT* data);
+  void ReceiveHandoff();
+  bool DeliverHandoff(const std::string& payload);
   void EndSession();
   void RememberNormalBounds(HWND window);
   decltype(&Shell_NotifyIconW) notify_icon_;
@@ -119,12 +120,12 @@ class Win32Window {
   HICON owned_tray_icon_ = nullptr;
   TrayState tray_state_;
   bool tray_added_ = false;
+  bool allow_file_drops_ = false;
   bool close_to_tray_ = false;
   bool hidden_to_tray_ = false;
   bool quitting_ = false;
   bool ending_session_ = false;
   WinHandle handoff_pipe_;
-  WinHandle handoff_client_;
   ULONGLONG handoff_deadline_ = 0;
   SIZE normal_size_{};
   POINT normal_origin_{};

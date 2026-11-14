@@ -41,9 +41,8 @@ std::wstring NormalizedPath(std::wstring path) {
   return std::filesystem::path(path).lexically_normal().native();
 }
 
-std::wstring HandoffPipeName(DWORD server, DWORD client) {
-  return L"\\\\.\\pipe\\NetPilotDesktopHandoff-" + std::to_wstring(server) + L"-" +
-         std::to_wstring(client);
+std::wstring HandoffPipeName(DWORD server, DesktopPipe kind) {
+  return L"\\\\.\\pipe\\NetPilotDesktopHandoff-" + std::to_wstring(server) + (kind == DesktopPipe::launch ? L"-launch" : L"-elevation");
 }
 
 bool LocalDrivePath(const std::wstring& path) {
@@ -96,7 +95,7 @@ WinHandle VerifiedHandoffProcess(DWORD pid) {
   return peer;
 }
 
-WinHandle CreateHandoffPipe(DWORD client) {
+WinHandle CreateHandoffPipe(DesktopPipe kind) {
   auto user = ProcessUser(GetCurrentProcess());
   LPWSTR sid = nullptr;
   if (user.empty() || !ConvertSidToStringSidW(user.data(), &sid)) return {};
@@ -107,26 +106,35 @@ WinHandle CreateHandoffPipe(DWORD client) {
   if (!ConvertStringSecurityDescriptorToSecurityDescriptorW(acl.c_str(), SDDL_REVISION_1,
                                                             &descriptor, nullptr)) return {};
   SECURITY_ATTRIBUTES security{sizeof(SECURITY_ATTRIBUTES), descriptor, FALSE};
-  HANDLE pipe = CreateNamedPipeW(HandoffPipeName(GetCurrentProcessId(), client).c_str(),
-      PIPE_ACCESS_INBOUND | FILE_FLAG_FIRST_PIPE_INSTANCE,
+  HANDLE pipe = CreateNamedPipeW(HandoffPipeName(GetCurrentProcessId(), kind).c_str(),
+      PIPE_ACCESS_DUPLEX | FILE_FLAG_FIRST_PIPE_INSTANCE,
       PIPE_TYPE_MESSAGE | PIPE_READMODE_MESSAGE | PIPE_NOWAIT | PIPE_REJECT_REMOTE_CLIENTS,
-      1, 0, static_cast<DWORD>(kMaxLaunchHandoffBytes), 0, &security);
+      1, 32, static_cast<DWORD>(kMaxLaunchHandoffBytes), 0, &security);
   LocalFree(descriptor);
-  return WinHandle(pipe == INVALID_HANDLE_VALUE ? nullptr : pipe);
+  if (pipe == INVALID_HANDLE_VALUE) return {};
+  ConnectNamedPipe(pipe, nullptr);  // PIPE_NOWAIT: arm the instance for its first client.
+  return WinHandle(pipe);
 }
 
-WinHandle SendHandoffToPipe(DWORD server, const std::string& payload) {
-  HANDLE raw = CreateFileW(HandoffPipeName(server, GetCurrentProcessId()).c_str(),
-      FILE_WRITE_DATA | FILE_READ_ATTRIBUTES, 0, nullptr, OPEN_EXISTING,
+void ResetHandoffPipe(HANDLE pipe) {
+  DisconnectNamedPipe(pipe);
+  ConnectNamedPipe(pipe, nullptr);
+}
+
+WinHandle OpenHandoffPipe(DWORD server, DesktopPipe kind) {
+  HANDLE raw = CreateFileW(HandoffPipeName(server, kind).c_str(),
+      FILE_WRITE_DATA | FILE_READ_DATA | FILE_READ_ATTRIBUTES, 0, nullptr, OPEN_EXISTING,
       SECURITY_SQOS_PRESENT | SECURITY_ANONYMOUS,
       nullptr);
   WinHandle pipe(raw == INVALID_HANDLE_VALUE ? nullptr : raw);
   ULONG actual = 0;
-  DWORD written = 0;
-  if (!pipe || !GetNamedPipeServerProcessId(raw, &actual) || actual != server ||
-      !WriteFile(raw, payload.data(), static_cast<DWORD>(payload.size()), &written, nullptr) ||
-      written != payload.size()) return {};
+  if (!pipe || !GetNamedPipeServerProcessId(raw, &actual) || actual != server) return {};
   return pipe;
+}
+
+bool WritePipeMessage(HANDLE pipe, const void* data, DWORD size) {
+  DWORD written = 0;
+  return WriteFile(pipe, data, size, &written, nullptr) && written == size;
 }
 
 std::wstring ExecutablePath() {
@@ -211,11 +219,11 @@ std::wstring Utf16FromUtf8(const std::string& text) {
 }
 
 std::vector<std::string> LaunchHandoffArguments(const std::vector<std::string>& args,
-                                                bool resolve_relative) {
+                                                bool resolve_relative, size_t limit) {
   std::vector<std::string> result;
   size_t bytes = 0;
   for (auto arg : args) {
-    if (arg.empty() || arg.front() == '-' || arg.size() > kMaxLaunchHandoffBytes ||
+    if (arg.empty() || arg.front() == '-' || arg.size() > limit ||
         arg.find_first_of("\r\n\0", 0, 3) != std::string::npos)
       continue;
     const auto wide = Utf16FromUtf8(arg);
@@ -251,7 +259,7 @@ std::vector<std::string> LaunchHandoffArguments(const std::vector<std::string>& 
       if (!LocalDrivePath(path.native())) continue;
     }
     const size_t extra = arg.size() + (result.empty() ? 0 : 1);
-    if (extra > kMaxLaunchHandoffBytes - bytes) continue;
+    if (extra > limit - bytes) continue;
     bytes += extra;
     result.push_back(std::move(arg));
   }

@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <utility>
 
+#include "elevation.h"
 #include "resource.h"
 #include "utils.h"
 
@@ -26,10 +27,6 @@ constexpr wchar_t kSettings[] = L"Software\\NetPilot\\Desktop";
 constexpr UINT kTrayMessage = WM_APP + 1;
 constexpr UINT kActivateMessage = WM_APP + 2;
 constexpr UINT kQuitMessage = WM_APP + 3;
-constexpr ULONG_PTR kLaunchHandoffCopyDataId = 0x4E504844;  // NPHD
-constexpr ULONG_PTR kPrepareHandoff = 0x4E504850;
-constexpr ULONG_PTR kDeliverHandoff = 0x4E504851;
-constexpr UINT kCopyGlobalData = 0x0049;
 const UINT kTaskbarCreated = RegisterWindowMessageW(L"TaskbarCreated");
 enum TrayCommand : UINT { kShow = 1, kToggleConnection, kToggleProxy, kQuit };
 
@@ -61,8 +58,8 @@ void EnableFullDpiSupportIfAvailable(HWND hwnd) {
     return;
   }
   auto enable_non_client_dpi_scaling =
-      reinterpret_cast<EnableNonClientDpiScaling*>(
-          GetProcAddress(user32_module, "EnableNonClientDpiScaling"));
+      reinterpret_cast<EnableNonClientDpiScaling*>(reinterpret_cast<void*>(
+          GetProcAddress(user32_module, "EnableNonClientDpiScaling")));
   if (enable_non_client_dpi_scaling != nullptr) {
     enable_non_client_dpi_scaling(hwnd);
   }
@@ -181,10 +178,16 @@ bool Win32Window::Create(const std::wstring& title,
     return false;
   }
   ChangeWindowMessageFilterEx(window, kActivateMessage, MSGFLT_ALLOW, nullptr);
-  ChangeWindowMessageFilterEx(window, WM_COPYDATA, MSGFLT_ALLOW, nullptr);
-  DragAcceptFiles(window, TRUE);
-  ChangeWindowMessageFilterEx(window, WM_DROPFILES, MSGFLT_ALLOW, nullptr);
-  ChangeWindowMessageFilterEx(window, kCopyGlobalData, MSGFLT_ALLOW, nullptr);
+  handoff_pipe_ = CreateHandoffPipe(DesktopPipe::launch);
+  allow_file_drops_ = ProcessIsElevated() == false;
+  if (!allow_file_drops_) {
+    // HDROP carries no authenticated sender. If a process-wide filter
+    // overrides UIPI, disable native drops in this window altogether.
+    CHANGEFILTERSTRUCT filter{sizeof(CHANGEFILTERSTRUCT), 0};
+    allow_file_drops_ = ChangeWindowMessageFilterEx(window, WM_DROPFILES, MSGFLT_DISALLOW, &filter) &&
+                        filter.ExtStatus != MSGFLTINFO_ALLOWED_HIGHER;
+  }
+  DragAcceptFiles(window, allow_file_drops_);
   if (kTaskbarCreated) {
     ChangeWindowMessageFilterEx(window, kTaskbarCreated, MSGFLT_ALLOW, nullptr);
   }
@@ -228,53 +231,56 @@ bool Win32Window::RaiseExisting(const std::vector<std::string>& args) {
     GetWindowThreadProcessId(window, &pid);
     auto peer = VerifiedHandoffProcess(pid);
     if (!peer) continue;
-    const auto send = [&](UINT message, LPARAM param) {
+    const auto activate = [&]() {
       DWORD current = 0;
       DWORD_PTR result = 0;
       return GetWindowThreadProcessId(window, &current) && current == pid &&
-             SendMessageTimeoutW(window, message, 0, param, SMTO_ABORTIFHUNG | SMTO_ERRORONEXIT,
+             SendMessageTimeoutW(window, kActivateMessage, 0, 0, SMTO_ABORTIFHUNG | SMTO_ERRORONEXIT,
                                  2000, &result) != 0 && result != 0;
     };
     AllowSetForegroundWindow(pid);
-    if (payload.empty()) {
-      if (send(kActivateMessage, 0)) return true;
-      continue;
-    }
-    // An HWND can be recycled after validation. Only a PID travels through
-    // the window manager. The connected pipe pins the verified recipient.
-    DWORD client = GetCurrentProcessId();
-    COPYDATASTRUCT cds{kPrepareHandoff, sizeof(client), &client};
-    if (!send(WM_COPYDATA, reinterpret_cast<LPARAM>(&cds))) continue;
-    auto pipe = SendHandoffToPipe(pid, payload);
-    cds.dwData = kDeliverHandoff;
-    if (pipe && send(WM_COPYDATA, reinterpret_cast<LPARAM>(&cds))) return true;
+    // Activation also lets the server reclaim a disconnected pipe instance.
+    if (!activate()) continue;
+    if (payload.empty()) return true;
+    auto pipe = OpenHandoffPipe(pid, DesktopPipe::launch);
+    if (!pipe || !WritePipeMessage(pipe.get(), payload.data(), static_cast<DWORD>(payload.size())) ||
+        !activate()) continue;
+    BYTE accepted = 0;
+    DWORD available = 0, read = 0;
+    if (PeekNamedPipe(pipe.get(), nullptr, 0, nullptr, &available, nullptr) && available == 1 &&
+        ReadFile(pipe.get(), &accepted, 1, &read, nullptr) && read == 1 && accepted == 1)
+      return true;
   }
   return false;
 }
 
 void Win32Window::DropFiles(HDROP drop) {
-  if (GlobalSize(reinterpret_cast<HGLOBAL>(drop)) > 64 * 1024) {
+  const SIZE_T size = GlobalSize(reinterpret_cast<HGLOBAL>(drop));
+  if (!size || size > kMaxDropBytes) {
     DragFinish(drop);
     return;
   }
   std::vector<std::string> files;
   const UINT count = DragQueryFileW(drop, 0xffffffff, nullptr, 0);
-  if (count > 16) {
+  if (count > kMaxDropFiles) {
     DragFinish(drop);
     return;
   }
   size_t bytes = 0;
-  for (UINT i = 0; !quitting_ && i < count && bytes < kMaxLaunchHandoffBytes; ++i) {
+  for (UINT i = 0; !quitting_ && i < count; ++i) {
     const UINT length = DragQueryFileW(drop, i, nullptr, 0);
     if (!length || length >= 32768) continue;
     std::wstring path(length + 1, L'\0');
     if (DragQueryFileW(drop, i, path.data(), length + 1) != length) continue;
     auto arg = Utf8FromUtf16(path.c_str());
     if (arg.find("://") != std::string::npos) continue;
-    auto valid = LaunchHandoffArguments({arg}, false);
+    auto valid = LaunchHandoffArguments({arg}, false, kMaxDropBytes);
     if (valid.empty()) continue;
     const size_t extra = arg.size() + (files.empty() ? 0 : 1);
-    if (extra > kMaxLaunchHandoffBytes - bytes) continue;
+    if (extra > kMaxDropBytes - bytes) {
+      DragFinish(drop);
+      return;
+    }
     bytes += extra;
     files.push_back(std::move(arg));
   }
@@ -282,40 +288,38 @@ void Win32Window::DropFiles(HDROP drop) {
   if (!files.empty() && OnLaunchHandoff(std::move(files))) Present();
 }
 
-bool Win32Window::ReceiveHandoff(const COPYDATASTRUCT* cds) {
-  if (quitting_ || !cds || !cds->lpData ||
-      cds->cbData == 0 || cds->cbData > kMaxLaunchHandoffBytes)
-    return false;
-  std::string payload;
-  if (cds->dwData == kLaunchHandoffCopyDataId) {
-    payload.assign(static_cast<const char*>(cds->lpData), cds->cbData);
-  } else {
-    if (cds->cbData != sizeof(DWORD)) return false;
-    DWORD client;
-    memcpy(&client, cds->lpData, sizeof(client));
-    if (cds->dwData == kPrepareHandoff) {
-      if (handoff_pipe_ && GetTickCount64() < handoff_deadline_) return false;
-      auto peer = VerifiedHandoffProcess(client);
-      if (!peer) return false;
-      handoff_pipe_.reset();
-      handoff_pipe_ = CreateHandoffPipe(client);
-      handoff_client_ = std::move(peer);
-      handoff_deadline_ = GetTickCount64() + 2500;
-      return static_cast<bool>(handoff_pipe_);
-    }
-    ULONG actual = 0;
-    if (cds->dwData != kDeliverHandoff || !handoff_pipe_ ||
-        client != GetProcessId(handoff_client_.get()) ||
-        !GetNamedPipeClientProcessId(handoff_pipe_.get(), &actual) || actual != client)
-      return false;
-    auto pipe = std::move(handoff_pipe_);
-    handoff_client_.reset();
-    DWORD bytes = 0;
-    payload.resize(kMaxLaunchHandoffBytes);
-    if (!ReadFile(pipe.get(), payload.data(), static_cast<DWORD>(payload.size()), &bytes,
-                  nullptr) || !bytes) return false;
-    payload.resize(bytes);
+void Win32Window::ReceiveHandoff() {
+  if (!handoff_pipe_ || quitting_) return;
+  const auto pipe = handoff_pipe_.get();
+  DWORD bytes = 0;
+  if (!PeekNamedPipe(pipe, nullptr, 0, nullptr, &bytes, nullptr)) {
+    if (GetLastError() != ERROR_PIPE_LISTENING) ResetHandoffPipe(pipe);
+    handoff_deadline_ = 0;
+    return;
   }
+  if (!bytes) {
+    if (!handoff_deadline_) handoff_deadline_ = GetTickCount64() + 2500;
+    if (GetTickCount64() >= handoff_deadline_) {
+      ResetHandoffPipe(pipe);
+      handoff_deadline_ = 0;
+    }
+    return;
+  }
+  ULONG client = 0;
+  auto peer = GetNamedPipeClientProcessId(pipe, &client) ? VerifiedHandoffProcess(client) : WinHandle{};
+  if (!peer || bytes > kMaxLaunchHandoffBytes) {
+    ResetHandoffPipe(pipe);
+    return;
+  }
+  std::string payload(bytes, '\0');
+  DWORD read = 0;
+  const BYTE accepted = ReadFile(pipe, payload.data(), bytes, &read, nullptr) && read == bytes &&
+                        DeliverHandoff(payload);
+  WritePipeMessage(pipe, &accepted, 1);
+  handoff_deadline_ = GetTickCount64() + 2500;
+}
+
+bool Win32Window::DeliverHandoff(const std::string& payload) {
   if (payload.find('\0') != std::string::npos) return false;
   std::vector<std::string> lines;
   for (size_t start = 0; start < payload.size();) {
@@ -448,7 +452,7 @@ LRESULT CALLBACK Win32Window::WndProc(HWND const window,
       that->window_handle_ = nullptr;
       return DefWindowProc(window, message, wparam, lparam);
     }
-    if (message == WM_COPYDATA || message == WM_DROPFILES || message == kActivateMessage ||
+    if (message == WM_DROPFILES || message == kActivateMessage ||
         message == WM_QUERYENDSESSION || message == WM_ENDSESSION) {
       return that->Win32Window::MessageHandler(window, message, wparam, lparam);
     }
@@ -470,6 +474,7 @@ Win32Window::MessageHandler(HWND hwnd,
   switch (message) {
     case kActivateMessage:
       if (quitting_) return FALSE;
+      ReceiveHandoff();
       Present();
       return TRUE;
     case kQuitMessage:
@@ -481,10 +486,9 @@ Win32Window::MessageHandler(HWND hwnd,
       if (wparam != FALSE && !ending_session_) EndSession();
       return 0;
     case WM_DROPFILES:
-      DropFiles(reinterpret_cast<HDROP>(wparam));
+      if (allow_file_drops_) DropFiles(reinterpret_cast<HDROP>(wparam));
+      else DragFinish(reinterpret_cast<HDROP>(wparam));
       return 0;
-    case WM_COPYDATA:
-      return ReceiveHandoff(reinterpret_cast<const COPYDATASTRUCT*>(lparam)) ? TRUE : FALSE;
     case kTrayMessage:
       if (!tray_added_ || quitting_) return 0;
       switch (LOWORD(lparam)) {
@@ -649,7 +653,7 @@ bool Win32Window::OnCreate() {
 
 void Win32Window::OnDestroy() {
   handoff_pipe_.reset();
-  handoff_client_.reset();
+  handoff_deadline_ = 0;
   if (tray_.hWnd) {
     if (tray_added_) notify_icon_(NIM_DELETE, &tray_);
     tray_added_ = false;

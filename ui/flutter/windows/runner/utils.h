@@ -23,13 +23,18 @@ struct CloseWinHandle {
 using WinHandle = std::unique_ptr<void, CloseWinHandle>;
 
 WinHandle VerifiedHandoffProcess(DWORD pid);
-WinHandle CreateHandoffPipe(DWORD client);
-WinHandle SendHandoffToPipe(DWORD server, const std::string& payload);
+enum class DesktopPipe { launch, elevation };
+WinHandle CreateHandoffPipe(DesktopPipe kind);
+void ResetHandoffPipe(HANDLE pipe);
+WinHandle OpenHandoffPipe(DWORD server, DesktopPipe kind);
+bool WritePipeMessage(HANDLE pipe, const void* data, DWORD size);
 
 constexpr std::size_t kMaxLaunchHandoffBytes = 32 * 1024;
+constexpr std::size_t kMaxDropBytes = 64 * 1024;
+constexpr std::size_t kMaxDropFiles = 16;
 // Only the launching process may resolve paths against its working directory.
 std::vector<std::string> LaunchHandoffArguments(const std::vector<std::string>& args,
-                                                bool resolve_relative);
+                                                bool resolve_relative, std::size_t limit = kMaxLaunchHandoffBytes);
 
 // Gets the command line arguments passed in as a std::vector<std::string>,
 // encoded in UTF-8. Returns an empty std::vector<std::string> on failure.

@@ -122,14 +122,18 @@ class DesktopWindowChannel {
         const DesktopWindowTransport(name: 'netpilot/desktop-window'),
     this.beforeQuit,
     this.beforeEndSession,
-    this.pauseProxyForElevation,
+    this.elevationOwner,
+    this.prepareElevation,
     this.parseHandoff = parseDesktopLaunchHandoff,
   });
 
   final DesktopWindowTransport transport;
   final Future<void> Function()? beforeQuit;
   final Future<void> Function()? beforeEndSession;
-  final Future<void> Function(bool)? pauseProxyForElevation;
+  final String? Function()? elevationOwner;
+  final Future<void> Function(String? owner, bool commit)? prepareElevation;
+  Future<bool> Function()? _confirmExit;
+  bool get elevationPending => _elevating != null;
   final Future<AndroidLaunchHandoff?> Function(String) parseHandoff;
   static const maxQueuedFiles = 16;
   final _pending = Queue<String>();
@@ -175,7 +179,9 @@ class DesktopWindowChannel {
   }
 
   void listen(Future<void> Function(String) onTrayAction,
-      {void Function(bool rejectedDrop)? onHandoffLimit}) {
+      {void Function(bool rejectedDrop)? onHandoffLimit,
+      Future<bool> Function()? confirmExit}) {
+    _confirmExit = confirmExit;
     _trayAction = onTrayAction;
     transport.listen((method, args) async {
       if (method == 'launchHandoff' && args is List && !_disposed) {
@@ -220,19 +226,38 @@ class DesktopWindowChannel {
       _elevating ??= _elevate().whenComplete(() => _elevating = null);
 
   Future<bool> _elevate() async {
-    if (_quitting != null) return false;
-    var approved = false;
-    try {
-      await pauseProxyForElevation?.call(true);
-      if (_quitting != null) return false;
-      approved = await transport.relaunchElevated();
-      if (approved) await quitApplication();
-      return approved;
-    } finally {
-      if (!approved && _quitting == null) {
-        await pauseProxyForElevation?.call(false);
-      }
+    final confirm = _confirmExit;
+    final readOwner = elevationOwner;
+    final prepare = prepareElevation;
+    if (_quitting != null ||
+        confirm == null ||
+        readOwner == null ||
+        prepare == null ||
+        !await confirm() ||
+        _quitting != null) {
+      return false;
     }
+    final owner = readOwner();
+    if (!await transport.relaunchElevated(resumeSession: owner != null)) {
+      return false;
+    }
+    try {
+      if (_quitting != null) {
+        await transport.finishElevation(false);
+        return false;
+      }
+      await prepare(owner, true);
+      await transport.finishElevation(true);
+    } catch (_) {
+      try {
+        await transport.finishElevation(false);
+      } finally {
+        await prepare(owner, false);
+      }
+      rethrow;
+    }
+    await quitApplication();
+    return true;
   }
 
   Future<void> quitApplication({bool endSession = false}) =>
@@ -249,6 +274,7 @@ class DesktopWindowChannel {
 
   void dispose() {
     _trayAction = null;
+    _confirmExit = null;
     transport.listen(null);
     _disposed = true;
     _pending.clear();

@@ -1,4 +1,6 @@
 # Run from a Windows x64 Flutter/Visual Studio development environment.
+# For administrator/TUN mode, install the entire bundle together under Program Files\NetPilot
+# with inherited administrator-only write access. Portable, user-writable copies support ordinary proxy mode.
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot
 $oldOS, $oldArch, $oldCgo = $env:GOOS, $env:GOARCH, $env:CGO_ENABLED
@@ -61,7 +63,7 @@ try {
             }
         } finally { $archive.Dispose() }
         Move-Item -Force $temp $zip
-        Write-Output "Verified $zip"
+        Write-Output "Verified $zip. For TUN, install the full bundle in a protected Program Files directory."
     } finally { if (Test-Path $temp) { Remove-Item $temp } }
 } finally {
     $env:GOOS, $env:GOARCH, $env:CGO_ENABLED = $oldOS, $oldArch, $oldCgo

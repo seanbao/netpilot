@@ -18,6 +18,9 @@ import (
 )
 
 func run(ctx context.Context, args []string, stdout io.Writer) error {
+	if len(args) == 1 && args[0] == "--check-elevation-ready" {
+		return desktophost.CheckElevationReadiness()
+	}
 	var o desktophost.Options
 	flags := flag.NewFlagSet("netpilot-desktopd", flag.ContinueOnError)
 	flags.StringVar(&o.DataDir, "data-dir", "", "Core data directory (NETPILOT_DATA_DIR)")
@@ -28,6 +31,7 @@ func run(ctx context.Context, args []string, stdout io.Writer) error {
 	flags.StringVar(&o.GUIExecutable, "gui-executable", "", "desktop application to launch at login (defaults to the bundled GUI)")
 	flags.IntVar(&o.MixedPort, "mixed-port", 0, "loopback HTTP/SOCKS5 port (0 selects a free port)")
 	flags.BoolVar(&o.SystemProxy, "system-proxy", false, "apply the user system proxy while running")
+	flags.BoolVar(&o.ResumeSession, "resume-session", false, "resume the session committed by the previous desktop GUI")
 	flags.BoolVar(&o.TUN, "tun", false, "also require the privileged OS TUN adapter")
 	ready := flags.Bool("print-ready-json", false, "write one JSON ready record to stdout")
 	flags.BoolVar(&o.AdoptRoutingPolicy, "adopt-routing-policy", false, "adopt Core routing policy for the desktop UI")

@@ -24,41 +24,40 @@ var (
 	notifyAssociations = windows.NewLazySystemDLL("shell32.dll").NewProc("SHChangeNotify")
 )
 
-func (h *Coordinator) protocolHandlers(enabled *bool) (bool, error) {
+func (h *Coordinator) protocolHandlers(enabled *bool) (protocolStatus, error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	path, err := h.guiExecutable()
 	if err != nil {
-		return false, err
+		return protocolStatus{}, err
 	}
-	return windowsProtocolHandlers(`Software\Classes`, path, enabled)
+	return windowsProtocolHandlers(registry.LOCAL_MACHINE, `Software\Classes`, path, enabled)
 }
 
 // Both schemes change in one transaction. A competing registration conflicts
 // with our ownership check and deletion, and a failure rolls back both schemes.
 type protocolTransaction uintptr
 
-func (tx protocolTransaction) open(path string, create bool) (registry.Key, bool, error) {
+func (tx protocolTransaction) open(hive registry.Key, path string, access uint32, create bool) (registry.Key, bool, error) {
 	if tx == 0 {
-		k, err := registry.OpenKey(registry.CURRENT_USER, path, registry.READ)
+		k, err := registry.OpenKey(hive, path, access)
 		return k, err == nil, err
 	}
 	name, err := windows.UTF16PtrFromString(path)
 	if err != nil {
 		return 0, false, err
 	}
-	const access = registry.READ | registry.SET_VALUE
 	var key registry.Key
 	var code uintptr
 	existing := true
 	if create {
 		var disposition uint32
-		code, _, _ = createTransacted.Call(uintptr(registry.CURRENT_USER), uintptr(unsafe.Pointer(name)), 0, 0, 0, access, 0,
+		code, _, _ = createTransacted.Call(uintptr(hive), uintptr(unsafe.Pointer(name)), 0, 0, 0, uintptr(access), 0,
 			uintptr(unsafe.Pointer(&key)), uintptr(unsafe.Pointer(&disposition)), uintptr(tx), 0)
 		const regOpenedExistingKey = 2
 		existing = disposition == regOpenedExistingKey
 	} else {
-		code, _, _ = openTransacted.Call(uintptr(registry.CURRENT_USER), uintptr(unsafe.Pointer(name)), 0, access,
+		code, _, _ = openTransacted.Call(uintptr(hive), uintptr(unsafe.Pointer(name)), 0, uintptr(access),
 			uintptr(unsafe.Pointer(&key)), uintptr(tx), 0)
 	}
 	if code != 0 {
@@ -69,76 +68,84 @@ func (tx protocolTransaction) open(path string, create bool) (registry.Key, bool
 
 func protocolString(key registry.Key, name string) (string, bool, error) {
 	value, kind, err := key.GetStringValue(name)
-	if errors.Is(err, registry.ErrNotExist) || errors.Is(err, registry.ErrUnexpectedType) {
+	if errors.Is(err, os.ErrNotExist) || errors.Is(err, registry.ErrUnexpectedType) {
 		return "", false, nil
 	}
 	return value, kind == registry.SZ, err
 }
 
-var errProtocolInUse = errors.New("protocol belongs to another application")
-
-func (tx protocolTransaction) scheme(path, command string, enabled *bool) (bool, error) {
-	install := enabled != nil && *enabled
-	root, existed, err := tx.open(path, install)
-	if errors.Is(err, registry.ErrNotExist) {
-		return false, nil
+func (tx protocolTransaction) inspect(hive registry.Key, path, command string) (schemeClaim, error) {
+	root, _, err := tx.open(hive, path, registry.READ, false)
+	if errors.Is(err, os.ErrNotExist) {
+		return schemeClaim{}, nil
 	}
 	if err != nil {
-		return false, err
+		return schemeClaim{}, err
 	}
 	defer root.Close()
-	marker, isString, err := protocolString(root, "URL Protocol")
+	claim := schemeClaim{exists: true}
+	marker, valid, err := protocolString(root, "URL Protocol")
 	if err != nil {
-		return false, err
+		return claim, err
 	}
-	registered := isString && marker == ""
-
-	// An existing scheme with no matching command is reserved by its owner.
-	key, _, err := tx.open(path+`\`+protocolCommandKey, install && !existed)
-	if errors.Is(err, registry.ErrNotExist) {
-		if install {
-			return false, errProtocolInUse
-		}
-		return false, nil
+	key, _, err := tx.open(hive, path+`\`+protocolCommandKey, registry.READ, false)
+	if errors.Is(err, os.ErrNotExist) {
+		return claim, nil
 	}
 	if err != nil {
-		return false, err
+		return claim, err
 	}
 	defer key.Close()
-	value, valid, err := protocolString(key, "")
+	value, isString, err := protocolString(key, "")
+	claim.ours = isString && strings.EqualFold(value, command)
+	claim.registered = claim.ours && valid && marker == ""
+	return claim, err
+}
+
+func (tx protocolTransaction) update(path, command string, enabled, wasOwned bool) error {
+	const access = registry.READ | registry.SET_VALUE
+	root, existed, err := tx.open(registry.CURRENT_USER, path, access, enabled)
 	if err != nil {
-		return false, err
+		return err
 	}
-	owned := valid && strings.EqualFold(value, command)
-	if enabled == nil {
-		return owned && registered, nil
+	defer root.Close()
+	if existed != wasOwned {
+		return errProtocolInUse
 	}
-	if install {
-		if existed && !owned {
-			return false, errProtocolInUse
+	key, _, err := tx.open(registry.CURRENT_USER, path+`\`+protocolCommandKey, access, enabled)
+	if err != nil {
+		return err
+	}
+	defer key.Close()
+	if wasOwned {
+		value, valid, err := protocolString(key, "")
+		if err != nil {
+			return err
 		}
-		if !owned {
-			if err := key.SetStringValue("", command); err != nil {
-				return false, err
-			}
+		if !valid || !strings.EqualFold(value, command) {
+			return errProtocolInUse
 		}
-		return true, root.SetStringValue("URL Protocol", "")
 	}
-	if !owned {
-		return false, nil
+	if enabled {
+		if err := key.SetStringValue("", command); err != nil {
+			return err
+		}
+		return root.SetStringValue("URL Protocol", "")
 	}
-	if registered {
+	if marker, valid, err := protocolString(root, "URL Protocol"); err != nil {
+		return err
+	} else if valid && marker == "" {
 		if err := root.DeleteValue("URL Protocol"); err != nil {
-			return false, err
+			return err
 		}
 	}
-	return true, key.DeleteValue("")
+	return key.DeleteValue("")
 }
 
 // Remove only the empty command hierarchy. Keep other verbs, values and icons.
 func (tx protocolTransaction) prune(path string) error {
 	for _, suffix := range [...]string{`\shell\open\command`, `\shell\open`, `\shell`, ""} {
-		key, _, err := tx.open(path+suffix, false)
+		key, _, err := tx.open(registry.CURRENT_USER, path+suffix, registry.READ, false)
 		if err != nil {
 			return err
 		}
@@ -159,60 +166,73 @@ func (tx protocolTransaction) prune(path string) error {
 	return nil
 }
 
-func windowsProtocolHandlers(classes, exe string, enabled *bool) (bool, error) {
-	// Explorer substitutes percent placeholders throughout a protocol command,
-	// including inside quotes. Such an install path cannot be bound literally.
+func windowsProtocolHandlers(machine registry.Key, classes, exe string, enabled *bool) (protocolStatus, error) {
+	var status protocolStatus
 	if enabled != nil && *enabled && strings.Contains(exe, "%") {
-		return false, errors.New("protocol executable path contains a shell placeholder")
+		return status, errors.New("protocol executable path contains a shell placeholder")
 	}
 	quoted, err := quotedWindowsExecutable(exe)
 	if err != nil {
-		return false, err
+		return status, err
 	}
-	if enabled == nil || *enabled {
+	if enabled != nil && *enabled {
 		if err := checkLoginExecutable(exe); err != nil {
-			if enabled == nil && errors.Is(err, os.ErrNotExist) {
-				return false, nil
-			}
-			return false, err
+			return status, err
 		}
 	}
 	command := quoted + ` "%1"`
-	paths := [...]string{classes + `\netpilot`, classes + `\clash`}
-	if enabled != nil {
-		handle, _, err := createTransaction.Call(0, 0, 0, 0, 0, 0, 0)
-		if windows.Handle(handle) == windows.InvalidHandle {
-			return false, err
-		}
-		// Closing the last handle aborts an uncommitted transaction.
-		defer windows.CloseHandle(windows.Handle(handle))
-		tx := protocolTransaction(handle)
-		for _, path := range paths {
-			owned, err := tx.scheme(path, command, enabled)
-			if err != nil {
-				return false, err
+	read := func(tx protocolTransaction) (protocolStatus, error) {
+		return inspectProtocols(func(scheme string, system bool) (schemeClaim, error) {
+			hive := registry.CURRENT_USER
+			if system {
+				hive = machine
 			}
-			if !*enabled && owned {
-				if err := tx.prune(path); err != nil {
-					return false, err
-				}
+			return tx.inspect(hive, classes+`\`+scheme, command)
+		})
+	}
+	if enabled == nil {
+		return read(0)
+	}
+	handle, _, err := createTransaction.Call(0, 0, 0, 0, 0, 0, 0)
+	if windows.Handle(handle) == windows.InvalidHandle {
+		return status, err
+	}
+	// Closing the last handle aborts an uncommitted transaction.
+	defer windows.CloseHandle(windows.Handle(handle))
+	tx := protocolTransaction(handle)
+	status, err = read(tx)
+	if err != nil {
+		return status, err
+	}
+	if *enabled && (status.NetPilot.Foreign || status.Clash.Foreign) {
+		return status, errProtocolInUse
+	}
+	for _, scheme := range []struct {
+		name  string
+		state schemeOwnership
+	}{
+		{"netpilot", status.NetPilot}, {"clash", status.Clash},
+	} {
+		path := classes + `\` + scheme.name
+		if !*enabled && !scheme.state.Owned {
+			continue
+		}
+		if err := tx.update(path, command, *enabled, scheme.state.Owned); err != nil {
+			return status, err
+		}
+		if !*enabled {
+			if err := tx.prune(path); err != nil {
+				return status, err
 			}
 		}
-		if ok, _, err := commitTransaction.Call(handle); ok == 0 {
-			return false, err
-		}
-		notifyAssociations.Call(0x08000000, 0, 0, 0) // SHCNE_ASSOCCHANGED
 	}
-	allRegistered := true
-	for _, path := range paths {
-		registered, err := protocolTransaction(0).scheme(path, command, nil)
-		if err != nil {
-			return false, err
-		}
-		if enabled != nil && registered != *enabled {
-			return false, errors.New("protocol registration did not match the requested setting")
-		}
-		allRegistered = allRegistered && registered
+	if ok, _, err := commitTransaction.Call(handle); ok == 0 {
+		return status, err
 	}
-	return allRegistered, nil
+	notifyAssociations.Call(0x08000000, 0, 0, 0)
+	status, err = read(0)
+	if err == nil && ((*enabled && !status.allOwned()) || (!*enabled && (status.NetPilot.Owned || status.Clash.Owned))) {
+		err = errors.New("protocol registration did not match the requested setting")
+	}
+	return status, err
 }

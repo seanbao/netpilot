@@ -16,6 +16,7 @@ void main([List<String> args = const []]) {
   if (Platform.isLinux || Platform.isWindows) {
     runApp(DesktopNetPilotApp(
         systemProxy: args.contains('--system-proxy'),
+        resumeSession: Platform.isWindows && args.contains('--resume-session'),
         enableTun: Platform.isWindows && args.contains('--enable-tun')));
     return;
   }

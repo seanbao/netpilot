@@ -385,6 +385,70 @@ func TestLinuxDefaultRoutesAndResolvedUpstreams(t *testing.T) {
 	}
 }
 
+func TestElevationTransfersLiveProxyJournalAcrossCoordinators(t *testing.T) {
+	o := isolated(t)
+	t.Setenv("XDG_CONFIG_HOME", privateTestDir(t))
+	t.Setenv("XDG_CURRENT_DESKTOP", "GNOME")
+	t.Setenv("GSETTINGS_BACKEND", "keyfile")
+	t.Setenv("DBUS_SESSION_BUS_ADDRESS", "unix:path="+filepath.Join(o.DataDir, "unused"))
+	o.SystemProxy = true
+	old := startTest(t, o)
+	control := connect(t, old.Ready(), 'C')
+	profile := saveProfile(t, control)
+	startProfile(t, control, profile)
+	before, _ := old.host.event()
+	journal := old.host.engine.proxy.journal
+	bytes, err := os.ReadFile(journal)
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertProxy := func() {
+		t.Helper()
+		record, err := os.ReadFile(journal)
+		if err != nil || string(record) != string(bytes) {
+			t.Fatal("proxy recovery journal changed", err)
+		}
+		mode, err := (nativeProxy{}).read(t.Context(), "org.gnome.system.proxy mode")
+		if err != nil || !mode.Present || mode.Value != "'manual'" {
+			t.Fatal("proxy ceased to be manual", mode, err)
+		}
+	}
+	if err := old.host.prepareElevation(t.Context(), before.Owner, true); err != nil {
+		t.Fatal(err)
+	}
+	assertProxy()
+	if err := old.Close(); err != nil {
+		t.Fatal(err)
+	}
+	assertProxy()
+	// Even a failed attempt to rebind must retain the original settings for retry.
+	blocked, err := net.Listen("tcp4", before.Mixed)
+	if err != nil {
+		t.Fatal(err)
+	}
+	o.ResumeSession, o.SystemProxy = true, false
+	failed, startErr := Start(o)
+	blocked.Close()
+	if startErr == nil {
+		failed.Close()
+		t.Fatal("resumed without owning the original port")
+	}
+	assertProxy()
+	replacement := startTest(t, o)
+	after, _ := replacement.host.event()
+	if after.Mixed != before.Mixed || !after.SystemProxy || replacement.host.engine.profile != profile {
+		t.Fatal(after)
+	}
+	assertProxy()
+	if err := replacement.Close(); err != nil {
+		t.Fatal(err)
+	}
+	mode, err := (nativeProxy{}).read(t.Context(), "org.gnome.system.proxy mode")
+	if mode.Present || err != nil {
+		t.Fatal("final shutdown lost the original proxy setting", mode, err)
+	}
+}
+
 func TestGNOMEProxyRestoresUserValuePresence(t *testing.T) {
 	dir := privateTestDir(t)
 	t.Setenv("XDG_CONFIG_HOME", dir)

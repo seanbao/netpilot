@@ -101,6 +101,10 @@ func (p systemProxy) enable(ctx context.Context, address *net.TCPAddr) error {
 	if err != nil {
 		return err
 	}
+	ownsServer, err := previousProxy.ownsManualEndpoint(ctx, previous)
+	if err != nil {
+		return err
+	}
 	var changes []proxyChange
 	for _, v := range p.backend.settings(address) {
 		before, err := p.backend.read(ctx, v.Key)
@@ -110,7 +114,7 @@ func (p systemProxy) enable(ctx context.Context, address *net.TCPAddr) error {
 		// Size the new journal against the settings an owned recovery would
 		// restore. An oversized re-enable must leave that journal and the OS intact.
 		for _, old := range previous {
-			if before == old.Applied {
+			if before == old.Applied && (ownsServer || !manualModeKey(v.Key)) {
 				before = old.Before
 				break
 			}
@@ -226,41 +230,100 @@ func (p systemProxy) recoveryChanges() ([]proxyChange, error) {
 	return changes, nil
 }
 
+// On Windows the enabled mode and its server form one setting, including in
+// journals from hosts that only captured the legacy registry mirrors.
+func manualModeKey(key string) bool { return key == "ProxyEnable" || key == connectionFlagsKey }
+
+func (p systemProxy) ownsManualEndpoint(ctx context.Context, changes []proxyChange) (bool, error) {
+	if len(changes) == 0 || changes[0].Applied.Key != "ProxyServer" {
+		return true, nil
+	}
+	server, err := p.backend.read(ctx, "ProxyServer")
+	return server == changes[0].Applied, err
+}
+
+func (p systemProxy) restoreValue(ctx context.Context, change proxyChange) error {
+	current, err := p.backend.read(ctx, change.Applied.Key)
+	if err != nil || current != change.Applied || current == change.Before {
+		return err
+	}
+	return p.writeVerified(ctx, change.Before)
+}
+
+// WinINet publishes the effective endpoint and mode together. Keeping the
+// original endpoint in place until that write succeeds also makes a retry
+// distinguish our interrupted restore from a manually replaced endpoint.
+type manualConnectionWriter interface {
+	writeManualConnection(context.Context, proxyValue, proxyValue, proxyValue) error
+}
+
+func (p systemProxy) restoreManualConnection(ctx context.Context, changes []proxyChange) error {
+	writer, ok := p.backend.(manualConnectionWriter)
+	if !ok || len(changes) != 5 || changes[0].Applied.Key != "ProxyServer" || changes[2].Applied.Key != "ProxyEnable" {
+		return errProxyRecoverySetting
+	}
+	server, err := p.backend.read(ctx, changes[0].Applied.Key)
+	if err != nil {
+		return err
+	}
+	enabled, err := p.backend.read(ctx, changes[2].Applied.Key)
+	if err != nil {
+		return err
+	}
+	flags, err := p.backend.read(ctx, connectionFlagsKey)
+	if err != nil {
+		return err
+	}
+	if server == changes[0].Applied {
+		server = changes[0].Before
+		if enabled == changes[2].Applied {
+			enabled = changes[2].Before
+		}
+		if flags == changes[4].Applied {
+			flags = changes[4].Before
+		}
+	}
+	if err := writer.writeManualConnection(ctx, flags, server, enabled); err != nil {
+		return err
+	}
+	for _, want := range []proxyValue{flags, server, enabled} {
+		got, err := p.backend.read(ctx, want.Key)
+		if err != nil {
+			return err
+		}
+		if got != want {
+			return errors.New("manual proxy restoration did not match the requested setting")
+		}
+	}
+	return nil
+}
+
 func (p systemProxy) restoreChanges(changes []proxyChange) error {
-	if changes == nil {
+	if len(changes) == 0 {
 		return nil
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	// Decide flag ownership before writing any registry mirror. Publish the
-	// final per-connection options only once their strings are back in place.
-	var flags *proxyValue
 	var restoreErr error
-	if n := len(changes); n > 0 && changes[n-1].Applied.Key == connectionFlagsKey {
-		item := changes[n-1]
-		current, err := p.backend.read(ctx, connectionFlagsKey)
-		if err != nil {
-			restoreErr = err
-		} else {
-			if current == item.Applied {
-				current = item.Before
+	if changes[len(changes)-1].Applied.Key == connectionFlagsKey {
+		// PAC and bypass retain independent ownership. Re-read the manual
+		// endpoint and mode together immediately before the WinINet commit.
+		for _, item := range changes {
+			if item.Applied.Key == "AutoConfigURL" || item.Applied.Key == "ProxyOverride" {
+				restoreErr = errors.Join(restoreErr, p.restoreValue(ctx, item))
 			}
-			flags = &current
 		}
-		changes = changes[:n-1]
-	}
-	// Disable manual proxy first. Preserve settings the user changed during the session.
-	for i := len(changes) - 1; i >= 0; i-- {
-		item := changes[i]
-		current, err := p.backend.read(ctx, item.Applied.Key)
-		if err == nil && current == item.Applied && current != item.Before {
-			err = p.writeVerified(ctx, item.Before)
+		restoreErr = errors.Join(restoreErr, p.restoreManualConnection(ctx, changes))
+	} else {
+		ownsServer, err := p.ownsManualEndpoint(ctx, changes)
+		restoreErr = err
+		for i := len(changes) - 1; i >= 0; i-- {
+			item := changes[i]
+			if !ownsServer && (manualModeKey(item.Applied.Key) || item.Applied.Key == "ProxyServer") {
+				continue
+			}
+			restoreErr = errors.Join(restoreErr, p.restoreValue(ctx, item))
 		}
-		// A failed PAC or bypass read must not prevent disabling a dead listener.
-		restoreErr = errors.Join(restoreErr, err)
-	}
-	if flags != nil {
-		restoreErr = errors.Join(restoreErr, p.writeVerified(ctx, *flags))
 	}
 	if err := errors.Join(restoreErr, p.backend.notify()); err != nil {
 		return err
@@ -284,56 +347,10 @@ func (h *Coordinator) enableSessionProxy(ctx context.Context, address *net.TCPAd
 	if h.proxyClosing {
 		return conflict("system proxy is shutting down")
 	}
-	if h.proxyPaused {
-		return nil // A successful relaunch quits. Cancellation reapplies to the live listener.
+	if h.handoffProxy {
+		return nil // The resumed listener already owns this endpoint and its original journal.
 	}
 	return h.engine.proxy.enable(ctx, address)
-}
-
-// Prepare reversible shutdown before displaying UAC. Keep the listener and
-// session intact so declining the prompt can resume the same connection.
-func (h *Coordinator) pauseProxyForElevation(ctx context.Context, pause bool) error {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	h.proxyMu.Lock()
-	defer h.proxyMu.Unlock()
-	if h.closed || h.proxyClosing {
-		return conflict("system proxy is shutting down")
-	}
-	if h.proxyPaused == pause {
-		return nil
-	}
-	e := &h.engine
-	if pause {
-		err := e.proxy.restore()
-		e.proxy.restorePending = err != nil
-		if err == nil && !e.options.SystemProxy {
-			err = h.releaseProxyLock()
-		}
-		if err != nil {
-			h.signal()
-			return err
-		}
-	} else if e.options.SystemProxy && e.in != nil {
-		addr, err := net.ResolveTCPAddr("tcp4", e.in.listener.Address())
-		if err == nil {
-			err = e.proxy.enable(ctx, addr)
-		}
-		if err != nil {
-			h.proxyPaused = false
-			e.options.SystemProxy = false
-			_, statErr := os.Lstat(e.proxy.journal)
-			e.proxy.restorePending = !errors.Is(statErr, os.ErrNotExist)
-			if !e.proxy.restorePending {
-				err = errors.Join(err, h.releaseProxyLock())
-			}
-			h.signal()
-			return err
-		}
-	}
-	h.proxyPaused = pause
-	h.signal()
-	return nil
 }
 
 // Shutdown can enter directly from the authenticated quit socket, without
@@ -344,6 +361,9 @@ func (h *Coordinator) restoreSystemProxy(shutdown bool) error {
 	defer h.proxyMu.Unlock()
 	if shutdown {
 		h.proxyClosing = true
+	}
+	if h.handoffProxy {
+		return nil
 	}
 	e := &h.engine
 	err := e.proxy.restore()
@@ -362,7 +382,7 @@ func (h *Coordinator) setSystemProxy(ctx context.Context, owner string, enabled 
 	h.proxyMu.Lock()
 	defer h.proxyMu.Unlock()
 	e := &h.engine
-	if h.proxyClosing || h.proxyPaused || h.closed || !h.canProxy || e.epoch != owner || (e.in == nil && (enabled || !e.proxy.restorePending)) {
+	if h.proxyClosing || h.handoffProxy || h.closed || !h.canProxy || e.epoch != owner || (e.in == nil && (enabled || !e.proxy.restorePending)) {
 		return conflict("system proxy session unavailable")
 	}
 	if enabled == e.options.SystemProxy && !e.proxy.restorePending {

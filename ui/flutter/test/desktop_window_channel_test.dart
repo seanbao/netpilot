@@ -7,46 +7,130 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:netpilot/bridge/android_launch_handoff.dart';
 import 'package:netpilot/bridge/control_v1_profile_file_adapter.dart';
 import 'package:netpilot/bridge/control_v1_transport.dart';
+import 'package:netpilot/bridge/desktop_daemon_supervisor.dart';
 import 'package:netpilot/platform/desktop/desktop_window_channel.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
   test(
-      'UAC prepares the proxy, resumes after cancellation or error, and quits only on approval',
+      'Windows elevated and privileged TUN launches exclude every ordinary daemon lookup',
+      () {
+    const adjacent = r'C:\Program Files\NetPilot\netpilot-desktopd.exe';
+    for (final elevated in [true, false]) {
+      for (final tun in [true, false]) {
+        for (final trusted in [true, false]) {
+          for (final fallback in [
+            'NETPILOT_DESKTOPD_BIN',
+            'checkout',
+            'explicit executable',
+            'portable sibling'
+          ]) {
+            var lookups = 0;
+            String select() => selectWindowsDaemon((
+                  isElevated: elevated,
+                  isTrustedInstallPath: trusted,
+                  daemonPath: trusted ? adjacent : ''
+                ), privilegedTun: tun, ordinaryLookup: () {
+                  lookups++;
+                  return fallback;
+                });
+            if (elevated || tun) {
+              if (trusted) {
+                expect(select(), adjacent);
+              } else {
+                expect(select, throwsA(isA<DesktopProtectedInstallRequired>()));
+              }
+              expect(lookups, 0);
+            } else {
+              expect(select(), fallback);
+              expect(lookups, 1);
+            }
+          }
+        }
+      }
+    }
+  });
+
+  test(
+      'UAC cancellation or failure leaves the daemon and proxy untouched; approval requires a ready child',
       () async {
     const wire = MethodChannel('test/uac-order');
     final messenger =
         TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
     final order = <String>[];
     bool? approved = false;
+    var commitWorks = true;
+    String? owner = 'active-session';
     messenger.setMockMethodCallHandler(wire, (call) async {
       order.add(call.method);
+      if (call.method == 'finishElevation' &&
+          call.arguments == true &&
+          !commitWorks) {
+        throw PlatformException(code: 'child_exited');
+      }
       if (call.method != 'relaunchElevated') return null;
+      expect(call.arguments, owner != null);
       if (approved == null) throw PlatformException(code: 'relaunch_failed');
       return approved;
     });
     addTearDown(() => messenger.setMockMethodCallHandler(wire, null));
     final window = DesktopWindowChannel(
         transport: const DesktopWindowTransport(name: 'test/uac-order'),
-        pauseProxyForElevation: (pause) async =>
-            order.add(pause ? 'prepare' : 'resume'),
+        elevationOwner: () => owner,
+        prepareElevation: (observed, commit) async {
+          expect(observed, owner);
+          order.add(commit ? 'prepare' : 'rollback');
+        },
         beforeQuit: () async => order.add('stop daemon'));
+    window.listen((_) async {}, confirmExit: () async {
+      order.add('draft');
+      return true;
+    });
     addTearDown(window.dispose);
     final prompt = window.relaunchElevated();
     expect(window.relaunchElevated(), same(prompt));
     expect(await prompt, false);
-    expect(order, ['prepare', 'relaunchElevated', 'resume']);
+    expect(order, ['draft', 'relaunchElevated']);
     order.clear();
     approved = null;
     await expectLater(
         window.relaunchElevated(), throwsA(isA<PlatformException>()));
-    expect(order, ['prepare', 'relaunchElevated', 'resume']);
+    expect(order, ['draft', 'relaunchElevated']);
     order.clear();
     approved = true;
+    commitWorks = false;
+    await expectLater(
+        window.relaunchElevated(), throwsA(isA<PlatformException>()));
+    expect(order, [
+      'draft',
+      'relaunchElevated',
+      'prepare',
+      'finishElevation',
+      'finishElevation',
+      'rollback'
+    ]);
+    order.clear();
+    commitWorks = true;
     expect(await window.relaunchElevated(), true);
-    expect(order,
-        ['prepare', 'relaunchElevated', 'stop daemon', 'quitApplication']);
+    expect(order, [
+      'draft',
+      'relaunchElevated',
+      'prepare',
+      'finishElevation',
+      'stop daemon',
+      'quitApplication'
+    ]);
+    owner = null;
+    final idle = DesktopWindowChannel(
+        elevationOwner: () => null,
+        prepareElevation: (_, __) async =>
+            fail('cancelled consent touched the daemon'),
+        transport: const DesktopWindowTransport(name: 'test/uac-order'));
+    idle.listen((_) async {}, confirmExit: () async => true);
+    addTearDown(idle.dispose);
+    approved = false;
+    expect(await idle.relaunchElevated(), false);
   });
 
   test('native file dialogs distinguish selection, cancellation and fallback',

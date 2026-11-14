@@ -17,9 +17,13 @@ import 'desktop_window_channel.dart';
 
 class DesktopNetPilotApp extends StatefulWidget {
   const DesktopNetPilotApp(
-      {super.key, this.systemProxy = false, this.enableTun = false});
+      {super.key,
+      this.systemProxy = false,
+      this.enableTun = false,
+      this.resumeSession = false});
   final bool systemProxy;
   final bool enableTun;
+  final bool resumeSession;
 
   @override
   State<DesktopNetPilotApp> createState() => _DesktopNetPilotAppState();
@@ -27,12 +31,22 @@ class DesktopNetPilotApp extends StatefulWidget {
 
 class _DesktopNetPilotAppState extends State<DesktopNetPilotApp> {
   final _navigator = GlobalKey<NavigatorState>();
-  late final _transport = DesktopControlV1Transport(
-      DesktopDaemonSupervisor(systemProxy: widget.systemProxy));
+  late final _transport = DesktopControlV1Transport(DesktopDaemonSupervisor(
+      systemProxy: widget.systemProxy,
+      privilegedTun: widget.enableTun,
+      resumeSession: widget.resumeSession));
   late final _window = DesktopWindowChannel(
       beforeQuit: _transport.dispose,
       beforeEndSession: _transport.endSession,
-      pauseProxyForElevation: _transport.pauseProxyForElevation);
+      elevationOwner: () {
+        final snapshot = _transport.latestSnapshot;
+        if (snapshot == null ||
+            (snapshot.mixedProxy == null) != (snapshot.owner == null)) {
+          throw StateError('Cannot verify the current desktop session');
+        }
+        return snapshot.owner;
+      },
+      prepareElevation: _transport.prepareElevation);
   StreamSubscription<DesktopProxySnapshot>? _startupTun;
   late final _binding = _transport.hostBinding;
   late final _bridge = createNetPilotBridge(

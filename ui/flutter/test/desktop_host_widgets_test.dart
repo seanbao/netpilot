@@ -41,6 +41,7 @@ import 'package:netpilot/home/home_screen.dart';
 import 'package:netpilot/design/experience_components.dart';
 import 'package:netpilot/home/home_shell.dart';
 import 'package:netpilot/platform/desktop/desktop_file_dialog.dart';
+import 'package:netpilot/platform/desktop/desktop_tray.dart';
 import 'package:netpilot/platform/desktop/desktop_window_channel.dart';
 import 'package:netpilot/platform/desktop/desktop_app.dart';
 import 'package:netpilot/platform/desktop/desktop_proxy_tile.dart';
@@ -140,16 +141,22 @@ class _Proxy implements DesktopProxyController {
   bool protocols = false;
   bool rejectProtocolChange = false;
   int protocolReads = 0;
+  DesktopProtocolStatus? partial;
+  final protocolWrites = <bool>[];
   @override
-  Future<bool> readProtocolHandlers() async {
+  Future<DesktopProtocolStatus> readProtocolHandlers() async {
     protocolReads++;
-    return protocols;
+    return partial ?? DesktopProtocolStatus.decode(protocols);
   }
 
   @override
-  Future<bool> setProtocolHandlers(bool enabled) async {
-    if (!rejectProtocolChange) protocols = enabled;
-    return protocols;
+  Future<DesktopProtocolStatus> setProtocolHandlers(bool enabled) async {
+    protocolWrites.add(enabled);
+    if (!rejectProtocolChange) {
+      protocols = enabled;
+      partial = null;
+    }
+    return partial ?? DesktopProtocolStatus.decode(protocols);
   }
 
   bool rejectLoginChange = false;
@@ -352,6 +359,104 @@ void main() {
       expect(calls.sublist(calls.length - 2), ['dispose', 'quitApplication']);
       expect((await bridge.listProfiles()).profiles.length, save ? 1 : 0);
       expect(tester.takeException(), isNull);
+    });
+  }
+
+  testWidgets(
+      'Restart as Administrator reviews the live YAML draft before asking Windows',
+      (tester) async {
+    MockBridge.reset();
+    final home = HomeController(bridge: testNetPilotBridge());
+    addTearDown(home.dispose);
+    await home.start();
+    home.contentController.text = sampleConfig;
+    final calls = <String>[];
+    const channel = MethodChannel('test/draft-uac');
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      if (call.method != 'updateTrayState') calls.add(call.method);
+      if (call.method == 'relaunchElevated') {
+        expect(call.arguments, true);
+        return false;
+      }
+      return null;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    final window = DesktopWindowChannel(
+        transport: const DesktopWindowTransport(name: 'test/draft-uac'),
+        elevationOwner: () => 'active-session',
+        prepareElevation: (_, __) async =>
+            fail('cancelled consent touched the daemon'),
+        beforeQuit: () async => calls.add('quit'));
+    addTearDown(window.dispose);
+    await tester.pumpWidget(_app(
+        DesktopProxyScope(
+            transport: _Proxy(),
+            window: window,
+            child: DesktopTray(
+                window: window,
+                home: home,
+                buildHome: (_) => const DesktopProxyTile())),
+        TargetPlatform.windows));
+    final restart = find.byKey(const Key('desktop-tun-relaunch-admin'));
+    await tester.pumpAndSettle();
+    await tester.tap(restart);
+    await tester.pumpAndSettle();
+    expect(find.text('Save profile draft before quitting?'), findsOneWidget);
+    expect(calls, ['showWindow']);
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+    expect(home.contentController.text, sampleConfig);
+    expect(calls, ['showWindow']);
+    await tester.tap(restart);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Discard'));
+    await tester.pumpAndSettle();
+    expect(calls, ['showWindow', 'showWindow', 'relaunchElevated']);
+  });
+
+  for (final language in AppLanguage.values) {
+    testWidgets(
+        'Partial Windows protocol registration can be removed (${language.name})',
+        (tester) async {
+      final proxy = _Proxy()
+        ..partial = DesktopProtocolStatus.decode({
+          'netpilot': {
+            'owned': true,
+            'registered': true,
+            'foreign': false,
+            'machine_owned': false
+          },
+          'clash': {
+            'owned': false,
+            'registered': false,
+            'foreign': true,
+            'machine_owned': false
+          },
+        });
+      final zh = language == AppLanguage.zh;
+      await tester.pumpWidget(_app(
+          DesktopProxyScope(
+              transport: proxy, child: const DesktopProtocolHandlersTile()),
+          TargetPlatform.windows,
+          language: language));
+      await tester.pumpAndSettle();
+      expect(
+          find.textContaining(zh
+              ? '已注册 netpilot://（clash:// 由其他应用占用）'
+              : 'netpilot:// registered (clash:// is handled by another app)'),
+          findsOneWidget);
+      await tester
+          .tap(find.text(zh ? '移除 NetPilot 协议注册' : 'Remove NetPilot handlers'));
+      await tester.pumpAndSettle();
+      expect(proxy.protocolWrites, [false]);
+      expect(tester.widget<SwitchListTile>(find.byType(SwitchListTile)).value,
+          false);
+      await tester.tap(find.byType(SwitchListTile));
+      await tester.pumpAndSettle();
+      expect(tester.widget<SwitchListTile>(find.byType(SwitchListTile)).value,
+          true);
     });
   }
 
@@ -1287,7 +1392,11 @@ void main() {
       });
       addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
       final window = DesktopWindowChannel(
-          transport: const DesktopWindowTransport(name: 'test/elevation'));
+          transport: const DesktopWindowTransport(name: 'test/elevation'),
+          elevationOwner: () => 'session',
+          prepareElevation: (_, __) async =>
+              fail('cancelled consent touched the daemon'))
+        ..listen((_) async {}, confirmExit: () async => true);
       addTearDown(window.dispose);
       for (final width in [320.0, 800.0]) {
         for (final scale in [1.0, 1.3]) {
@@ -1374,7 +1483,7 @@ void main() {
             final hint = platform == TargetPlatform.linux
                 ? 'setcap cap_net_admin=ep'
                 : language == AppLanguage.zh
-                    ? '需要管理员权限'
+                    ? 'Program Files'
                     : 'Run as Administrator';
             expect(find.textContaining(hint), findsOneWidget);
             final ready = _Proxy(tunAvailable: true, tunReason: 'ready');

@@ -1,0 +1,27 @@
+#ifndef RUNNER_ELEVATION_H_
+#define RUNNER_ELEVATION_H_
+
+#include <optional>
+
+#include "utils.h"
+
+std::optional<bool> ProcessIsElevated();
+// Empty on any uncertainty about the image, its sibling or their ACLs.
+std::wstring ProtectedDaemonPath(const std::wstring& gui);
+bool ClearDaemonOverride();
+
+class ElevationLaunch {
+ public:
+  // ERROR_CANCELLED is a normal UAC cancellation.
+  DWORD Start(HWND owner, bool resume);
+  bool Finish(bool commit);
+
+ private:
+  WinHandle pipe_;
+  WinHandle child_;
+};
+
+// Only the exact child launched by the verified parent can complete this exchange.
+bool AwaitElevationCommit(DWORD parent, const std::wstring& daemon);
+
+#endif  // RUNNER_ELEVATION_H_

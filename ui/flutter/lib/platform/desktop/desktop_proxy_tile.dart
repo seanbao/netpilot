@@ -1,7 +1,8 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
-import '../../bridge/control_v1_transport.dart' show writePlatformClipboardText;
+import '../../bridge/control_v1_transport.dart'
+    show writePlatformClipboardText, DesktopProtectedInstallRequired;
 
 import '../../app/netpilot_theme.dart';
 import '../../app_strings.dart';
@@ -101,6 +102,7 @@ class _DesktopRegistrationTile extends StatefulWidget {
 class _DesktopRegistrationTileState extends State<_DesktopRegistrationTile> {
   DesktopProxyController? _host;
   bool? _enabled;
+  DesktopProtocolStatus? _protocols;
   bool _pending = false;
 
   @override
@@ -112,6 +114,7 @@ class _DesktopRegistrationTileState extends State<_DesktopRegistrationTile> {
     if (_host != host) {
       _host = host;
       _enabled = null;
+      _protocols = null;
       _pending = host != null;
       if (host != null) unawaited(_readback(host));
     }
@@ -119,18 +122,25 @@ class _DesktopRegistrationTileState extends State<_DesktopRegistrationTile> {
 
   Future<void> _readback(DesktopProxyController host, [bool? desired]) async {
     bool? observed;
+    DesktopProtocolStatus? protocols;
     try {
-      final read =
-          widget.protocols ? host.readProtocolHandlers : host.readLaunchAtLogin;
-      final write =
-          widget.protocols ? host.setProtocolHandlers : host.setLaunchAtLogin;
-      observed = desired == null ? await read() : await write(desired);
+      if (widget.protocols) {
+        protocols = desired == null
+            ? await host.readProtocolHandlers()
+            : await host.setProtocolHandlers(desired);
+        observed = protocols.allOwned;
+      } else {
+        observed = desired == null
+            ? await host.readLaunchAtLogin()
+            : await host.setLaunchAtLogin(desired);
+      }
     } catch (_) {
       // An unknown OS value offers a fresh read before another toggle.
     }
     if (!mounted || host != _host) return;
     setState(() {
       _enabled = observed;
+      _protocols = protocols;
       _pending = false;
     });
   }
@@ -161,9 +171,62 @@ class _DesktopRegistrationTileState extends State<_DesktopRegistrationTile> {
         ),
       );
     }
+    final protocols = _protocols;
+    String? detail;
+    if (protocols != null && !protocols.allOwned) {
+      final registered = <String>[], foreign = <String>[], machine = <String>[];
+      for (final (name, state) in [
+        ('netpilot://', protocols.netpilot),
+        ('clash://', protocols.clash)
+      ]) {
+        if (state.registered) registered.add(name);
+        if (state.foreign) foreign.add(name);
+        if (state.machineOwned && !state.owned) machine.add(name);
+      }
+      final parts = <String>[
+        if (registered.isNotEmpty)
+          zh
+              ? '已注册 ${registered.join('、')}'
+              : '${registered.join(', ')} registered',
+        if (machine.isNotEmpty)
+          zh
+              ? '系统已注册 ${machine.join('、')}'
+              : '${machine.join(', ')} registered system-wide',
+      ];
+      if (foreign.isNotEmpty) {
+        final names = foreign.join(zh ? '、' : ', ');
+        final conflict = zh
+            ? '$names 由其他应用占用'
+            : '$names ${foreign.length == 1 ? "is" : "are"} handled by another app';
+        final prior = parts.join(zh ? '，' : ', ');
+        detail = prior.isEmpty
+            ? conflict
+            : (zh ? '$prior（$conflict）' : '$prior ($conflict)');
+        detail += zh
+            ? '。如需切换，请打开 Windows 默认应用设置。'
+            : '. To switch, open Windows Default Apps.';
+      } else if (parts.isNotEmpty) {
+        detail = parts.join(zh ? '，' : ', ');
+      }
+    }
+    if (protocols != null && protocols.anyOwned && !protocols.allOwned) {
+      return ListTile(
+        title: title,
+        subtitle:
+            Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          if (detail != null) Text(detail),
+          TextButton(
+              onPressed:
+                  host == null || _pending ? null : () => _request(host, false),
+              child:
+                  Text(zh ? '移除 NetPilot 协议注册' : 'Remove NetPilot handlers')),
+        ]),
+      );
+    }
     return SwitchListTile(
       dense: true,
       title: title,
+      subtitle: detail == null ? null : Text(detail),
       secondary: ExperienceIconTile(
           widget.protocols ? Icons.link : Icons.power_settings_new,
           size: 32),
@@ -207,8 +270,8 @@ String _tunElevationHint(
     bool zh, TargetPlatform? platform, String? verifiedPath) {
   if (platform == TargetPlatform.windows) {
     return zh
-        ? '需要管理员权限以启用 Wintun 透明代理'
-        : 'Run as Administrator to enable Wintun TUN mode';
+        ? '请将 NetPilot 安装在受保护的 Program Files 目录，再以管理员身份重启以启用 Wintun 透明代理。'
+        : 'Install NetPilot in a protected Program Files directory. Run as Administrator to enable Wintun TUN mode.';
   }
   return '${_linuxTunCommand(verifiedPath)}\n${_linuxTunRestart(zh)}';
 }
@@ -239,6 +302,8 @@ class _DesktopProxyTileState extends State<DesktopProxyTile> {
     setState(() => _changing = true);
     try {
       await window.relaunchElevated();
+    } on DesktopProtectedInstallRequired {
+      _feedback(_tunElevationHint(zh, TargetPlatform.windows, null));
     } catch (_) {
       _feedback(zh ? '无法以管理员身份重启' : 'Could not restart as Administrator');
     } finally {
@@ -312,11 +377,19 @@ class _DesktopProxyTileState extends State<DesktopProxyTile> {
             state.hasError || issue != null ? null : event?.mixedProxy;
         final colors = Theme.of(context).colorScheme;
         final styles = Theme.of(context).textTheme;
-        final description = issue?.exhausted == true
-            ? (zh ? '桌面服务已停止。请重试。' : 'Desktop service stopped. Please retry.')
-            : issue != null || state.hasError
-                ? (zh ? '正在重新连接桌面服务…' : 'Reconnecting to the desktop service…')
-                : (zh ? '连接后在此查看代理地址。' : 'Connect to see the proxy address.');
+        final description = issue?.reason is DesktopProtectedInstallRequired
+            ? _tunElevationHint(zh, TargetPlatform.windows, null)
+            : issue?.exhausted == true
+                ? (zh
+                    ? '桌面服务已停止。请重试。'
+                    : 'Desktop service stopped. Please retry.')
+                : issue != null || state.hasError
+                    ? (zh
+                        ? '正在重新连接桌面服务…'
+                        : 'Reconnecting to the desktop service…')
+                    : (zh
+                        ? '连接后在此查看代理地址。'
+                        : 'Connect to see the proxy address.');
         final info = Row(mainAxisSize: MainAxisSize.min, children: [
           const ExperienceIconTile(Icons.lan_outlined,
               tone: ExperienceTone.action),

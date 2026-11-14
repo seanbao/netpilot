@@ -319,37 +319,50 @@ func (p nativeProxy) read(ctx context.Context, name string) (proxyValue, error) 
 	return v, err
 }
 func (p nativeProxy) write(ctx context.Context, v proxyValue) error {
-	if v.Key == connectionFlagsKey {
-		flags, err := strconv.ParseUint(v.Value, 10, 32)
-		if err != nil || !v.Present || v.Kind != registry.DWORD {
-			return errProxyRecoverySetting
-		}
-		// WinINet also mirrors its connection options into Internet Settings.
-		// Publish the endpoint, bypass and PAC together with the flags, then
-		// preserve native registry types and absences that WinINet normalizes.
-		var raw [4]proxyValue
-		for i, key := range [...]string{"ProxyServer", "ProxyOverride", "AutoConfigURL", "ProxyEnable"} {
-			if raw[i], err = p.read(ctx, key); err != nil {
-				return err
-			}
-		}
-		if err = p.connection.set(uint32(flags), raw[0].Value, raw[1].Value, raw[2].Value); err != nil {
+	if v.Key != connectionFlagsKey {
+		return p.writeRegistry(v)
+	}
+	server, err := p.read(ctx, "ProxyServer")
+	if err != nil {
+		return err
+	}
+	enable, err := p.read(ctx, "ProxyEnable")
+	if err != nil {
+		return err
+	}
+	return p.writeManualConnection(ctx, v, server, enable)
+}
+
+func (p nativeProxy) writeManualConnection(ctx context.Context, mode, server, enable proxyValue) error {
+	flags, err := strconv.ParseUint(mode.Value, 10, 32)
+	if err != nil || !mode.Present || mode.Kind != registry.DWORD {
+		return errProxyRecoverySetting
+	}
+	bypass, err := p.read(ctx, "ProxyOverride")
+	if err != nil {
+		return err
+	}
+	pac, err := p.read(ctx, "AutoConfigURL")
+	if err != nil {
+		return err
+	}
+	if err := p.connection.set(uint32(flags), server.Value, bypass.Value, pac.Value); err != nil {
+		return err
+	}
+	// WinINet mirrors these options into the registry, normalizing types and
+	// absent strings. Preserve the exact settings that the restore selected.
+	for _, want := range []proxyValue{server, bypass, pac, enable} {
+		got, err := p.read(ctx, want.Key)
+		if err != nil {
 			return err
 		}
-		for _, want := range raw {
-			got, err := p.read(ctx, want.Key)
-			if err != nil {
+		if got != want {
+			if err := p.writeRegistry(want); err != nil {
 				return err
 			}
-			if got != want {
-				if err = p.writeRegistry(want); err != nil {
-					return err
-				}
-			}
 		}
-		return nil
 	}
-	return p.writeRegistry(v)
+	return nil
 }
 
 func (p nativeProxy) writeRegistry(v proxyValue) error {

@@ -145,30 +145,44 @@ bool FlutterWindow::OnCreate() {
     } else if (method == "showWindow") {
       Present();
       result->Success();
+    } else if (method == "windowsLaunchPolicy") {
+      const auto elevated = ProcessIsElevated();
+      if (!elevated.has_value()) {
+        result->Error("unknown_token", "Cannot verify the Windows process token");
+        return;
+      }
+      const auto path = ProtectedDaemonPath(ExecutablePath());
+      result->Success(EncodableValue(EncodableMap{
+          {EncodableValue("isElevated"), EncodableValue(*elevated)},
+          {EncodableValue("isTrustedInstallPath"), EncodableValue(!path.empty())},
+          {EncodableValue("daemonPath"), EncodableValue(Utf8FromUtf16(path.c_str()))}}));
     } else if (method == "relaunchElevated") {
-      const auto exe = ExecutablePath();
-      if (IsQuitting() || exe.empty()) {
+      const auto* resume = std::get_if<bool>(call.arguments());
+      if (!resume || IsQuitting()) {
         result->Error("relaunch_unavailable", "Cannot restart this window");
         return;
       }
-      SHELLEXECUTEINFOW launch{};
-      launch.cbSize = sizeof(launch);
-      launch.fMask = SEE_MASK_NOASYNC | SEE_MASK_FLAG_NO_UI;
-      launch.hwnd = GetHandle();
-      launch.lpVerb = L"runas";
-      launch.lpFile = exe.c_str();
-      launch.lpParameters = L"--enable-tun";
-      launch.nShow = SW_SHOWNORMAL;
-      if (ShellExecuteExW(&launch)) {
-        // Dart completes daemon shutdown before quitting. The new runner
-        // waits for our mutex rather than forwarding its startup flag.
-        BeginQuit();
-        result->Success(EncodableValue(true));
-      } else if (GetLastError() == ERROR_CANCELLED) {
-        result->Success(EncodableValue(false));
+      const DWORD status = elevation_.Start(GetHandle(), *resume);
+      if (status != ERROR_SUCCESS) elevation_.Finish(false);
+      if (status == ERROR_CANCELLED || status == ERROR_SUCCESS) {
+        result->Success(EncodableValue(status == ERROR_SUCCESS));
+      } else if (status == ERROR_BAD_PATHNAME) {
+        result->Error("protected_install_required", "Install NetPilot in Program Files");
       } else {
-        result->Error("relaunch_failed", "Windows could not start NetPilot");
+        result->Error("relaunch_failed", "The elevated NetPilot service is unavailable");
       }
+    } else if (method == "finishElevation") {
+      const auto* commit = std::get_if<bool>(call.arguments());
+      if (!commit) {
+        result->Error("invalid_handoff", "Expected a handoff decision");
+        return;
+      }
+      if (!elevation_.Finish(*commit) && *commit) {
+        result->Error("handoff_failed", "The elevated window is unavailable");
+        return;
+      }
+      if (*commit) BeginQuit();
+      result->Success();
     } else if (method == "quitApplication") {
       result->Success();
       RequestQuit();
@@ -228,10 +242,11 @@ bool FlutterWindow::OnTrayAction(const char* action) {
 bool FlutterWindow::OnLaunchHandoff(std::vector<std::string> args) {
   if (args.empty() || IsQuitting()) return false;
   if (!dart_ready_) {
+    if (pending_args_.size() + args.size() > kMaxDropFiles) return false;
     size_t bytes = pending_bytes_;
     for (const auto& arg : args) {
       const size_t extra = arg.size() + (bytes == 0 ? 0 : 1);
-      if (extra > kMaxLaunchHandoffBytes - bytes) return false;
+      if (extra > kMaxDropBytes - bytes) return false;
       bytes += extra;
     }
     pending_bytes_ = bytes;

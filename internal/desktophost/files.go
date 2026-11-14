@@ -22,7 +22,7 @@ type Options struct {
 	GUIExecutable                                  string
 	MixedPort                                      int
 	AdoptRoutingPolicy                             bool
-	SystemProxy, TUN                               bool
+	SystemProxy, TUN, ResumeSession                bool
 }
 
 func randomHex(n int) string {

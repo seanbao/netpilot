@@ -15,8 +15,8 @@ import (
 
 const loginEntryName = "app.netpilot.NetPilot.desktop"
 
-func (h *Coordinator) protocolHandlers(*bool) (bool, error) {
-	return false, unsupported()
+func (h *Coordinator) protocolHandlers(*bool) (protocolStatus, error) {
+	return protocolStatus{}, unsupported()
 }
 
 func checkLoginExecutable(path string) error {

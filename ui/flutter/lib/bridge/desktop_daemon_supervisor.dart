@@ -3,6 +3,21 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'control_v1_transport.dart'
+    show
+        DesktopWindowTransport,
+        WindowsLaunchPolicy,
+        DesktopProtectedInstallRequired;
+
+String selectWindowsDaemon(WindowsLaunchPolicy policy,
+    {required bool privilegedTun, required String Function() ordinaryLookup}) {
+  if (!policy.isElevated && !privilegedTun) return ordinaryLookup();
+  if (!policy.isTrustedInstallPath || policy.daemonPath.isEmpty) {
+    throw const DesktopProtectedInstallRequired();
+  }
+  return policy.daemonPath;
+}
+
 int? desktopLoopbackPort(String address) {
   final match = RegExp(r'^127\.0\.0\.1:([0-9]{1,5})$').firstMatch(address);
   if (match == null) return null;
@@ -127,6 +142,8 @@ final class DesktopDaemonSupervisor {
     this.runtimeDirectory,
     this.useTcp = false,
     this.systemProxy = false,
+    this.privilegedTun = false,
+    this.resumeSession = false,
     this.environment = const {},
     this.startupTimeout = const Duration(seconds: 15),
   });
@@ -136,6 +153,9 @@ final class DesktopDaemonSupervisor {
   final String? runtimeDirectory;
   final bool useTcp;
   final bool systemProxy;
+  final bool privilegedTun;
+  final bool resumeSession;
+  bool _sessionResumed = false;
   final Map<String, String> environment;
   final Duration startupTimeout;
   Future<DesktopDaemonReady>? _starting;
@@ -182,7 +202,7 @@ final class DesktopDaemonSupervisor {
   DesktopDaemonInterruption? get interruption => _interruption;
   Stream<DesktopDaemonInterruption> get interruptions => _interruptions.stream;
 
-  static String locateExecutable() {
+  static String _locateOrdinaryExecutable() {
     final override = Platform.environment['NETPILOT_DESKTOPD_BIN'];
     if (override != null && override.isNotEmpty) {
       return File(override).absolute.path;
@@ -239,6 +259,11 @@ final class DesktopDaemonSupervisor {
       }
       try {
         return await _start();
+      } on DesktopProtectedInstallRequired catch (error) {
+        final issue = DesktopDaemonInterruption(_restarts, true, error);
+        _interruption = issue;
+        _interruptions.add(issue);
+        throw issue;
       } catch (error) {
         reason = error;
       }
@@ -252,7 +277,22 @@ final class DesktopDaemonSupervisor {
     try {
       // The daemon creates and locks its own private per-user XDG/LocalAppData
       // directories, including Windows DACLs. Never pre-create them from Dart.
-      final path = executable ?? locateExecutable();
+      String ordinaryLookup() => executable ?? _locateOrdinaryExecutable();
+      final policy = Platform.isWindows
+          ? await const DesktopWindowTransport(name: 'netpilot/desktop-window')
+              .windowsLaunchPolicy()
+          : null;
+      final path = policy == null
+          ? ordinaryLookup()
+          : selectWindowsDaemon(policy,
+              privilegedTun: privilegedTun || resumeSession,
+              ordinaryLookup: ordinaryLookup);
+      final protected = policy != null &&
+          (policy.isElevated || privilegedTun || resumeSession);
+      final childEnvironment = protected
+          ? ({...Platform.environment, ...environment}..removeWhere(
+              (key, _) => key.toUpperCase() == 'NETPILOT_DESKTOPD_BIN'))
+          : environment;
       child = await Process.start(
           path,
           [
@@ -268,8 +308,10 @@ final class DesktopDaemonSupervisor {
             ],
             if (useTcp) ...['--listen', '127.0.0.1:0'],
             if (systemProxy) '--system-proxy',
+            if (resumeSession && !_sessionResumed) '--resume-session',
           ],
-          environment: environment);
+          environment: childEnvironment,
+          includeParentEnvironment: !protected);
       _child = child;
       _launchPath = path;
       final line = Completer<String>();
@@ -305,6 +347,7 @@ final class DesktopDaemonSupervisor {
       final endpoint = await line.future
           .then(DesktopDaemonReady.parse)
           .timeout(startupTimeout);
+      _sessionResumed = true;
       _endpoint = endpoint;
       _interruption = null;
       final running = child;
@@ -321,6 +364,8 @@ final class DesktopDaemonSupervisor {
         }
       }));
       return endpoint;
+    } on DesktopProtectedInstallRequired {
+      rethrow;
     } catch (error) {
       if (child != null) await _terminate(child);
       _child = null;

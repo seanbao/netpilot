@@ -66,6 +66,19 @@ String? desktopControlKey(KeyEvent event) {
 
 /// Native desktop windows use Flutter's standard method-call/envelope wire
 /// format. This presentation channel is independent of the binary Core bridge.
+typedef WindowsLaunchPolicy = ({
+  bool isElevated,
+  bool isTrustedInstallPath,
+  String daemonPath,
+});
+
+class DesktopProtectedInstallRequired implements Exception {
+  const DesktopProtectedInstallRequired();
+  @override
+  String toString() =>
+      'Install the complete NetPilot bundle in a protected Program Files directory.';
+}
+
 class DesktopWindowTransport {
   const DesktopWindowTransport({required this.name, this.messenger});
   final String name;
@@ -127,10 +140,41 @@ class DesktopWindowTransport {
     await _invoke('showWindow');
   }
 
-  Future<bool> relaunchElevated() async {
-    final reply = await _send('relaunchElevated');
+  Future<WindowsLaunchPolicy> windowsLaunchPolicy() async {
+    final reply = await _send('windowsLaunchPolicy');
+    final policy = reply == null ? null : _codec.decodeEnvelope(reply);
+    if (policy
+        case {
+          'isElevated': final bool elevated,
+          'isTrustedInstallPath': final bool trusted,
+          'daemonPath': final String path,
+        }) {
+      return (
+        isElevated: elevated,
+        isTrustedInstallPath: trusted,
+        daemonPath: path
+      );
+    }
+    throw StateError('Windows could not verify the desktop launch policy');
+  }
+
+  Future<bool> relaunchElevated({required bool resumeSession}) async {
+    final reply = await _send('relaunchElevated', resumeSession);
     if (reply == null) throw UnsupportedError('Windows elevation unavailable');
-    return _codec.decodeEnvelope(reply) as bool;
+    try {
+      return _codec.decodeEnvelope(reply) as bool;
+    } on PlatformException catch (error) {
+      if (error.code == 'protected_install_required') {
+        throw const DesktopProtectedInstallRequired();
+      }
+      rethrow;
+    }
+  }
+
+  Future<void> finishElevation(bool commit) async {
+    if (!await _invoke('finishElevation', commit)) {
+      throw StateError('Windows handoff unavailable');
+    }
   }
 
   Future<void> quit() async {

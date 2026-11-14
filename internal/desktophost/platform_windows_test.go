@@ -103,7 +103,7 @@ func (c *testConnection) set(flags uint32, server, bypass, pac string) error {
 
 func TestWindowsProxyPACRecovery(t *testing.T) {
 	const pac = "AutoConfigURL"
-	for _, scenario := range []string{"absent", "url", "expandable", "user-edit", "legacy", "legacy-with-pac"} {
+	for _, scenario := range []string{"absent", "url", "expandable", "user-edit", "replacement", "legacy", "legacy-with-pac"} {
 		t.Run(scenario, func(t *testing.T) {
 			subkey := `Software\NetPilotTest-` + randomHex(10)
 			key, _, err := registry.CreateKey(registry.CURRENT_USER, subkey, registry.ALL_ACCESS)
@@ -186,6 +186,20 @@ func TestWindowsProxyPACRecovery(t *testing.T) {
 				before.Value = "https://example.invalid/updated.pac"
 				write(before)
 			}
+			if scenario == "replacement" {
+				replacement := proxyValue{Key: "ProxyServer", Value: "replacement.example:8080", Kind: registry.SZ, Present: true}
+				write(replacement)
+				if err := p.restore(); err != nil {
+					t.Fatal(err)
+				}
+				check(replacement)
+				check(proxyValue{Key: "ProxyEnable", Value: "1", Kind: registry.DWORD, Present: true})
+				check(before)
+				if connection.mode != 3 || connection.server != replacement.Value || connection.pac != before.Value {
+					t.Fatal("replacement per-connection proxy disabled", connection)
+				}
+				return
+			}
 			if err := p.restore(); err != nil {
 				t.Fatal(err)
 			}
@@ -202,7 +216,7 @@ func TestWindowsProtocolRegistrationOwnership(t *testing.T) {
 	classes := `Software\NetPilotTest-` + randomHex(10)
 	exe := filepath.Join(t.TempDir(), "NetPilot 应用.exe")
 	on, off := true, false
-	if _, err := windowsProtocolHandlers(classes, exe, &on); err == nil {
+	if _, err := windowsProtocolHandlers(registry.LOCAL_MACHINE, classes, exe, &on); err == nil {
 		t.Fatal("registered a missing executable")
 	}
 	if err := os.WriteFile(exe, nil, 0700); err != nil {
@@ -210,7 +224,7 @@ func TestWindowsProtocolRegistrationOwnership(t *testing.T) {
 	}
 	check := func(enable *bool, want bool) {
 		t.Helper()
-		if got, err := windowsProtocolHandlers(classes, exe, enable); err != nil || got != want {
+		if got, err := windowsProtocolHandlers(registry.LOCAL_MACHINE, classes, exe, enable); err != nil || got.allOwned() != want {
 			t.Fatalf("registered = %v, %v; want %v", got, err, want)
 		}
 	}
@@ -219,7 +233,7 @@ func TestWindowsProtocolRegistrationOwnership(t *testing.T) {
 	if err := os.WriteFile(unsafePath, nil, 0700); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := windowsProtocolHandlers(classes, unsafePath, &on); err == nil {
+	if _, err := windowsProtocolHandlers(registry.LOCAL_MACHINE, classes, unsafePath, &on); err == nil {
 		t.Fatal("registered an executable path subject to shell expansion")
 	}
 	check(&on, true)
@@ -247,7 +261,7 @@ func TestWindowsProtocolRegistrationOwnership(t *testing.T) {
 	if current, _, err := key.GetStringValue(""); err != nil || current != foreign {
 		t.Fatal("foreign handler changed", err)
 	}
-	if _, err := windowsProtocolHandlers(classes, exe, &on); err == nil {
+	if _, err := windowsProtocolHandlers(registry.LOCAL_MACHINE, classes, exe, &on); err == nil {
 		t.Fatal("foreign registration replaced")
 	}
 	if leftover, err := registry.OpenKey(registry.CURRENT_USER, classes+`\netpilot`, registry.READ); !errors.Is(err, registry.ErrNotExist) {
@@ -267,6 +281,81 @@ func TestWindowsProtocolRegistrationOwnership(t *testing.T) {
 	check(&off, false)
 	if err := registry.DeleteKey(registry.CURRENT_USER, classes); err != nil {
 		t.Fatal("scheme keys were left behind", err)
+	}
+}
+
+// The machine hive is backed by a second temporary HKCU key so this exercises
+// the native transactional operations without changing any system association.
+func TestWindowsProtocolMachineConflict(t *testing.T) {
+	base := `Software\NetPilotTest-` + randomHex(10)
+	machine, _, err := registry.CreateKey(registry.CURRENT_USER, base, registry.ALL_ACCESS)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer machine.Close()
+	classes := `NetPilotTest-` + randomHex(10)
+	exe := filepath.Join(t.TempDir(), "NetPilot.exe")
+	if err := os.WriteFile(exe, nil, 0700); err != nil {
+		t.Fatal(err)
+	}
+	on, off := true, false
+	foreign := `"C:\Other App\app.exe" "%1"`
+	machineCommand := classes + `\clash\` + protocolCommandKey
+	key, _, err := registry.CreateKey(machine, machineCommand, registry.ALL_ACCESS)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer key.Close()
+	if err := key.SetStringValue("", foreign); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		for _, suffix := range []string{`\clash\shell\open\command`, `\clash\shell\open`, `\clash\shell`, `\clash`, ""} {
+			_ = registry.DeleteKey(registry.CURRENT_USER, base+`\`+classes+suffix)
+		}
+		_ = registry.DeleteKey(registry.CURRENT_USER, base)
+		_ = registry.DeleteKey(registry.CURRENT_USER, classes)
+	})
+	state, err := windowsProtocolHandlers(machine, classes, exe, &on)
+	if !errors.Is(err, errProtocolInUse) || !state.Clash.Foreign || state.NetPilot.Owned || state.Clash.Owned {
+		t.Fatal(state, err)
+	}
+	// Simulate a prior per-user NetPilot registration while HKLM owns clash.
+	userPath := classes + `\netpilot`
+	user, _, err := registry.CreateKey(registry.CURRENT_USER, userPath, registry.ALL_ACCESS)
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = user.SetStringValue("URL Protocol", "")
+	user.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	handler, _, err := registry.CreateKey(registry.CURRENT_USER, userPath+`\`+protocolCommandKey, registry.ALL_ACCESS)
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = handler.SetStringValue("", `"`+exe+`" "%1"`)
+	handler.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	state, err = windowsProtocolHandlers(machine, classes, exe, nil)
+	if err != nil || !state.NetPilot.Owned || state.allOwned() || !state.Clash.Foreign {
+		t.Fatal(state, err)
+	}
+	state, err = windowsProtocolHandlers(machine, classes, exe, &off)
+	if err != nil || state.NetPilot.Owned || !state.Clash.Foreign {
+		t.Fatal(state, err)
+	}
+	if value, _, err := key.GetStringValue(""); err != nil || value != foreign {
+		t.Fatal(value, err)
+	}
+	if shadow, err := registry.OpenKey(registry.CURRENT_USER, classes+`\clash`, registry.READ); !errors.Is(err, registry.ErrNotExist) {
+		if err == nil {
+			shadow.Close()
+		}
+		t.Fatal("machine registration shadowed", err)
 	}
 }
 

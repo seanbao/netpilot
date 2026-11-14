@@ -183,6 +183,61 @@ final class DesktopProxySnapshot {
   }
 }
 
+typedef DesktopSchemeOwnership = ({
+  bool owned,
+  bool registered,
+  bool foreign,
+  bool machineOwned
+});
+
+final class DesktopProtocolStatus {
+  const DesktopProtocolStatus(this.netpilot, this.clash);
+  final DesktopSchemeOwnership netpilot;
+  final DesktopSchemeOwnership clash;
+
+  bool get anyOwned => netpilot.owned || clash.owned;
+  bool get allOwned =>
+      netpilot.registered &&
+      clash.registered &&
+      !netpilot.foreign &&
+      !clash.foreign;
+
+  static DesktopProtocolStatus decode(Object? value) {
+    // The original H channel returned a boolean.
+    if (value is bool) {
+      final scheme = (
+        owned: value,
+        registered: value,
+        foreign: false,
+        machineOwned: false
+      );
+      return DesktopProtocolStatus(scheme, scheme);
+    }
+    DesktopSchemeOwnership scheme(Object? entry) {
+      if (entry
+          case {
+            'owned': final bool owned,
+            'registered': final bool registered,
+            'foreign': final bool foreign,
+            'machine_owned': final bool machineOwned
+          } when !registered || owned) {
+        return (
+          owned: owned,
+          registered: registered,
+          foreign: foreign,
+          machineOwned: machineOwned
+        );
+      }
+      throw const FormatException('Invalid desktop protocol ownership');
+    }
+
+    if (value case {'netpilot': final netpilot, 'clash': final clash}) {
+      return DesktopProtocolStatus(scheme(netpilot), scheme(clash));
+    }
+    throw const FormatException('Desktop protocol setting unavailable');
+  }
+}
+
 abstract interface class DesktopProxyController {
   String? get verifiedDaemonPath;
   DesktopProxySnapshot? get latestSnapshot;
@@ -193,8 +248,8 @@ abstract interface class DesktopProxyController {
   Future<void> setTunEnabled(bool enabled);
   Future<bool> readLaunchAtLogin();
   Future<bool> setLaunchAtLogin(bool enabled);
-  Future<bool> readProtocolHandlers();
-  Future<bool> setProtocolHandlers(bool enabled);
+  Future<DesktopProtocolStatus> readProtocolHandlers();
+  Future<DesktopProtocolStatus> setProtocolHandlers(bool enabled);
 }
 
 final class DesktopControlV1Transport
@@ -340,15 +395,20 @@ final class DesktopControlV1Transport
       _setting('A', {'enabled': enabled});
 
   @override
-  Future<bool> readProtocolHandlers() => _setting('H', {});
+  Future<DesktopProtocolStatus> readProtocolHandlers() => _protocols(null);
 
   @override
-  Future<bool> setProtocolHandlers(bool enabled) =>
-      _setting('H', {'enabled': enabled});
+  Future<DesktopProtocolStatus> setProtocolHandlers(bool enabled) =>
+      _protocols(enabled);
 
-  Future<void> pauseProxyForElevation(bool pause) async {
-    if (!await _setting('P', {'pause_for_elevation': pause})) {
-      throw StateError('Could not prepare or resume the system proxy');
+  Future<DesktopProtocolStatus> _protocols(bool? enabled) async =>
+      DesktopProtocolStatus.decode(await exchangeInspection(
+          'H', {'details': true, if (enabled != null) 'enabled': enabled}));
+
+  Future<void> prepareElevation(String? owner, bool commit) async {
+    if (!await _setting(
+        'P', {'owner_epoch': owner ?? '', 'elevation_handoff': commit})) {
+      throw StateError('Could not hand off the current desktop session');
     }
   }
 

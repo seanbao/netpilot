@@ -76,6 +76,9 @@ func Start(opts Options) (*Server, error) {
 		s.listener, err = unixListener(o.Socket)
 		s.ready.Transport = "unix"
 	}
+	if err == nil && o.ResumeSession {
+		err = h.resumeElevation(ctx)
+	}
 	if err != nil {
 		cancel()
 		if s.listener != nil {
@@ -254,14 +257,18 @@ func (s *Server) serve(c net.Conn) {
 		}
 		var q *struct {
 			Enabled *bool `json:"enabled"`
+			Details bool  `json:"details"`
 		}
 		reply := []byte("null")
 		if json.Unmarshal(data, &q) == nil && q != nil {
-			setting := s.host.launchAtLogin
 			if mode[0] == 'H' {
-				setting = s.host.protocolHandlers
-			}
-			if active, err := setting(q.Enabled); err == nil {
+				state, err := s.host.protocolHandlers(q.Enabled)
+				if q.Details && (err == nil || errors.Is(err, errProtocolInUse)) {
+					reply, _ = json.Marshal(state)
+				} else if err == nil {
+					reply, _ = json.Marshal(state.allOwned())
+				}
+			} else if active, err := s.host.launchAtLogin(q.Enabled); err == nil {
 				reply, _ = json.Marshal(active)
 			}
 		}
@@ -274,16 +281,18 @@ func (s *Server) serve(c net.Conn) {
 			return
 		}
 		var q struct {
-			Owner             string `json:"owner_epoch"`
-			Enabled           *bool  `json:"enabled"`
-			PauseForElevation *bool  `json:"pause_for_elevation"`
+			Owner            string `json:"owner_epoch"`
+			Enabled          *bool  `json:"enabled"`
+			ElevationHandoff *bool  `json:"elevation_handoff"`
 		}
 		ok := false
 		if json.Unmarshal(data, &q) == nil {
 			switch {
-			case q.PauseForElevation != nil && q.Enabled == nil && q.Owner == "":
-				ok = s.host.pauseProxyForElevation(s.ctx, *q.PauseForElevation) == nil
-			case q.Enabled != nil && q.PauseForElevation == nil:
+			case q.ElevationHandoff != nil && q.Enabled == nil:
+				ctx, cancel := singleRequestContext(s.ctx, c)
+				defer cancel()
+				ok = s.host.prepareElevation(ctx, q.Owner, *q.ElevationHandoff) == nil
+			case q.Enabled != nil && q.ElevationHandoff == nil:
 				ok = s.host.setSystemProxy(s.ctx, q.Owner, *q.Enabled) == nil
 			}
 		}
@@ -399,7 +408,7 @@ func (h *Coordinator) event() (desktopEvent, <-chan struct{}) {
 		event.Mixed = e.in.listener.Address()
 		event.TUN = e.tun != nil
 		event.Owner = e.epoch
-		event.SystemProxy = e.options.SystemProxy && !h.proxyPaused
+		event.SystemProxy = e.options.SystemProxy
 		event.Upload, event.Download = statistic.DefaultManager.Total()
 		statistic.DefaultManager.Range(func(t statistic.Tracker) bool {
 			event.ConnectionCount++

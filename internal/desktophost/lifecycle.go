@@ -29,6 +29,7 @@ type hostState struct {
 	Generation, SessionGeneration uint64
 	Cursor                        *pb.TunnelSessionCursor
 	SessionActive                 bool
+	ElevationHandoff              *elevationSession `json:",omitempty"`
 	Prefs                         *pb.UiPreferences
 	Commands                      map[string]*pb.HostCommandReceipt
 }
@@ -47,6 +48,9 @@ func (h *Coordinator) openState() error {
 		if h.state.Commands == nil || h.state.Prefs == nil || h.state.Lineage == "" {
 			return errors.New("invalid desktop host state")
 		}
+	}
+	if !h.engine.options.ResumeSession {
+		h.state.ElevationHandoff = nil
 	}
 	h.state.Generation++
 	// Ingress belongs to one process. Close its exact durable session if the

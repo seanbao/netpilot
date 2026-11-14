@@ -166,29 +166,88 @@ func TestProxyRestoredBeforeBlockedTracker(t *testing.T) {
 	}
 }
 
-func TestCancelledElevationResumesLiveProxy(t *testing.T) {
+func TestElevationKeepsLiveProxyUntilApprovedHandoff(t *testing.T) {
 	o := isolated(t)
 	s := startTest(t, o)
 	h := s.host
+	backend := memoryProxy{map[string]proxyValue{}}
+	journal := filepath.Join(o.DataDir, "proxy.json")
 	h.mu.Lock()
-	h.engine.proxy = systemProxy{backend: memoryProxy{map[string]proxyValue{}}, journal: filepath.Join(o.DataDir, "proxy.json")}
+	h.engine.proxy = systemProxy{backend: backend, journal: journal}
 	h.engine.options.SystemProxy = true
 	h.mu.Unlock()
 	c := connect(t, s.Ready(), 'C')
 	startProfile(t, c, saveProfile(t, c))
 	before, _ := h.event()
-	for _, pause := range []bool{true, true, false, false} {
-		if !inspection[bool](t, s, 'P', map[string]bool{"pause_for_elevation": pause}) {
-			t.Fatal("elevation preparation failed")
-		}
+	original, err := os.ReadFile(journal)
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkLive := func() {
+		t.Helper()
 		after, _ := h.event()
-		if after.Mixed != before.Mixed || after.Owner != before.Owner || after.SystemProxy == pause {
-			t.Fatal("elevation changed the running session", pause, after)
+		record, err := os.ReadFile(journal)
+		if after.Mixed != before.Mixed || after.Owner != before.Owner || !after.SystemProxy ||
+			backend.values["server"].Value != before.Mixed || backend.values["enable"].Value != "1" ||
+			err != nil || string(record) != string(original) {
+			t.Fatal("running proxy changed", after, err)
 		}
-		v, err := h.engine.proxy.backend.read(t.Context(), "server")
-		if err != nil || v.Present == pause || !pause && v.Value != before.Mixed {
-			t.Fatal("unexpected OS proxy", v, err)
-		}
+	}
+	// Old clients cannot use the former pre-consent restore operation.
+	if inspection[bool](t, s, 'P', map[string]bool{"pause_for_elevation": true}) {
+		t.Fatal("legacy pause accepted")
+	}
+	checkLive()
+	prepare := func(owner string, commit bool) bool {
+		return inspection[bool](t, s, 'P', map[string]any{"owner_epoch": owner, "elevation_handoff": commit})
+	}
+	if prepare("stale", true) {
+		t.Fatal("stale session accepted")
+	}
+	checkLive()
+	if !prepare(before.Owner, true) || !prepare(before.Owner, false) {
+		t.Fatal("failed readiness rollback")
+	}
+	checkLive()
+	if !prepare(before.Owner, true) {
+		t.Fatal("handoff refused")
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	record, err := os.ReadFile(journal)
+	if err != nil || string(record) != string(original) || backend.values["server"].Value != before.Mixed ||
+		backend.values["enable"].Value != "1" {
+		t.Fatal("handoff restored the OS proxy", err)
+	}
+}
+
+func TestApprovedElevationResumesExactProfileAndPort(t *testing.T) {
+	o := isolated(t)
+	s := startTest(t, o)
+	c := connect(t, s.Ready(), 'C')
+	profile := saveProfile(t, c)
+	startProfile(t, c, profile)
+	before, _ := s.host.event()
+	if err := s.host.prepareElevation(t.Context(), before.Owner, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	o.ResumeSession = true
+	resumed := startTest(t, o)
+	after, _ := resumed.host.event()
+	if after.Mixed != before.Mixed || after.Owner == "" || after.Owner == before.Owner ||
+		resumed.host.engine.profile != profile || !resumed.host.state.SessionActive || resumed.host.state.ElevationHandoff != nil {
+		t.Fatal("replacement session not ready on the original listener", after)
+	}
+	if err := resumed.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if again, err := Start(o); err == nil {
+		again.Close()
+		t.Fatal("replayed consumed handoff")
 	}
 }
 

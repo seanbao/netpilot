@@ -1,5 +1,6 @@
 #include "../win32_window.h"
 #include "../utils.h"
+#include "../elevation.h"
 
 #include <cstdlib>
 #include <filesystem>
@@ -201,33 +202,27 @@ bool TestLaunchHandoff() {
   if (LaunchHandoffArguments({"--minimized", uri, "local.YmL", "a\nb.yaml", "-x.yaml", "x.txt"},
                              true) != expected)
     return false;
-  auto send = [&](const COPYDATASTRUCT& data) {
-    return SendMessageW(window.GetHandle(), WM_COPYDATA, 0, reinterpret_cast<LPARAM>(&data));
-  };
-  std::string payload = uri + "\n" + file + "\nrelative.yaml\n--system-proxy";
-  COPYDATASTRUCT data{0x4E504844, static_cast<DWORD>(payload.size()), payload.data()};
-  if (send(data) != TRUE || window.handoff != expected) return false;
+  // Old-format window messages can only reach the default window procedure.
   window.handoff.clear();
-  ++data.dwData;
-  if (send(data)) return false;
-  --data.dwData;
-  data.cbData = 0;
-  if (send(data)) return false;
-  std::string oversized(32769, 'x');
-  data.cbData = static_cast<DWORD>(oversized.size());
-  data.lpData = oversized.data();
-  if (send(data)) return false;
-  data.lpData = nullptr;
-  data.cbData = 1;
-  if (send(data) || !window.handoff.empty()) return false;
-  payload = "clash://";
-  payload.resize(32768, 'x');
-  data = {0x4E504844, static_cast<DWORD>(payload.size()), payload.data()};
-  if (!send(data) || window.handoff != std::vector<std::string>{payload}) return false;
-  payload.back() = '\0';
-  if (send(data)) return false;
-  payload.back() = static_cast<char>(0xff);
-  return !send(data);
+  std::string payload = uri + "\n" + file;
+  COPYDATASTRUCT data{0x4E504844, static_cast<DWORD>(payload.size()), payload.data()};
+  if (SendMessageW(window.GetHandle(), WM_COPYDATA, 0, reinterpret_cast<LPARAM>(&data)) ||
+      !window.handoff.empty()) return false;
+  return Win32Window::RaiseExisting(expected) && window.handoff == expected;
+}
+
+bool TestElevationPolicy() {
+  ElevationLaunch launch;
+  if (launch.Start(nullptr, true) != ERROR_BAD_PATHNAME) return false;
+  const auto portable = std::filesystem::temp_directory_path() / L"netpilot.exe";
+  // User environment variables cannot designate a protected installation.
+  if (!SetEnvironmentVariableW(L"ProgramFiles", portable.parent_path().c_str()) ||
+      !SetEnvironmentVariableW(L"NETPILOT_DESKTOPD_BIN", L"checkout\\netpilot-desktopd.exe") ||
+      !ProtectedDaemonPath(portable.native()).empty() || !ProtectedDaemonPath(L"netpilot.exe").empty() ||
+      !ClearDaemonOverride() || !ProcessIsElevated().has_value()) return false;
+  wchar_t value[2];
+  return GetEnvironmentVariableW(L"NETPILOT_DESKTOPD_BIN", value, 2) == 0 &&
+         GetLastError() == ERROR_ENVVAR_NOT_FOUND;
 }
 
 bool TestPlacement() {
@@ -273,7 +268,7 @@ int main() {
     return EXIT_FAILURE;
   bool passed = false;
   if (RegOverridePredefKey(HKEY_CURRENT_USER, root) == ERROR_SUCCESS) {
-    passed = TestTeardown() && TestTrayAndSession() && TestLaunchHandoff() && TestPlacement();
+    passed = TestTeardown() && TestTrayAndSession() && TestLaunchHandoff() && TestPlacement() && TestElevationPolicy();
     RegOverridePredefKey(HKEY_CURRENT_USER, nullptr);
   }
   RegCloseKey(root);

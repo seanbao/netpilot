@@ -42,7 +42,8 @@ class _DesktopTrayState extends State<DesktopTray> {
   @override
   void initState() {
     super.initState();
-    widget.window.listen(_action, onHandoffLimit: _handoffLimit);
+    widget.window.listen(_action,
+        onHandoffLimit: _handoffLimit, confirmExit: _confirmExit);
     widget.home.presentationChanges.addListener(_publish);
   }
 
@@ -148,15 +149,10 @@ class _DesktopTrayState extends State<DesktopTray> {
     }
     if (action == 'quit' || action == 'end_session') {
       if (action == 'quit' &&
-          widget.home.state.profileEditor.hasUnsavedChanges) {
-        if (_reviewingQuit) return;
-        _reviewingQuit = true;
-        try {
-          if (!await _confirmDraftQuit() || !mounted || _quitting) return;
-        } finally {
-          _reviewingQuit = false;
-        }
+          (widget.window.elevationPending || !await _confirmExit())) {
+        return;
       }
+      if (!mounted || _quitting) return;
       _quitting = true;
       _publish();
       await widget.window.quitApplication(endSession: action == 'end_session');
@@ -213,6 +209,17 @@ class _DesktopTrayState extends State<DesktopTray> {
     ScaffoldMessenger.of(context)
       ..clearSnackBars()
       ..showSnackBar(SnackBar(content: Text(message)));
+  }
+
+  Future<bool> _confirmExit() async {
+    if (!mounted || _quitting || _reviewingQuit) return false;
+    if (!widget.home.state.profileEditor.hasUnsavedChanges) return true;
+    _reviewingQuit = true;
+    try {
+      return await _confirmDraftQuit();
+    } finally {
+      _reviewingQuit = false;
+    }
   }
 
   Future<bool> _confirmDraftQuit() async {
