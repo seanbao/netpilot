@@ -1590,8 +1590,10 @@ void main() {
 
     await openAdvancedProfiles(tester);
     await revealConfig(tester, find.byType(TextField).first);
-    expect(tester.widget<TextField>(find.byType(TextField).first).enabled,
-        isFalse);
+    final rawYaml = tester.widget<TextField>(
+        find.byKey(const PageStorageKey('netpilot.config.raw_yaml.editor')));
+    expect(rawYaml.enabled, isTrue);
+    expect(rawYaml.readOnly, isTrue);
     await revealConfig(
       tester,
       find.widgetWithText(FilledButton, '添加配置'),

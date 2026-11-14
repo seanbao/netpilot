@@ -485,6 +485,7 @@ extension HomeProfileActions on HomeController {
   bool get canPreviewProfile =>
       !_operation.busy &&
       !_profileAccessBlockedByTunnel &&
+      (!_profileMutationBlocked || _profileEditor.isSaved) &&
       _profileEditor.canPreview;
 
   bool get canChangeProfiles =>
@@ -632,7 +633,7 @@ extension HomeProfileActions on HomeController {
         _applyingEditorContent = true;
         try {
           contentController.clear();
-          _workspace = _workspace.clearProfile();
+          _setProfileEditorWorkspace(_workspace.clearProfile());
           _settleProfileHydrationFromWorkspace();
         } finally {
           _applyingEditorContent = false;
@@ -683,7 +684,7 @@ extension HomeProfileActions on HomeController {
       applyStartup: (update) => _commit(() {
         _smartRouting = update.smartRouting;
         _quickSettingsHintAcknowledged = update.quickSettingsHintAcknowledged;
-        _workspace = update.workspace;
+        _setProfileEditorWorkspace(update.workspace);
         _restoreProfileIntroduction(update.profileIntroductionSha256);
       }),
       applyResolved: (update) => _commit(() {
@@ -1197,6 +1198,27 @@ extension HomeProfileActions on HomeController {
     _scheduleInvalidatedProfileHydrationRecovery(recoveryOwner);
   }
 
+  void _setProfileEditorWorkspace(ProfileWorkspaceSnapshot workspace,
+      {String? savedContent}) {
+    _workspace = workspace;
+    _profileEditorCache = null;
+    final profile = workspace.profile;
+    if (profile == null ||
+        workspace.editorBinding?.profileId != profile.id ||
+        profile.contentSha256.isEmpty) {
+      _boundEditor = null;
+    } else if (savedContent != null) {
+      _boundEditor = (
+        profileId: profile.id,
+        sha256: profile.contentSha256,
+        content: savedContent,
+      );
+    } else if (_boundEditor?.profileId != profile.id ||
+        _boundEditor?.sha256 != profile.contentSha256) {
+      _boundEditor = null;
+    }
+  }
+
   void _applyProfileActionState(
     ProfileActionStateUpdate update, {
     bool settleHydration = true,
@@ -1204,7 +1226,8 @@ extension HomeProfileActions on HomeController {
     final editorContent = update.editorContent;
     _applyingEditorContent = true;
     try {
-      _workspace = update.workspace;
+      _setProfileEditorWorkspace(update.workspace,
+          savedContent: editorContent ?? update.submittedContent);
       final dynamicRules =
           _workspace.runtimeConfig?.routingPolicy?.dynamicRulesEnabled;
       if (dynamicRules != null) {

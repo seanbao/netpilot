@@ -4,6 +4,83 @@ import 'package:netpilot/profile/profile_editor_state.dart';
 import 'package:netpilot/profile/profile_workspace_state.dart';
 
 void main() {
+  test(
+      'status checks defer SHA-256 and each snapshot hashes its UTF-8 text once',
+      () {
+    const base = 'rules: []\n';
+    const edit = 'rules: [修改]\n';
+    const baseHash =
+        'sha256:e0dfa70eb69d47fe9cb2be8a4fcd53e74cf7fe26fcbb1f06912b57a9c028e4e0';
+    const editHash =
+        'sha256:b6edb02cf84b140b1b71f7aeda408fc35f5157f451ac846cac88d21e04ef42d9';
+    final workspace = _workspace(contentSha256: baseHash);
+    final hashed = <String>[];
+    ProfileEditorSnapshot snapshot(ProfileWorkspaceSnapshot owner, String text,
+            {String? boundHash = baseHash}) =>
+        profileEditorSnapshot(
+          workspace: owner,
+          content: text,
+          boundContent: base,
+          boundContentSha256: boundHash,
+          hashContent: (value) {
+            hashed.add(value);
+            return profileEditorContentSha256(value);
+          },
+        );
+
+    final empty = snapshot(const ProfileWorkspaceSnapshot.empty(), ' \n');
+    final draft = snapshot(const ProfileWorkspaceSnapshot.empty(), edit);
+    final inconsistent = snapshot(_workspace(contentSha256: ''), edit);
+    final modified = snapshot(workspace, edit);
+    final reverted = snapshot(workspace, base);
+    expect(empty.status, ProfileEditorStatus.empty);
+    expect(draft.canImportAsNew, isTrue);
+    expect(inconsistent.status, ProfileEditorStatus.inconsistent);
+    expect(inconsistent.canPreview, isFalse);
+    expect(modified.canSaveBoundProfile, isTrue);
+    expect(modified.hasUnsavedChanges, isTrue);
+    expect(reverted.isSaved, isTrue);
+    expect(reverted.contentSha256, baseHash);
+    expect(hashed, isEmpty);
+    for (final deferred in [draft, inconsistent, modified]) {
+      expect(deferred.contentSha256, editHash);
+      expect(deferred.contentSha256, editHash);
+    }
+    expect(empty.contentSha256,
+        'sha256:e16f1596201850fd4a63680b27f603cb64e67176159be3d8ed78a4403fdb1700');
+    expect(hashed, [edit, edit, edit, ' \n']);
+
+    hashed.clear();
+    final staleBase = snapshot(workspace, base, boundHash: editHash);
+    expect(staleBase.isSaved, isTrue);
+    expect(hashed, [base]);
+    expect(staleBase.contentSha256, baseHash);
+    expect(hashed, [base]);
+  });
+
+  test('typing and reverting a 512 KiB bound YAML needs no editor digest', () {
+    final base = '#'.padRight(512 * 1024, 'x');
+    final digest = profileEditorContentSha256(base);
+    final workspace = _workspace(contentSha256: digest);
+    for (final suffix in ['a', 'ab', 'abc', '']) {
+      final snapshot = profileEditorSnapshot(
+        workspace: workspace,
+        content: base + suffix,
+        boundContent: base,
+        boundContentSha256: digest,
+        hashContent: (_) => fail('status-only edit hashed the profile'),
+      );
+      expect(snapshot.canPreview, isTrue);
+      expect(snapshot.canImportAsNew, isFalse);
+      expect(snapshot.hasUnsavedChanges, suffix.isNotEmpty);
+      expect(snapshot.canSaveBoundProfile, suffix.isNotEmpty);
+      if (suffix.isEmpty) {
+        expect(snapshot.status, ProfileEditorStatus.saved);
+        expect(snapshot.contentSha256, same(digest));
+      }
+    }
+  });
+
   test('empty unbound editor is distinct from a new draft', () {
     final empty = profileEditorSnapshot(
       workspace: const ProfileWorkspaceSnapshot.empty(),

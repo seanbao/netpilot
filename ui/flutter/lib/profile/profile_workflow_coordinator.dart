@@ -164,7 +164,7 @@ class ProfileWorkflowCoordinator {
     return _saveProfileSource(
       intent: intent,
       nextTabIndex: nextTabIndex,
-      hydrateEditorContent: false,
+      submittedContent: content,
       executeMutation: (resumeHandle) {
         final reconcile = routingPolicyReconcile;
         if (reconcile == null) {
@@ -216,7 +216,7 @@ class ProfileWorkflowCoordinator {
     return _saveProfileSource(
       intent: intent,
       nextTabIndex: nextTabIndex,
-      hydrateEditorContent: true,
+      submittedContent: null,
       executeMutation: (resumeHandle) => saveStagedProfile(
         contentLease,
         sourceName: sourceName,
@@ -230,7 +230,7 @@ class ProfileWorkflowCoordinator {
   Future<ProfileSavedWorkflowResult> _saveProfileSource({
     required ProfileMutationIntent intent,
     required int? nextTabIndex,
-    required bool hydrateEditorContent,
+    required String? submittedContent,
     required Future<ProfileMutationCommit> Function(
       NetPilotMutationHandle? resumeHandle,
     ) executeMutation,
@@ -290,7 +290,7 @@ class ProfileWorkflowCoordinator {
         initialCatalog: initialProfileList,
         expectedSummary: initialSummary,
         minimumStateVersion: commit.stateVersion,
-        includeContent: hydrateEditorContent,
+        includeContent: submittedContent == null,
       );
     } on ProfileHydrationSnapshotFailure catch (failure) {
       _mutationRecovery.hydrationFailed(
@@ -315,6 +315,7 @@ class ProfileWorkflowCoordinator {
         profileList: snapshot.catalog,
         runtimeConfig: snapshot.runtimeConfig,
         editorContent: snapshot.content?.content,
+        submittedContent: submittedContent,
         nextTabIndex: nextTabIndex,
       );
       result = ProfileSavedWorkflowResult(

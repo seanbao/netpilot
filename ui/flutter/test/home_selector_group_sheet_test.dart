@@ -121,6 +121,56 @@ Future<void> _show(
 }
 
 void main() {
+  testWidgets(
+      '250 members use a bounded viewport that survives keyboard filtering',
+      (tester) async {
+    final members = List.generate(250, (i) => i < 12 ? 'Near $i' : 'Node $i');
+    await _show(tester,
+        members: members,
+        size: const Size(530, 360),
+        onSelectGroupMember: (_, {required closeExistingConnections}) async =>
+            fail('scrolling and filtering must not select a member'));
+    final list = find.byType(CustomScrollView);
+    final builtMembers = find.byWidgetPredicate((w) =>
+        w.key is ValueKey<String> &&
+        (w.key! as ValueKey<String>).value.startsWith('home-selector-member:'));
+    expect(tester.widget<CustomScrollView>(list).shrinkWrap, isFalse);
+    expect(builtMembers.evaluate().length, inExclusiveRange(0, 30));
+    expect(_member('Node 249'), findsNothing);
+    final scroll =
+        find.descendant(of: list, matching: find.byType(Scrollable)).first;
+    await tester.scrollUntilVisible(_member('Node 249'), 620,
+        scrollable: scroll);
+    expect(_member('Node 249').hitTestable(), findsOneWidget);
+    tester.state<ScrollableState>(scroll).position.jumpTo(0);
+    await tester.pumpAndSettle();
+    final search = find.byKey(_searchKey);
+    await tester.tap(search);
+    tester.view.viewInsets = const FakeViewPadding(bottom: 190);
+    await tester.pumpAndSettle();
+    expect(tester.getSize(list).height, lessThanOrEqualTo(170));
+    await tester.enterText(search, 'Near');
+    await tester.pump();
+    expect(tester.widget<CustomScrollView>(list).shrinkWrap, isTrue);
+    expect(tester.testTextInput.hasAnyClients, isTrue);
+    await tester.enterText(search, '');
+    await tester.pump();
+    expect(tester.widget<CustomScrollView>(list).shrinkWrap, isFalse);
+    tester.view.viewInsets = const FakeViewPadding(bottom: 300);
+    await tester.pumpAndSettle();
+    expect(tester.getSize(list).height, inExclusiveRange(0, 60));
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('a two-member picker fits the height of its contents',
+      (tester) async {
+    await _show(tester, members: const ['Near', 'Far']);
+    final list = find.byType(CustomScrollView);
+    expect(tester.widget<CustomScrollView>(list).shrinkWrap, isTrue);
+    expect(tester.getSize(list).height, lessThan(450));
+    expect(_member('Far').hitTestable(), findsOneWidget);
+  });
+
   testWidgets('selector retains members while a slow local refresh is pending',
       (tester) async {
     final gate = Completer<LiveSelectorGroupsView?>();

@@ -6,10 +6,12 @@ import '../app/netpilot_theme.dart';
 import '../app_strings.dart';
 import '../bridge/daily_use_models.dart';
 import '../bridge/models.dart';
+import '../design/connection_controls.dart';
 import '../design/experience_components.dart';
 import '../diagnostics/compiled_rule_presentation.dart';
 import '../diagnostics/rule_explanation.dart';
 import '../diagnostics/value_formatters.dart';
+import '../home/home_network_inspector.dart';
 import '../profile/profile_editor_state.dart';
 import '../profile/profile_hydration_state.dart';
 import '../profile/profile_import_presentation.dart';
@@ -166,7 +168,10 @@ class ConfigPage extends StatelessWidget {
     final canSave = !actionsBlocked &&
         (editorSnapshot.canImportAsNew || editorSnapshot.canSaveBoundProfile);
     final canDiscard = !actionsBlocked && editorSnapshot.hasUnsavedChanges;
-    final canPreview = !busy && editorSnapshot.canPreview && onPreview != null;
+    final canPreview = !busy &&
+        (!profileMutationBlocked || editorSnapshot.isSaved) &&
+        editorSnapshot.canPreview &&
+        onPreview != null;
     final showPickFile = !editorSnapshot.hasUnsavedChanges;
     final showDraftActions = editorSnapshot.hasUnsavedChanges;
     final showPreview = editorSnapshot.canPreview;
@@ -582,7 +587,8 @@ class ConfigPage extends StatelessWidget {
                         key: const PageStorageKey(
                             'netpilot.config.raw_yaml.editor'),
                         controller: controller,
-                        enabled: !profileMutationBlocked,
+                        enabled: true,
+                        readOnly: profileMutationBlocked,
                         minLines: 10,
                         maxLines: 18,
                         style: const TextStyle(
@@ -592,7 +598,12 @@ class ConfigPage extends StatelessWidget {
                         decoration: InputDecoration(
                           border: const OutlineInputBorder(),
                           labelText: t.profileYaml,
-                          helperText: t.profileYamlHint,
+                          helperText: profileMutationBlocked
+                              ? t.isZh
+                                  ? '连接期间只读，可滚动或复制。断开后可编辑。'
+                                  : 'Read-only while connected. Scroll or copy the YAML, or disconnect to edit.'
+                              : t.profileYamlHint,
+                          helperMaxLines: profileMutationBlocked ? 3 : null,
                         ),
                       ),
                       if (showDraftActions) ...[
@@ -1883,28 +1894,139 @@ class StaticRuleList extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final t = context.t;
-    final visible = rules.take(6).toList();
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         ExperienceSectionHeading(t.staticRuleList, compact: true),
         const SizedBox(height: 8),
-        for (final rule in visible)
-          ListTile(
-            contentPadding: EdgeInsets.zero,
-            leading: const ExperienceIconTile(Icons.route_outlined),
-            title: Text(
-              rule.kind.isEmpty ? rule.raw : matchTitle(context, rule.kind, ''),
+        for (final rule in rules.take(6)) _StaticRuleTile(rule),
+        if (rules.length > 6)
+          TextButton.icon(
+            key: const Key('static-rule-list-view-all'),
+            onPressed: () => showHomeNetworkInspectionSheet<void>(
+              context,
+              constraints: const BoxConstraints(maxWidth: 680),
+              builder: (_) => _StaticRuleSheet(rules: rules),
             ),
-            subtitle: Text(
-              rule.kind.toUpperCase() == 'MATCH' && rule.target.isNotEmpty
-                  ? t.staticRuleFallbackSummary(rule.target)
-                  : rule.target.isNotEmpty && rule.policy.isNotEmpty
-                      ? t.staticRuleMatchSummary(rule.target, rule.policy)
-                      : rule.raw,
-            ),
+            icon: const Icon(Icons.chevron_right_rounded),
+            iconAlignment: IconAlignment.end,
+            label: Text(t.isZh
+                ? '查看全部 ${rules.length} 条规则'
+                : 'View all ${rules.length} rules'),
           ),
       ],
+    );
+  }
+}
+
+class _StaticRuleTile extends StatelessWidget {
+  const _StaticRuleTile(this.rule);
+  final RouteRuleView rule;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = context.t;
+    final matchOutbound = rule.policy.isNotEmpty ? rule.policy : rule.target;
+    return ListTile(
+      contentPadding: EdgeInsets.zero,
+      leading: const ExperienceIconTile(Icons.route_outlined),
+      title: Text(
+          rule.kind.isEmpty ? rule.raw : matchTitle(context, rule.kind, '')),
+      subtitle:
+          Text(rule.kind.toUpperCase() == 'MATCH' && matchOutbound.isNotEmpty
+              ? t.staticRuleFallbackSummary(matchOutbound)
+              : rule.target.isNotEmpty && rule.policy.isNotEmpty
+                  ? t.staticRuleMatchSummary(rule.target, rule.policy)
+                  : rule.raw),
+    );
+  }
+}
+
+class _StaticRuleSheet extends StatefulWidget {
+  const _StaticRuleSheet({required this.rules});
+  final List<RouteRuleView> rules;
+
+  @override
+  State<_StaticRuleSheet> createState() => _StaticRuleSheetState();
+}
+
+class _StaticRuleSheetState extends State<_StaticRuleSheet> {
+  final _results = ScrollController();
+  String _query = '';
+
+  @override
+  void dispose() {
+    _results.dispose();
+    super.dispose();
+  }
+
+  void _filter(String value) {
+    final query = value.trim().toLowerCase();
+    if (query == _query) return;
+    _results.jumpTo(0);
+    setState(() => _query = query);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final t = context.t;
+    final matches = _query.isEmpty
+        ? widget.rules
+        : widget.rules
+            .where((rule) =>
+                rule.raw.toLowerCase().contains(_query) ||
+                rule.kind.toLowerCase().contains(_query) ||
+                rule.target.toLowerCase().contains(_query) ||
+                rule.policy.toLowerCase().contains(_query))
+            .toList();
+    final keyboardInset = ConnectionControlsScope.maybeOf(context) == null
+        ? MediaQuery.viewInsetsOf(context).bottom
+        : 0.0;
+    return SafeArea(
+      top: false,
+      child: Padding(
+        padding: EdgeInsets.only(bottom: keyboardInset),
+        child: SizedBox(
+          height: MediaQuery.sizeOf(context).height * .75,
+          child: SheetListLayout(
+            header: Padding(
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  HomeNetworkInspectionHeader(
+                    icon: Icons.route_outlined,
+                    title: t.staticRuleList,
+                    closeLabel:
+                        MaterialLocalizations.of(context).closeButtonTooltip,
+                  ),
+                  const SizedBox(height: 8),
+                  TextField(
+                    decoration: InputDecoration(
+                      prefixIcon: const Icon(Icons.search),
+                      labelText: t.isZh ? '搜索规则' : 'Search rules',
+                    ),
+                    onChanged: _filter,
+                  ),
+                  const SizedBox(height: 8),
+                  Text(
+                      t.isZh
+                          ? '匹配 ${matches.length} 条规则'
+                          : '${matches.length} matching ${matches.length == 1 ? 'rule' : 'rules'}',
+                      style: Theme.of(context).textTheme.labelMedium),
+                ],
+              ),
+            ),
+            builder: (shrinkWrap) => ListView.builder(
+              controller: _results,
+              shrinkWrap: shrinkWrap,
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+              itemCount: matches.length,
+              itemBuilder: (context, index) => _StaticRuleTile(matches[index]),
+            ),
+          ),
+        ),
+      ),
     );
   }
 }

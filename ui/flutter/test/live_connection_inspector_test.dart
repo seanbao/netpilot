@@ -115,6 +115,85 @@ final _sheet = find.byType(BottomSheet);
 void main() {
   setUpAll(loadProductTestFonts);
 
+  for (final impact in [true, false]) {
+    testWidgets(
+        '${impact ? 'rerouting' : 'node traffic'} sheet virtualizes large sessions',
+        (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(520, 320);
+      addTearDown(tester.view.reset);
+      final owner = trafficOwner('7');
+      final rows = List.generate(
+          72,
+          (i) => (
+                host: 'flow-$i.example',
+                exit: 'Relay',
+                sent: 12,
+                received: 24,
+                concern: false,
+                probe: false,
+              ));
+      final scene = HomeNetworkScene.build(
+          owner: owner,
+          snapshot: trafficSnapshot(owner, rows, observedNodes: {
+            'Relay'
+          }, rerouted: {
+            for (final row in rows)
+              row.host: const RuntimeRouteDecisionView(
+                originalAdapter: 'DIRECT',
+                originalLeaf: 'DIRECT',
+                reason: RuntimeRouteChangeReason.fallback,
+                grantSha256: '',
+              ),
+          }));
+      HomeNetworkConnection? opened;
+      await tester.pumpWidget(_panel(
+          AppLanguage.en,
+          1,
+          Scaffold(
+              body: Builder(
+            builder: (context) => TextButton(
+              onPressed: () {
+                if (impact) {
+                  showAutopilotImpactSheet(context,
+                      rerouted: scene.connections,
+                      fallbackCount: rows.length,
+                      comparisonCount: 0,
+                      onOpenLine: (line) => opened = line);
+                } else {
+                  showHomeNodeDetails(
+                      context,
+                      Future.value((
+                        node: scene.nodes.single,
+                        connections: scene.connections,
+                        sessionTraffic: null,
+                      )), onInspectConnection: (line) async {
+                    opened = line;
+                  });
+                }
+              },
+              child: const Text('Inspect'),
+            ),
+          ))));
+      await tester.tap(find.text('Inspect'));
+      await tester.pumpAndSettle();
+      final list = find.byType(ListView);
+      expect(tester.widget<ListView>(list).shrinkWrap, isFalse);
+      expect(tester.getSize(list).height, inExclusiveRange(0, 320));
+      final last = find.text('flow-71.example:443');
+      expect(last, findsNothing);
+      final scroll =
+          find.descendant(of: list, matching: find.byType(Scrollable)).first;
+      await tester.scrollUntilVisible(last, 600, scrollable: scroll);
+      expect(last.hitTestable(), findsOneWidget);
+      expect(find.text('flow-0.example:443'), findsNothing);
+      await tester.tap(last);
+      await tester.pumpAndSettle();
+      expect(opened, same(scene.connections.last));
+      expect(tester.takeException(), isNull);
+    });
+  }
+
   testWidgets(
       'close all confirms the displayed owner and refreshes the split sheet',
       (tester) async {

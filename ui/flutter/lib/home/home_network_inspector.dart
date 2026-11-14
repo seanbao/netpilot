@@ -234,45 +234,42 @@ Future<void> showAutopilotImpactSheet(
     constraints: const BoxConstraints(maxWidth: 760),
     builder: (context) => SafeArea(
       top: false,
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
-            child: HomeNetworkInspectionHeader(
-              icon: Icons.insights_rounded,
-              title: targetText(context, '本次换线记录', 'Rerouting this session'),
-              subtitle: targetText(context, '本次会话保留的换线记录',
-                  'Recent reroutes retained for this session'),
-              closeLabel:
-                  targetText(context, '关闭换线记录', 'Close rerouting records'),
-            ),
+      child: SheetListLayout(
+        header: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
+          child: HomeNetworkInspectionHeader(
+            icon: Icons.insights_rounded,
+            title: targetText(context, '本次换线记录', 'Rerouting this session'),
+            subtitle: targetText(context, '本次会话保留的换线记录',
+                'Recent reroutes retained for this session'),
+            closeLabel:
+                targetText(context, '关闭换线记录', 'Close rerouting records'),
           ),
-          Flexible(
-            child: ListView.builder(
-              shrinkWrap: true,
-              padding: const EdgeInsets.fromLTRB(16, 2, 16, 16),
-              itemCount: rerouted.length + 1,
-              itemBuilder: (context, index) {
-                if (index == 0) {
-                  return _ImpactSummary(
-                    reroutedCount: rerouted.length,
-                    fallbackCount: fallbackCount,
-                    comparisonCount: comparisonCount,
-                  );
-                }
-                final line = rerouted[index - 1];
-                return Padding(
-                  padding: const EdgeInsets.only(top: 8),
-                  child: _ImpactConnectionCard(
-                    line: line,
-                    onTap: () => Navigator.pop(context, line),
-                  ),
-                );
-              },
-            ),
-          ),
-        ],
+        ),
+        shrinkWrap: rerouted.length <= compactSheetListLimit,
+        preferredHeight: MediaQuery.sizeOf(context).height * .72,
+        builder: (shrinkWrap) => ListView.builder(
+          shrinkWrap: shrinkWrap,
+          padding: const EdgeInsets.fromLTRB(16, 2, 16, 16),
+          itemCount: rerouted.length + 1,
+          itemBuilder: (context, index) {
+            if (index == 0) {
+              return _ImpactSummary(
+                reroutedCount: rerouted.length,
+                fallbackCount: fallbackCount,
+                comparisonCount: comparisonCount,
+              );
+            }
+            final line = rerouted[index - 1];
+            return Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: _ImpactConnectionCard(
+                line: line,
+                onTap: () => Navigator.pop(context, line),
+              ),
+            );
+          },
+        ),
       ),
     ),
   );
@@ -1264,7 +1261,7 @@ class _NodeReadings extends StatelessWidget {
         constraints:
             BoxConstraints(maxHeight: MediaQuery.sizeOf(context).height * .66),
         child: ListView.builder(
-          shrinkWrap: true,
+          shrinkWrap: flows.length <= compactSheetListLimit,
           padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
           itemCount: flows.length + 1,
           itemBuilder: (context, index) {

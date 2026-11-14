@@ -419,14 +419,14 @@ void main() {
   });
 
   testWidgets(
-      'the backup confirmation stays reachable in landscape with the keyboard open',
+      '80 backup groups scroll lazily and keep confirmation reachable with the keyboard open',
       (t) async {
     final host = DailyHost(rows: [
       rule(0),
       rule(1, kind: 'Match', exit: 'DIRECT'),
     ])
-      ..additionalGroupNames
-          .addAll(['Media', 'Work', 'Games', 'Office', 'Travel', 'Backup']);
+      ..additionalGroupNames.addAll(List.generate(79, (i) => 'Group $i'))
+      ..additionalGroupNames.add('Backup');
     t.platformDispatcher.textScaleFactorTestValue = 1.4;
     addTearDown(t.platformDispatcher.clearTextScaleFactorTestValue);
     await show(t, host,
@@ -442,12 +442,30 @@ void main() {
     await t.tap(find.byKey(const Key('daily-save')).hitTestable());
     await t.pumpAndSettle();
     final search = find.byKey(const Key('backup-group-search'));
+    final list = find
+        .descendant(
+            of: find.byType(BottomSheet),
+            matching: find.byType(CustomScrollView))
+        .first;
+    expect(t.widget<CustomScrollView>(list).shrinkWrap, isFalse);
+    final choice = find.byKey(const ValueKey('backup-group-Backup'));
+    expect(choice, findsNothing);
+    final scroll =
+        find.descendant(of: list, matching: find.byType(Scrollable)).first;
+    await t.scrollUntilVisible(choice, 440, scrollable: scroll);
+    expect(choice.hitTestable(), findsOneWidget);
+    t.state<ScrollableState>(scroll).position.jumpTo(0);
+    await t.pumpAndSettle();
     await t.ensureVisible(search);
-    await t.enterText(search, 'backup');
+    await t.tap(search);
     t.view.viewInsets = const FakeViewPadding(bottom: 124);
     addTearDown(t.view.resetViewInsets);
     await t.pumpAndSettle();
-    final choice = find.byKey(const ValueKey('backup-group-Backup'));
+    expect(t.widget<CustomScrollView>(list).shrinkWrap, isFalse);
+    await t.enterText(search, 'backup');
+    await t.pumpAndSettle();
+    expect(t.widget<CustomScrollView>(list).shrinkWrap, isTrue);
+    expect(t.testTextInput.hasAnyClients, isTrue);
     await t.ensureVisible(choice);
     await t.pumpAndSettle();
     await t.tap(choice.hitTestable());
@@ -455,6 +473,10 @@ void main() {
     expect(t.takeException(), isNull);
     expect(find.byKey(const Key('backup-confirm-save')).hitTestable(),
         findsOneWidget);
+    t.view.viewInsets = const FakeViewPadding(bottom: 282);
+    await t.pumpAndSettle();
+    expect(t.getSize(list).height, inExclusiveRange(0, 78));
+    expect(t.takeException(), isNull);
     expect(host.sends, 0);
     t.view.resetViewInsets();
     await t.pumpWidget(const SizedBox());

@@ -2,6 +2,7 @@ import 'dart:ui' show SemanticsAction, Tristate;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/semantics.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:netpilot/app_strings.dart';
 import 'package:netpilot/bridge/daily_use_models.dart';
@@ -1016,35 +1017,62 @@ void main() {
   });
 
   testWidgets(
-      'ConfigPage exposes read-only preview while profile edits are blocked',
+      'connected YAML scrolls and copies while draft actions are disabled',
       (tester) async {
     _useLargeViewport(tester);
-    final controller = TextEditingController(text: 'mode: rule');
+    final yaml = List.generate(50, (i) => '# line $i').join('\n');
+    final controller = TextEditingController(text: yaml);
     addTearDown(controller.dispose);
-
-    var previews = 0;
-    Widget page({required bool canPreview}) => _wrap(
-          ConfigPage(
-            profile: null,
-            editorSnapshot: _editor(ProfileEditorStatus.modified),
-            controller: controller,
-            busy: false,
-            profileMutationBlocked: true,
-            compiledHash: null,
-            compiledConfig: null,
-            compiledWarnings: const [],
-            compiledRuntimeRules: const [],
-            onPickFile: () {},
-            onLoadSample: () {},
-            onSave: () {},
-            onDiscard: () {},
-            onPreview: canPreview ? () => previews++ : null,
-          ),
-        );
-
-    await tester.pumpWidget(page(canPreview: true));
+    String? copied;
+    final messenger = tester.binding.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+      if (call.method == 'Clipboard.setData') copied = call.arguments['text'];
+      return null;
+    });
+    addTearDown(() =>
+        messenger.setMockMethodCallHandler(SystemChannels.platform, null));
+    await tester.pumpWidget(_wrap(
+      ConfigPage(
+        profile: null,
+        editorSnapshot: _editor(ProfileEditorStatus.modified),
+        controller: controller,
+        busy: false,
+        profileMutationBlocked: true,
+        compiledHash: null,
+        compiledConfig: null,
+        compiledWarnings: const [],
+        compiledRuntimeRules: const [],
+        onPickFile: () {},
+        onLoadSample: () {},
+        onSave: () {},
+        onDiscard: () {},
+        onPreview: () => fail('draft preview is blocked'),
+      ),
+    ));
     await _expandRawYaml(tester);
-    expect(tester.widget<TextField>(find.byType(TextField)).enabled, isFalse);
+    final field =
+        find.byKey(const PageStorageKey('netpilot.config.raw_yaml.editor'));
+    final yamlField = tester.widget<TextField>(field);
+    expect(yamlField.enabled, isTrue);
+    expect(yamlField.readOnly, isTrue);
+    expect(yamlField.enableInteractiveSelection, isTrue);
+    expect(find.textContaining('可滚动或复制'), findsOneWidget);
+    await tester.drag(field, const Offset(0, -160));
+    await tester.pumpAndSettle();
+    final scrollable =
+        find.descendant(of: field, matching: find.byType(Scrollable));
+    expect(tester.state<ScrollableState>(scrollable).position.pixels,
+        greaterThan(0));
+    await tester.tap(field);
+    await tester.pump();
+    final editable = tester.state<EditableTextState>(find.byType(EditableText));
+    editable.updateEditingValue(const TextEditingValue(text: 'replacement'));
+    expect(controller.text, yaml);
+    editable.selectAll(SelectionChangedCause.keyboard);
+    expect(controller.selection.textInside(controller.text), yaml);
+    editable.copySelection(SelectionChangedCause.keyboard);
+    await tester.pump();
+    expect(copied, yaml);
     expect(find.widgetWithText(FilledButton, '选择 YAML 文件'), findsNothing);
     expect(
       tester
@@ -1054,7 +1082,7 @@ void main() {
           .onPressed,
       isNull,
     );
-    for (final label in ['载入示例', '丢弃修改']) {
+    for (final label in ['载入示例', '丢弃修改', '预览配置']) {
       expect(
         tester
             .widget<OutlinedButton>(
@@ -1064,18 +1092,6 @@ void main() {
         isNull,
       );
     }
-    final preview = find
-        .bySemanticsIdentifier(configPreviewProfileArtifactSemanticsIdentifier);
-    await tester.tap(preview);
-    expect(previews, 1);
-
-    await tester.pumpWidget(page(canPreview: false));
-    expect(preview, findsOneWidget);
-    expect(
-        tester
-            .widget<OutlinedButton>(find.widgetWithText(OutlinedButton, '预览配置'))
-            .onPressed,
-        isNull);
   });
 
   testWidgets('ConfigPage renders profile and compiled preview sections',
@@ -1626,6 +1642,12 @@ void main() {
         StaticRuleList(
           rules: [
             RouteRuleView.fromJson({
+              'raw': 'MATCH,PROXY',
+              'kind': 'MATCH',
+              'target': '',
+              'policy': 'PROXY',
+            }),
+            RouteRuleView.fromJson({
               'raw': 'MATCH,SELECT',
               'kind': 'MATCH',
               'target': 'SELECT',
@@ -1636,9 +1658,68 @@ void main() {
       ),
     );
 
-    expect(find.text('前面规则都未匹配的流量（MATCH 兜底）'), findsOneWidget);
+    expect(find.text('前面规则都未匹配的流量（MATCH 兜底）'), findsNWidgets(2));
+    expect(find.text('兜底出口：PROXY'), findsOneWidget);
     expect(find.text('兜底出口：SELECT'), findsOneWidget);
     expect(find.textContaining('SELECT ->'), findsNothing);
+    expect(find.byKey(const Key('static-rule-list-view-all')), findsNothing);
+  });
+
+  testWidgets('all static rules scroll lazily and search every field',
+      (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(390, 560);
+    addTearDown(tester.view.reset);
+    final rules = [
+      ...List.generate(120, _rule),
+      RouteRuleView.fromJson({
+        'raw': 'raw-only',
+        'kind': 'match',
+        'target': 'legacy-only',
+        'policy': 'Backup',
+      }),
+    ];
+    await tester.pumpWidget(_wrap(
+        SingleChildScrollView(child: StaticRuleList(rules: rules)),
+        language: AppLanguage.en));
+    final trigger = find.byKey(const Key('static-rule-list-view-all'));
+    expect(find.text('View all 121 rules'), findsOneWidget);
+    await tester.ensureVisible(trigger);
+    await tester.tap(trigger);
+    await tester.pumpAndSettle();
+    final list = find.byType(ListView);
+    expect(tester.widget<ListView>(list).shrinkWrap, isFalse);
+    expect(find.text('121 matching rules'), findsOneWidget);
+    expect(find.text('Fallback outbound: Backup'), findsNothing);
+    final scrollable =
+        find.descendant(of: list, matching: find.byType(Scrollable)).first;
+    await tester.scrollUntilVisible(find.text('Fallback outbound: Backup'), 480,
+        scrollable: scrollable);
+    expect(
+        find.text('Fallback outbound: Backup').hitTestable(), findsOneWidget);
+    final search = find.widgetWithText(TextField, 'Search rules');
+    expect(search.hitTestable(), findsOneWidget);
+    await tester.tap(search);
+    await tester.enterText(search, 'domain-suffix');
+    await tester.pump();
+    expect(find.text('120 matching rules'), findsOneWidget);
+    expect(tester.state<ScrollableState>(scrollable).position.pixels, 0);
+    tester.view.viewInsets = const FakeViewPadding(bottom: 210);
+    await tester.pumpAndSettle();
+    for (final query in [' RAW-ONLY ', 'MaTcH', 'LEGACY-ONLY', 'bAcKuP']) {
+      await tester.enterText(search, query);
+      await tester.pump();
+      expect(find.text('1 matching rule'), findsOneWidget);
+      expect(find.text('Fallback outbound: Backup'), findsOneWidget);
+    }
+    await tester.enterText(search, 'missing value');
+    await tester.pump();
+    expect(find.text('0 matching rules'), findsOneWidget);
+    expect(find.text('Fallback outbound: Backup'), findsNothing);
+    await tester.enterText(search, '');
+    await tester.pump();
+    expect(find.text('121 matching rules'), findsOneWidget);
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('CompiledRuntimeRuleList exposes source actions by stable id',

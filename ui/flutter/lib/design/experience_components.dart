@@ -898,6 +898,55 @@ class ExperiencePageContent extends StatelessWidget {
       );
 }
 
+const compactSheetListLimit = 12;
+
+/// Keeps short sheets compact and leaves room for the list even when the
+/// keyboard or a large text scale squeezes the header or footer.
+class SheetListLayout extends StatelessWidget {
+  const SheetListLayout({
+    super.key,
+    required this.builder,
+    this.shrinkWrap = false,
+    this.preferredHeight,
+    this.header,
+    this.footer,
+  });
+
+  final bool shrinkWrap;
+  final double? preferredHeight;
+  final Widget Function(bool shrinkWrap) builder;
+  final Widget? header, footer;
+
+  @override
+  Widget build(BuildContext context) {
+    final list = builder(shrinkWrap);
+    return LayoutBuilder(builder: (context, sheet) {
+      Widget fitControls(Widget child) => ConstrainedBox(
+            constraints: BoxConstraints(maxHeight: sheet.maxHeight / 2),
+            child: SingleChildScrollView(primary: false, child: child),
+          );
+      return Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (header case final header?) fitControls(header),
+          Flexible(
+            child: LayoutBuilder(
+                builder: (context, available) => SizedBox(
+                      height: shrinkWrap
+                          ? null
+                          : available.constrainHeight(
+                              preferredHeight ?? available.maxHeight),
+                      child: list,
+                    )),
+          ),
+          if (footer case final footer?) fitControls(footer),
+        ],
+      );
+    });
+  }
+}
+
 class ExperienceSheetHeader extends StatelessWidget {
   const ExperienceSheetHeader({
     super.key,

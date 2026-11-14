@@ -5,11 +5,15 @@ class ProfileActionStateUpdate {
   const ProfileActionStateUpdate({
     required this.workspace,
     this.editorContent,
+    this.submittedContent,
     this.nextTabIndex,
   });
 
   final ProfileWorkspaceSnapshot workspace;
   final String? editorContent;
+
+  /// An inline save's canonical text, even if the user kept typing during it.
+  final String? submittedContent;
   final int? nextTabIndex;
 }
 
@@ -19,6 +23,7 @@ ProfileActionStateUpdate profileImportPreserveTabUpdate({
   return ProfileActionStateUpdate(
     workspace: result.workspace,
     editorContent: result.editorContent,
+    submittedContent: result.submittedContent,
   );
 }
 
@@ -28,6 +33,7 @@ ProfileActionStateUpdate savedProfileActionUpdate({
   required ProfileListView profileList,
   required RuntimeConfigView runtimeConfig,
   String? editorContent,
+  String? submittedContent,
   int? nextTabIndex,
 }) {
   return ProfileActionStateUpdate(
@@ -37,6 +43,7 @@ ProfileActionStateUpdate savedProfileActionUpdate({
       runtimeConfig: runtimeConfig,
     ),
     editorContent: editorContent,
+    submittedContent: submittedContent,
     nextTabIndex: nextTabIndex,
   );
 }

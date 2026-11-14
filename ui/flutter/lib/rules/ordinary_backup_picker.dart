@@ -65,7 +65,14 @@ class _OrdinaryBackupPickerState extends State<_OrdinaryBackupPicker> {
   late _DefaultRouteChoice? choice = widget.initial == null
       ? null
       : _DefaultRouteChoice.useGroup(widget.initial!);
-  String query = '';
+  final _searchFieldKey = GlobalKey();
+  final _search = TextEditingController();
+
+  @override
+  void dispose() {
+    _search.dispose();
+    super.dispose();
+  }
 
   void choose(_DefaultRouteChoice value) {
     if (widget.saveChanges == null) {
@@ -97,6 +104,7 @@ class _OrdinaryBackupPickerState extends State<_OrdinaryBackupPicker> {
             : 'Confirm and save ${ruleCount(additions)}');
     final selected = choice?.group;
     final keepYaml = choice != null && selected == null;
+    final query = _search.text.trim().toLowerCase();
     final names = widget.groups
         .where((name) => name.toLowerCase().contains(query))
         .toList();
@@ -107,140 +115,139 @@ class _OrdinaryBackupPickerState extends State<_OrdinaryBackupPicker> {
         child: ConstrainedBox(
           constraints:
               BoxConstraints(maxHeight: MediaQuery.sizeOf(context).height * .8),
-          child: Column(mainAxisSize: MainAxisSize.min, children: [
-            Flexible(
-              child: CustomScrollView(
-                shrinkWrap: true,
-                keyboardDismissBehavior:
-                    ScrollViewKeyboardDismissBehavior.onDrag,
-                slivers: [
+          child: SheetListLayout(
+            shrinkWrap: names.length <= compactSheetListLimit,
+            builder: (shrinkWrap) => CustomScrollView(
+              shrinkWrap: shrinkWrap,
+              keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+              slivers: [
+                SliverToBoxAdapter(
+                  child: ListTile(
+                    title: Text(
+                      zh ? '默认规则的备用代理组' : 'Backup group for the default rule',
+                      style: theme.textTheme.titleLarge,
+                    ),
+                    subtitle: Text(zh
+                        ? '默认规则的直连流量可改走所选组。代理能看到连接目标。'
+                        : 'Direct connections matching the default rule may use this group. The proxy can see the destination.'),
+                    trailing: IconButton(
+                      key: const Key('backup-group-close'),
+                      tooltip:
+                          MaterialLocalizations.of(context).closeButtonTooltip,
+                      icon: const Icon(Icons.close),
+                      onPressed: () => Navigator.of(context).pop(),
+                    ),
+                  ),
+                ),
+                if (changes?.hasChangesWithoutDirectDefault == true)
                   SliverToBoxAdapter(
-                    child: ListTile(
-                      title: Text(
-                        zh ? '默认规则的备用代理组' : 'Backup group for the default rule',
-                        style: theme.textTheme.titleLarge,
-                      ),
-                      subtitle: Text(zh
-                          ? '默认规则的直连流量可改走所选组。代理能看到连接目标。'
-                          : 'Direct connections matching the default rule may use this group. The proxy can see the destination.'),
-                      trailing: IconButton(
-                        key: const Key('backup-group-close'),
-                        tooltip: MaterialLocalizations.of(context)
-                            .closeButtonTooltip,
-                        icon: const Icon(Icons.close),
-                        onPressed: () => Navigator.of(context).pop(),
-                      ),
-                    ),
-                  ),
-                  if (changes?.hasChangesWithoutDirectDefault == true)
-                    SliverToBoxAdapter(
-                      child: Padding(
-                        padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
-                        child: ExperienceSection(
-                          child: ListTile(
-                            key: const Key('backup-keep-default'),
-                            leading: Icon(keepYaml
-                                ? Icons.radio_button_checked
-                                : Icons.radio_button_unchecked),
-                            title: Text(
-                                zh ? '默认规则沿用 YAML' : 'Keep the YAML default'),
-                            subtitle: Text(otherChanges),
-                            selected: keepYaml,
-                            selectedTileColor:
-                                colors.primaryContainer.withValues(alpha: .52),
-                            onTap: () =>
-                                choose(const _DefaultRouteChoice.keepYaml()),
-                          ),
-                        ),
-                      ),
-                    ),
-                  if (widget.groups.length > 5)
-                    SliverToBoxAdapter(
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(
-                            horizontal: 16, vertical: 8),
-                        child: TextField(
-                          key: const Key('backup-group-search'),
-                          decoration: InputDecoration(
-                            labelText: zh ? '查找代理组' : 'Find a proxy group',
-                            prefixIcon: const Icon(Icons.search),
-                          ),
-                          onChanged: (value) => setState(
-                              () => query = value.trim().toLowerCase()),
-                        ),
-                      ),
-                    ),
-                  if (names.isEmpty)
-                    SliverToBoxAdapter(
+                    child: Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
+                      child: ExperienceSection(
                         child: ListTile(
-                            title:
-                                Text(zh ? '没有匹配的代理组' : 'No matching groups'))),
-                  SliverList.builder(
-                    itemCount: names.length,
-                    itemBuilder: (context, index) {
-                      final group = names[index];
-                      final groupSelected = group == selected;
-                      return ListTile(
-                        key: ValueKey('backup-group-$group'),
-                        leading: Icon(groupSelected
-                            ? Icons.radio_button_checked
-                            : Icons.radio_button_unchecked),
-                        selected: groupSelected,
-                        selectedTileColor:
-                            colors.primaryContainer.withValues(alpha: .52),
-                        title: Text(group),
-                        onTap: () =>
-                            choose(_DefaultRouteChoice.useGroup(group)),
-                      );
-                    },
-                  ),
-                ],
-              ),
-            ),
-            if (changes != null)
-              DecoratedBox(
-                decoration: BoxDecoration(
-                  color: colors.surfaceContainerLowest,
-                  border: Border(top: BorderSide(color: colors.outlineVariant)),
-                ),
-                child: Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
-                  child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        if (selected != null)
-                          Padding(
-                            padding: const EdgeInsets.only(bottom: 4),
-                            child: Text(
-                              zh
-                                  ? '已选备用组 · $selected'
-                                  : 'Selected backup · $selected',
-                              style: theme.textTheme.labelLarge,
-                              maxLines: 2,
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                          ),
-                        if (removals > 0)
-                          Padding(
-                            padding: const EdgeInsets.only(bottom: 4),
-                            child: Text(
-                              zh
-                                  ? '将撤销 $removals 条规则的自动换线授权'
-                                  : 'Rerouting permissions to revoke · $removals',
-                              style: theme.textTheme.bodySmall,
-                            ),
-                          ),
-                        FilledButton(
-                          key: const Key('backup-confirm-save'),
-                          onPressed: choice == null
-                              ? null
-                              : () => Navigator.of(context).pop(choice),
-                          child: Text(keepYaml ? otherChanges : save),
+                          key: const Key('backup-keep-default'),
+                          leading: Icon(keepYaml
+                              ? Icons.radio_button_checked
+                              : Icons.radio_button_unchecked),
+                          title: Text(
+                              zh ? '默认规则沿用 YAML' : 'Keep the YAML default'),
+                          subtitle: Text(otherChanges),
+                          selected: keepYaml,
+                          selectedTileColor:
+                              colors.primaryContainer.withValues(alpha: .52),
+                          onTap: () =>
+                              choose(const _DefaultRouteChoice.keepYaml()),
                         ),
-                      ]),
+                      ),
+                    ),
+                  ),
+                if (widget.groups.length > 5)
+                  SliverToBoxAdapter(
+                    key: _searchFieldKey,
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 16, vertical: 8),
+                      child: TextField(
+                        key: const Key('backup-group-search'),
+                        controller: _search,
+                        decoration: InputDecoration(
+                          labelText: zh ? '查找代理组' : 'Find a proxy group',
+                          prefixIcon: const Icon(Icons.search),
+                        ),
+                        onChanged: (_) => setState(() {}),
+                      ),
+                    ),
+                  ),
+                if (names.isEmpty)
+                  SliverToBoxAdapter(
+                      child: ListTile(
+                          title: Text(zh ? '没有匹配的代理组' : 'No matching groups'))),
+                SliverList.builder(
+                  itemCount: names.length,
+                  itemBuilder: (context, index) {
+                    final group = names[index];
+                    final groupSelected = group == selected;
+                    return ListTile(
+                      key: ValueKey('backup-group-$group'),
+                      leading: Icon(groupSelected
+                          ? Icons.radio_button_checked
+                          : Icons.radio_button_unchecked),
+                      selected: groupSelected,
+                      selectedTileColor:
+                          colors.primaryContainer.withValues(alpha: .52),
+                      title: Text(group),
+                      onTap: () => choose(_DefaultRouteChoice.useGroup(group)),
+                    );
+                  },
                 ),
-              ),
-          ]),
+              ],
+            ),
+            footer: changes == null
+                ? null
+                : DecoratedBox(
+                    decoration: BoxDecoration(
+                      color: colors.surfaceContainerLowest,
+                      border:
+                          Border(top: BorderSide(color: colors.outlineVariant)),
+                    ),
+                    child: Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
+                      child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            if (selected != null)
+                              Padding(
+                                padding: const EdgeInsets.only(bottom: 4),
+                                child: Text(
+                                  zh
+                                      ? '已选备用组 · $selected'
+                                      : 'Selected backup · $selected',
+                                  style: theme.textTheme.labelLarge,
+                                  maxLines: 2,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                              ),
+                            if (removals > 0)
+                              Padding(
+                                padding: const EdgeInsets.only(bottom: 4),
+                                child: Text(
+                                  zh
+                                      ? '将撤销 $removals 条规则的自动换线授权'
+                                      : 'Rerouting permissions to revoke · $removals',
+                                  style: theme.textTheme.bodySmall,
+                                ),
+                              ),
+                            FilledButton(
+                              key: const Key('backup-confirm-save'),
+                              onPressed: choice == null
+                                  ? null
+                                  : () => Navigator.of(context).pop(choice),
+                              child: Text(keepYaml ? otherChanges : save),
+                            ),
+                          ]),
+                    ),
+                  ),
+          ),
         ),
       ),
     );

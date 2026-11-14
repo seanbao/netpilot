@@ -965,11 +965,12 @@ void main() {
         expect(
             find.byKey(const Key('home-selector-close-existing')).hitTestable(),
             findsOneWidget);
+        final memberList = find.descendant(
+            of: find.byType(HomeSelectorMemberPicker),
+            matching: find.byType(CustomScrollView));
         final pickerList = find
-            .descendant(
-                of: find.byType(BottomSheet).last,
-                matching: find.byType(Scrollable))
-            .last;
+            .descendant(of: memberList, matching: find.byType(Scrollable))
+            .first;
         await tester.scrollUntilVisible(find.text(group.proxies.last), 85,
             scrollable: pickerList);
         expect(find.bySemanticsIdentifier('netpilot.stop_tunnel').hitTestable(),
@@ -1557,7 +1558,9 @@ void main() {
               homeNetworkInspectionCloseSemanticsIdentifier));
           final stop =
               inSheet(find.bySemanticsIdentifier('netpilot.stop_tunnel'));
-          final scroll = inSheet(find.byType(Scrollable));
+          final scroll = find.descendant(
+              of: inSheet(find.byType(ListView)),
+              matching: find.byType(Scrollable));
           expect(
               find.text(text('本次换线记录', 'Rerouting this session')).hitTestable(),
               findsOneWidget);

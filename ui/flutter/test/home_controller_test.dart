@@ -2830,6 +2830,12 @@ void main() {
       original.profileId,
     );
     expect(controller.state.profileEditor.status, ProfileEditorStatus.modified);
+    controller.contentController.text = originalContent;
+    expect(controller.state.profileEditor.status, ProfileEditorStatus.modified);
+    controller.contentController.text = submittedContent;
+    expect(controller.state.profileEditor.status, ProfileEditorStatus.saved);
+    expect(controller.state.profileEditor.contentSha256,
+        same(controller.state.workspace.profile!.contentSha256));
   });
 
   test('new local profile action owns the editor while rename hydrates',
@@ -3031,6 +3037,8 @@ void main() {
     editor.text = sampleConfig;
     final restored = controller.state.profileEditor;
     expect(restored.status, ProfileEditorStatus.saved);
+    expect(restored.contentSha256,
+        same(controller.state.workspace.profile!.contentSha256));
     expect(restored.contentSha256, saved.contentSha256);
     expect(restored.profileId, active.profileId);
 
