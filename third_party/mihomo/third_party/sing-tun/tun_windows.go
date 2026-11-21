@@ -211,48 +211,7 @@ func (t *NativeTun) configure() error {
 			return os.NewSyscallError("FwpmSubLayerAdd0", err)
 		}
 
-		processAppID, err := winsys.GetCurrentProcessAppID()
-		if err != nil {
-			return err
-		}
-		defer winsys.FwpmFreeMemory0(unsafe.Pointer(&processAppID))
-
 		var filterId uint64
-		permitCondition := make([]winsys.FWPM_FILTER_CONDITION0, 1)
-		permitCondition[0].FieldKey = winsys.FWPM_CONDITION_ALE_APP_ID
-		permitCondition[0].MatchType = winsys.FWP_MATCH_EQUAL
-		permitCondition[0].ConditionValue.Type = winsys.FWP_BYTE_BLOB_TYPE
-		permitCondition[0].ConditionValue.Value = uintptr(unsafe.Pointer(processAppID))
-
-		permitFilter4 := winsys.FWPM_FILTER0{}
-		permitFilter4.FilterCondition = &permitCondition[0]
-		permitFilter4.NumFilterConditions = 1
-		permitFilter4.DisplayData = winsys.CreateDisplayData(TunnelType, "protect ipv4")
-		permitFilter4.SubLayerKey = subLayerKey
-		permitFilter4.LayerKey = winsys.FWPM_LAYER_ALE_AUTH_CONNECT_V4
-		permitFilter4.Action.Type = winsys.FWP_ACTION_PERMIT
-		permitFilter4.Weight.Type = winsys.FWP_UINT8
-		permitFilter4.Weight.Value = uintptr(13)
-		permitFilter4.Flags = winsys.FWPM_FILTER_FLAG_CLEAR_ACTION_RIGHT
-		err = winsys.FwpmFilterAdd0(engine, &permitFilter4, 0, &filterId)
-		if err != nil {
-			return os.NewSyscallError("FwpmFilterAdd0", err)
-		}
-
-		permitFilter6 := winsys.FWPM_FILTER0{}
-		permitFilter6.FilterCondition = &permitCondition[0]
-		permitFilter6.NumFilterConditions = 1
-		permitFilter6.DisplayData = winsys.CreateDisplayData(TunnelType, "protect ipv6")
-		permitFilter6.SubLayerKey = subLayerKey
-		permitFilter6.LayerKey = winsys.FWPM_LAYER_ALE_AUTH_CONNECT_V6
-		permitFilter6.Action.Type = winsys.FWP_ACTION_PERMIT
-		permitFilter6.Weight.Type = winsys.FWP_UINT8
-		permitFilter6.Weight.Value = uintptr(13)
-		permitFilter6.Flags = winsys.FWPM_FILTER_FLAG_CLEAR_ACTION_RIGHT
-		err = winsys.FwpmFilterAdd0(engine, &permitFilter6, 0, &filterId)
-		if err != nil {
-			return os.NewSyscallError("FwpmFilterAdd0", err)
-		}
 
 		/*if len(t.options.Inet4Address) == 0 {
 			blockFilter := winsys.FWPM_FILTER0{}
@@ -326,14 +285,24 @@ func (t *NativeTun) configure() error {
 		}
 
 		if !t.options.EXP_DisableDNSHijack {
-			blockDNSCondition := make([]winsys.FWPM_FILTER_CONDITION0, 1)
-			blockDNSCondition[0].FieldKey = winsys.FWPM_CONDITION_IP_REMOTE_PORT
-			blockDNSCondition[0].MatchType = winsys.FWP_MATCH_EQUAL
-			blockDNSCondition[0].ConditionValue.Type = winsys.FWP_UINT16
-			blockDNSCondition[0].ConditionValue.Value = uintptr(uint16(53))
+			processAppID, err := winsys.GetCurrentProcessAppID()
+			if err != nil {
+				return err
+			}
+			defer winsys.FwpmFreeMemory0(unsafe.Pointer(&processAppID))
+
+			dnsPort := dnsPortCondition()
+			for _, layer := range []windows.GUID{winsys.FWPM_LAYER_ALE_AUTH_CONNECT_V4, winsys.FWPM_LAYER_ALE_AUTH_CONNECT_V6} {
+				for _, protocol := range []uint8{windows.IPPROTO_UDP, windows.IPPROTO_TCP} {
+					permit := daemonDNSPermit(subLayerKey, layer, processAppID, protocol)
+					if err := winsys.FwpmFilterAdd0(engine, &permit, 0, &filterId); err != nil {
+						return os.NewSyscallError("FwpmFilterAdd0", err)
+					}
+				}
+			}
 
 			blockDNSFilter4 := winsys.FWPM_FILTER0{}
-			blockDNSFilter4.FilterCondition = &blockDNSCondition[0]
+			blockDNSFilter4.FilterCondition = &dnsPort
 			blockDNSFilter4.NumFilterConditions = 1
 			blockDNSFilter4.DisplayData = winsys.CreateDisplayData(TunnelType, "block ipv4 dns")
 			blockDNSFilter4.SubLayerKey = subLayerKey
@@ -347,7 +316,7 @@ func (t *NativeTun) configure() error {
 			}
 
 			blockDNSFilter6 := winsys.FWPM_FILTER0{}
-			blockDNSFilter6.FilterCondition = &blockDNSCondition[0]
+			blockDNSFilter6.FilterCondition = &dnsPort
 			blockDNSFilter6.NumFilterConditions = 1
 			blockDNSFilter6.DisplayData = winsys.CreateDisplayData(TunnelType, "block ipv6 dns")
 			blockDNSFilter6.SubLayerKey = subLayerKey
@@ -548,6 +517,32 @@ func (t *NativeTun) Close() error {
 		}
 	})
 	return err
+}
+
+func dnsPortCondition() winsys.FWPM_FILTER_CONDITION0 {
+	return winsys.FWPM_FILTER_CONDITION0{
+		FieldKey: winsys.FWPM_CONDITION_IP_REMOTE_PORT, MatchType: winsys.FWP_MATCH_EQUAL,
+		ConditionValue: winsys.FWP_CONDITION_VALUE0{Type: winsys.FWP_UINT16, Value: 53},
+	}
+}
+
+// Exempt the daemon only from this sublayer's DNS block. A soft permit
+// leaves Windows Firewall and other sublayers free to block the connection.
+func daemonDNSPermit(subLayer, layer windows.GUID, appID *winsys.FWP_BYTE_BLOB, protocol uint8) winsys.FWPM_FILTER0 {
+	conditions := [...]winsys.FWPM_FILTER_CONDITION0{
+		{FieldKey: winsys.FWPM_CONDITION_ALE_APP_ID, MatchType: winsys.FWP_MATCH_EQUAL,
+			ConditionValue: winsys.FWP_CONDITION_VALUE0{Type: winsys.FWP_BYTE_BLOB_TYPE, Value: uintptr(unsafe.Pointer(appID))}},
+		{FieldKey: winsys.FWPM_CONDITION_IP_PROTOCOL, MatchType: winsys.FWP_MATCH_EQUAL,
+			ConditionValue: winsys.FWP_CONDITION_VALUE0{Type: winsys.FWP_UINT8, Value: uintptr(protocol)}},
+		dnsPortCondition(),
+	}
+	return winsys.FWPM_FILTER0{
+		DisplayData: winsys.CreateDisplayData(TunnelType, "allow daemon DNS"),
+		LayerKey:    layer, SubLayerKey: subLayer,
+		Action:              winsys.FWPM_ACTION0{Type: winsys.FWP_ACTION_PERMIT},
+		Weight:              winsys.FWP_VALUE0{Type: winsys.FWP_UINT8, Value: 13},
+		NumFilterConditions: uint32(len(conditions)), FilterCondition: &conditions[0],
+	}
 }
 
 func generateGUIDByDeviceName(name string) *windows.GUID {

@@ -4,6 +4,7 @@
 #include <sddl.h>
 #include <shellapi.h>
 
+#include <cstdlib>
 #include <filesystem>
 
 namespace {
@@ -226,11 +227,11 @@ bool ElevationLaunch::Finish(bool commit) {
     const auto deadline = GetTickCount64() + 3000;
     while (GetTickCount64() < deadline && WaitForSingleObject(child_.get(), 10) == WAIT_TIMEOUT) {
       DWORD bytes = 0, read = 0;
-      BYTE ack = 0;
+      BYTE receipt = 0;
       if (!PeekNamedPipe(pipe_.get(), nullptr, 0, nullptr, &bytes, nullptr)) break;
       if (bytes == 0) continue;
       accepted =
-          bytes == 1 && ReadFile(pipe_.get(), &ack, 1, &read, nullptr) && read == 1 && ack == 1;
+          bytes == 1 && ReadFile(pipe_.get(), &receipt, 1, &read, nullptr) && read == 1 && receipt == 1;
       break;
     }
   }
@@ -251,10 +252,21 @@ bool AwaitElevationCommit(DWORD parent, const std::wstring& daemon) {
   while (GetTickCount64() < deadline) {
     DWORD bytes = 0, read = 0;
     if (!PeekNamedPipe(pipe.get(), nullptr, 0, nullptr, &bytes, nullptr)) return false;
+    // This receipt only confirms delivery of the launch decision. The parent
+    // still owns its listener and restores the proxy on normal shutdown.
     if (bytes)
       return bytes == 1 && ReadFile(pipe.get(), &decision, 1, &read, nullptr) && read == 1 &&
              decision == 1 && WritePipeMessage(pipe.get(), &decision, 1);
     Sleep(10);
   }
   return false;
+}
+
+int RunElevationSuccessor(HANDLE instance_mutex, DWORD timeout,
+                          const std::function<int()>& start_window) {
+  const DWORD wait = WaitForSingleObject(instance_mutex, timeout);
+  if (wait != WAIT_OBJECT_0 && wait != WAIT_ABANDONED) return EXIT_FAILURE;
+  const int result = start_window();
+  ReleaseMutex(instance_mutex);
+  return result;
 }

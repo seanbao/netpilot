@@ -478,10 +478,11 @@ func (nativeProxy) read(ctx context.Context, key string) (proxyValue, error) {
 		return proxyValue{}, errors.New("invalid gsettings value")
 	}
 	present, err := gnomeUserValuePresent(ctx, s, k, value)
-	if err != nil || !present {
+	if err != nil || (!present && key != gnomeIgnoreHostsKey) {
 		return proxyValue{Key: key}, err
 	}
-	return proxyValue{Key: key, Value: value, Present: true}, nil
+	// Keep the effective bypasses even when reset will restore inheritance.
+	return proxyValue{Key: key, Value: value, Present: present}, nil
 }
 func (nativeProxy) write(ctx context.Context, v proxyValue) error {
 	s, k, _ := strings.Cut(v.Key, " ")

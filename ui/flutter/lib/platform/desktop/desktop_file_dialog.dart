@@ -14,11 +14,16 @@ typedef DesktopDocument = ({String name, String content});
 /// User-selected desktop files stay in the GUI. Import bytes still enter Core
 /// through its bounded content leases and the normal preview/confirmation.
 class DesktopFileDialogs {
-  DesktopFileDialogs(this.navigator, {this.choosePath = _chooseNativePath});
+  DesktopFileDialogs(this.navigator,
+      {this.choosePath = _chooseNativePath,
+      this.writeDocument = saveDesktopDocument});
   final GlobalKey<NavigatorState> navigator;
   // null means the native facility was unavailable; empty means cancelled.
   final Future<DesktopFileSelection?> Function(String? suggestedSavePath)
       choosePath;
+  final Future<File> Function(File, String,
+      {required bool pickedForSave,
+      required bool allowOverwrite}) writeDocument;
 
   Future<DesktopDocument?> pick() async {
     final path = (await choosePath(null))?.path;
@@ -49,17 +54,42 @@ class DesktopFileDialogs {
     var directory = home == null ? Directory.current : Directory(home);
     final downloads = Directory.fromUri(directory.uri.resolve('Downloads/'));
     if (downloads.existsSync()) directory = downloads;
-    final path =
-        File.fromUri(directory.uri.resolve(Uri.encodeComponent(name))).path;
-    final selected = await choosePath(path);
-    if (selected?.path == '') return null;
+    String suggestion(String filename) =>
+        File.fromUri(directory.uri.resolve(Uri.encodeComponent(filename))).path;
+    var path = suggestion(name);
+    var selected = await choosePath(path);
     FileSystemException? error;
-    if (selected != null) {
+    while (selected != null) {
+      if (selected.path.isEmpty) return null;
+      final file = File(selected.path);
       try {
-        return await saveDesktopDocument(File(selected.path), text,
+        return await writeDocument(file, text,
             pickedForSave: true, allowOverwrite: selected.allowOverwrite);
+      } on PortalReplacementUnavailable catch (e) {
+        final context = navigator.currentContext;
+        if (context == null || !context.mounted) return null;
+        final retry = await showDialog<bool>(
+            context: context,
+            builder: (dialog) => AlertDialog(
+                  content: Text(desktopSaveError(e, dialog.t.isZh)),
+                  actions: [
+                    TextButton(
+                        onPressed: () => Navigator.pop(dialog, false),
+                        child: Text(dialog.t.cancel)),
+                    FilledButton(
+                        onPressed: () => Navigator.pop(dialog, true),
+                        child: Text(dialog.t.isZh ? '另存为…' : 'Save as…')),
+                  ],
+                ));
+        if (retry != true) return null;
+        final basename = file.uri.pathSegments.last;
+        final dot = basename.lastIndexOf('.');
+        final split = dot > 0 ? dot : basename.length;
+        path = suggestion(basename.replaceRange(split, split, '-copy'));
+        selected = await choosePath(path);
       } on FileSystemException catch (e) {
         error = e;
+        break;
       }
     }
     final context = navigator.currentContext;
@@ -238,6 +268,19 @@ Future<DesktopFileSelection?> _chooseNativePath(
   }
   final env = Platform.environment;
   if (env.containsKey('FLUTTER_TEST')) return null;
+  return chooseFallbackPath(
+      suggestedSavePath,
+      env,
+      (program, args) => Process.run(program, args,
+          environment: {'NETPILOT_DIALOG_SAVE_PATH': suggestedSavePath ?? ''},
+          stdoutEncoding: utf8));
+}
+
+@visibleForTesting
+Future<DesktopFileSelection?> chooseFallbackPath(
+    String? suggestedSavePath,
+    Map<String, String> env,
+    Future<ProcessResult> Function(String, List<String>) run) async {
   final saving = suggestedSavePath != null;
   final choices = <(String, List<String>)>[];
   if (Platform.isLinux &&
@@ -248,11 +291,7 @@ Future<DesktopFileSelection?> _chooseNativePath(
       [
         '--file-selection',
         '--title=NetPilot',
-        if (saving) ...[
-          '--save',
-          '--confirm-overwrite',
-          '--filename=$suggestedSavePath'
-        ] else
+        if (saving) ...['--save', '--filename=$suggestedSavePath'] else
           '--file-filter=YAML (*.yaml *.yml) | *.yaml *.yml',
         '--file-filter=All files | *',
       ]
@@ -302,9 +341,7 @@ try {
   }
   for (final (program, args) in choices) {
     try {
-      final result = await Process.run(program, args,
-          environment: {'NETPILOT_DIALOG_SAVE_PATH': suggestedSavePath ?? ''},
-          stdoutEncoding: utf8);
+      final result = await run(program, args);
       if (result.exitCode == 1 && result.stderr.toString().trim().isEmpty) {
         return (path: '', allowOverwrite: false);
       }
@@ -312,6 +349,27 @@ try {
         final path =
             result.stdout.toString().replaceFirst(RegExp(r'\r?\n$'), '');
         if (path.isEmpty || File(path).isAbsolute) {
+          // Zenity returns only the filename. Ask once for this exact path
+          // if it exists, so a file appearing after selection has no implicit
+          // overwrite consent.
+          if (program == 'zenity' &&
+              saving &&
+              path.isNotEmpty &&
+              FileSystemEntity.typeSync(path, followLinks: false) ==
+                  FileSystemEntityType.file) {
+            final question = Platform.localeName.startsWith('zh')
+                ? '替换现有文件“$path”？'
+                : 'Replace the existing file “$path”?';
+            final answer = await run(program, [
+              '--question',
+              '--default-cancel',
+              '--no-markup',
+              '--text=$question'
+            ]);
+            return answer.exitCode == 0
+                ? (path: path, allowOverwrite: true)
+                : (path: '', allowOverwrite: false);
+          }
           return (path: path, allowOverwrite: false);
         }
       }

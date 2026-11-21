@@ -173,25 +173,24 @@ func (s *Server) monitor() {
 	defer s.wg.Done()
 	ticker := time.NewTicker(time.Second)
 	defer ticker.Stop()
-	lastWall := time.Now().Unix()
+	suspend := suspendDetector{read: suspendClocks}
+	suspend.woke() // Establish the initial kernel clock offset.
 	for {
 		select {
 		case <-s.ctx.Done():
 			return
 		case <-ticker.C:
-			// Ticker timestamps and monotonic elapsed time can omit a suspend.
-			nowWall := time.Now().Unix()
 			h := s.host
 			h.mu.Lock()
+			wake := suspend.woke()
 			if h.engine.in != nil {
-				h.engine.refreshPlanAfterTick(s.ctx, nowWall-lastWall, observeNetwork)
+				h.engine.refreshNetworkPlan(s.ctx, wake, observeNetwork)
 				h.reportConnections(s.ctx)
 				h.reportNativeObservations(s.ctx)
 			} else {
 				h.flushConnectionReports(s.ctx)
 			}
 			h.mu.Unlock()
-			lastWall = nowWall
 		}
 	}
 }
@@ -247,7 +246,7 @@ func (s *Server) serve(c net.Conn) {
 		h.mu.Lock()
 		active := !h.closed && h.elevation == elevationIdle && h.engine.in != nil && q.Owner != "" && q.Owner == h.engine.epoch
 		if active {
-			h.engine.refreshNetworkPlan(s.ctx, true, observeNetwork)
+			h.engine.refreshAfterPowerResume(s.ctx, observeNetwork)
 			h.signal()
 		}
 		h.mu.Unlock()

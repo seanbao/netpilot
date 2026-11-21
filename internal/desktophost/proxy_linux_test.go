@@ -146,22 +146,42 @@ func TestGNOMEIgnoreHostsJournal(t *testing.T) {
 	if _, err := exec.LookPath("gsettings"); err != nil {
 		t.Skip("gsettings unavailable")
 	}
-	const applied = "['localhost', '127.0.0.0/8', '::1', '10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16']"
-	for _, tc := range []struct{ name, original, edit string }{
-		{"inherited", "", ""}, {"explicit empty", "@as []", ""},
-		{"custom", "['corp.local', 'a,b']", ""},
-		{"user changed", "['original']", "['edited.local']"},
-		{"user reset", "['original']", "reset"}, {"legacy", "['unowned']", ""},
+	const required = "'localhost', '127.0.0.0/8', '::1', '10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16'"
+	const custom = "['*.corp.example', 'a,b', 'localhost', '*.corp.example']"
+	for _, tc := range []struct{ name, original, applied, edit string }{
+		{"inherited", "", "['*.managed.example', " + required + "]", ""}, {"explicit empty", "@as []", "[" + required + "]", ""},
+		{"custom", custom, "['*.corp.example', 'a,b', " + required + "]", ""},
+		{"user changed", "['original']", "['original', " + required + "]", "['edited.local']"},
+		{"user reset", "['original']", "['original', " + required + "]", "reset"}, {"legacy", "['unowned']", "", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Setenv("GSETTINGS_BACKEND", "keyfile")
 			t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+			if tc.name == "inherited" {
+				schemas := t.TempDir()
+				for _, name := range []string{"org.gnome.desktop.enums.xml", "org.gnome.system.proxy.gschema.xml"} {
+					if err := os.Symlink(filepath.Join("/usr/share/glib-2.0/schemas", name), filepath.Join(schemas, name)); err != nil {
+						t.Fatal(err)
+					}
+				}
+				override := "[org.gnome.system.proxy]\nignore-hosts=['*.managed.example', 'localhost']\n"
+				if err := os.WriteFile(filepath.Join(schemas, "90_test.gschema.override"), []byte(override), 0600); err != nil {
+					t.Fatal(err)
+				}
+				if out, err := exec.Command("glib-compile-schemas", "--strict", schemas).CombinedOutput(); err != nil {
+					t.Fatal(string(out), err)
+				}
+				t.Setenv("GSETTINGS_SCHEMA_DIR", schemas)
+			}
 			ctx, backend := t.Context(), nativeProxy{}
 			p := systemProxy{backend: backend, journal: filepath.Join(privateTestDir(t), "journal")}
 			address := &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 7890}
 			want := proxyValue{Key: gnomeIgnoreHostsKey, Present: tc.original != "", Value: tc.original}
 			if err := backend.write(ctx, want); err != nil {
 				t.Fatal(err)
+			}
+			if !want.Present {
+				want.Value = "['*.managed.example', 'localhost']"
 			}
 			if tc.name == "legacy" {
 				var legacy []proxyChange
@@ -186,7 +206,7 @@ func TestGNOMEIgnoreHostsJournal(t *testing.T) {
 				if err != nil || len(changes) != 8 || changes[6].Before != want {
 					t.Fatal("incorrect ignore-hosts snapshot", changes, err)
 				}
-				if got, err := backend.read(ctx, want.Key); err != nil || !got.Present || got.Value != applied {
+				if got, err := backend.read(ctx, want.Key); err != nil || !got.Present || got.Value != tc.applied || changes[6].Applied != got {
 					t.Fatal("incorrect applied bypass list", got, err)
 				}
 				if tc.edit != "" {
@@ -196,6 +216,12 @@ func TestGNOMEIgnoreHostsJournal(t *testing.T) {
 					}
 					if err := backend.write(ctx, want); err != nil {
 						t.Fatal(err)
+					}
+					if !want.Present {
+						want, err = backend.read(ctx, want.Key)
+						if err != nil || want.Present {
+							t.Fatal("user reset failed", want, err)
+						}
 					}
 				}
 			}

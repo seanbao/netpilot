@@ -385,7 +385,7 @@ func TestLinuxDefaultRoutesAndResolvedUpstreams(t *testing.T) {
 	}
 }
 
-func TestElevationTransfersLiveProxyJournalAcrossCoordinators(t *testing.T) {
+func TestElevationRestoresProxyUntilSuccessorBinds(t *testing.T) {
 	o := isolated(t)
 	t.Setenv("XDG_CONFIG_HOME", privateTestDir(t))
 	t.Setenv("XDG_CURRENT_DESKTOP", "GNOME")
@@ -422,8 +422,10 @@ func TestElevationTransfersLiveProxyJournalAcrossCoordinators(t *testing.T) {
 	if err := old.Close(); err != nil {
 		t.Fatal(err)
 	}
-	assertProxy()
-	// A failed successor restores the original settings before a later retry.
+	if mode, err := (nativeProxy{}).read(t.Context(), gnomeModeKey); err != nil || mode.Present {
+		t.Fatal("proxy still active before successor startup", mode, err)
+	}
+	// A failed successor cannot repoint the OS before it owns the port.
 	blocked, err := net.Listen("tcp4", before.Mixed)
 	if err != nil {
 		t.Fatal(err)
@@ -448,7 +450,7 @@ func TestElevationTransfersLiveProxyJournalAcrossCoordinators(t *testing.T) {
 	}
 	assertProxy()
 	// Transfer the recovered session once more with the port available.
-	// Pin the file so a restore/re-enable cannot reuse its inode unnoticed.
+	// Pin the file so we can recognize the successor's fresh journal.
 	original, err := os.Open(journal)
 	if err != nil {
 		t.Fatal(err)
@@ -466,10 +468,13 @@ func TestElevationTransfersLiveProxyJournalAcrossCoordinators(t *testing.T) {
 	if err := replacement.Close(); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := os.Stat(journal); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("outgoing journal still active", err)
+	}
 	next := startTest(t, o)
 	adopted, err := os.Stat(journal)
-	if err != nil || !os.SameFile(originalInfo, adopted) {
-		t.Fatal("successful handoff replaced the original recovery journal", err)
+	if err != nil || os.SameFile(originalInfo, adopted) {
+		t.Fatal("successor did not start a fresh proxy journal", err)
 	}
 	assertProxy()
 	if err := next.Close(); err != nil {

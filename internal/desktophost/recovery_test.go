@@ -9,6 +9,8 @@ import (
 	"errors"
 	"io"
 	"net"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -217,15 +219,14 @@ func TestElevationKeepsLiveProxyUntilApprovedHandoff(t *testing.T) {
 	if err := s.Close(); err != nil {
 		t.Fatal(err)
 	}
-	record, err := os.ReadFile(journal)
-	if err != nil || string(record) != string(original) || backend.values["server"].Value != before.Mixed ||
-		backend.values["enable"].Value != "1" {
-		t.Fatal("handoff restored the OS proxy", err)
+	if _, err := os.Stat(journal); !errors.Is(err, os.ErrNotExist) ||
+		backend.values["server"].Present || backend.values["enable"].Present {
+		t.Fatal("child receipt stranded the account on the outgoing listener", err)
 	}
 }
 
 func TestElevationProxyRestoredOnFailedHandoff(t *testing.T) {
-	for _, failure := range []string{"before-child-ack", "port-in-use", "ipc-listen", "coordinator-open"} {
+	for _, failure := range []string{"before-child-ack", "mutex-timeout", "window-create", "port-in-use", "ipc-listen", "coordinator-open"} {
 		t.Run(failure, func(t *testing.T) {
 			t.Setenv("XDG_CONFIG_HOME", privateTestDir(t))
 			t.Setenv("LOCALAPPDATA", privateTestDir(t))
@@ -253,10 +254,12 @@ func TestElevationProxyRestoredOnFailedHandoff(t *testing.T) {
 			if err := old.Close(); err != nil {
 				t.Fatal(err)
 			}
-			if failure != "before-child-ack" {
-				if backend.values["server"].Value != event.Mixed {
-					t.Fatal("outgoing daemon lost the acknowledged proxy")
-				}
+			// Mutex timeout and window creation failure never start a daemon
+			// that could repair the account. Check before any successor runs.
+			if backend.values["server"] != prior || backend.values["enable"].Present {
+				t.Fatal("outgoing daemon left a dead loopback proxy", backend.values)
+			}
+			if failure == "port-in-use" || failure == "ipc-listen" || failure == "coordinator-open" {
 				o.ResumeSession = true
 				canProxy := failure != "coordinator-open"
 				if failure == "ipc-listen" {
@@ -325,6 +328,57 @@ func TestApprovedElevationResumesExactProfileAndPort(t *testing.T) {
 	if again, err := Start(o); err == nil {
 		again.Close()
 		t.Fatal("replayed consumed handoff")
+	}
+}
+
+// Exercise the mixed listener during the first simulated OS write.
+type servingProxy struct {
+	memoryProxy
+	origin string
+}
+
+func (p servingProxy) write(ctx context.Context, v proxyValue) error {
+	if v.Key == "server" && v.Present {
+		body, err := httpThrough(v.Value, p.origin)
+		if err != nil || body != "ready" {
+			return errors.New("publishing a proxy that cannot serve requests")
+		}
+	}
+	return p.memoryProxy.write(ctx, v)
+}
+
+func TestElevationPublishesProxyAfterServingResumes(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", privateTestDir(t))
+	t.Setenv("LOCALAPPDATA", privateTestDir(t))
+	o := isolated(t)
+	o.SystemProxy = true
+	account := memoryProxy{map[string]proxyValue{}}
+	old, err := startWithProxy(o, account, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer old.Close()
+	c := connect(t, old.Ready(), 'C')
+	startProfile(t, c, saveProfile(t, c))
+	before, _ := old.host.event()
+	if err := old.host.prepareElevation(t.Context(), before.Owner, elevationPrepared); err != nil {
+		t.Fatal(err)
+	}
+	if err := old.Close(); err != nil || account.values["server"].Present {
+		t.Fatal("outgoing proxy still active", err)
+	}
+	origin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		io.WriteString(w, "ready")
+	}))
+	defer origin.Close()
+	o.ResumeSession = true
+	next, err := startWithProxy(o, servingProxy{account, origin.URL}, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer next.Close()
+	if account.values["server"].Value != before.Mixed || !account.values["enable"].Present {
+		t.Fatal("successor did not apply the serving endpoint", account.values)
 	}
 }
 

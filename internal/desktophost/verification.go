@@ -162,20 +162,34 @@ func (e *engine) networkFingerprint() string {
 // The background lifecycle owner installs Core's plan. OP226 Context only
 // reads an already installed source and never changes Core or native state.
 func (e *engine) refreshPlan(ctx context.Context) {
-	e.refreshPlanAfterTick(ctx, 0, observeNetwork)
+	e.refreshNetworkPlan(ctx, false, observeNetwork)
 }
 
-func (e *engine) refreshPlanAfterTick(ctx context.Context, wallSeconds int64, observe func() (string, bool, bool, error)) {
-	e.refreshNetworkPlan(ctx, wallSeconds > 15, observe)
+type suspendDetector struct {
+	read        func() (boot, monotonic time.Duration, ok bool)
+	offset      time.Duration
+	initialized bool
+}
+
+func (s *suspendDetector) woke() bool {
+	boot, monotonic, ok := s.read()
+	if !ok {
+		return false
+	}
+	offset := boot - monotonic
+	wake := s.initialized && offset-s.offset >= 15*time.Second
+	s.offset, s.initialized = offset, true
+	return wake
+}
+
+func (e *engine) refreshAfterPowerResume(ctx context.Context, observe func() (string, bool, bool, error)) {
+	// Windows can deliver multiple notifications for one resume.
+	e.refreshNetworkPlan(ctx, time.Since(e.network.lastWake) >= 5*time.Second, observe)
 }
 
 func (e *engine) refreshNetworkPlan(ctx context.Context, wake bool, observe func() (string, bool, bool, error)) {
-	// Windows' power notification and the wall-clock tick can report the same
-	// wake. Compare wall time because monotonic time can omit the sleep itself.
-	nowWall := time.Now().Round(0)
-	sinceWake := nowWall.Sub(e.network.lastWake)
-	if wake && (sinceWake < 0 || sinceWake >= 5*time.Second) {
-		e.network.lastWake = nowWall
+	if wake {
+		e.network.lastWake = time.Now()
 		// Detach DNS transports and flush their caches before publishing the
 		// new generation. Slow tracker closes stay bound to the old ingress.
 		if cutoff := native.PrepareWakeRecoveryCutoff(); cutoff != nil {

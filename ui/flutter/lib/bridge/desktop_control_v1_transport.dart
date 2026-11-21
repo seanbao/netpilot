@@ -417,10 +417,7 @@ final class DesktopControlV1Transport
       String? owner, DesktopElevationStep step) async {
     if (!await _setting('P', {
       'owner_epoch': owner ?? '',
-      if (step == DesktopElevationStep.acknowledge)
-        'elevation_acknowledged': true
-      else
-        'elevation_handoff': step == DesktopElevationStep.prepare,
+      'elevation_handoff': step == DesktopElevationStep.prepare,
     })) {
       throw StateError('Could not hand off the current desktop session');
     }

@@ -6,6 +6,7 @@
 #include <filesystem>
 #include <iostream>
 #include <shlobj.h>
+#include <thread>
 #include <utility>
 
 namespace {
@@ -248,6 +249,39 @@ bool TestLaunchHandoff() {
   return Win32Window::RaiseExisting(expected) && window.handoff == expected;
 }
 
+bool TestFailedElevationStartup() {
+  WinHandle mutex(CreateMutexW(nullptr, TRUE, nullptr));
+  if (!mutex) return false;
+  bool started = false;
+  int result = EXIT_SUCCESS;
+  std::thread blocked([&]() {
+    result = RunElevationSuccessor(mutex.get(), 0, [&]() {
+      started = true;
+      return EXIT_SUCCESS;
+    });
+  });
+  blocked.join();
+  if (started || result != EXIT_FAILURE || !ReleaseMutex(mutex.get())) return false;
+
+  class FailedWindow : public TestWindow {
+    bool OnCreate() override { return false; }
+  };
+  std::thread successor([&]() {
+    result = RunElevationSuccessor(mutex.get(), 0, [&]() {
+      started = true;
+      FailedWindow window;
+      return window.Create(L"NetPilot elevation test", {0, 0}, {800, 600})
+                 ? EXIT_SUCCESS : EXIT_FAILURE;
+    });
+  });
+  successor.join();
+  // No successor daemon exists in either case. The outgoing daemon's quit
+  // has already restored the account settings before its mutex was released.
+  if (!started || result != EXIT_FAILURE ||
+      WaitForSingleObject(mutex.get(), 0) != WAIT_OBJECT_0) return false;
+  return ReleaseMutex(mutex.get()) != FALSE;
+}
+
 bool TestElevationPolicy() {
   ElevationLaunch launch;
   if (launch.Start(nullptr, true) != ERROR_BAD_PATHNAME) return false;
@@ -312,7 +346,8 @@ int main() {
     return EXIT_FAILURE;
   bool passed = false;
   if (RegOverridePredefKey(HKEY_CURRENT_USER, root) == ERROR_SUCCESS) {
-    passed = TestTeardown() && TestTrayAndSession() && TestLaunchHandoff() && TestPlacement() && TestElevationPolicy();
+    passed = TestTeardown() && TestTrayAndSession() && TestLaunchHandoff() && TestPlacement() &&
+             TestElevationPolicy() && TestFailedElevationStartup();
     RegOverridePredefKey(HKEY_CURRENT_USER, nullptr);
   }
   RegCloseKey(root);

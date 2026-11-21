@@ -47,13 +47,13 @@ void stageAndPublishDesktopDocument(String path, String text,
 final _libc = DynamicLibrary.process();
 typedef _FdOp = Int32 Function(Int32);
 
-final class _PortalReplacementUnavailable extends FileSystemException {
-  _PortalReplacementUnavailable(String path, OSError cause)
+final class PortalReplacementUnavailable extends FileSystemException {
+  PortalReplacementUnavailable(String path, OSError cause)
       : super('Atomic replacement is unavailable', path, cause);
 }
 
 String desktopSaveError(FileSystemException error, bool zh) {
-  if (error is _PortalReplacementUnavailable) {
+  if (error is PortalReplacementUnavailable) {
     return zh
         ? '此位置无法安全替换原文件。请选择新文件名。'
         : 'This location cannot replace the original safely. Choose a new filename.';
@@ -75,7 +75,7 @@ Never _posixError(String operation, String path, {bool portalReplace = false}) {
   final strerror = _libc.lookupFunction<Pointer<Utf8> Function(Int32),
       Pointer<Utf8> Function(int)>('strerror');
   final cause = OSError(strerror(code).toDartString(), code);
-  if (portalReplace) throw _PortalReplacementUnavailable(path, cause);
+  if (portalReplace) throw PortalReplacementUnavailable(path, cause);
   throw FileSystemException(operation, path, cause);
 }
 
@@ -233,7 +233,8 @@ void _savePosix(String path, Pointer<Uint8> data, int length, Arena arena,
   } finally {
     try {
       if (owned && unlink(directory, name, 0) != 0) {
-        _posixError('Remove staging file', path, portalReplace: portal && replace);
+        _posixError('Remove staging file', path,
+            portalReplace: portal && replace);
       }
     } finally {
       _close(directory);

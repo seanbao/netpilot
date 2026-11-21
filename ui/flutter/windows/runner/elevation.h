@@ -1,6 +1,7 @@
 #ifndef RUNNER_ELEVATION_H_
 #define RUNNER_ELEVATION_H_
 
+#include <functional>
 #include <optional>
 
 #include "utils.h"
@@ -26,5 +27,7 @@ class ElevationLaunch {
 
 // Only the exact child launched by the verified parent can complete this exchange.
 bool AwaitElevationCommit(DWORD parent, const std::wstring& daemon);
+int RunElevationSuccessor(HANDLE instance_mutex, DWORD timeout,
+                          const std::function<int()>& start_window);
 
 #endif  // RUNNER_ELEVATION_H_

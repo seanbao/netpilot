@@ -10,9 +10,32 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 )
+
+var gsettingsArrayEntry = regexp.MustCompile(gsettingsString)
+
+func (nativeProxy) mergeIgnoreHosts(existing, required string) (string, error) {
+	seen := make(map[string]bool)
+	var merged []string
+	for _, list := range []string{existing, required} {
+		if !validGSettingsValue(gnomeIgnoreHostsKey, list) {
+			return "", errors.New("invalid GNOME bypass list")
+		}
+		// gsettings prints each value canonically. Keep its original quoted
+		// literal, including escaped characters and commas inside a hostname.
+		for _, entry := range gsettingsArrayEntry.FindAllString(list, -1) {
+			host := strings.ToLower(entry[1 : len(entry)-1])
+			if !seen[host] {
+				seen[host] = true
+				merged = append(merged, entry)
+			}
+		}
+	}
+	return "[" + strings.Join(merged, ", ") + "]", nil
+}
 
 // gsettings get prints an effective GVariant. Check the writable layer
 // separately so an explicitly pinned default survives a set/reset cycle.

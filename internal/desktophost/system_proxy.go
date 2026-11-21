@@ -117,9 +117,21 @@ func (p systemProxy) enable(ctx context.Context, address *net.TCPAddr) error {
 		// restore. An oversized re-enable must leave that journal and the OS intact.
 		for _, old := range previous {
 			if before == old.Applied && (ownsServer || !manualModeKey(v.Key)) {
+				if v.Key == gnomeIgnoreHostsKey && !old.Before.Present && old.Before.Value == "" {
+					// Legacy journals did not record inherited bypasses. Reset
+					// our old settings to read their current effective defaults.
+					if err := previousProxy.restoreChanges(previous); err != nil {
+						return err
+					}
+					return p.enable(ctx, address)
+				}
 				before = old.Before
 				break
 			}
+		}
+		v, err = p.appliedSetting(before, v)
+		if err != nil {
+			return err
 		}
 		changes = append(changes, proxyChange{before, v})
 	}
@@ -147,11 +159,27 @@ func (p systemProxy) enable(ctx context.Context, address *net.TCPAddr) error {
 	return nil
 }
 
+func (p systemProxy) appliedSetting(before, setting proxyValue) (proxyValue, error) {
+	if merger, ok := p.backend.(interface {
+		mergeIgnoreHosts(string, string) (string, error)
+	}); ok && setting.Key == gnomeIgnoreHostsKey {
+		value, err := merger.mergeIgnoreHosts(before.Value, setting.Value)
+		setting.Value = value
+		return setting, err
+	}
+	return setting, nil
+}
+
 func (p systemProxy) writeVerified(ctx context.Context, value proxyValue) error {
 	if err := p.backend.write(ctx, value); err != nil {
 		return err
 	}
 	actual, err := p.backend.read(ctx, value.Key)
+	if value.Key == gnomeIgnoreHostsKey && !value.Present && !actual.Present {
+		// A reset follows the current administrator/schema default, even
+		// when it changed since this (possibly older) journal was written.
+		actual.Value = value.Value
+	}
 	if err == nil && actual != value {
 		return errors.New("system proxy setting did not match the requested value")
 	}
@@ -353,9 +381,6 @@ func (h *Coordinator) enableSessionProxy(ctx context.Context, address *net.TCPAd
 	if h.proxyClosing {
 		return conflict("system proxy is shutting down")
 	}
-	if h.elevation == elevationAdoptingProxy {
-		return nil // The resumed listener already owns this endpoint and its original journal.
-	}
 	return h.engine.proxy.enable(ctx, address)
 }
 
@@ -367,9 +392,6 @@ func (h *Coordinator) restoreSystemProxy(shutdown bool) error {
 	defer h.proxyMu.Unlock()
 	if shutdown {
 		h.proxyClosing = true
-	}
-	if h.elevation == elevationAcknowledged {
-		return nil
 	}
 	e := &h.engine
 	err := e.proxy.restore()

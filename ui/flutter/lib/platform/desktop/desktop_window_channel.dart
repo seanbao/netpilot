@@ -262,13 +262,9 @@ class DesktopWindowChannel {
       }
       rethrow;
     }
-    // The child has acknowledged the handoff and is waiting for our mutex.
-    // If the daemon misses this acknowledgement, its normal quit restores the proxy.
-    try {
-      await prepare(owner, DesktopElevationStep.acknowledge);
-    } finally {
-      await quitApplication();
-    }
+    // The child can now wait for the mutex. Shut down normally so the daemon
+    // restores the account proxy before giving up its listener.
+    await quitApplication();
     return true;
   }
 

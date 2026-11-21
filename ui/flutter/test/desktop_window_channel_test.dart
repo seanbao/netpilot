@@ -2,12 +2,16 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:netpilot/app_strings.dart';
 import 'package:netpilot/bridge/android_launch_handoff.dart';
 import 'package:netpilot/bridge/control_v1_profile_file_adapter.dart';
 import 'package:netpilot/bridge/control_v1_transport.dart';
 import 'package:netpilot/bridge/desktop_daemon_supervisor.dart';
+import 'package:netpilot/platform/desktop/desktop_document_save.dart';
+import 'package:netpilot/platform/desktop/desktop_file_dialog.dart';
 import 'package:netpilot/platform/desktop/desktop_window_channel.dart';
 
 void main() {
@@ -118,7 +122,6 @@ void main() {
       'relaunchElevated',
       'prepare',
       'finishElevation',
-      'acknowledge',
       'stop daemon',
       'quitApplication'
     ]);
@@ -172,6 +175,68 @@ void main() {
     messenger.setMockMethodCallHandler(wire, null);
     expect(await transport.chooseFile(path), isNull);
   });
+
+  for (final replaceCopy in [false, true]) {
+    testWidgets(
+        'portal retry saves through the fresh grant (replace=$replaceCopy)',
+        (tester) async {
+      final dir = Directory.systemTemp.createTempSync('netpilot-grants-');
+      addTearDown(() => dir.deleteSync(recursive: true));
+      final doc = Directory('${dir.path}/doc')..createSync();
+      final source = Directory('${dir.path}/source')..createSync();
+      final original = File('${source.path}/report.yaml')
+        ..writeAsStringSync('old');
+      // Opening a symlink as an O_NOFOLLOW grant directory fails even as root.
+      final denied = Link('${doc.path}/old')..createSync(source.path);
+      final fresh = Directory('${doc.path}/fresh')..createSync();
+      final copy = File('${fresh.path}/report-copy.yaml');
+      if (replaceCopy) copy.writeAsStringSync('replace this copy');
+      final calls = <MethodCall>[];
+      const channel = MethodChannel('netpilot/desktop-window');
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        calls.add(call);
+        return calls.length == 1
+            ? {'path': '${denied.path}/report.yaml', 'allowOverwrite': true}
+            : {'path': copy.path, 'allowOverwrite': replaceCopy};
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+      final key = GlobalKey<NavigatorState>();
+      await tester.pumpWidget(AppStringsScope(
+          language: AppLanguage.en,
+          onLanguageChanged: (_) {},
+          child: MaterialApp(navigatorKey: key, home: const SizedBox())));
+      final writes = <(String, bool, bool)>[];
+      final dialogs = DesktopFileDialogs(key, writeDocument: (file, text,
+          {required pickedForSave, required allowOverwrite}) async {
+        writes.add((file.path, pickedForSave, allowOverwrite));
+        stageAndPublishDesktopDocument(file.path, text,
+            pickedForSave: pickedForSave,
+            allowOverwrite: allowOverwrite,
+            runtimeDirectory: dir.path);
+        return file;
+      });
+      final result = dialogs.save('report.yaml', 'new report');
+      await tester.pumpAndSettle();
+      expect(find.byType(TextField), findsNothing);
+      expect(original.readAsStringSync(), 'old');
+      await tester.tap(find.text('Save as…'));
+      await tester.pumpAndSettle();
+      expect((await result)?.path, copy.path);
+      expect(writes, [
+        ('${denied.path}/report.yaml', true, true),
+        (copy.path, true, replaceCopy),
+      ]);
+      expect(calls.map((c) => c.method), ['saveFile', 'saveFile']);
+      expect(
+          calls.last.arguments,
+          (calls.first.arguments as String)
+              .replaceFirst(RegExp(r'report\.yaml$'), 'report-copy.yaml'));
+      expect(copy.readAsStringSync(), 'new report');
+      expect(original.readAsStringSync(), 'old');
+    }, skip: !Platform.isLinux);
+  }
 
   test('both install schemes preserve one HTTPS form value and a bounded name',
       () async {

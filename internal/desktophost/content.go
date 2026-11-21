@@ -4,6 +4,8 @@ package desktophost
 
 import (
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"errors"
 	"fmt"
 	"io"
@@ -84,11 +86,27 @@ const subscriptionFetchTimeout = 20 * time.Second
 type subscriptionDialDeadline struct{}
 
 func fetchClient(lan bool) *http.Client {
+	var d net.Dialer
 	tr := &http.Transport{
 		DisableKeepAlives: true, MaxResponseHeaderBytes: 32 << 10,
-		TLSHandshakeTimeout: 5 * time.Second, ResponseHeaderTimeout: 10 * time.Second,
+		ResponseHeaderTimeout: 10 * time.Second,
+		DialTLSContext:        subscriptionTLSDialer(lan, net.DefaultResolver.LookupNetIP, d.DialContext, nil),
+		DialContext: func(context.Context, string, string) (net.Conn, error) {
+			return nil, errors.New("subscription requires HTTPS")
+		},
 	}
-	tr.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
+	return &http.Client{Transport: tr, Timeout: subscriptionFetchTimeout, CheckRedirect: func(r *http.Request, via []*http.Request) error {
+		if len(via) > 3 || lan && !strings.EqualFold(r.URL.Host, via[0].URL.Host) {
+			return errors.New("subscription redirect rejected")
+		}
+		_, err := appservice.DesktopSubscriptionSource(r.URL.String(), lan)
+		return err
+	}}
+}
+
+func subscriptionTLSDialer(lan bool, lookup func(context.Context, string, string) ([]netip.Addr, error),
+	dial func(context.Context, string, string) (net.Conn, error), roots *x509.CertPool) func(context.Context, string, string) (net.Conn, error) {
+	return func(ctx context.Context, network, addr string) (net.Conn, error) {
 		host, port, err := net.SplitHostPort(addr)
 		if err != nil || port != "443" {
 			return nil, errors.New("invalid subscription endpoint")
@@ -101,20 +119,24 @@ func fetchClient(lan bool) *http.Client {
 		}
 		ctx, cancel := context.WithDeadline(ctx, deadline)
 		defer cancel()
-		ips, err := net.DefaultResolver.LookupNetIP(ctx, "ip", host)
+		ips, err := lookup(ctx, "ip", host)
 		if err != nil || len(ips) == 0 {
 			return nil, errors.New("subscription DNS unavailable")
 		}
-		var d net.Dialer
-		return dialSubscriptionIPs(ctx, ips, lan, network, port, d.DialContext)
+		config := &tls.Config{ServerName: host, RootCAs: roots}
+		return dialSubscriptionIPs(ctx, ips, lan, network, port, func(attempt context.Context, network, pinned string) (net.Conn, error) {
+			conn, err := dial(attempt, network, pinned)
+			if err != nil {
+				return nil, err
+			}
+			secure := tls.Client(conn, config)
+			if err := secure.HandshakeContext(attempt); err != nil {
+				conn.Close()
+				return nil, err
+			}
+			return secure, nil
+		})
 	}
-	return &http.Client{Transport: tr, Timeout: subscriptionFetchTimeout, CheckRedirect: func(r *http.Request, via []*http.Request) error {
-		if len(via) > 3 || lan && !strings.EqualFold(r.URL.Host, via[0].URL.Host) {
-			return errors.New("subscription redirect rejected")
-		}
-		_, err := appservice.DesktopSubscriptionSource(r.URL.String(), lan)
-		return err
-	}}
 }
 
 // Preserve resolver order within each family and validate the entire answer

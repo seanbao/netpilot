@@ -4,7 +4,9 @@ package desktophost
 
 import (
 	"context"
+	"crypto/x509"
 	"errors"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -67,7 +69,7 @@ func TestSubscriptionDialAlternatesFamiliesWithinDeadline(t *testing.T) {
 func TestSubscriptionHTTPPolicy(t *testing.T) {
 	client := fetchClient(false)
 	tr := client.Transport.(*http.Transport)
-	if tr.TLSHandshakeTimeout != 5*time.Second || tr.ResponseHeaderTimeout != 10*time.Second || client.Timeout != 20*time.Second {
+	if tr.DialTLSContext == nil || tr.ResponseHeaderTimeout != 10*time.Second || client.Timeout != 20*time.Second {
 		t.Fatal("unexpected subscription phase deadlines")
 	}
 	agent := make(chan string, 1)
@@ -93,5 +95,66 @@ func TestSubscriptionHTTPPolicy(t *testing.T) {
 	version, _, _ := strings.Cut(buildVersion(), "+")
 	if got := <-agent; got != "NetPilot/"+version+" mihomo" {
 		t.Fatal("unexpected subscription user agent", got)
+	}
+}
+
+func TestSubscriptionTLSFailoverVerifiesHostname(t *testing.T) {
+	stalled, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stalled.Close()
+	helloBytes := make(chan int64, 1)
+	go func() {
+		conn, err := stalled.Accept()
+		if err != nil {
+			return
+		}
+		defer conn.Close()
+		n, _ := io.Copy(io.Discard, conn) // Accept the ClientHello but never answer it.
+		helloBytes <- n
+	}()
+	origin := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Host != "example.com" || r.TLS.ServerName != r.Host {
+			t.Errorf("unexpected HTTP host %q or TLS name %q", r.Host, r.TLS.ServerName)
+		}
+		io.WriteString(w, "profile")
+	}))
+	defer origin.Close()
+	roots := x509.NewCertPool()
+	roots.AddCert(origin.Certificate())
+	client := fetchClient(true)
+	tr := client.Transport.(*http.Transport)
+	v6, v4 := netip.MustParseAddr("fd00::1"), netip.MustParseAddr("192.168.1.1")
+	var tried []string
+	tr.DialTLSContext = subscriptionTLSDialer(true, func(_ context.Context, _, host string) ([]netip.Addr, error) {
+		if host == "example.com" {
+			return []netip.Addr{v6, v4}, nil
+		}
+		return []netip.Addr{v4}, nil // Same trusted certificate, wrong hostname.
+	}, func(ctx context.Context, network, addr string) (net.Conn, error) {
+		tried = append(tried, addr)
+		target := origin.Listener.Addr()
+		if addr == "[fd00::1]:443" {
+			target = stalled.Addr()
+		}
+		return new(net.Dialer).DialContext(ctx, network, target.String())
+	}, roots)
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+	defer cancel()
+	data, _, err := downloadSubscription(ctx, client, "https://example.com/feed")
+	if err != nil || string(data) != "profile" || !slices.Equal(tried, []string{"[fd00::1]:443", "192.168.1.1:443"}) {
+		t.Fatalf("TLS fallback: %q, %v, %v", data, tried, err)
+	}
+	select {
+	case n := <-helloBytes:
+		if n == 0 {
+			t.Fatal("first address never received a TLS handshake")
+		}
+	case <-ctx.Done():
+		t.Fatal("stalled TLS connection was not closed")
+	}
+	if _, _, err := downloadSubscription(t.Context(), client, "https://other.invalid/feed"); err == nil {
+		t.Fatal("accepted a certificate for another hostname")
 	}
 }

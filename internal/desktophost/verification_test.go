@@ -9,6 +9,7 @@ import (
 	"net/netip"
 	"slices"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/metacubex/mihomo/component/resolver"
@@ -25,6 +26,41 @@ type wakeTestResolver struct {
 func (r *wakeTestResolver) ResetConnection() { r.events = append(r.events, "reset") }
 func (r *wakeTestResolver) ClearCache()      { r.events = append(r.events, "flush") }
 
+func TestSuspendDetectorIgnoresMutexDelayAndWallClockStep(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		boot, mono := time.Hour, time.Hour
+		suspend := suspendDetector{read: func() (time.Duration, time.Duration, bool) {
+			return boot, mono, true
+		}}
+		if suspend.woke() {
+			t.Fatal("first sample triggered recovery")
+		}
+		var h Coordinator
+		h.mu.Lock()
+		contended, result := make(chan struct{}), make(chan bool)
+		go func() {
+			if !h.mu.TryLock() {
+				close(contended)
+				h.mu.Lock()
+			}
+			defer h.mu.Unlock()
+			result <- suspend.woke()
+		}()
+		<-contended
+		// The machine stays awake throughout a minute of engine contention.
+		boot, mono = boot+time.Minute, mono+time.Minute
+		h.mu.Unlock()
+		if <-result {
+			t.Fatal("delayed engine poll triggered recovery")
+		}
+		// Move the process clock forward independently of both kernel samples.
+		time.Sleep(24 * time.Hour)
+		if suspend.woke() {
+			t.Fatal("wall-clock step triggered recovery")
+		}
+	})
+}
+
 func TestWakeOnSameWiFiRefreshesSocketsDNSAndPlan(t *testing.T) {
 	s := startTest(t, isolated(t))
 	c := connect(t, s.Ready(), 'C')
@@ -34,7 +70,13 @@ func TestWakeOnSameWiFiRefreshesSocketsDNSAndPlan(t *testing.T) {
 	e := &s.host.engine
 	const signature = "same Wi-Fi, gateway and DNS"
 	observe := func() (string, bool, bool, error) { return signature, true, false, nil }
-	e.refreshPlanAfterTick(t.Context(), 1, observe)
+	boot, mono := 3*time.Hour, time.Hour // Sleep before startup is not a wake.
+	readable := true
+	suspend := suspendDetector{read: func() (time.Duration, time.Duration, bool) {
+		return boot, mono, readable
+	}}
+	tick := func() { e.refreshNetworkPlan(t.Context(), suspend.woke(), observe) }
+	tick()
 	before := e.network.verification
 	if before == nil {
 		t.Fatal("initial route plan unavailable")
@@ -45,15 +87,23 @@ func TestWakeOnSameWiFiRefreshesSocketsDNSAndPlan(t *testing.T) {
 
 	stale, peer := trackedPipe(t)
 	cutoff := statistic.UnderlayGeneration()
-	for _, seconds := range []int64{-60, 1, 15} {
-		e.refreshPlanAfterTick(t.Context(), seconds, observe)
-	}
+	// A minute spent waiting for the mutex advances both clocks equally.
+	boot, mono = boot+time.Minute, mono+time.Minute
+	tick()
+	tick() // A wall-clock adjustment changes neither kernel counter.
+	boot += 15*time.Second - time.Nanosecond
+	tick()
 	if len(system.events)+len(configured.events) != 0 || e.network.verification != before || statistic.UnderlayGeneration() != cutoff {
 		t.Fatal("ordinary ticks retired the live underlay")
 	}
-	e.refreshPlanAfterTick(t.Context(), 16, observe)
+	readable = false
+	boot += 15 * time.Second
+	tick() // A transient sampling failure must not consume the suspend.
+	readable = true
+	tick()
 	after := e.network.verification
-	e.refreshNetworkPlan(t.Context(), true, observe) // Power broadcast for the same wake.
+	tick()
+	e.refreshAfterPowerResume(t.Context(), observe) // Power broadcast for the same wake.
 	if after == nil || e.network.signature != signature || after.Source.DnsEpoch <= before.Source.DnsEpoch ||
 		after.RouteSnapshotSha256 == before.RouteSnapshotSha256 || after.Source.CaptureId == before.Source.CaptureId {
 		t.Fatal("wake did not republish DNS and the route snapshot", before, after)

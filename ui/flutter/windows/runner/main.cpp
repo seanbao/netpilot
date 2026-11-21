@@ -90,7 +90,7 @@ int APIENTRY wWinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ wchar_t*, _In_ in
     DWORD parent = 0;
     const auto end = args.back().data() + args.back().size();
     const auto parsed = std::from_chars(args.back().data() + prefix.size(), end, parent);
-    // Pin the old instance object before acknowledging readiness. Ordinary
+    // Pin the old instance object before accepting the launch decision. Ordinary
     // launches only create a new object, so cannot win the transfer.
     instance_mutex.reset(OpenMutexW(SYNCHRONIZE | MUTEX_MODIFY_STATE, FALSE, kInstanceMutex));
     if (!instance_mutex || parsed.ec != std::errc{} || parsed.ptr != end ||
@@ -100,29 +100,19 @@ int APIENTRY wWinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ wchar_t*, _In_ in
       return EXIT_FAILURE;
     takeover = true;
   }
-  const ULONGLONG deadline = GetTickCount64() + (takeover ? 30000 : 5000);
-  for (;;) {
-    if (!instance_mutex) {
-      instance_mutex.reset(CreateMutexExW(nullptr, kInstanceMutex, CREATE_MUTEX_INITIAL_OWNER,
-                                          SYNCHRONIZE | MUTEX_MODIFY_STATE));
-      const DWORD status = GetLastError();
-      if (instance_mutex && status != ERROR_ALREADY_EXISTS) break;
-      if (!instance_mutex && status != ERROR_ACCESS_DENIED) return EXIT_FAILURE;
-    }
+  const ULONGLONG deadline = GetTickCount64() + 5000;
+  while (!takeover) {
+    instance_mutex.reset(CreateMutexExW(nullptr, kInstanceMutex, CREATE_MUTEX_INITIAL_OWNER,
+                                        SYNCHRONIZE | MUTEX_MODIFY_STATE));
+    const DWORD status = GetLastError();
+    if (instance_mutex && status != ERROR_ALREADY_EXISTS) break;
+    if (!instance_mutex && status != ERROR_ACCESS_DENIED) return EXIT_FAILURE;
     // An inaccessible mutex grants no authority. RaiseExisting verifies
     // the process and connects to its authenticated pipe on every attempt.
-    if (!takeover) {
-      instance_mutex.reset();
-      if (Win32Window::RaiseExisting(args)) return EXIT_SUCCESS;
-    }
+    instance_mutex.reset();
+    if (Win32Window::RaiseExisting(args)) return EXIT_SUCCESS;
     if (GetTickCount64() >= deadline) return EXIT_FAILURE;
-    if (instance_mutex) {
-      const DWORD wait = WaitForSingleObject(instance_mutex.get(), 50);
-      if (wait == WAIT_ABANDONED || wait == WAIT_OBJECT_0) break;
-      if (wait != WAIT_TIMEOUT) return EXIT_FAILURE;
-    } else {
-      Sleep(50);
-    }
+    Sleep(50);
   }
   // Attach to console when present (e.g., 'flutter run') or create a
   // new console when running with a debugger.
@@ -135,8 +125,10 @@ int APIENTRY wWinMain(_In_ HINSTANCE, _In_opt_ HINSTANCE, _In_ wchar_t*, _In_ in
   const HRESULT com = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
   // Let the GUI request restoration while its default-priority daemon is alive.
   SetProcessShutdownParameters(0x281, 0);
-  const int result = RunFlutter(args, takeover);
+  const auto start_window = [&]() { return RunFlutter(args, takeover); };
+  const int result = takeover ? RunElevationSuccessor(instance_mutex.get(), 30000, start_window)
+                              : start_window();
   if (SUCCEEDED(com)) CoUninitialize();
-  ReleaseMutex(instance_mutex.get());
+  if (!takeover) ReleaseMutex(instance_mutex.get());
   return result;
 }

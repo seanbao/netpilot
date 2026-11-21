@@ -150,14 +150,17 @@ class StatusNotifierTest(unittest.TestCase):
             if self.app.poll() is not None:
                 self.fail(f"Runner exited during launch with code {self.app.returncode}")
             for child in self.xroot.query_tree().children:
-                if child.get_wm_name() == "NetPilot" and child.get_attributes().map_state == X.IsViewable:
-                    return child
+                try:
+                    if child.get_wm_name() == "NetPilot" and child.get_attributes().map_state == X.IsViewable:
+                        return child
+                except error.BadWindow:
+                    continue  # A transient X11 window disappeared after enumeration.
 
         try:
             self.window = wait_for(window, "mapped NetPilot window")
-        except AssertionError as error:
+        except AssertionError as failure:
             self.log.seek(0)
-            self.fail(f"{error}\n{self.log.read()}")
+            self.fail(f"{failure}\n{self.log.read()}")
         self.socket = run / "netpilot/control.sock"
         wait_for(self.socket.is_socket, "bundled daemon socket")
 
@@ -549,7 +552,7 @@ class StatusNotifierTest(unittest.TestCase):
         self.assertNotEqual(bytes(variant.value) if variant else b"", b"dark")
         self.close_app()
 
-    def register_file_portal(self, method, chosen):
+    def register_file_portal(self, method, chosen, retry=None):
         portal = "org.freedesktop.portal.Desktop"
         chooser = "org.freedesktop.portal.FileChooser"
         interface = Gio.DBusNodeInfo.new_for_xml(f"""<node><interface name="{chooser}">
@@ -564,8 +567,9 @@ class StatusNotifierTest(unittest.TestCase):
             sender_id = sender.lstrip(":").replace(".", "_")
             handle = f"/org/freedesktop/portal/desktop/request/{sender_id}/{options['handle_token']}"
             invocation.return_value(GLib.Variant("(o)", (handle,)))
+            grant = retry if retry is not None and len(requests) > 1 else chosen
             bus.emit_signal(sender, handle, "org.freedesktop.portal.Request", "Response",
-                            GLib.Variant("(ua{sv})", (0, {"uris": GLib.Variant("as", [chosen.as_uri()])})))
+                            GLib.Variant("(ua{sv})", (0, {"uris": GLib.Variant("as", [grant.as_uri()])})))
 
         obj = self.bus.register_object("/org/freedesktop/portal/desktop", interface.interfaces[0], open_file,
                                        lambda *args: GLib.Variant("u", 3), None)
@@ -597,9 +601,9 @@ class StatusNotifierTest(unittest.TestCase):
         self.wait_for_review("Portal Selection")
         self.close_app()
 
-    def choose_portal_export(self, chosen, original=None, restricted=False):
+    def choose_portal_export(self, chosen, original=None, restricted=False, retry=None):
         self.start_bus()
-        requests = self.register_file_portal("SaveFile", chosen)
+        requests = self.register_file_portal("SaveFile", chosen, retry)
         self.start_app(str(PROFILE), use_portal=True)
         chosen.parent.mkdir(parents=True)
         if original is not None:
@@ -614,6 +618,7 @@ class StatusNotifierTest(unittest.TestCase):
         self.wait_for_review(("Choose location", "选择保存位置"), click=True)
         wait_for(lambda: requests, "XDG FileChooser.SaveFile")
         self.assertEqual(requests[0][0], f"x11:{self.window.id:x}")
+        return requests
 
     def test_portal_save_replaces_only_the_confirmed_document(self):
         chosen = self.root / "run/doc/a11ce/saved.yaml"
@@ -637,13 +642,18 @@ class StatusNotifierTest(unittest.TestCase):
 
     def test_portal_save_preserves_a_document_when_replacement_is_denied(self):
         chosen = self.root / "run/doc/a11ce/saved.yaml"
+        copy = self.root / "run/doc/beef/authorized.yaml"
         original = b"old" * 4096
-        self.choose_portal_export(chosen, original, restricted=True)
+        requests = self.choose_portal_export(chosen, original, restricted=True, retry=copy)
+        copy.parent.mkdir()
         self.wait_for_review(("Replace", "替换"), click=True)
         self.wait_for_review(("This location cannot replace the original safely.", "此位置无法安全替换原文件"))
+        self.wait_for_review(("Save as…", "另存为…"), click=True)
+        wait_for(lambda: copy.exists() and copy.read_bytes() == PROFILE.read_bytes(), "saved to fresh grant")
+        self.assertEqual(len(requests), 2)
+        self.assertEqual(requests[1][2]["current_name"], "saved-copy.yaml")
         self.assertEqual(chosen.read_bytes(), original)
         self.assertEqual(list(chosen.parent.iterdir()), [chosen])
-        self.wait_for_review(("Cancel", "取消"), click=True)
         self.close_app()
 
     def test_portal_save_cancelled_replacement_preserves_the_document(self):

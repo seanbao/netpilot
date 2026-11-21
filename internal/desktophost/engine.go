@@ -249,15 +249,6 @@ func (h *Coordinator) applyDesktopArtifact(ctx context.Context, id string, smart
 			return err
 		}
 	}
-	if !reloading && e.options.SystemProxy {
-		addr, err := net.ResolveTCPAddr("tcp4", e.in.listener.Address())
-		if err != nil {
-			return err
-		}
-		if err = h.enableSessionProxy(ctx, addr); err != nil {
-			return err
-		}
-	}
 	e.epoch, e.profile = epoch, id
 	e.profileHash, e.configRevision = a.ProfileContentSha256, a.ConfigurationRevision
 	e.monitor = desktopMonitor{started: time.Now()}
@@ -270,6 +261,15 @@ func (h *Coordinator) applyDesktopArtifact(ctx context.Context, id string, smart
 	if !reloading {
 		e.started = time.Now()
 		close(e.in.ready)
+		if e.options.SystemProxy {
+			// The OS can send requests as soon as the first setting is
+			// published, including during an elevated session restart.
+			addr, err := net.ResolveTCPAddr("tcp4", e.in.listener.Address())
+			if err != nil {
+				return err
+			}
+			return h.enableSessionProxy(ctx, addr)
+		}
 	}
 	return nil
 }

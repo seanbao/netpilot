@@ -4,12 +4,50 @@ import 'dart:io';
 import 'package:ffi/ffi.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:netpilot/platform/desktop/desktop_document_save.dart';
+import 'package:netpilot/platform/desktop/desktop_file_dialog.dart';
 
 void main() {
   late Directory directory;
   setUp(() =>
       directory = Directory.systemTemp.createTempSync('netpilot-save-test-'));
   tearDown(() => directory.deleteSync(recursive: true));
+
+  test(
+      'Zenity confirms an existing destination and exclusively creates a new one',
+      () async {
+    final target = File('${directory.path}/report.txt');
+    var confirm = false;
+    final questions = <String>[];
+    Future<ProcessResult> zenity(String program, List<String> args) async {
+      expect(program, 'zenity');
+      if (args.contains('--question')) {
+        questions.add(args.singleWhere((a) => a.startsWith('--text=')));
+        return ProcessResult(1, confirm ? 0 : 1, '', '');
+      }
+      expect(args, containsAll(['--file-selection', '--save']));
+      return ProcessResult(1, 0, '${target.path}\n', '');
+    }
+
+    Future<({String path, bool allowOverwrite})?> choose() =>
+        chooseFallbackPath(target.path, {'DISPLAY': ':fixture'}, zenity);
+    final create = (await choose())!;
+    expect(create, (path: target.path, allowOverwrite: false));
+    expect(questions, isEmpty);
+    target.writeAsStringSync('claimed after selection');
+    await expectLater(
+        saveDesktopDocument(target, 'new',
+            pickedForSave: true, allowOverwrite: create.allowOverwrite),
+        throwsA(isA<FileSystemException>()));
+    expect(await choose(), (path: '', allowOverwrite: false));
+    expect(target.readAsStringSync(), 'claimed after selection');
+    confirm = true;
+    final replace = (await choose())!;
+    expect(replace, (path: target.path, allowOverwrite: true));
+    expect(questions, [contains(target.path), contains(target.path)]);
+    await saveDesktopDocument(target, 'confirmed',
+        pickedForSave: true, allowOverwrite: replace.allowOverwrite);
+    expect(target.readAsStringSync(), 'confirmed');
+  }, skip: !Platform.isLinux);
 
   test('a destination claimed after flush survives publication and cleanup',
       () {

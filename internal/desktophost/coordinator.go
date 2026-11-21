@@ -174,21 +174,10 @@ func openCoordinator(o Options, backend proxyBackend, canProxy bool) (ready *Coo
 		}
 		h.engine.options.MixedPort = session.Port
 		h.engine.options.SystemProxy = session.SystemProxy
-		if session.SystemProxy {
-			h.proxyLock, err = h.engine.proxy.claim(true)
-			if err == nil {
-				// A failed attempt may already have restored the journal.
-				// Only an intact handoff can skip applying the proxy after bind.
-				var present bool
-				present, err = h.engine.proxy.handoffJournal(session.Port)
-				if present {
-					h.elevation = elevationAdoptingProxy
-				}
-			}
-		}
-	} else {
-		h.proxyLock, err = h.engine.proxy.recoverOrClaim(o.SystemProxy)
 	}
+	// Recover even a journal left by an older outgoing daemon. The
+	// successor applies a fresh journal only after binding the mixed port.
+	h.proxyLock, err = h.engine.proxy.recoverOrClaim(h.engine.options.SystemProxy)
 	if err != nil {
 		return nil, err
 	}

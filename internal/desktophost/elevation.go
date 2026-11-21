@@ -25,11 +25,11 @@ const (
 	elevationIdle elevationPhase = iota
 	elevationPrepared
 	elevationAcknowledged
-	elevationAdoptingProxy
 )
 
-// The GUI calls this only after the launched child proves readiness. Compare
-// the displayed session again, since it could change while consent was open.
+// The GUI snapshots the session after consent. The outgoing daemon retains
+// proxy restoration responsibility through shutdown, even for older clients
+// which acknowledge the child process before its listener exists.
 func (h *Coordinator) prepareElevation(ctx context.Context, owner string, next elevationPhase) error {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -97,16 +97,16 @@ func (p systemProxy) handoffJournal(port int) (bool, error) {
 		return false, errProxyRecoverySetting
 	}
 	for i, c := range changes {
-		if c.Applied != applied[i] {
+		expected, err := p.appliedSetting(c.Before, applied[i])
+		if err != nil || c.Applied != expected {
 			return false, errProxyRecoverySetting
 		}
 	}
 	return true, nil
 }
 
-// The old listener and the replacement use the same port. Until the new
-// mixed listener is ready, leave the OS pointing at that loopback endpoint.
-// The GUI requests TUN separately so a driver failure retains the proxy.
+// load binds the saved port before enabling the account proxy again. The GUI
+// requests TUN separately so a driver failure retains the working listener.
 func (h *Coordinator) resumeElevation(ctx context.Context) error {
 	session := h.state.ElevationHandoff
 	epoch := fmt.Sprintf("rm1:%s:%d", randomHex(16), h.state.SessionGeneration+1)
@@ -118,7 +118,7 @@ func (h *Coordinator) resumeElevation(ctx context.Context) error {
 	h.state.ElevationHandoff = nil
 	if err := h.save(); err != nil {
 		h.state.ElevationHandoff = session
-		return errors.Join(err, h.retireSession(ctx))
+		return errors.Join(err, h.stop(ctx))
 	}
 	h.elevation = elevationIdle
 	return nil
