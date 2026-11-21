@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -86,6 +87,48 @@ func TestRuntimeObservationsUpsertConnectionLifecycle(t *testing.T) {
 	}
 	if got.Network != "tcp" {
 		t.Fatalf("merged observation network = %q, want tcp", got.Network)
+	}
+}
+
+func TestObservationReportKeepsSameIDDifferentProducerHistory(t *testing.T) {
+	svc := New()
+	profile := saveTransactionProfileForTest(t, svc, transactionProfileContent(t))
+	request := withRuntimeObservationReportProvenanceForTest(svc, model.ReportRuntimeObservationRequest{
+		ProfileID: profile.ID, ReceiptOnly: true,
+		Observations: []model.RuntimeObservation{{
+			ID: "shared", State: "closed", CreatedAt: 100, ClosedAt: 101, Suspect: true,
+		}},
+	})
+	report := func() {
+		t.Helper()
+		result, err := svc.ReportRuntimeObservationsWithEvidence(context.Background(), request)
+		if err != nil || result.AcceptedCount != 1 {
+			t.Fatalf("report: %+v, %v", result, err)
+		}
+	}
+	request.Observations[0].Host = "first.example"
+	report()
+	request.Provenance.Producer.Generation++
+	request.Observations[0].Host = "second.example"
+	report()
+
+	// The delayed update must recover the first producer's host from history
+	// after its process-local flow has expired.
+	store := svc.stateStore()
+	store.mu.Lock()
+	delete(store.liveObservations, profile.ID)
+	store.mu.Unlock()
+	request.Provenance.Producer.Generation--
+	request.Observations[0].Host = ""
+	request.Observations[0].UploadBytes = 10
+	report()
+
+	store.mu.Lock()
+	defer store.mu.Unlock()
+	rows := store.state.Observations[profile.ID]
+	if len(rows) != 2 || rows[0].Host != "second.example" || rows[0].UploadBytes != 0 ||
+		rows[1].Host != "first.example" || rows[1].UploadBytes != 10 {
+		t.Fatalf("cross-producer history changed: %+v", rows)
 	}
 }
 
@@ -432,7 +475,7 @@ func TestDuplicateRuntimeObservationsDoNotExtendReceiveTTL(t *testing.T) {
 	}
 	store.mu.Lock()
 	gotClosedSeenAt := store.liveObservations[profileID][liveKey].seenAt
-	window := cloneLiveRuntimeObservationMap(store.liveObservations[profileID])
+	window := maps.Clone(store.liveObservations[profileID])
 	store.mu.Unlock()
 	if gotClosedSeenAt != closedSeenAt {
 		t.Fatalf("duplicate closed refreshed seenAt from %d to %d", closedSeenAt, gotClosedSeenAt)

@@ -420,8 +420,11 @@ func (s *Service) ReportRuntimeObservationsWithEvidence(ctx context.Context, req
 	}
 	observedNow := time.Now()
 	now := observedNow.Unix()
-	history := runtimeObservationUpserts{base: store.state.Observations[profileID]}
-	nextLive := cloneLiveRuntimeObservationMap(store.liveRuntimeObservationsLocked(profileID))
+	history := runtimeObservationUpserts{base: store.state.Observations[profileID], batch: req.Observations}
+	// All batch-level validation precedes this point. The process-local view
+	// settles even if a durable write fails, and normalized rows own their
+	// nested fields. Update it under the store lock without copying every flow.
+	live := store.liveRuntimeObservationsLocked(profileID)
 	logLevel := defaultRuntimeLogLevel
 	if policy, ok := store.state.RuntimePolicy[profileID]; ok {
 		logLevel = normalizeRuntimeLogLevel(policy.LogLevel)
@@ -437,7 +440,7 @@ func (s *Service) ReportRuntimeObservationsWithEvidence(ctx context.Context, req
 		}
 		observation.Provenance = cloneRuntimeEvidenceProvenance(provenance)
 		evidenceKey := runtimeEvidenceIdentityKey(observation.Provenance, observation.ID)
-		livePrevious, exists := nextLive[evidenceKey]
+		livePrevious, exists := live[evidenceKey]
 		previous := livePrevious.observation
 		if !exists {
 			previous, exists = history.lookup(evidenceKey)
@@ -448,20 +451,20 @@ func (s *Service) ReportRuntimeObservationsWithEvidence(ctx context.Context, req
 			continue
 		}
 		if normalized.State != "closed" {
-			if current, live := nextLive[evidenceKey]; live && reflect.DeepEqual(current.observation, normalized) {
+			if current, exists := live[evidenceKey]; exists && reflect.DeepEqual(current.observation, normalized) {
 				duplicateCount++
 				continue
 			}
-			nextLive[evidenceKey] = processRuntimeObservation{observation: normalized, seenAt: now}
+			live[evidenceKey] = processRuntimeObservation{observation: normalized, seenAt: now}
 			acceptedCount++
 			continue
 		}
 
-		processPrevious, hadProcessObservation := nextLive[evidenceKey]
+		processPrevious, hadProcessObservation := live[evidenceKey]
 		processChanged := !hadProcessObservation ||
 			!reflect.DeepEqual(processPrevious.observation, normalized)
 		if processChanged {
-			nextLive[evidenceKey] = processRuntimeObservation{observation: normalized, seenAt: now}
+			live[evidenceKey] = processRuntimeObservation{observation: normalized, seenAt: now}
 		}
 		stored, wasStored := history.lookup(evidenceKey)
 		durableChanged := false
@@ -485,7 +488,10 @@ func (s *Service) ReportRuntimeObservationsWithEvidence(ctx context.Context, req
 		}
 		acceptedCount++
 	}
-	nextLive = compactLiveRuntimeObservations(nextLive, now)
+	compactLiveRuntimeObservations(live, now)
+	if len(live) == 0 {
+		delete(store.liveObservations, profileID)
+	}
 	var err error
 	if historyChanged || len(history.base) > maxObservations {
 		nextObservations := history.ordered()
@@ -495,14 +501,6 @@ func (s *Service) ReportRuntimeObservationsWithEvidence(ctx context.Context, req
 		err = store.mutateAndSaveRuntimeLocked(func() {
 			store.state.Observations[profileID] = nextObservations
 		})
-	}
-	// The process-local view must settle even when durable history cannot be
-	// committed; otherwise a failed history write leaves a closed connection
-	// displayed as active until its TTL expires.
-	if len(nextLive) == 0 {
-		delete(store.liveObservations, profileID)
-	} else {
-		store.liveObservations[profileID] = nextLive
 	}
 	// This uses only process-local windows plus an independently committed
 	// native admission. A history write failure grants no execution authority.
@@ -580,19 +578,6 @@ func compactLiveRuntimeObservations(
 		delete(observations, observation.id)
 	}
 	return observations
-}
-
-func cloneLiveRuntimeObservationMap(
-	observations map[string]processRuntimeObservation,
-) map[string]processRuntimeObservation {
-	cloned := make(map[string]processRuntimeObservation, len(observations))
-	for id, entry := range observations {
-		entry.observation.Chain = append([]string(nil), entry.observation.Chain...)
-		entry.observation.Provenance = cloneRuntimeEvidenceProvenance(entry.observation.Provenance)
-		entry.observation.Transfer = model.CloneRuntimeTransferObservation(entry.observation.Transfer)
-		cloned[id] = entry
-	}
-	return cloned
 }
 
 func shouldRetainRuntimeObservationHistory(logLevel string, observation model.RuntimeObservation) bool {
@@ -751,6 +736,7 @@ func runtimeObservationLifecycleRank(state string) int {
 // slice immutable for rollback and compact superseded positions once per batch.
 type runtimeObservationUpserts struct {
 	base, appended []model.RuntimeObservation
+	batch          []model.RuntimeObservation
 	byID           map[string]int
 	removed        map[int]bool
 	reported       map[string]model.RuntimeObservation
@@ -760,11 +746,22 @@ func (h *runtimeObservationUpserts) index() {
 	if h.byID != nil {
 		return
 	}
-	h.byID = make(map[string]int, len(h.base))
-	for index, row := range h.base {
-		if row.ID != "" {
-			h.byID[runtimeEvidenceIdentityKey(row.Provenance, row.ID)] = index
+	// A small report can arrive against a full retained history. Only rows
+	// with an incoming ID can match, even across different producer epochs.
+	var wanted map[string]bool
+	if h.batch != nil {
+		wanted = make(map[string]bool, len(h.batch))
+		for i := range h.batch {
+			wanted[h.batch[i].ID] = true
 		}
+	}
+	h.byID = make(map[string]int)
+	for i := range h.base {
+		row := &h.base[i]
+		if row.ID == "" || (wanted != nil && !wanted[row.ID]) {
+			continue
+		}
+		h.byID[runtimeEvidenceIdentityKey(row.Provenance, row.ID)] = i
 	}
 }
 

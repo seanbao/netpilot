@@ -74,9 +74,10 @@ type runtimeState struct {
 }
 
 var (
-	operations     sync.Mutex
-	socketHookOnce sync.Once
-	state          runtimeState
+	operations       sync.Mutex
+	retiringTrackers *statistic.TrackerCloseBatch // guarded by operations
+	socketHookOnce   sync.Once
+	state            runtimeState
 
 	// Keep the native FD ownership decision explicit at this seam. Mihomo
 	// v1.19.28 owns FileDescriptor once sing_tun.New is entered for NetPilot's
@@ -534,8 +535,18 @@ func tunOptions(stack string, gateway string, dnsHijackTargets string, mtu int32
 // connections but never closes the original Android ParcelFileDescriptor.
 func StopTun() {
 	operations.Lock()
-	defer operations.Unlock()
+	defer finishTeardownLocked()
 	stopTunLocked()
+}
+
+// Ingress is already closed. Allow fast transport closes to finish, but a
+// blocked adapter must not keep Android's original TUN or the lifecycle lock.
+func finishTeardownLocked() {
+	batch := retiringTrackers
+	operations.Unlock()
+	if batch != nil {
+		batch.Wait(250 * time.Millisecond)
+	}
 }
 
 func stopTunLocked() {
@@ -580,7 +591,7 @@ func stopTunLocked() {
 // before loading or starting.
 func Shutdown() error {
 	operations.Lock()
-	defer operations.Unlock()
+	defer finishTeardownLocked()
 	ClearConnectionOwnerCache()
 	invalidateDNSCaptureLocked()
 	dnsLoadedArtifactSHA256 = ""
@@ -849,10 +860,7 @@ func closeAllConnections() {
 }
 
 func closeTrackedConnections() {
-	statistic.DefaultManager.Range(func(tracker statistic.Tracker) bool {
-		_ = tracker.Close()
-		return true
-	})
+	retiringTrackers = statistic.DefaultManager.RetireActiveTrackers(retiringTrackers)
 }
 
 func protectSocket(_ string, _ string, conn syscall.RawConn) error {

@@ -63,7 +63,10 @@ internal class RuntimeEventCoalescingBuffer<K, T>(
         var compacted = false
         values.forEach { value ->
             val key = keyOf(value)
-            if (key !in pending && pending.size >= maxPendingItems) {
+            val previous = pending[key]
+            // Idle polling can reoffer an identical closure while its acknowledgement is in flight.
+            if (previous != null && previous.value == value) return@forEach
+            if (previous == null && pending.size >= maxPendingItems) {
                 val victim = capacityVictimLocked(value)
                 if (victim == null) {
                     compactedItemCount += 1L
@@ -149,6 +152,9 @@ internal class RuntimeEventCoalescingBuffer<K, T>(
             attempted.forEach { (key, delivered) ->
                 if (pending[key]?.version == delivered.version) {
                     pending.remove(key)
+                } else {
+                    // A busy connection changed during delivery. Let waiting keys run first.
+                    pending.remove(key)?.let { updated -> pending[key] = updated }
                 }
             }
             if (pending.isEmpty()) {

@@ -333,3 +333,57 @@ func BenchmarkObservationReportReceiptProjection(b *testing.B) {
 		})
 	}
 }
+
+// Exercise the connection monitor's normal small batches of new, successful
+// closes after the session has already retained many past errors.
+func BenchmarkObservationReportLongRunningSession(b *testing.B) {
+	content, err := os.ReadFile("../../fixtures/mihomo/basic.yaml")
+	if err != nil {
+		b.Fatal(err)
+	}
+	svc := New()
+	profile, err := svc.SaveProfile(context.Background(), model.ImportProfileRequest{
+		SourceName: "monitor.yaml", Content: string(content),
+	})
+	if err != nil {
+		b.Fatal(err)
+	}
+	store := svc.stateStore()
+	provenance := runtimeEvidenceProvenanceForVersionTest(profile.ID, store.version, model.RuntimeEvidenceProducerConnectionMonitor)
+	history := make([]model.RuntimeObservation, 900)
+	for i := range history {
+		history[i] = model.RuntimeObservation{
+			ID: fmt.Sprintf("error-%d", i), ProfileID: profile.ID, State: "closed",
+			Network: "tcp", Host: "fixture.example", Chain: []string{"DIRECT"}, Suspect: true,
+			CreatedAt: 100, ObservedAt: 101, ClosedAt: 101, Provenance: provenance,
+		}
+	}
+	store.state.Observations[profile.ID] = history
+	live := store.liveRuntimeObservationsLocked(profile.ID)
+	for _, row := range history[:maxLiveRuntimeObservations] {
+		key := runtimeEvidenceIdentityKey(provenance, row.ID)
+		live[key] = processRuntimeObservation{observation: row, seenAt: time.Now().Unix()}
+	}
+	request := model.ReportRuntimeObservationRequest{
+		ProfileID: profile.ID, EvidenceBatchID: "monitor-batch", ReceiptOnly: true,
+		Provenance: provenance, Observations: make([]model.RuntimeObservation, 6),
+	}
+	for j := range request.Observations {
+		request.Observations[j] = model.RuntimeObservation{
+			ProfileID: profile.ID, State: "closed", Network: "tcp", Host: "fixture.example",
+			Chain: []string{"DIRECT"}, UploadBytes: 512, DownloadBytes: 512,
+			CreatedAt: 200, ObservedAt: 201, ClosedAt: 201,
+		}
+	}
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		for j := range request.Observations {
+			request.Observations[j].ID = fmt.Sprintf("flow-%d-%d", i, j)
+		}
+		result, err := svc.ReportRuntimeObservationsWithEvidence(context.Background(), request)
+		if err != nil || result.AcceptedCount != len(request.Observations) {
+			b.Fatalf("batch %d: result=%+v err=%v", i, result, err)
+		}
+	}
+}

@@ -18,6 +18,66 @@ type bulkCloseTracker struct {
 	close func() error
 }
 
+func TestTunnelTeardownReleasesIngressWhileOldTrackerCloses(t *testing.T) {
+	resetRuntimeStateForTest()
+	setInitializedRuntimeStateForTest()
+	listener := &catalogReadTestTun{}
+	state.mu.Lock()
+	state.tun = listener
+	state.mu.Unlock()
+	release := make(chan struct{})
+	unblock := sync.OnceFunc(func() { close(release) })
+	entered := make(chan struct{})
+	var calls atomic.Int32
+	slow := &bulkCloseTracker{id: "retired-session"}
+	slow.close = func() error {
+		if calls.Add(1) == 1 {
+			close(entered)
+		}
+		<-release
+		statistic.DefaultManager.Leave(slow)
+		return nil
+	}
+	statistic.DefaultManager.Join(slow)
+	teardown := make(chan error, 1)
+	go func() {
+		StopTun()
+		teardown <- Shutdown()
+	}()
+	defer unblock()
+	select {
+	case <-entered:
+	case <-time.After(2 * time.Second):
+		t.Fatal("no close attempt for the retiring tracker")
+	}
+	select {
+	case err := <-teardown:
+		if err != nil || !listener.closed {
+			t.Fatalf("teardown failed to release the TUN: closed=%v err=%v", listener.closed, err)
+		}
+	case <-time.After(2 * time.Second):
+		unblock()
+		<-teardown
+		t.Fatal("the retiring tracker blocked StopTun/Shutdown")
+	}
+	if err := Init(t.TempDir(), t.TempDir(), testPlatform{}); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = Shutdown() })
+	var successorCloses atomic.Int32
+	successor := &bulkCloseTracker{id: "successor-session", close: func() error {
+		successorCloses.Add(1)
+		return nil
+	}}
+	statistic.DefaultManager.Join(successor)
+	defer statistic.DefaultManager.Leave(successor)
+	unblock()
+	<-retiringTrackers.Done()
+	if calls.Load() != 1 || successorCloses.Load() != 0 {
+		t.Fatalf("old tracker closed %d times, successor %d times", calls.Load(), successorCloses.Load())
+	}
+}
+
 func TestSlowCloseReportsPendingAndDoesNotBlockReplacementOwner(t *testing.T) {
 	catalogReadFixture(t, 0)
 	prior := currentRouteAuthorityOwner.Load()

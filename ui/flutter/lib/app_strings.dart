@@ -404,8 +404,8 @@ class AppStrings {
           ? '请重新检查桌面代理的断开状态。'
           : 'Check the desktop proxy to confirm disconnection.')
       : isZh
-          ? '上次断开的结果仍需确认。可重新检查 Android 的 VPN 状态。'
-          : 'The previous disconnection still needs confirmation. Check the Android VPN status again.';
+          ? '点“重新检查状态”。如果仍待确认，请打开系统设置中的 VPN。如果 NetPilot 仍显示已连接，点它并选择“断开连接”。'
+          : 'Tap Recheck status. If the result is still pending, open VPN in Android Settings. If NetPilot is connected there, tap it and choose Disconnect.';
   String get simpleHealthRunning => isDesktop
       ? (isZh
           ? '本地代理已就绪，可在应用中验证访问'

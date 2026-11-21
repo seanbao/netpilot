@@ -13,7 +13,12 @@ import org.json.JSONObject
 import java.net.URL
 import java.util.UUID
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.ExecutionException
+import java.util.concurrent.FutureTask
+import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
 
@@ -1307,12 +1312,36 @@ internal class RuntimeConnectionMonitor(
         }
     }
 
-    /**
-     * Stop/replacement must not leave process-local Core observations active until their 120-second
-     * TTL. Once both monitor owners are fenced, synchronously publish terminal states for every
-     * lifecycle that might have reached Core. IDs are stable, so bounded retries are idempotent.
-     */
+    /** Give Core a short chance to close visible observations before releasing Mihomo and TUN. */
     private fun flushUnsettledConnectionsOnShutdown() {
+        if (synchronized(connectionSnapshotLock) { unsettledConnectionSnapshots.isEmpty() }) return
+        val cancelled = AtomicBoolean(false)
+        val timeoutNanos = TimeUnit.MILLISECONDS.toNanos(SHUTDOWN_REPORT_TIMEOUT_MS)
+        val started = System.nanoTime()
+        val task = FutureTask<Unit> {
+            reportShutdownClosures { !cancelled.get() && System.nanoTime() - started < timeoutNanos }
+        }
+        try {
+            shutdownReportExecutor.execute(task)
+            task.get(timeoutNanos, TimeUnit.NANOSECONDS)
+        } catch (_: TimeoutException) {
+            recordTelemetryFailure(AndroidRuntimeMonitorTelemetryKind.Event, "shutdown observation report timed out")
+        } catch (_: RejectedExecutionException) {
+            recordTelemetryFailure(AndroidRuntimeMonitorTelemetryKind.Event, "shutdown observation reporter busy")
+        } catch (_: InterruptedException) {
+            Thread.currentThread().interrupt()
+            recordTelemetryFailure(AndroidRuntimeMonitorTelemetryKind.Event, "shutdown observation wait interrupted")
+        } catch (error: ExecutionException) {
+            recordTelemetryFailure(AndroidRuntimeMonitorTelemetryKind.Event, "shutdown observation report failed")
+            logError("shutdown runtime observation report failed", error.cause ?: error)
+        } finally {
+            cancelled.set(true)
+            task.cancel(true)
+            shutdownReportExecutor.remove(task)
+        }
+    }
+
+    private fun reportShutdownClosures(canReport: () -> Boolean) {
         val closedAtMs = nowMs().coerceAtLeast(1L)
         val closures = synchronized(connectionSnapshotLock) {
             unsettledConnectionSnapshots.values.map { source ->
@@ -1334,6 +1363,7 @@ internal class RuntimeConnectionMonitor(
             }
             var receipt: AndroidRuntimeObservationReportReceipt? = null
             for (attempt in 1..SHUTDOWN_REPORT_ATTEMPTS) {
+                if (!canReport()) return
                 receipt = runCatching {
                     runtimeEvidencePort.reportRuntimeObservations(
                         connectionEvidenceProvenance(),
@@ -2401,6 +2431,9 @@ internal class RuntimeConnectionMonitor(
         const val MAX_PENDING_CONNECTION_EVENTS = 256
         const val MAX_TRACKED_CONNECTIONS = 512
         const val SHUTDOWN_REPORT_ATTEMPTS = 2
+        const val SHUTDOWN_REPORT_TIMEOUT_MS = 500L
+        // A stuck JNI call can outlive interruption. Share one bounded worker across sessions.
+        val shutdownReportExecutor = newAndroidBoundedSingleThreadLane("NetpilotShutdownObservations", 1)
         const val EVENT_DRAIN_COALESCE_KEY = "connection-events"
         const val ROUTE_SNAPSHOT_INSTALL_COALESCE_KEY = "route-plan-snapshot-install"
         const val MAX_RUNTIME_PLAN_REFRESH_ATTEMPTS = 3

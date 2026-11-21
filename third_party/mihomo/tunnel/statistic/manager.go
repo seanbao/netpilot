@@ -92,11 +92,35 @@ type TrackerCloseBatch struct {
 	queue                   []Tracker
 	captured                map[string]struct{}
 	done                    chan struct{}
+	retiring                bool
 }
 
 func CloseTrackers(trackers []Tracker) *TrackerCloseBatch {
 	b := &TrackerCloseBatch{done: make(chan struct{}), captured: make(map[string]struct{})}
 	b.Merge(trackers)
+	return b
+}
+
+// RetireActiveTrackers captures the connections present at this teardown. Repeated
+// sweeps share in-flight closes, drop queued sockets that have already left, and
+// retain no history of completed IDs while a transport is slow to close.
+func (m *Manager) RetireActiveTrackers(previous *TrackerCloseBatch) *TrackerCloseBatch {
+	if previous != nil {
+		previous.mu.Lock()
+		if previous.retiring && previous.captured != nil {
+			for _, tracker := range previous.queue {
+				delete(previous.captured, tracker.ID())
+			}
+			previous.pending -= len(previous.queue)
+			previous.queue = nil
+			previous.mergeLocked(m.ActiveTrackers())
+			previous.mu.Unlock()
+			return previous
+		}
+		previous.mu.Unlock()
+	}
+	b := &TrackerCloseBatch{done: make(chan struct{}), captured: make(map[string]struct{}), retiring: true}
+	b.Merge(m.ActiveTrackers())
 	return b
 }
 
@@ -107,6 +131,11 @@ func (b *TrackerCloseBatch) Merge(trackers []Tracker) bool {
 	if b.captured == nil {
 		return false
 	}
+	b.mergeLocked(trackers)
+	return true
+}
+
+func (b *TrackerCloseBatch) mergeLocked(trackers []Tracker) {
 	for _, tracker := range trackers {
 		id := tracker.ID()
 		if _, exists := b.captured[id]; exists {
@@ -124,7 +153,6 @@ func (b *TrackerCloseBatch) Merge(trackers []Tracker) bool {
 		b.workers++
 		go b.run()
 	}
-	return true
 }
 
 func (b *TrackerCloseBatch) run() {
@@ -138,6 +166,9 @@ func (b *TrackerCloseBatch) run() {
 		b.mu.Unlock()
 		err := tracker.Close()
 		b.mu.Lock()
+		if b.retiring {
+			delete(b.captured, tracker.ID())
+		}
 		if err != nil {
 			b.failed++
 		} else {

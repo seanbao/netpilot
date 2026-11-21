@@ -376,6 +376,61 @@ func managerTestTracker(id uint64, start time.Time) *tcpTracker {
 	return &tcpTracker{TrackerInfo: info}
 }
 
+type retirementTestTracker struct {
+	*tcpTracker
+	close func() error
+}
+
+func (t *retirementTestTracker) Close() error { return t.close() }
+
+func TestRetirementTracksOnlyUnsettledConnections(t *testing.T) {
+	withManagerTestClock(t, func(t *testing.T) {
+		manager := testManager()
+		hold := make(chan struct{})
+		finish := sync.OnceFunc(func() { close(hold) })
+		defer finish()
+		join := func(id uint64, wait <-chan struct{}) *retirementTestTracker {
+			tracker := &retirementTestTracker{tcpTracker: managerTestTracker(id, time.Now())}
+			tracker.close = func() error {
+				if wait != nil {
+					<-wait
+				}
+				manager.Leave(tracker)
+				return nil
+			}
+			manager.Join(tracker)
+			return tracker
+		}
+		join(1, hold)
+		batch := manager.RetireActiveTrackers(nil)
+		for i := uint64(2); i < 50; i++ {
+			join(i, nil)
+			if manager.RetireActiveTrackers(batch) != batch {
+				t.Fatal("started another close batch while a tracker was blocked")
+			}
+			synctest.Wait()
+			if len(batch.captured) != 1 {
+				t.Fatalf("retained completed tracker IDs: %d", len(batch.captured))
+			}
+		}
+		for id := uint64(50); id < 65; id++ {
+			join(id, hold)
+		}
+		manager.RetireActiveTrackers(batch)
+		synctest.Wait()
+		queued := join(65, nil)
+		manager.RetireActiveTrackers(batch)
+		manager.Leave(queued)
+		manager.RetireActiveTrackers(batch)
+		synctest.Wait()
+		if batch.workers != 16 || len(batch.queue) != 0 || batch.pending != 16 {
+			t.Fatalf("workers=%d queued=%d pending=%d", batch.workers, len(batch.queue), batch.pending)
+		}
+		finish()
+		<-batch.Done()
+	})
+}
+
 func leaveManagerTestTracker(manager *Manager, id uint64, closedAt time.Time) string {
 	tracker := managerTestTracker(id, closedAt.Add(-time.Millisecond))
 	tracker.transfer.clock = func() time.Time { return closedAt }

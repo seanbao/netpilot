@@ -122,6 +122,36 @@ class RuntimeEventCoalescingBufferTest {
     }
 
     @Test
+    fun `busy connection updates cannot starve an already queued closure`() {
+        val buffer = RuntimeEventCoalescingBuffer<String, Event>(
+            maxPendingItems = 3,
+            maxDrainItems = 1,
+            keyOf = Event::id,
+            isTerminal = Event::terminal,
+        )
+        val busy = Event("busy", revision = 1)
+        val closed = Event("closed", terminal = true)
+        buffer.offer(listOf(busy, closed))
+
+        buffer.drainCurrent {
+            assertEquals(listOf(busy), it)
+            buffer.offer(listOf(busy.copy(revision = 2), closed))
+            true
+        }
+        buffer.drainCurrent {
+            assertEquals(listOf(closed), it)
+            // An idle poll retries the same closure while Core is accepting it.
+            buffer.offer(listOf(closed.copy(), busy.copy(revision = 3)))
+            true
+        }
+        buffer.drainCurrent {
+            assertEquals(listOf(busy.copy(revision = 3)), it)
+            true
+        }
+        assertEquals(0L, buffer.pendingItemCount())
+    }
+
+    @Test
     fun `one claim consumes one bounded batch under sustained production`() {
         val buffer = RuntimeEventCoalescingBuffer<Int, Int>(
             maxPendingItems = 8,

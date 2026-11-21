@@ -5,6 +5,8 @@ import app.netpilot.contract.v1.RuntimeObservation
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
@@ -176,6 +178,39 @@ class RuntimeConnectionMonitorReliabilityTest {
         assertEquals(2L, monitor.statusSnapshot().observationsReported)
     }
 
+    @Test
+    fun `a blocked final Core report cannot hold the VPN stop caller`() {
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val stopped = CountDownLatch(1)
+        val evidence = RecordingRuntimeEvidencePort(beforeReport = { observations ->
+            if (observations.single().state == "closed") {
+                entered.countDown()
+                // A JNI call can keep running after the Java worker is interrupted.
+                while (release.count != 0L) {
+                    try { release.await() } catch (_: InterruptedException) { }
+                }
+            }
+        })
+        val monitor = monitor(evidence, ImmediateRuntimeMonitorTelemetryOwner(RELIABILITY_PROFILE))
+        monitor.start()
+        monitor.connected()
+        monitor.writeConnectionSnapshots(listOf(snapshot(state = "new")))
+        val thread = Thread {
+            monitor.stop()
+            stopped.countDown()
+        }
+        try {
+            thread.start()
+            assertTrue(entered.await(2, TimeUnit.SECONDS))
+            assertTrue("VPN stop waited for Core telemetry", stopped.await(2, TimeUnit.SECONDS))
+            assertEquals(1L, monitor.statusSnapshot().reportFailures)
+        } finally {
+            release.countDown()
+            thread.join(2_000)
+        }
+    }
+
     private fun monitor(
         evidence: AndroidRuntimeEvidencePort,
         telemetry: AndroidRuntimeMonitorTelemetryOwnerPort,
@@ -229,6 +264,7 @@ class RuntimeConnectionMonitorReliabilityTest {
 
 private class RecordingRuntimeEvidencePort(
     private val failingCalls: Set<Int> = emptySet(),
+    private val beforeReport: (List<RuntimeObservation>) -> Unit = {},
 ) : AndroidRuntimeEvidencePort {
     private var callCount = 0
     val attempts = mutableListOf<List<RuntimeObservation>>()
@@ -243,6 +279,7 @@ private class RecordingRuntimeEvidencePort(
         observations: List<RuntimeObservation>,
     ): AndroidRuntimeObservationReportReceipt {
         assertEquals(RELIABILITY_PROFILE, profileID)
+        beforeReport(observations)
         callCount += 1
         attempts += observations
         if (callCount in failingCalls) error("injected Core failure $callCount")
