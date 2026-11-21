@@ -7,8 +7,11 @@ import android.net.RouteInfo
 import android.os.Build
 import app.netpilot.contract.v1.FetchProfileSubscriptionRequest
 import app.netpilot.contract.v1.FetchProfileSubscriptionResponse
+import java.io.DataInputStream
 import java.io.File
 import java.io.FileOutputStream
+import java.io.InputStream
+import java.io.PushbackInputStream
 import java.net.InetAddress
 import java.net.Proxy
 import java.net.ProtocolException
@@ -23,7 +26,10 @@ import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
-import java.util.zip.GZIPInputStream
+import java.util.zip.CRC32
+import java.util.zip.CheckedInputStream
+import java.util.zip.Inflater
+import java.util.zip.InflaterInputStream
 import javax.net.SocketFactory
 import javax.net.ssl.SSLSocket
 import javax.net.ssl.SSLSocketFactory
@@ -178,9 +184,8 @@ internal class AndroidProfileSubscriptionFetcher(
                     val buffer = ByteArray(16 * 1024)
                     try {
                         phase.set(AndroidSubscriptionDownloadPhase.READ_BODY)
-                        val stream = body.byteStream()
-                        (if (gzip) GZIPInputStream(stream) else stream).use { input ->
-                            FileOutputStream(file).use { output ->
+                        FileOutputStream(file).use { output ->
+                            fun copyBody(input: InputStream) {
                                 while (true) {
                                     remaining()
                                     val limit = minOf(buffer.size.toLong(), MAX_CONTENT_BYTES + 1 - received).toInt()
@@ -193,9 +198,11 @@ internal class AndroidProfileSubscriptionFetcher(
                                     output.write(buffer, 0, count)
                                     digest.update(buffer, 0, count)
                                 }
-                                phase.set(AndroidSubscriptionDownloadPhase.PRIVATE_STORAGE)
-                                output.fd.sync()
                             }
+                            if (gzip) readSubscriptionGzipMembers(body.byteStream(), { remaining() }, ::copyBody)
+                            else copyBody(body.byteStream())
+                            phase.set(AndroidSubscriptionDownloadPhase.PRIVATE_STORAGE)
+                            output.fd.sync()
                         }
                     } finally { buffer.fill(0) }
                     phase.set(AndroidSubscriptionDownloadPhase.BODY_VALIDATION)
@@ -250,6 +257,52 @@ internal class AndroidProfileSubscriptionFetcher(
                 versionName = version)
         }
     }
+}
+
+// Return any inflater read-ahead to the shared body before reading each trailer.
+private fun readSubscriptionGzipMembers(
+    source: InputStream, checkDeadline: () -> Unit, consume: (InputStream) -> Unit,
+) {
+    val bufferSize = 8192
+    val pushback = PushbackInputStream(source, bufferSize)
+    val input = DataInputStream(pushback)
+    var first = input.readUnsignedByte()
+    do {
+        val crc = CRC32()
+        crc.update(first)
+        var headerBytes = 0
+        fun headerByte(): Int {
+            if (headerBytes++ % 8192 == 0) checkDeadline()
+            return input.readUnsignedByte().also(crc::update)
+        }
+        check(first == 0x1f && headerByte() == 0x8b && headerByte() == 8) { "invalid gzip member" }
+        val flags = headerByte()
+        check(flags and 0xe0 == 0) { "reserved gzip flags" }
+        repeat(6) { headerByte() } // MTIME, XFL, OS
+        if (flags and 4 != 0) { // FEXTRA
+            val length = headerByte() or (headerByte() shl 8)
+            repeat(length) { headerByte() }
+        }
+        for (flag in listOf(8, 16)) { // FNAME, FCOMMENT
+            if (flags and flag != 0) while (headerByte() != 0) { /* NUL terminator */ }
+        }
+        if (flags and 2 != 0) check(java.lang.Short.reverseBytes(input.readShort()) == crc.value.toShort()) { "invalid gzip header CRC" }
+        crc.reset()
+        val inflater = Inflater(true)
+        try {
+            val payload = object : InflaterInputStream(pushback, inflater, bufferSize) {
+                fun returnReadAhead() {
+                    val count = inflater.remaining
+                    pushback.unread(buf, len - count, count)
+                }
+            }
+            consume(CheckedInputStream(payload, crc))
+            payload.returnReadAhead()
+            check(inflater.finished() && Integer.reverseBytes(input.readInt()) == crc.value.toInt() &&
+                Integer.reverseBytes(input.readInt()) == inflater.bytesWritten.toInt()) { "invalid gzip trailer" }
+        } finally { inflater.end() }
+        first = input.read()
+    } while (first >= 0)
 }
 
 private class SubscriptionLeaseDelivery {
@@ -317,7 +370,7 @@ internal data class AndroidSubscriptionNetworkCandidate(val handle: Long, val va
 internal fun selectSubscriptionNetwork(
     candidates: List<AndroidSubscriptionNetworkCandidate>, underlay: Long?, active: Long?, trustedLan: Boolean,
 ): Long? {
-    val preferred = candidates.filter { it.validatedInternet }.ifEmpty { candidates }
+    val preferred = if (trustedLan) candidates else candidates.filter { it.validatedInternet }.ifEmpty { candidates }
     return preferred.firstOrNull { it.handle == underlay }?.handle
         ?: preferred.firstOrNull { it.handle == active }?.handle
         ?: (if (trustedLan) preferred.singleOrNull() else preferred.firstOrNull())?.handle

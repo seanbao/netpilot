@@ -83,6 +83,10 @@ func (t *TrustTunnel) Close() error {
 	return t.client.Close()
 }
 
+func (t *TrustTunnel) ResetConnections() {
+	t.client.ResetConnections()
+}
+
 func NewTrustTunnel(option TrustTunnelOption) (*TrustTunnel, error) {
 	addr := net.JoinHostPort(option.Server, strconv.Itoa(option.Port))
 	outbound := &TrustTunnel{

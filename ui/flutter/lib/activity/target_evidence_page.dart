@@ -172,7 +172,7 @@ class _TargetEvidencePageState extends State<TargetEvidencePage> {
       _scopedPage?.complete == false &&
       _scopedError?.failure.requiresFirstPage != true;
   bool get _canContinue => _canContinueOrdinary || _canContinueScoped;
-  bool _loading = false, _loadingMore = false;
+  bool _loading = false, _loadingMore = false, _refreshing = false;
   _TargetReadFailure? get _failure {
     final ordinary = _ordinaryError?.failure;
     final scoped = _scopedError?.failure;
@@ -195,8 +195,8 @@ class _TargetEvidencePageState extends State<TargetEvidencePage> {
   bool _scrollingToMap = false;
   int _spatialChange = 0;
   TargetIdentityView? _selectedTarget;
-  // An explicit visit owns the detail even when the first list page lacks it.
-  // The user's next selection or filter change returns control to browsing.
+  // Keep an explicitly opened detail if fresh records move it outside the
+  // loaded pages. Changing the browse conditions releases that selection.
   bool _requestedDetail = false;
   final _searchInput = TextEditingController();
   final _searchFocus = FocusNode(debugLabel: 'Access record search');
@@ -285,7 +285,7 @@ class _TargetEvidencePageState extends State<TargetEvidencePage> {
       _resetBrowseConditions();
       _load();
     } else if (oldWidget.refreshRevision != widget.refreshRevision) {
-      _load();
+      _load(silent: true);
     }
   }
 
@@ -403,15 +403,20 @@ class _TargetEvidencePageState extends State<TargetEvidencePage> {
     super.dispose();
   }
 
-  Future<void> _load() async {
+  Future<void> _load({bool silent = false}) async {
     _searchDebounce?.cancel();
     final generation = ++_generation;
     final client = widget.client;
     final scopedClient = _scopedClient;
     final profile = widget.profile;
     final address = _addressFilter;
+    final ordinaryDepth = silent ? _items.length : 0;
+    final scopedDepth = silent ? _scopedEntries.length : 0;
     setState(() {
-      _loading = profile != null && (client != null || scopedClient != null);
+      _refreshing = silent && (_page != null || _scopedPage != null);
+      _loading = !_refreshing &&
+          profile != null &&
+          (client != null || scopedClient != null);
       _loadingMore = false;
       _ordinaryError = _scopedError = null;
     });
@@ -420,7 +425,7 @@ class _TargetEvidencePageState extends State<TargetEvidencePage> {
     Future<void> ordinary() async {
       if (client == null) return;
       try {
-        final page = address == null
+        var page = address == null
             ? await client.listTargets(profile.id,
                 minimumStateVersion: _minimumVersion)
             : await (client as TargetEvidenceAddressClientPort).listAddress(
@@ -428,9 +433,17 @@ class _TargetEvidencePageState extends State<TargetEvidencePage> {
                 minimumStateVersion: _minimumVersion);
         if (!current()) return;
         _validateOwner(page, profile);
+        // Refill the previously displayed depth before replacing the snapshot,
+        // so returning to a paginated list doesn't clamp its scroll position.
+        final items = [...page.items];
+        while (!page.complete && items.length < ordinaryDepth) {
+          page = await _nextOrdinary(client, page);
+          if (!current()) return;
+          items.addAll(page.items);
+        }
         setState(() {
           _page = page;
-          _items = page.items;
+          _items = items;
         });
       } catch (error) {
         if (current()) {
@@ -443,7 +456,7 @@ class _TargetEvidencePageState extends State<TargetEvidencePage> {
     Future<void> scoped() async {
       if (scopedClient == null) return;
       try {
-        final page = address == null
+        var page = address == null
             ? await scopedClient.read(profile.id,
                 minimumStateVersion: _minimumVersion)
             : await (scopedClient as EnhancementTargetCacheAddressClientPort)
@@ -451,9 +464,17 @@ class _TargetEvidencePageState extends State<TargetEvidencePage> {
                     minimumStateVersion: _minimumVersion);
         if (!current()) return;
         _validateScopedOwner(page, profile);
+        final entries = [...page.facts.entries];
+        while (!page.complete && entries.length < scopedDepth) {
+          page = await _nextScoped(scopedClient, page);
+          if (!current()) return;
+          entries.addAll(page.facts.entries);
+        }
+        ActivityObservationProjection.fromLoaded(
+            scopedPage: page, scopedEntries: entries);
         setState(() {
           _scopedPage = page;
-          _scopedEntries = page.facts.entries;
+          _scopedEntries = entries;
         });
       } catch (error) {
         if (current()) {
@@ -464,7 +485,7 @@ class _TargetEvidencePageState extends State<TargetEvidencePage> {
     }
 
     await Future.wait([ordinary(), scoped()]);
-    if (current()) setState(() => _loading = false);
+    if (current()) setState(() => _loading = _refreshing = false);
   }
 
   void _validateScopedOwner(
@@ -494,8 +515,37 @@ class _TargetEvidencePageState extends State<TargetEvidencePage> {
     }
   }
 
+  Future<TargetEvidencePageView> _nextOrdinary(
+      TargetEvidenceClientPort client, TargetEvidencePageView page) async {
+    final next = await client.nextPage(page);
+    if (next.snapshotId != page.snapshotId ||
+        next.sourceStateVersion != page.sourceStateVersion ||
+        next.profileId != page.profileId ||
+        next.configurationRevision != page.configurationRevision ||
+        next.offset != page.offset + page.items.length ||
+        next.items.isEmpty && !next.complete ||
+        next.totalRetainedItems != page.totalRetainedItems ||
+        next.selectedAddress != page.selectedAddress ||
+        next.selectedTarget != null) {
+      throw const FormatException(
+          'target continuation does not match snapshot');
+    }
+    return next;
+  }
+
+  Future<EnhancementTargetCachePage> _nextScoped(
+      EnhancementTargetCacheClientPort client,
+      EnhancementTargetCachePage page) async {
+    final next = await client.next(page);
+    if (!next.continues(page) || next.facts.entries.isEmpty && !next.complete) {
+      throw const FormatException(
+          'automatic routing continuation does not match snapshot');
+    }
+    return next;
+  }
+
   Future<void> _more() async {
-    if (_loading || _loadingMore || !_canContinue) return;
+    if (_loading || _loadingMore || _refreshing || !_canContinue) return;
     final generation = _generation;
     final page = _canContinueOrdinary ? _page : null;
     final scopedPage = _canContinueScoped ? _scopedPage : null;
@@ -520,19 +570,8 @@ class _TargetEvidencePageState extends State<TargetEvidencePage> {
     Future<void> ordinary() async {
       if (page == null || client == null) return;
       try {
-        final next = await client.nextPage(page);
+        final next = await _nextOrdinary(client, page);
         if (!current()) return;
-        if (next.snapshotId != page.snapshotId ||
-            next.sourceStateVersion != page.sourceStateVersion ||
-            next.profileId != page.profileId ||
-            next.configurationRevision != page.configurationRevision ||
-            next.offset != page.offset + page.items.length ||
-            next.totalRetainedItems != page.totalRetainedItems ||
-            next.selectedAddress != page.selectedAddress ||
-            next.selectedTarget != null) {
-          throw const FormatException(
-              'target continuation does not match snapshot');
-        }
         setState(() {
           _page = next;
           _items = List.unmodifiable([..._items, ...next.items]);
@@ -549,12 +588,8 @@ class _TargetEvidencePageState extends State<TargetEvidencePage> {
     Future<void> scoped() async {
       if (scopedPage == null || scopedClient == null) return;
       try {
-        final next = await scopedClient.next(scopedPage);
+        final next = await _nextScoped(scopedClient, scopedPage);
         if (!current()) return;
-        if (!next.continues(scopedPage)) {
-          throw const FormatException(
-              'automatic routing continuation does not match snapshot');
-        }
         final combined = [..._scopedEntries, ...next.facts.entries];
         // The typed union rejects an ID reused with another payload.
         ActivityObservationProjection.fromLoaded(
@@ -634,7 +669,7 @@ class _TargetEvidencePageState extends State<TargetEvidencePage> {
     FocusScope.of(context).unfocus();
     if (embedded) {
       setState(() {
-        _requestedDetail = false;
+        _requestedDetail = true;
         _selectedTarget = target;
       });
       return;
@@ -695,6 +730,7 @@ class _TargetEvidencePageState extends State<TargetEvidencePage> {
     final failure = _failure;
     final needsReload = failure?.requiresFirstPage == true;
     final canReload = !_loading &&
+        !_refreshing &&
         widget.profile != null &&
         (widget.client != null || _scopedClient != null);
     final canVerify = widget.verificationClient != null &&
@@ -1305,7 +1341,9 @@ class _TargetEvidencePageState extends State<TargetEvidencePage> {
                   padding: const EdgeInsets.symmetric(vertical: 16),
                   child: OutlinedButton(
                       key: const Key('target-load-more'),
-                      onPressed: _loading || _loadingMore ? null : _more,
+                      onPressed: _loading || _loadingMore || _refreshing
+                          ? null
+                          : _more,
                       child: Text(_loading || _loadingMore
                           ? text('正在读取…', 'Loading…')
                           : exactSearch

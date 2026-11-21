@@ -5,25 +5,35 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:netpilot/activity/access_path_map.dart';
+import 'package:netpilot/activity/target_details_page.dart';
+import 'package:netpilot/activity/target_evidence_page.dart';
 import 'package:netpilot/app/netpilot_theme.dart';
+import 'package:netpilot/app_route.dart';
 import 'package:netpilot/app_scope/app_vpn_scope_page.dart';
 import 'package:netpilot/app_strings.dart';
 import 'package:netpilot/bridge/control_v1_transport.dart';
 import 'package:netpilot/bridge/daily_use_models.dart';
 import 'package:netpilot/bridge/live_connection_telemetry.dart';
+import 'package:netpilot/bridge/mock_bridge.dart';
 import 'package:netpilot/bridge/models.dart';
 import 'package:netpilot/bridge/target_evidence_models.dart';
 import 'package:netpilot/design/experience_components.dart';
 import 'package:netpilot/design/netpilot_haptics.dart';
+import 'package:netpilot/diagnostics/runtime_session_scope.dart';
+import 'package:netpilot/fixtures/sample_config.dart';
 import 'package:netpilot/home/fastest_route_insights_card.dart';
+import 'package:netpilot/home/home_controller.dart';
+import 'package:netpilot/home/home_screen.dart';
 import 'package:netpilot/home/home_live_connections.dart';
 import 'package:netpilot/home/home_network_inspector.dart';
 import 'package:netpilot/home/home_network_scene.dart';
+import 'package:netpilot/home/home_session_routing_wins.dart';
 import 'package:netpilot/home/home_traffic_overview.dart';
 import 'package:netpilot/home/throughput_sparkline.dart';
 
 import 'home_traffic_overview_test.dart'
     show trafficOwner, trafficSnapshot, disableMotion;
+import 'support/control_v1_test_support.dart';
 import 'support/product_test_fonts.dart';
 import 'support/target_evidence_fixtures.dart';
 
@@ -31,6 +41,21 @@ const _browser =
     (uid: 10423, packageName: 'org.browser.app', label: 'Research Browser');
 const _video = (uid: 10424, packageName: 'org.video.app', label: 'Video App');
 final _producer = 'rm1:${'d' * 32}:1';
+
+class _RoutingWinsController extends HomeController {
+  _RoutingWinsController({required super.bridge});
+  @override
+  final TargetEvidenceFixtureClient targetEvidenceClient =
+      TargetEvidenceFixtureClient();
+
+  @override
+  Future<RuntimeConfigView> readHomeTraffic(String profileId) async {
+    final owner = currentRuntimeEvidenceOwner(
+        profileId: profileId, tunnelStatus: state.tunnelStatus)!;
+    return _snapshot(owner, learned: true)
+        .copyWith(stateVersion: state.runtimeConfig!.stateVersion);
+  }
+}
 
 RuntimeConfigView _snapshot(RuntimeEvidenceOwner owner,
         {bool learned = false, bool includeStream = true}) =>
@@ -117,6 +142,97 @@ final _sheet = find.byType(BottomSheet);
 
 void main() {
   setUpAll(loadProductTestFonts);
+
+  testWidgets(
+      'inspecting a routing win dismisses both sheets and focuses Activity',
+      (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(1200, 1000);
+    addTearDown(tester.view.reset);
+    MockBridge.reset();
+    final bridge = testNetPilotBridge();
+    final saved =
+        await bridge.saveProfile(sampleConfig, sourceName: 'routing.yaml');
+    MockBridge.startTunnelSnapshot(saved.profileId);
+    final controller = _RoutingWinsController(bridge: bridge);
+    await tester.pumpWidget(_panel(
+        AppLanguage.en, 1, HomeScreen(controllerFactory: () => controller)));
+    await tester.pumpAndSettle();
+    controller.targetEvidenceClient.profile = controller.state.profile!;
+    final browse = find.byTooltip('Browse all observations');
+    await tester.ensureVisible(browse);
+    await tester.tap(browse);
+    await tester.pumpAndSettle();
+    final wins = find.descendant(
+        of: _sheet, matching: find.byKey(const Key('routing-wins-view-all')));
+    await tester.ensureVisible(wins);
+    await tester.tap(wins);
+    await tester.pumpAndSettle();
+    expect(find.byType(BottomSheet, skipOffstage: false), findsNWidgets(2));
+    final inspect = find.widgetWithText(TextButton, 'Inspect destination');
+    await tester.ensureVisible(inspect);
+    await tester.tap(inspect);
+    await tester.pumpAndSettle();
+    expect(find.byType(BottomSheet, skipOffstage: false), findsNothing);
+    expect(controller.state.route, HomeRoute.activity);
+    expect(find.byType(TargetEvidencePage), findsOneWidget);
+    final detail =
+        tester.widget<TargetDetailsPage>(find.byType(TargetDetailsPage));
+    expect(detail.embedded, isTrue);
+    expect((detail.target.value, detail.target.port, detail.target.protocol),
+        ('download.example', 443, 'tcp'));
+    final visibleDetail = find.byType(TargetDetailsPage).hitTestable();
+    expect(visibleDetail, findsOneWidget);
+    await tester.tap(find.bySemanticsIdentifier('netpilot.nav.home'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.bySemanticsIdentifier('netpilot.nav.activity'));
+    await tester.pumpAndSettle();
+    expect(
+        tester.widget<TargetDetailsPage>(visibleDetail).target, detail.target);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  test('2000 rotating wins keep exact totals and at most 512 connection IDs',
+      () {
+    final wins = HomeSessionRoutingWins();
+    final owner = trafficOwner('7');
+    final rows = trafficSnapshot(owner, [
+      for (var i = 0; i < 2000; i++)
+        (
+          host: 'flow-$i.test',
+          exit: 'DIRECT',
+          sent: 1,
+          received: 1,
+          concern: false,
+          probe: false
+        ),
+    ], rerouted: {
+      for (var i = 0; i < 2000; i++)
+        'flow-$i.test': RuntimeRouteDecisionView(
+          originalAdapter: 'Exit A',
+          reason: i.isEven
+              ? RuntimeRouteChangeReason.fallback
+              : RuntimeRouteChangeReason.transferComparison,
+        )
+    }).observations;
+    for (var i = 0; i < rows.length; i++) {
+      final snapshot = trafficSnapshot(owner, [], retained: [
+        rows.first,
+        if (i > 1) rows[i - 1],
+        rows[i],
+      ]);
+      for (var poll = 0; poll < 2; poll++) {
+        wins.observe(HomeNetworkScene.build(owner: owner, snapshot: snapshot),
+            _producer, null);
+      }
+      expect(wins.retainedIdCount, lessThanOrEqualTo(512));
+      expect(wins.reroutes, i + 1);
+    }
+    expect((wins.fallbacks, wins.comparisons, wins.recent.length),
+        (1000, 1000, 8));
+    wins.clear();
+    expect((wins.retainedIdCount, wins.reroutes), (0, 0));
+  });
 
   testWidgets('cockpit entrance drops its layers and keeps its panel mounted',
       (tester) async {

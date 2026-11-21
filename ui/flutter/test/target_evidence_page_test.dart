@@ -1279,7 +1279,7 @@ void main() {
   });
 
   testWidgets(
-      'visited tabs retain their pages and Access snapshot through diagnostics and tab changes',
+      'returning to Activity silently refreshes records and retains filters and scroll position',
       (tester) async {
     tester.view.physicalSize = const Size(393, 873);
     tester.view.devicePixelRatio = 1;
@@ -1350,6 +1350,15 @@ void main() {
             (node) => node.identifier == 'netpilot.activity.records'),
         findsNothing);
     expect(TickerMode.valuesOf(access.context).enabled, isFalse);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(client.listReads, reads + 1);
+    expect(scroll.offset, offset);
+    await _reveal(tester, targetAddressFinder('example.test:443'));
+    final rowOffset = scroll.offset;
+    await tester.tap(find.bySemanticsIdentifier('netpilot.nav.home'));
+    await tester.pumpAndSettle();
+    expect(tester.element(find.byType(SimpleHomePage)), same(home));
     const fresh = TargetIdentityView(
         kind: 'domain',
         value: 'example.fresh',
@@ -1358,16 +1367,26 @@ void main() {
         family: 'any');
     client.firstList = targetFixturePage(
         profile: client.profile,
-        snapshot: 'fresh-after-diagnostics',
+        snapshot: 'fresh-after-home',
         items: [
           TargetEvidenceItemView(target: targetFixtureSummary(fresh)),
+          ...client.firstList!.items,
         ]);
-    await tester.binding.handlePopRoute();
+    final reply = client.listWait = Completer<TargetEvidencePageView>();
+    await tester.tap(find.bySemanticsIdentifier('netpilot.nav.activity'));
+    await tester.pumpAndSettle();
+    expect(
+        targetAddressFinder('example.test:443').hitTestable(), findsOneWidget);
+    expect(find.text('Loading target records…'), findsNothing);
+    expect(scroll.offset, rowOffset);
+    reply.complete(client.firstList);
+    client.listWait = null;
     await tester.pumpAndSettle();
 
     expect(controller.state.route, HomeRoute.activity);
     expect(tester.state(find.byType(TargetEvidencePage)), same(access));
-    expect(scroll.offset, offset);
+    expect(scroll.offset, rowOffset);
+    await _reveal(tester, search);
     expect(tester.widget<TextField>(search).controller!.text, 'example');
     expect(
         tester
@@ -1380,17 +1399,17 @@ void main() {
             .widget<FilterChip>(find.widgetWithText(FilterChip, 'TCP'))
             .selected,
         isTrue);
-    expect(client.listReads, reads);
-    await _reveal(tester, targetAddressFinder('example.test:443'));
-    await _tap(tester, find.byKey(const Key('target-list-refresh')));
-    expect(client.listReads, reads + 1);
+    expect(client.listReads, reads + 2);
     await _reveal(tester, targetAddressFinder('example.fresh:443'));
-    expect(targetAddressFinder('example.test:443'), findsNothing);
+    await _tap(tester, find.byKey(const Key('target-list-refresh')));
+    expect(client.listReads, reads + 3);
+    await _reveal(tester, targetAddressFinder('example.fresh:443'));
     expect(client.clearCalls, isEmpty);
     expect(tester.takeException(), isNull);
 
     await tester.tap(find.bySemanticsIdentifier('netpilot.nav.activity'));
     await tester.pumpAndSettle();
+    await _reveal(tester, search);
     expect(tester.widget<TextField>(search).controller!.text, 'example');
     expect(
         tester
@@ -1414,7 +1433,7 @@ void main() {
             .widget<FilterChip>(find.widgetWithText(FilterChip, 'UDP'))
             .selected,
         isTrue);
-    expect(client.listReads, readsBeforeSwitch);
+    expect(client.listReads, readsBeforeSwitch + 1);
     expect(tester.element(find.byType(ConfigPage, skipOffstage: false)),
         same(profiles));
     expect(tester.state(find.byType(TargetEvidencePage)), same(access));
@@ -1447,6 +1466,51 @@ void main() {
     await _reveal(tester, targetAddressFinder('example.fresh:443'));
     expect(client.clearCalls, isEmpty);
     await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('silent refresh preserves a selection on the second records page',
+      (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(1070, 900);
+    addTearDown(tester.view.reset);
+    final client = TargetEvidenceFixtureClient();
+    void publish(String snapshot, TargetIdentityView second) {
+      client.firstList =
+          targetFixturePage(snapshot: snapshot, complete: false, total: 2);
+      client.continuation =
+          targetFixturePage(snapshot: snapshot, offset: 1, total: 2, items: [
+        TargetEvidenceItemView(target: targetFixtureSummary(second)),
+      ]);
+    }
+
+    publish('before', targetFixtureOther);
+    await tester.pumpWidget(_app(client, inlineDetails: true));
+    await tester.pumpAndSettle();
+    await _tap(tester, find.byKey(const Key('target-load-more')));
+    final list = find.byKey(const Key('target-list-scroll'));
+    final second = find.descendant(
+        of: list, matching: targetAddressFinder('[2001:db8::1]:8443'));
+    await _tap(tester, second);
+    final detail = find.byType(TargetDetailsPage);
+    expect(tester.widget<TargetDetailsPage>(detail).target, targetFixtureOther);
+    final scroll = tester.widget<CustomScrollView>(list).controller!;
+    final offset = scroll.offset;
+    // New traffic has pushed the selected target beyond the refreshed pages.
+    publish(
+        'after',
+        const TargetIdentityView(
+            kind: 'domain',
+            value: 'fresh.test',
+            port: 443,
+            protocol: 'tcp',
+            family: 'any'));
+    await tester
+        .pumpWidget(_app(client, inlineDetails: true, refreshRevision: 1));
+    await tester.pumpAndSettle();
+    expect(
+        client.nextCalls.map((page) => page.snapshotId), ['before', 'after']);
+    expect(tester.widget<TargetDetailsPage>(detail).target, targetFixtureOther);
+    expect(scroll.offset, offset);
   });
 
   for (final change in ['profile', 'content', 'revision', 'client']) {
@@ -2347,6 +2411,7 @@ Widget _app(TargetEvidenceFixtureClient client,
     AppLanguage language = AppLanguage.en,
     double scale = 1,
     String revision = '',
+    int refreshRevision = 0,
     PageStorageBucket? browseStorage,
     String initialSearch = '',
     ValueNotifier<bool>? owner,
@@ -2376,6 +2441,7 @@ Widget _app(TargetEvidenceFixtureClient client,
               compact: compact);
   final recordsPage = TargetEvidencePage(
       client: client,
+      refreshRevision: refreshRevision,
       inlineDetails: inlineDetails,
       preferRecentProblems: preferRecentProblems,
       verificationClient: verificationClient,

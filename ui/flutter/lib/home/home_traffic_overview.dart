@@ -920,14 +920,17 @@ class _HomeTrafficOverviewState extends State<HomeTrafficOverview>
     String? connectionEpoch() =>
         widget.desktopOwnerEpoch ?? _liveTelemetry.value?.producerEpoch;
 
-    Widget? routingWinsLink() => !sameSceneOwner() || !_hasFreshSnapshot
-        ? null
-        : FastestRouteInsightsCard.forSession(_routingWins,
-            producer: connectionEpoch(),
-            linkOnly: true,
-            onInspectTarget: inspectTarget,
-            onClearTargetMemory: widget.onClearTargetMemory,
-            onInspectionChanged: _routingInspectionChanged);
+    Widget? routingWinsLink(BuildContext sheet) =>
+        !sameSceneOwner() || !_hasFreshSnapshot
+            ? null
+            : FastestRouteInsightsCard.forSession(_routingWins,
+                producer: connectionEpoch(),
+                linkOnly: true,
+                onInspectTarget: inspectTarget == null
+                    ? null
+                    : (target) => Navigator.pop(sheet, target),
+                onClearTargetMemory: widget.onClearTargetMemory,
+                onInspectionChanged: _routingInspectionChanged);
 
     Future<bool> Function()? closeAction(HomeNetworkConnection line) {
       final close = widget.closeConnection;
@@ -1211,7 +1214,7 @@ class _HomeTrafficOverviewState extends State<HomeTrafficOverview>
           final traffic = (counts[b.id] ?? 0).compareTo(counts[a.id] ?? 0);
           return traffic == 0 ? a.name.compareTo(b.name) : traffic;
         });
-      final node = await _choose(
+      final node = await _choose<HomeNetworkNode, HomeNetworkNode>(
         title: text('线路节点', 'Network nodes'),
         closeLabel: text('关闭节点列表', 'Close node list'),
         searchLabel: text('搜索节点或类型', 'Search nodes or types'),
@@ -1282,9 +1285,9 @@ class _HomeTrafficOverviewState extends State<HomeTrafficOverview>
               b.observation.lastEventAt.compareTo(a.observation.lastEventAt));
       }
 
-      final HomeNetworkConnection? line;
+      final Object? selection;
       try {
-        line = await _choose<HomeNetworkConnection>(
+        selection = await _choose<Object, HomeNetworkConnection>(
           title: title ??
               (_onlyRerouted
                   ? text('已换线连接', 'Rerouted connections')
@@ -1300,9 +1303,9 @@ class _HomeTrafficOverviewState extends State<HomeTrafficOverview>
                   : null,
           changes: live ? _connectionChanges : null,
           searchRevision: () => _ownerRevision,
-          listTools: () {
+          listTools: (sheet) {
             final chip = _appFilter?.chip(context, clearAppFilter);
-            final wins = live ? routingWinsLink() : null;
+            final wins = live ? routingWinsLink(sheet) : null;
             return chip == null && wins == null
                 ? null
                 : Wrap(
@@ -1373,8 +1376,11 @@ class _HomeTrafficOverviewState extends State<HomeTrafficOverview>
         _browsingConnections = false;
         if (live && mounted && !_active) _restart();
       }
-      if (line != null && context.mounted && sameSceneOwner()) {
-        await showLine(line);
+      if (!context.mounted || !sameSceneOwner()) return;
+      if (selection is TargetIdentityView) {
+        if (_hasFreshSnapshot) inspectTarget?.call(selection);
+      } else if (selection is HomeNetworkConnection) {
+        await showLine(selection);
       }
     }
 
@@ -1392,7 +1398,7 @@ class _HomeTrafficOverviewState extends State<HomeTrafficOverview>
     Future<void> browseSwitchedNodes() async {
       final id = namedExits.length == 1
           ? namedExits.single
-          : await _choose(
+          : await _choose<String, String>(
               title: text('改走的节点', 'Switched-to nodes'),
               closeLabel: text('关闭节点列表', 'Close node list'),
               searchLabel: text('搜索节点', 'Search nodes'),
@@ -1684,7 +1690,7 @@ class _HomeTrafficOverviewState extends State<HomeTrafficOverview>
     return line.observation.active ? 1 : 0;
   }
 
-  Future<T?> _choose<T>({
+  Future<R?> _choose<R extends Object, T extends R>({
     required String title,
     required String closeLabel,
     required String searchLabel,
@@ -1692,7 +1698,7 @@ class _HomeTrafficOverviewState extends State<HomeTrafficOverview>
     List<T> Function()? liveItems,
     _CloseAllConnections? Function()? closeAllAction,
     int Function()? searchRevision,
-    Widget? Function()? listTools,
+    Widget? Function(BuildContext)? listTools,
     required IconData icon,
     required String Function(T) name,
     required String Function(T) searchPath,
@@ -1712,8 +1718,9 @@ class _HomeTrafficOverviewState extends State<HomeTrafficOverview>
   }) {
     final hasConnectionControls =
         ConnectionControlsScope.maybeOf(context) != null;
-    return showHomeNetworkInspectionSheet<T>(
+    return showHomeNetworkInspectionSheet<R>(
       context,
+      waitForDismissal: listTools != null,
       constraints:
           detailPane == null ? null : const BoxConstraints(maxWidth: 1060),
       builder: (context) {
@@ -1730,7 +1737,7 @@ class _HomeTrafficOverviewState extends State<HomeTrafficOverview>
                 items: liveItems?.call() ?? items,
                 closeAllAction: closeAllAction,
                 searchRevision: searchRevision?.call(),
-                listTools: listTools?.call(),
+                listTools: listTools?.call(context),
                 name: name,
                 description: description,
                 searchPath: searchPath,
@@ -2218,7 +2225,7 @@ class _HomeNetworkChoicesState<T> extends State<_HomeNetworkChoices<T>> {
     );
     final secondary = _picker ?? detail;
     final keyboardVisible = MediaQuery.viewInsetsOf(context).bottom > 0;
-    return PopScope<T>(
+    return PopScope<Object?>(
       canPop: !keyboardVisible && secondary == null,
       onPopInvokedWithResult: (popped, _) {
         if (popped) return;

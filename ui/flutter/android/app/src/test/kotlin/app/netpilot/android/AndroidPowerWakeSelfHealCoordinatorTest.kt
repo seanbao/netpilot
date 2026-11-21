@@ -9,9 +9,10 @@ class AndroidPowerWakeSelfHealCoordinatorTest {
         var uptime = 0L
         var live = true
         var captures = 0
-        var preparations = 0
         var closes = 0
         var result = 3
+        val connections = mutableMapOf<String, Int>()
+        fun connect(id: String) { connections[id] = captures }
         val events = mutableListOf<String>()
         val tasks = mutableListOf<Pair<Long, () -> Unit>>()
         override fun schedule(delayMs: Long, action: () -> Unit): AndroidUnderlayRetryCancellation {
@@ -22,12 +23,13 @@ class AndroidPowerWakeSelfHealCoordinatorTest {
         val wake = AndroidPowerWakeSelfHealCoordinator(
             { elapsed }, { uptime }, { idle }, this,
             captureWakeRecovery = {
-                captures++
-                AndroidWakeRecoverySession {
-                    preparations++
-                    val close = { closes++; result }
-                    close
+                val cutoff = ++captures
+                fun close(): Int {
+                    closes++
+                    connections.entries.removeAll { it.value < cutoff }
+                    return result
                 }
+                ::close
             },
             isSessionLive = { live }, recordEvent = events::add,
         )
@@ -54,7 +56,8 @@ class AndroidPowerWakeSelfHealCoordinatorTest {
             f.wake.onDeviceIdleModeChanged(true)
             f.sleep(8 * 3_600_000L, 7 * 3_600_000L)
             if (dozeFirst) f.wake.onDeviceIdleModeChanged(false) else f.wake.onScreenOn()
-            assertEquals(0, f.preparations)
+            assertEquals(1, f.captures)
+            assertEquals(0, f.closes)
             f.runNext()
             f.wake.onDeviceIdleModeChanged(false)
             f.wake.onScreenOn()
@@ -67,20 +70,53 @@ class AndroidPowerWakeSelfHealCoordinatorTest {
         }
     }
 
-    @Test fun screenWakeUsesBothIndependentThresholdsAndIgnoresBriefAwakeIntervals() {
+    @Test fun screenWakeRequiresAnActualMinuteOfCpuSuspend() {
         for ((sleep, suspended, trigger) in listOf(
-            Triple(120_000L, 90_000L, true), Triple(720_000L, 0L, true),
+            Triple(120_000L, 90_000L, true), Triple(720_000L, 0L, false),
             Triple(120_000L, 0L, false), Triple(599_999L, 59_999L, false),
-            Triple(600_000L, 0L, true), Triple(60_000L, 60_000L, true),
+            Triple(720_000L, 59_999L, false), Triple(60_000L, 60_000L, true),
         )) {
             val f = Fixture()
+            f.connect("upload")
             f.sleep(sleep, suspended)
             f.wake.onUserPresent()
             f.wake.onScreenOn()
             if (trigger) f.runNext()
             assertEquals(if (trigger) 1 else 0, f.closes)
+            assertEquals(!trigger, f.connections.containsKey("upload"))
+            assertEquals(if (trigger) 1 else 0, f.captures)
             assertTrue(f.tasks.isEmpty())
         }
+    }
+
+    @Test fun connectionsOpenedBetweenWakeAndWorkerSurviveEveryRetry() {
+        val f = Fixture(idle = true)
+        f.connect("before")
+        f.wake.onDeviceIdleModeChanged(false)
+        f.connect("immediately-after")
+        assertEquals(setOf("before", "immediately-after"), f.connections.keys)
+        f.result = -1
+        f.runNext()
+        assertEquals(setOf("immediately-after"), f.connections.keys)
+        f.connect("before-retry")
+        f.result = 0
+        f.runNext(1_500)
+        assertEquals(setOf("immediately-after", "before-retry"), f.connections.keys)
+        assertEquals(1, f.captures)
+    }
+
+    @Test fun delayedUnlockCannotReuseTheSuspendGapAlreadyRecoveredOnDozeExit() {
+        val f = Fixture(idle = true)
+        f.sleep(720_000, 600_000)
+        f.wake.onDeviceIdleModeChanged(false)
+        f.runNext()
+        f.connect("after-doze")
+        f.elapsed += 20_000
+        f.uptime += 20_000
+        f.wake.onUserPresent()
+        assertEquals(1, f.captures)
+        assertTrue(f.tasks.isEmpty())
+        assertTrue(f.connections.containsKey("after-doze"))
     }
 
     @Test fun dozeWithoutScreenEventsAndCooldownUseElapsedRealtime() {
@@ -99,23 +135,23 @@ class AndroidPowerWakeSelfHealCoordinatorTest {
         f.elapsed++
         exit()
         f.runNext()
-        assertEquals(2, f.preparations)
+        assertEquals(2, f.closes)
     }
 
     @Test fun stoppedOrRetiredSessionsCannotPrepareOrClose() {
         val f = Fixture()
         f.live = false
-        f.sleep(600_000, 0)
+        f.sleep(600_000, 60_000)
         f.wake.onScreenOn()
         assertEquals(0, f.captures)
         f.live = true
-        f.sleep(600_000, 0)
+        f.sleep(600_000, 60_000)
         f.wake.onScreenOn()
         f.live = false
         f.runNext()
-        assertEquals(0, f.preparations)
+        assertEquals(0, f.closes)
         f.live = true
-        f.sleep(600_000, 0)
+        f.sleep(600_000, 60_000)
         f.wake.onScreenOn()
         val late = f.tasks.single().second
         f.wake.retire()
@@ -137,7 +173,6 @@ class AndroidPowerWakeSelfHealCoordinatorTest {
             f.runNext(3_000)
             if (exhaust) f.runNext(6_000)
             assertEquals(1, f.captures)
-            assertEquals(1, f.preparations)
             assertTrue(f.tasks.isEmpty())
             assertTrue(f.events.last().endsWith(if (exhaust) "result=retry_exhausted" else "result=ok closed=4"))
         }
@@ -155,7 +190,6 @@ class AndroidPowerWakeSelfHealCoordinatorTest {
         f.result = 1
         f.runNext()
         assertEquals(2, f.captures)
-        assertEquals(2, f.preparations)
         assertEquals(2, f.closes)
         assertTrue(f.tasks.isEmpty())
     }

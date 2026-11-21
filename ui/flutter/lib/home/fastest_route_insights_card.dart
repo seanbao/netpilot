@@ -211,10 +211,9 @@ class _FastestRouteInsightsCardState extends State<FastestRouteInsightsCard> {
               if (inspect != null)
                 TextButton.icon(
                   style: actionStyle,
-                  onPressed: () {
-                    if (expanded) Navigator.pop(context);
-                    inspect(win.target);
-                  },
+                  onPressed: expanded
+                      ? () => Navigator.pop(context, win.target)
+                      : () => inspect(win.target),
                   icon: const Icon(Icons.arrow_forward_rounded, size: 16),
                   label: Text(text('查看目标详情', 'Inspect destination')),
                 ),
@@ -245,8 +244,9 @@ class _FastestRouteInsightsCardState extends State<FastestRouteInsightsCard> {
     _sheetOpen = true;
     inspection?.call(true);
     try {
-      await showHomeNetworkInspectionSheet<void>(
+      final target = await showHomeNetworkInspectionSheet<TargetIdentityView>(
         context,
+        waitForDismissal: true,
         constraints: const BoxConstraints(maxWidth: 760),
         builder: (context) => ListenableBuilder(
             listenable: _revision,
@@ -293,6 +293,7 @@ class _FastestRouteInsightsCardState extends State<FastestRouteInsightsCard> {
                   ));
             }),
       );
+      if (mounted && target != null) widget.onInspectTarget?.call(target);
     } finally {
       _sheetOpen = false;
       inspection?.call(false);

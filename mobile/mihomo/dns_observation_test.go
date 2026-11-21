@@ -18,6 +18,11 @@ import (
 )
 
 func TestDNSObservationNativeUDPFailureRecoverySurvivesUnacknowledgedMobileRead(t *testing.T) {
+	// The process-wide socket hook requires a live platform for loopback DNS too.
+	if err := Init(t.TempDir(), t.TempDir(), testPlatform{}); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = Shutdown() })
 	buffer := testDNSBuffer(t, 32)
 	previous, previousErr := dnsObservations, dnsObservationInitializationError
 	dnsObservations, dnsObservationInitializationError = buffer, nil

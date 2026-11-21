@@ -41,15 +41,20 @@ type ClientOptions struct {
 }
 
 type Client struct {
-	ctx              context.Context
-	dialer           C.Dialer
-	dialOptions      DialOptionsFunc
-	server           string
-	auth             string
-	roundTripper     http.RoundTripper
+	ctx          context.Context
+	dialer       C.Dialer
+	dialOptions  DialOptionsFunc
+	server       string
+	auth         string
+	roundTripper interface {
+		http.RoundTripper
+		CloseIdleConnections()
+	}
 	startOnce        sync.Once
 	healthCheck      bool
-	healthCheckTimer *time.Timer
+	healthCheckTimer atomic.Pointer[time.Timer]
+	streamMu         sync.Mutex
+	resetWhenIdle    bool
 	count            atomic.Int64
 }
 
@@ -113,17 +118,18 @@ func (c *Client) h2RoundTripper(tlsConfig *vmess.TLSConfig) {
 
 func (c *Client) start() {
 	if c.healthCheck {
-		c.healthCheckTimer = time.NewTimer(DefaultHealthCheckTimeout)
-		go c.loopHealthCheck()
+		timer := time.NewTimer(DefaultHealthCheckTimeout)
+		c.healthCheckTimer.Store(timer)
+		go c.loopHealthCheck(timer)
 	}
 }
 
-func (c *Client) loopHealthCheck() {
+func (c *Client) loopHealthCheck(timer *time.Timer) {
 	for {
 		select {
-		case <-c.healthCheckTimer.C:
+		case <-timer.C:
 		case <-c.ctx.Done():
-			c.healthCheckTimer.Stop()
+			timer.Stop()
 			return
 		}
 		ctx, cancel := context.WithTimeout(c.ctx, DefaultHealthCheckTimeout)
@@ -133,10 +139,9 @@ func (c *Client) loopHealthCheck() {
 }
 
 func (c *Client) resetHealthCheckTimer() {
-	if c.healthCheckTimer == nil {
-		return
+	if timer := c.healthCheckTimer.Load(); timer != nil {
+		timer.Reset(DefaultHealthCheckTimeout)
 	}
-	c.healthCheckTimer.Reset(DefaultHealthCheckTimeout)
 }
 
 func (c *Client) roundTrip(request *http.Request, conn *httpConn) {
@@ -147,9 +152,16 @@ func (c *Client) roundTrip(request *http.Request, conn *httpConn) {
 		writer:  pipeWriter,
 		created: make(chan struct{}),
 	}
+	c.streamMu.Lock()
 	c.count.Add(1)
+	c.streamMu.Unlock()
 	conn.closeFn = once.OnceFunc(func() {
-		c.count.Add(-1)
+		c.streamMu.Lock()
+		defer c.streamMu.Unlock()
+		if c.count.Add(-1) == 0 && c.resetWhenIdle {
+			c.roundTripper.CloseIdleConnections()
+			c.resetWhenIdle = false
+		}
 	})
 	ctx, cancel := context.WithCancel(c.ctx) // requestCtx must alive during conn not closed
 	conn.cancelFn = cancel                   // cancel ctx when conn closed
@@ -213,14 +225,22 @@ func (c *Client) ListenICMP(ctx context.Context) (*IcmpConn, error) {
 
 func (c *Client) Close() error {
 	httputils.CloseTransport(c.roundTripper)
-	if c.healthCheckTimer != nil {
-		c.healthCheckTimer.Stop()
+	if timer := c.healthCheckTimer.Load(); timer != nil {
+		timer.Stop()
 	}
 	return nil
 }
 
 func (c *Client) ResetConnections() {
-	httputils.CloseTransport(c.roundTripper)
+	// HTTP/3 stops counting a request when RoundTrip returns its headers,
+	// while a CONNECT stream owns the transport until its logical close.
+	c.streamMu.Lock()
+	if c.count.Load() == 0 {
+		c.roundTripper.CloseIdleConnections()
+	} else {
+		c.resetWhenIdle = true
+	}
+	c.streamMu.Unlock()
 	c.resetHealthCheckTimer()
 }
 
@@ -305,6 +325,14 @@ func (c *PoolClient) Close() error {
 	}
 	c.clients = nil
 	return errors.Join(errs...)
+}
+
+func (c *PoolClient) ResetConnections() {
+	c.mutex.Lock()
+	defer c.mutex.Unlock()
+	for _, client := range c.clients {
+		client.ResetConnections()
+	}
 }
 
 func (c *PoolClient) getClient() (*Client, error) {

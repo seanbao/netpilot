@@ -8,11 +8,13 @@ import (
 	"maps"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"net/netip"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/metacubex/mihomo/adapter"
 	"github.com/metacubex/mihomo/adapter/outbound"
 	"github.com/metacubex/mihomo/component/resolver"
 	C "github.com/metacubex/mihomo/constant"
@@ -146,18 +148,134 @@ func TestWakeRecoveryFlushesDNSAndIdlePoolsBeforeClosingPreWakeTrackers(t *testi
 	}
 	checkAnswers("192.0.2.1", 1)
 	checkAnswers("192.0.2.1", 1)
-	checkUnderlayCutoff(t, PrepareWakeRecoveryCutoff)
+	setUnderlayTestTun(t, 1)
+	manager := statistic.DefaultManager
+	old, peer := net.Pipe()
+	defer peer.Close()
+	stale := trackUnderlayTestTCP(t, manager, old)
+	// A busy config/transport operation must not delay wake acceptance.
+	operations.Lock()
+	accepted := make(chan *UnderlayConnectionCutoff, 1)
+	go func() { accepted <- CaptureUnderlayConnectionCutoff() }()
+	var cutoff *UnderlayConnectionCutoff
+	select {
+	case cutoff = <-accepted:
+		operations.Unlock()
+	case <-time.After(time.Second):
+		operations.Unlock()
+		t.Fatal("wake acceptance waited on worker operations")
+	}
+	conn, postWakePeer := net.Pipe()
+	defer postWakePeer.Close()
+	fresh := trackUnderlayTestTCP(t, manager, conn)
+	if pool.closed != 0 || proxy.resets != 0 {
+		t.Fatal("wake acceptance performed pool I/O")
+	}
+	for range 2 {
+		n, err := cutoff.FlushPoolsAndCloseStale()
+		if err != nil || n != 1 || manager.Get(stale.ID()) != nil || manager.Get(fresh.ID()) != fresh {
+			t.Fatalf("wake cutoff closed the wrong trackers: count=%d err=%v", n, err)
+		}
+	}
 	checkAnswers("192.0.2.2", 2)
 	if pool.closed != 1 || proxy.resets != 1 {
 		t.Fatalf("HTTP pool closes = %d, proxy resets = %d", pool.closed, proxy.resets)
 	}
 }
 
+func TestWakeResetsIdleProductionTrustTunnelPoolAndPreservesPostWakeStream(t *testing.T) {
+	if err := Init(t.TempDir(), t.TempDir(), testPlatform{}); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = Shutdown() })
+	// Return the physical HTTP/2 connection identity on every CONNECT stream.
+	type connIDKey struct{}
+	var next atomic.Int32
+	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte{r.Context().Value(connIDKey{}).(byte)})
+		w.(http.Flusher).Flush()
+		if r.Host == "stream.test:443" {
+			var b [1]byte
+			if _, err := io.ReadFull(r.Body, b[:]); err == nil {
+				w.Write(b[:])
+			}
+		}
+	}))
+	server.Config.ConnContext = func(ctx context.Context, _ net.Conn) context.Context {
+		return context.WithValue(ctx, connIDKey{}, byte(next.Add(1)))
+	}
+	server.EnableHTTP2 = true
+	server.StartTLS()
+	defer server.Close()
+	address := server.Listener.Addr().(*net.TCPAddr)
+	out, err := outbound.NewTrustTunnel(outbound.TrustTunnelOption{
+		Name: "wake", Server: address.IP.String(), Port: address.Port, SkipCertVerify: true,
+		MaxConnections: 2, MinStreams: 1,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer out.Close()
+	previous, providers := tunnel.Proxies(), tunnel.Providers()
+	tunnel.UpdateProxies(map[string]C.Proxy{"wake": adapter.NewProxy(out)}, nil)
+	defer tunnel.UpdateProxies(previous, providers)
+	setUnderlayTestTun(t, 1)
+	open := func(host string) (net.Conn, byte) {
+		t.Helper()
+		c, err := out.DialContext(t.Context(), &C.Metadata{Host: host, DstPort: 443})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var id [1]byte
+		if _, err := io.ReadFull(c, id[:]); err != nil {
+			c.Close()
+			t.Fatal(err)
+		}
+		return c, id[0]
+	}
+	short := func() byte {
+		t.Helper()
+		c, id := open("short.test")
+		defer c.Close()
+		if _, err := io.Copy(io.Discard, c); err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	before, _ := open("stream.test")
+	oldIdle := short()
+	if short() != oldIdle {
+		before.Close()
+		t.Fatal("the adapter did not reuse its idle pool connection")
+	}
+	before.Close()
+	cutoff := CaptureUnderlayConnectionCutoff()
+	fresh, _ := open("stream.test")
+	defer fresh.Close()
+	if _, err := cutoff.FlushPoolsAndCloseStale(); err != nil {
+		t.Fatal(err)
+	}
+	if short() == oldIdle {
+		t.Fatal("wake reused the idle pre-wake HTTP/2 session")
+	}
+	var echo [1]byte
+	if _, err := fresh.Write([]byte{42}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := io.ReadFull(fresh, echo[:]); err != nil || echo[0] != 42 {
+		t.Fatalf("post-wake TrustTunnel stream lost: %v %v", echo, err)
+	}
+}
+
 func TestWakeRetiredAndStoppedSessionsCannotAdvanceGeneration(t *testing.T) {
 	setUnderlayTestTun(t, 1)
+	cutoff := CaptureUnderlayConnectionCutoff()
 	previous := CaptureUnderlayRecoverySession()
 	setUnderlayTestTun(t, 2)
 	before := statistic.UnderlayGeneration()
+	if _, err := cutoff.FlushPoolsAndCloseStale(); !errors.Is(err, errUnderlayRetired) {
+		t.Fatalf("retired wake cutoff accepted: %v", err)
+	}
 	if previous.PrepareWakeRecoveryCutoff() != nil {
 		t.Fatal("retired broadcast recovered replacement TUN")
 	}

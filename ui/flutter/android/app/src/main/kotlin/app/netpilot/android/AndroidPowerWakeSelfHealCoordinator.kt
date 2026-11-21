@@ -3,26 +3,20 @@ package app.netpilot.android
 import java.net.SocketTimeoutException
 import java.util.concurrent.RejectedExecutionException
 
-/** Captured cheaply on receipt. Native preparation on the worker verifies this exact TUN again. */
-internal fun interface AndroidWakeRecoverySession {
-    fun prepareCutoff(): (() -> Int)?
-}
-
 internal class AndroidPowerWakeSelfHealCoordinator(
     private val elapsedRealtimeMs: () -> Long,
     private val uptimeMs: () -> Long,
     private val isDeviceIdle: () -> Boolean,
     private val scheduler: AndroidUnderlayRetryScheduler,
-    private val captureWakeRecovery: () -> AndroidWakeRecoverySession?,
+    private val captureWakeRecovery: () -> (() -> Int)?,
     private val isSessionLive: () -> Boolean,
     private val recordEvent: (String) -> Unit,
 ) {
     private data class ScreenOff(val elapsed: Long, val uptime: Long)
     private class Recovery(
-        val reason: String, val sleepMs: Long, val suspendGapMs: Long, val session: AndroidWakeRecoverySession,
+        val reason: String, val sleepMs: Long, val suspendGapMs: Long, val flushAndClose: () -> Int,
     ) {
         var attempts = 0
-        var close: (() -> Int)? = null
     }
 
     private var screenOff: ScreenOff? = null
@@ -50,15 +44,18 @@ internal class AndroidPowerWakeSelfHealCoordinator(
         if (retired) return
         val now = elapsedRealtimeMs()
         val off = screenOff
-        if (!dozeExit) screenOff = null
+        val uptime = uptimeMs()
+        // If the screen stays dark after Doze exits, measure only subsequent suspend.
+        screenOff = if (dozeExit && off != null) ScreenOff(now, uptime) else null
         val sleep = off?.let { (now - it.elapsed).coerceAtLeast(0L) } ?: 0L
-        val gap = off?.let { (sleep - (uptimeMs() - it.uptime)).coerceAtLeast(0L) } ?: 0L
-        if (!dozeExit && sleep < 10 * 60_000L && gap < 60_000L) return
+        val gap = off?.let { (sleep - (uptime - it.uptime)).coerceAtLeast(0L) } ?: 0L
+        if (!dozeExit && gap < 60_000L) return
         if (lastRecoveryMs?.let { now - it < COOLDOWN_MS } == true || !isSessionLive()) return
-        val session = captureWakeRecovery() ?: return
+        // Pin the generation before a post-wake dial or a delayed worker can overtake us.
+        val flushAndClose = captureWakeRecovery() ?: return
         // A retry timer can itself sleep overnight. Its old cutoff cannot cover later flows.
         ticket?.cancel()
-        val work = Recovery(if (dozeExit) "doze_exit" else "screen_wake", sleep, gap, session)
+        val work = Recovery(if (dozeExit) "doze_exit" else "screen_wake", sleep, gap, flushAndClose)
         pending = work
         lastRecoveryMs = now
         schedule(work, 0L)
@@ -84,11 +81,7 @@ internal class AndroidPowerWakeSelfHealCoordinator(
             }
             work.attempts++
         }
-        // Both preparation and the bounded wait for tracked sockets happen off the broadcast thread.
-        val result = runCatching {
-            if (work.attempts == 1) work.close = work.session.prepareCutoff()
-            work.close?.invoke()
-        }
+        val result = runCatching(work.flushAndClose)
         synchronized(this) {
             if (pending !== work) return
             val count = result.getOrNull()
@@ -98,7 +91,6 @@ internal class AndroidPowerWakeSelfHealCoordinator(
                 retry -> "pending attempt=${work.attempts}"
                 incomplete -> "retry_exhausted"
                 result.isFailure -> "failed"
-                count == null -> "unavailable"
                 else -> "ok closed=$count"
             }
             if (isSessionLive()) {

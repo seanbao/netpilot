@@ -3,19 +3,24 @@ import '../bridge/models/runtime_models.dart';
 import 'fastest_route_observations.dart';
 import 'home_network_scene.dart';
 
-/// Counts each witnessed connection once, even after it leaves the native
-/// monitor's retained window. Only the eight newest rows retain target data.
+/// Session totals outlive the native monitor's recent connection window.
 class HomeSessionRoutingWins {
+  static const _idLimit = 512;
   final _seen = <String>{};
   HomeNetworkScene? _lastScene;
   String? _epoch;
   List<FastestRouteObservation> recent = const [];
   int peakDownloadBps = 0;
-  int get reroutes => _seen.length;
+  int _fallbacks = 0, _comparisons = 0;
+  int get fallbacks => _fallbacks;
+  int get comparisons => _comparisons;
+  int get reroutes => _fallbacks + _comparisons;
+  int get retainedIdCount => _seen.length;
   bool matchesProducer(String? epoch) => _epoch == epoch;
 
   void clear() {
     _seen.clear();
+    _fallbacks = _comparisons = 0;
     recent = const [];
     peakDownloadBps = 0;
     _lastScene = null;
@@ -53,6 +58,16 @@ class HomeSessionRoutingWins {
         _ => null,
       };
       if (kind == null || decision == null) continue;
+      // Move every visible win to the newest end, including long-lived streams
+      // that overlap many polls. Home requests at most 40 rows per snapshot.
+      if (!_seen.remove(line.id)) {
+        if (kind == FastestRouteObservationKind.fallback) {
+          _fallbacks++;
+        } else {
+          _comparisons++;
+        }
+        if (_seen.length == _idLimit) _seen.remove(_seen.first);
+      }
       _seen.add(line.id);
       final at = row.lastEventAt * 1000;
       final previous = byConnection[line.id];

@@ -1531,11 +1531,7 @@ class NetpilotVpnService : VpnService() {
                         isDeviceIdle = { Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && power.isDeviceIdleMode },
                         scheduler = AndroidUnderlaySelfHealWorker,
                         captureWakeRecovery = {
-                            Mihomo.captureUnderlayRecoverySession()?.let { session ->
-                                AndroidWakeRecoverySession {
-                                    session.prepareWakeRecoveryCutoff()?.let { it::closeStaleConnections }
-                                }
-                            }
+                            Mihomo.captureUnderlayConnectionCutoff()?.let { it::flushPoolsAndCloseStale }
                         },
                         isSessionLive = ::isUnderlaySessionLive,
                         recordEvent = ::recordEvent,

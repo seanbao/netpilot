@@ -71,11 +71,13 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   PageStorageBucket? _recentProblemsBrowseStorage;
   bool _spatialAccess = false;
   int _accessRefresh = 0;
+  HomeRoute? _visibleRoute;
   TargetIdentityView? _focusedTarget;
 
   void _openRecentProblems() {
     setState(() {
       _recentProblemsBrowseStorage = PageStorageBucket();
+      _focusedTarget = null;
     });
     _controller.selectRoute(HomeRoute.activity);
   }
@@ -288,6 +290,11 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         listenable: _controller.presentationChanges,
         builder: (context, _) {
           final state = _controller.state;
+          final route = state.route;
+          if (route == HomeRoute.activity && _visibleRoute != route) {
+            _accessRefresh++;
+          }
+          _visibleRoute = route;
           final recentProblems = _recentProblemsBrowseStorage;
           final presenter = HomePagePresenter(
             controller: _controller,
@@ -311,7 +318,6 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
             enableDevelopmentSampleProfile:
                 widget.enableDevelopmentSampleProfile,
           );
-          final route = state.route;
           final current = presenter.build(context);
           if (!route.isSecondary) _primaryPages[route] = current;
           final page = Stack(fit: StackFit.expand, children: [
@@ -391,7 +397,9 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                     _controller.refreshRuntimeData(force: true, full: true));
               },
               onRouteSelected: (route) {
-                _clearActivitySelection();
+                if (route == HomeRoute.activity && state.route == route) {
+                  _clearActivitySelection();
+                }
                 _controller.selectDestination(route);
               },
               onOpenSettings: () => presenter.openSettings(context),

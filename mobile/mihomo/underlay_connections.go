@@ -35,6 +35,7 @@ type underlayCloseJob struct {
 type UnderlayConnectionCutoff struct {
 	session    *underlaySession
 	generation uint64
+	flushOnce  sync.Once
 	once       sync.Once
 	done       chan struct{}
 	closed     int32
@@ -55,7 +56,7 @@ func CaptureUnderlayConnectionCutoff() *UnderlayConnectionCutoff {
 	if state.tun == nil || state.underlay == nil {
 		return nil
 	}
-	// Android has suspended new physical binds until this generation is published.
+	// Dials starting after this point belong to the new generation.
 	return &UnderlayConnectionCutoff{session: state.underlay, generation: statistic.AdvanceUnderlayGeneration()}
 }
 
@@ -87,6 +88,28 @@ func (owner *UnderlayRecoverySession) PrepareWakeRecoveryCutoff() *UnderlayConne
 	if !owner.session.current() {
 		return nil
 	}
+	flushWakeTransportPools()
+	return &UnderlayConnectionCutoff{session: owner.session, generation: statistic.AdvanceUnderlayGeneration()}
+}
+
+// FlushPoolsAndCloseStale runs on the wake worker. Retries share the broadcast's
+// generation and its single pool flush, even if closing tracked sockets times out.
+func (c *UnderlayConnectionCutoff) FlushPoolsAndCloseStale() (int32, error) {
+	if c == nil {
+		return 0, errUnderlayRetired
+	}
+	c.flushOnce.Do(func() {
+		operations.Lock()
+		defer operations.Unlock()
+		if c.session.current() {
+			flushWakeTransportPools()
+		}
+	})
+	return c.CloseStaleConnections()
+}
+
+// Caller holds operations to serialize with configuration changes and TUN retirement.
+func flushWakeTransportPools() {
 	mdns.FlushCacheWithDefaultResolver()
 	closeIdlePool(http.DefaultTransport)
 	closeIdlePool(mhttp.DefaultTransport)
@@ -108,7 +131,6 @@ func (owner *UnderlayRecoverySession) PrepareWakeRecoveryCutoff() *UnderlayConne
 			resetProxy(p)
 		}
 	}
-	return &UnderlayConnectionCutoff{session: owner.session, generation: statistic.AdvanceUnderlayGeneration()}
 }
 
 // Only use reusable pool operations. Closing a ProxyAdapter retires the adapter.

@@ -233,9 +233,11 @@ Future<T?> showHomeNetworkInspectionSheet<T>(
   BoxConstraints? constraints,
   String? barrierLabel,
   Color? backgroundColor,
-}) {
+  bool waitForDismissal = false,
+}) async {
   final controls = ConnectionControlsScope.maybeOf(context);
-  return showModalBottomSheet<T>(
+  ModalRoute<dynamic>? sheet;
+  final result = await showModalBottomSheet<T>(
     context: context,
     barrierLabel: barrierLabel,
     useSafeArea: true,
@@ -250,20 +252,25 @@ Future<T?> showHomeNetworkInspectionSheet<T>(
     sheetAnimationStyle: ExperienceMotion.inspection(context) == Duration.zero
         ? AnimationStyle.noAnimation
         : null,
-    builder: (context) => Column(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        const _InspectionGrip(),
-        Flexible(
-          child: connectionAwareBottomSheet(
-            context,
-            controlsBuilder: controls,
-            child: builder(context),
+    builder: (context) {
+      if (waitForDismissal) sheet = ModalRoute.of(context);
+      return Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          const _InspectionGrip(),
+          Flexible(
+            child: connectionAwareBottomSheet(
+              context,
+              controlsBuilder: controls,
+              child: builder(context),
+            ),
           ),
-        ),
-      ],
-    ),
+        ],
+      );
+    },
   );
+  if (result != null && waitForDismissal) await sheet?.completed;
+  return result;
 }
 
 Future<void> showAutopilotImpactSheet(
