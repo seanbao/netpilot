@@ -262,8 +262,10 @@ String _tunStatus(DesktopProxySnapshot event, bool zh) {
   return zh ? '当前模式：本地代理 · $readiness' : 'Mode: Local proxy · $readiness';
 }
 
+const _packagedLinuxDaemon = '/opt/netpilot/netpilot-desktopd';
+
 String _linuxTunCommand(String? verifiedPath) {
-  final path = verifiedPath ?? '/opt/netpilot/netpilot-desktopd';
+  final path = verifiedPath ?? _packagedLinuxDaemon;
   final quoted = path.replaceAll("'", r"'\''");
   return "sudo setcap cap_net_admin=ep '$quoted'";
 }
@@ -312,6 +314,37 @@ class _DesktopProxyTileState extends State<DesktopProxyTile> {
       _feedback(_tunElevationHint(zh, TargetPlatform.windows, null));
     } catch (_) {
       _feedback(zh ? '无法以管理员身份重启' : 'Could not restart as Administrator');
+    } finally {
+      if (mounted) setState(() => _changing = false);
+    }
+  }
+
+  Future<void> _grantTun(
+      DesktopWindowChannel window, DesktopProxyController host) async {
+    final zh = context.t.isZh;
+    if (host.verifiedDaemonPath != _packagedLinuxDaemon || _changing) return;
+    setState(() => _changing = true);
+    try {
+      final granted = await window.grantTunPermission();
+      if (!mounted) return;
+      if (!granted) {
+        _feedback(zh ? 'TUN 授权已取消' : 'TUN permission request cancelled');
+        return;
+      }
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(SnackBar(
+          content: Text(zh
+              ? 'TUN 权限已授予。请退出并重新打开 NetPilot 以应用权限。'
+              : 'TUN permission granted. Quit and reopen NetPilot to apply it.'),
+          action: SnackBarAction(
+              label: zh ? '退出' : 'Quit',
+              onPressed: () => unawaited(window.requestQuit())),
+        ));
+    } catch (_) {
+      _feedback(zh
+          ? '未能授予 TUN 权限，可使用下方命令。'
+          : 'Could not grant TUN permission. You can use the command below.');
     } finally {
       if (mounted) setState(() => _changing = false);
     }
@@ -529,7 +562,48 @@ class _DesktopProxyTileState extends State<DesktopProxyTile> {
                       ? (value) => _setTun(transport!, value)
                       : null,
                 ),
+              if (t.desktopPlatform == TargetPlatform.linux &&
+                  event?.tunActive == true &&
+                  event?.tunDnsWarning?.trim().isNotEmpty == true &&
+                  issue == null &&
+                  !state.hasError)
+                Container(
+                  key: const Key('desktop-tun-dns-warning'),
+                  padding: const EdgeInsets.all(NetPilotSpacing.sm),
+                  color: colors.errorContainer,
+                  child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Icon(Icons.warning_amber_rounded,
+                            size: 18, color: colors.onErrorContainer),
+                        const SizedBox(width: NetPilotSpacing.sm),
+                        Expanded(
+                            child: Text(
+                                zh
+                                    ? 'systemd-resolved 未确认 TUN DNS 路由。查询仍可能使用系统 DNS。请安装 .deb 中的 Polkit 规则，或请管理员配置 TUN DNS。'
+                                    : 'systemd-resolved did not confirm TUN DNS routing. Queries may still use your system DNS. Install the .deb Polkit rule or ask an administrator to configure TUN DNS.',
+                                style: styles.bodySmall?.copyWith(
+                                    color: colors.onErrorContainer))),
+                      ]),
+                ),
               if (permissionCommand != null) ...[
+                if (scope?.window != null &&
+                    transport?.verifiedDaemonPath == _packagedLinuxDaemon)
+                  FutureBuilder<bool>(
+                    future: scope!.window!.tunGrantAvailable,
+                    builder: (_, result) => result.data == true
+                        ? TextButton.icon(
+                            key: const Key('desktop-grant-tun'),
+                            icon: const Icon(
+                                Icons.admin_panel_settings_outlined,
+                                size: 18),
+                            label: Text(
+                                zh ? '一键授权 TUN 权限' : 'Grant TUN permission'),
+                            onPressed: _changing
+                                ? null
+                                : () => _grantTun(scope.window!, transport!))
+                        : const SizedBox.shrink(),
+                  ),
                 Row(children: [
                   Expanded(
                       child: SingleChildScrollView(

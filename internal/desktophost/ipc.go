@@ -415,6 +415,7 @@ type connectionSample struct {
 }
 type desktopEvent struct {
 	tunCapability
+	tunDNSStatus
 	Type            string             `json:"type"`
 	Status          json.RawMessage    `json:"status"`
 	Mixed           string             `json:"mixed_proxy,omitempty"`
@@ -441,6 +442,9 @@ func (h *Coordinator) event() (desktopEvent, <-chan struct{}) {
 	if e := &h.engine; e.in != nil {
 		event.Mixed = e.in.listener.Address()
 		event.TUN = e.tun != nil
+		if e.tun != nil {
+			event.tunDNSStatus = e.tun.dns
+		}
 		event.Owner = e.epoch
 		event.SystemProxy = e.options.SystemProxy
 		event.Upload, event.Download = statistic.DefaultManager.Total()

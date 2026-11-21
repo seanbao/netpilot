@@ -104,6 +104,8 @@ class _Proxy implements DesktopProxyController {
       bool tunActive = false,
       bool tunEnabled = false,
       bool? tunAvailable = false,
+      String? tunDnsWarning,
+      bool? tunDnsConfigured,
       this.verifiedDaemonPath,
       String? tunReason = 'requires_elevation'})
       : latestSnapshot = DesktopProxySnapshot.decode(
@@ -116,6 +118,8 @@ class _Proxy implements DesktopProxyController {
           'system_proxy_available': true,
           'tun_active': tunActive,
           'tun_enabled': tunEnabled,
+          if (tunDnsWarning != null) 'tun_dns_warning': tunDnsWarning,
+          if (tunDnsConfigured != null) 'tun_dns_configured': tunDnsConfigured,
           if (tunAvailable != null) 'tun_available': tunAvailable,
           if (tunReason != null) 'tun_reason': tunReason,
           'owner_epoch': 'session',
@@ -1377,6 +1381,120 @@ void main() {
     await tester.pumpAndSettle();
     expect(proxy.enabled, isFalse);
   });
+
+  for (final language in AppLanguage.values) {
+    testWidgets(
+        'Linux packaged TUN grant and command fallback in ${language.name}',
+        (tester) async {
+      const packaged = '/opt/netpilot/netpilot-desktopd';
+      const channel = MethodChannel('test/linux-tun');
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      final grant = find.text(
+          language == AppLanguage.zh ? '一键授权 TUN 权限' : 'Grant TUN permission');
+      final copy = find.byKey(const Key('desktop-tun-copy-command'));
+      final calls = <String>[];
+      bool available = true;
+      bool consent = false;
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        calls.add(call.method);
+        expect(call.arguments, isNull);
+        if (call.method == 'canGrantTunPermission') return available;
+        expect(call.method, 'grantTunPermission');
+        return consent;
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+      Future<void> show(_Proxy proxy) async {
+        final window = DesktopWindowChannel(
+            transport: const DesktopWindowTransport(name: 'test/linux-tun'));
+        addTearDown(window.dispose);
+        await tester.pumpWidget(_app(
+            DesktopProxyScope(
+                transport: proxy,
+                window: window,
+                child: DesktopProxyTile(key: ObjectKey(proxy))),
+            TargetPlatform.linux,
+            language: language));
+        await tester.pumpAndSettle();
+      }
+
+      await show(_Proxy(verifiedDaemonPath: '/tmp/dev/netpilot-desktopd'));
+      expect(grant, findsNothing);
+      expect(copy, findsOneWidget);
+      expect(calls, isEmpty);
+      available = false;
+      await show(_Proxy(verifiedDaemonPath: packaged));
+      expect(grant, findsNothing);
+      expect(copy, findsOneWidget);
+      expect(calls, ['canGrantTunPermission']);
+      available = true;
+      await show(_Proxy(
+          verifiedDaemonPath: packaged,
+          tunAvailable: true,
+          tunReason: 'ready'));
+      expect(grant, findsNothing);
+      expect(copy, findsNothing);
+      await show(_Proxy(verifiedDaemonPath: packaged));
+      expect(grant, findsOneWidget);
+      expect(tester.getCenter(grant).dy, lessThan(tester.getCenter(copy).dy));
+      await tester.tap(grant);
+      await tester.pumpAndSettle();
+      expect(
+          find.text(language == AppLanguage.zh
+              ? 'TUN 授权已取消'
+              : 'TUN permission request cancelled'),
+          findsOneWidget);
+      consent = true;
+      await tester.tap(grant);
+      await tester.pumpAndSettle();
+      expect(
+          find.textContaining(language == AppLanguage.zh
+              ? '退出并重新打开 NetPilot'
+              : 'Quit and reopen NetPilot'),
+          findsOneWidget);
+      expect(calls.where((name) => name == 'grantTunPermission'), hasLength(2));
+    });
+
+    testWidgets('Linux active TUN DNS warning in ${language.name}',
+        (tester) async {
+      final banner = find.byKey(const Key('desktop-tun-dns-warning'));
+      Future<void> show(TargetPlatform platform,
+          {bool active = true, String? warning}) async {
+        final host = _Proxy(
+            tunAvailable: true,
+            tunReason: 'ready',
+            tunActive: active,
+            tunEnabled: active,
+            tunDnsWarning: warning,
+            tunDnsConfigured: warning == null ? null : false);
+        expect(host.latestSnapshot.tunDnsWarning, warning);
+        expect(host.latestSnapshot.tunDnsConfigured,
+            warning == null ? null : false);
+        await tester.pumpWidget(_app(
+            DesktopProxyScope(
+                transport: host, child: DesktopProxyTile(key: ObjectKey(host))),
+            platform,
+            language: language));
+        await tester.pumpAndSettle();
+      }
+
+      const denied = 'Interactive authentication required';
+      await show(TargetPlatform.linux);
+      expect(banner, findsNothing);
+      await show(TargetPlatform.linux, active: false, warning: denied);
+      expect(banner, findsNothing);
+      await show(TargetPlatform.windows, warning: denied);
+      expect(banner, findsNothing);
+      await show(TargetPlatform.linux, warning: denied);
+      expect(
+          find.descendant(
+              of: banner,
+              matching: find.textContaining(language == AppLanguage.zh
+                  ? '查询仍可能使用系统 DNS'
+                  : 'Queries may still use your system DNS')),
+          findsOneWidget);
+    });
+  }
 
   for (final platform in [TargetPlatform.linux, TargetPlatform.windows]) {
     testWidgets('$platform TUN preference, elevation guidance and text scaling',

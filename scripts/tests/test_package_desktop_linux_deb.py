@@ -1,6 +1,11 @@
+import io
+import re
+import shutil
 import subprocess
+import tarfile
 import tempfile
 import unittest
+import xml.etree.ElementTree as ET
 from pathlib import Path
 from unittest.mock import patch
 
@@ -50,3 +55,53 @@ class DesktopPackageTest(unittest.TestCase):
         runner.write_bytes(b"\0app.netpilot.desktop\0")
         with self.assertRaises(ValueError):
             deb.launcher_filename(runner)
+
+    @unittest.skipUnless(shutil.which("dpkg-deb"), "Debian packaging tools required")
+    def test_packaged_tun_permissions(self):
+        deb.install_tun_permissions(self.root)
+        control = self.root / "DEBIAN"
+        control.mkdir()
+        (control / "control").write_text("Package: netpilot\nVersion: 1\nArchitecture: all\n"
+                                        "Maintainer: NetPilot contributors\nDescription: Test fixture\n")
+        archive = self.work / "test.deb"
+        subprocess.run(["dpkg-deb", "--root-owner-group", "--build", self.root, archive],
+                       capture_output=True, check=True)
+        payload = subprocess.check_output(["dpkg-deb", "--fsys-tarfile", archive])
+        with tarfile.open(fileobj=io.BytesIO(payload)) as tar:
+            for name, mode in ((deb.TUN_HELPER, 0o755), (deb.TUN_POLICY, 0o644), (deb.RESOLVED_RULE, 0o644)):
+                entry = tar.getmember(f"./{name}")
+                self.assertTrue(entry.isfile())
+                self.assertEqual((entry.uid, entry.gid, entry.mode), (0, 0, mode))
+            policy = ET.fromstring(tar.extractfile(f"./{deb.TUN_POLICY}").read())
+            rules = tar.extractfile(f"./{deb.RESOLVED_RULE}").read().decode()
+        action, = policy.findall("action")
+        self.assertEqual(action.attrib["id"], "app.netpilot.desktop.grant-tun")
+        annotation, = action.findall("annotate")
+        self.assertEqual((annotation.attrib["key"], annotation.text),
+                         ("org.freedesktop.policykit.exec.path", "/opt/netpilot/netpilot-grant-tun"))
+        self.assertEqual({n.tag: n.text for n in action.find("defaults")},
+                         dict(allow_any="no", allow_inactive="no", allow_active="auth_admin_keep"))
+        self.assertIn("if (subject.local && subject.active)", rules)
+        self.assertIn("switch (action.id)", rules)
+        self.assertEqual(re.findall(r'case "(.*?)":', rules), [
+            "org.freedesktop.resolve1.set-dns-servers", "org.freedesktop.resolve1.set-domains",
+            "org.freedesktop.resolve1.set-default-route", "org.freedesktop.resolve1.revert"])
+        self.assertNotIn("default:", rules)
+        self.assertEqual(rules.count("polkit.Result.YES"), 1)
+
+    @unittest.skipUnless(Path("/bin/sh").is_file(), "POSIX shell required")
+    def test_helper_accepts_no_arguments_or_environment_target(self):
+        deb.install_tun_permissions(self.root)
+        helper = self.root / deb.TUN_HELPER
+        subprocess.run(["/bin/sh", "-n", helper], check=True)
+        marker = self.work / "unexpected-execution"
+        for args in (["--help"], ["/tmp/other-daemon"], ["cap_sys_admin=ep", str(marker)]):
+            result = subprocess.run([helper, *args], env={"PATH": str(self.work),
+                                    "NETPILOT_DESKTOPD_BIN": str(marker)}, capture_output=True)
+            self.assertEqual(result.returncode, 2)
+        self.assertFalse(marker.exists())
+        script = helper.read_text()
+        self.assertIn("daemon=/opt/netpilot/netpilot-desktopd\n", script)
+        self.assertIn('-P "$daemon" -maxdepth 0 -type f -uid 0 -links 1 -perm 0755', script)
+        self.assertEqual(script.splitlines()[-1], 'exec /usr/bin/env -i /usr/sbin/setcap cap_net_admin=ep "$daemon"')
+        self.assertNotRegex(script, r'\$[1-9@*]|\$\{|\beval\b')

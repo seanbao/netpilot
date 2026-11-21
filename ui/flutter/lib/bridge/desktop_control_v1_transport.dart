@@ -61,7 +61,9 @@ final class DesktopProxySnapshot {
       this.telemetry,
       this.tunReadiness,
       this.tunEnabled,
-      this.tunActive);
+      this.tunActive,
+      this.tunDnsConfigured,
+      this.tunDnsWarning);
   final String? mixedProxy;
   final bool systemProxyActive;
   final bool systemProxyAvailable;
@@ -75,6 +77,8 @@ final class DesktopProxySnapshot {
   final DesktopTunReadiness tunReadiness;
   final bool tunEnabled;
   final bool tunActive;
+  final bool? tunDnsConfigured;
+  final String? tunDnsWarning;
 
   static DesktopProxySnapshot decode(Uint8List bytes,
       {DesktopProxySnapshot? previous, int? capturedMs}) {
@@ -83,6 +87,10 @@ final class DesktopProxySnapshot {
         event['type'] != 'snapshot' ||
         event['status'] is! Map ||
         (event.containsKey('tun_enabled') && event['tun_enabled'] is! bool) ||
+        (event['tun_dns_configured'] != null &&
+            event['tun_dns_configured'] is! bool) ||
+        (event['tun_dns_warning'] != null &&
+            event['tun_dns_warning'] is! String) ||
         event['system_proxy_active'] is! bool) {
       throw const FormatException('Invalid desktop event snapshot');
     }
@@ -179,7 +187,9 @@ final class DesktopProxySnapshot {
         ),
         DesktopTunReadiness.fromRecord(event),
         event['tun_enabled'] == true,
-        event['tun_active'] == true);
+        event['tun_active'] == true,
+        event['tun_dns_configured'] as bool?,
+        event['tun_dns_warning'] as String?);
   }
 }
 

@@ -160,6 +160,17 @@ class DesktopWindowTransport {
     await _invoke('showWindow');
   }
 
+  Future<bool> canGrantTunPermission() async {
+    final reply = await _send('canGrantTunPermission');
+    return reply != null && _codec.decodeEnvelope(reply) == true;
+  }
+
+  Future<bool> grantTunPermission() async {
+    final reply = await _send('grantTunPermission');
+    if (reply == null) throw StateError('Packaged TUN helper unavailable');
+    return _codec.decodeEnvelope(reply) as bool;
+  }
+
   Future<WindowsLaunchPolicy> windowsLaunchPolicy() async {
     final reply = await _send('windowsLaunchPolicy');
     final policy = reply == null ? null : _codec.decodeEnvelope(reply);

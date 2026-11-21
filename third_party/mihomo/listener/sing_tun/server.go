@@ -404,6 +404,7 @@ func NewWithStartupGate(options LC.Tun, tunnel C.Tunnel, gate *StartupDispatchGa
 
 	tunOptions := tun.Options{
 		Name:                                  tunName,
+		Logger:                                log.SingLogger,
 		MTU:                                   tunMTU,
 		GSO:                                   options.GSO,
 		Inet4Address:                          options.Inet4Address,
@@ -730,6 +731,13 @@ func (l *Listener) closeResources() error {
 
 func (l *Listener) Config() LC.Tun {
 	return l.options
+}
+
+func (l *Listener) SystemdResolvedError() error {
+	if link, ok := l.tunIf.(interface{ SystemdResolvedError() error }); ok {
+		return link.SystemdResolvedError()
+	}
+	return nil
 }
 
 func (l *Listener) Address() string {

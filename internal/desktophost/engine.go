@@ -31,7 +31,17 @@ import (
 
 type tunAdapter interface {
 	Readiness() tunCapability
-	Open(LC.Tun) (io.Closer, error)
+	Open(context.Context, LC.Tun) (*tunDevice, error)
+}
+
+type tunDNSStatus struct {
+	TUNDNSConfigured *bool  `json:"tun_dns_configured,omitempty"`
+	TUNDNSWarning    string `json:"tun_dns_warning,omitempty"`
+}
+
+type tunDevice struct {
+	io.Closer
+	dns tunDNSStatus
 }
 
 type tunCapability struct {
@@ -59,12 +69,12 @@ func newWindowsTUNProbe(checkDLL func() error) func(uint32, bool) tunCapability 
 
 type nativeTun struct{}
 
-func (nativeTun) Open(t LC.Tun) (io.Closer, error) {
+func (nativeTun) Open(ctx context.Context, t LC.Tun) (*tunDevice, error) {
 	l, err := sing_tun.New(t, tunnel.Tunnel)
 	if err != nil {
 		return nil, err
 	}
-	return l, nil
+	return &tunDevice{l, platformTunDNS(ctx, t.Device, l.SystemdResolvedError())}, nil
 }
 
 type engine struct {
@@ -72,7 +82,7 @@ type engine struct {
 	tunAdapter                  tunAdapter
 	proxy                       systemProxy
 	in                          *ingress
-	tun                         io.Closer
+	tun                         *tunDevice
 	loaded                      bool
 	profile, epoch              string
 	applied                     *pb.TunnelArtifactIdentity
@@ -278,7 +288,7 @@ func (h *Coordinator) applyDesktopArtifact(ctx context.Context, id string, smart
 // listener uses that same tunnel and owns only its device, routes and monitors.
 func (e *engine) openTUN(ctx context.Context) error {
 	c := buildCapability()
-	device, err := e.tunAdapter.Open(LC.Tun{
+	device, err := e.tunAdapter.Open(ctx, LC.Tun{
 		Enable: true, Stack: C.TunSystem, Device: "NetPilot", MTU: c.Tun.Mtu,
 		AutoRoute: c.Tun.GetAutoRoute(), StrictRoute: c.Tun.GetStrictRoute(),
 		AutoDetectInterface: c.GetRouteAutoDetectInterface(),

@@ -8,7 +8,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -67,7 +66,7 @@ func TestWindowsTUNReadinessDoesNotRetryRejectedDLL(t *testing.T) {
 func (unavailableTun) Readiness() tunCapability {
 	return tunCapability{TUNReason: "requires_elevation"}
 }
-func (u unavailableTun) Open(LC.Tun) (io.Closer, error) {
+func (u unavailableTun) Open(context.Context, LC.Tun) (*tunDevice, error) {
 	u.t.Fatal("attempted to open a privileged adapter despite missing capabilities")
 	return nil, nil
 }
@@ -94,6 +93,7 @@ type testTun struct {
 	closes   int
 	fail     bool
 	closeErr error
+	dns      tunDNSStatus
 }
 
 type openingTun struct {
@@ -103,11 +103,11 @@ type openingTun struct {
 	routed  bool
 }
 
-func (d *openingTun) Open(config LC.Tun) (io.Closer, error) {
+func (d *openingTun) Open(_ context.Context, config LC.Tun) (*tunDevice, error) {
 	d.routed = config.AutoRoute
 	close(d.opened)
 	<-d.release
-	return d, nil
+	return &tunDevice{d, d.dns}, nil
 }
 
 func (d *openingTun) Close() error {
@@ -155,12 +155,12 @@ func TestAbandonedTUNRollsBackAfterOpen(t *testing.T) {
 
 func (t *testTun) Readiness() tunCapability { return t.tunCapability }
 func (t *testTun) Close() error             { t.closes++; return t.closeErr }
-func (t *testTun) Open(config LC.Tun) (io.Closer, error) {
+func (t *testTun) Open(_ context.Context, config LC.Tun) (*tunDevice, error) {
 	t.configs = append(t.configs, config)
 	if t.fail {
 		return nil, errors.New("fixture open error")
 	}
-	return t, nil
+	return &tunDevice{t, t.dns}, nil
 }
 
 func TestAbandonedTUNRequestCannotChangeRoutes(t *testing.T) {

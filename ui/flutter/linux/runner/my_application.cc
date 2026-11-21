@@ -402,6 +402,58 @@ static bool read_tray_state(FlValue* args, TrayState* state,
          bool_field("closeToTrayEnabled", *close_to_tray);
 }
 
+static constexpr char kGrantTun[] = "/opt/netpilot/netpilot-grant-tun";
+static constexpr char kPkexec[] = "/usr/bin/pkexec";
+
+static bool protected_entry(const char* path, mode_t type) {
+  struct stat info;
+  return lstat(path, &info) == 0 && (info.st_mode & S_IFMT) == type &&
+         info.st_uid == 0 && (info.st_mode & 0022) == 0 &&
+         access(path, X_OK) == 0;
+}
+
+static bool tun_grant_available() {
+  g_autofree gchar* running = g_file_read_link("/proc/self/exe", nullptr);
+  return g_strcmp0(running, "/opt/netpilot/netpilot") == 0 &&
+         protected_entry("/opt", S_IFDIR) &&
+         protected_entry("/opt/netpilot", S_IFDIR) &&
+         protected_entry("/opt/netpilot/netpilot", S_IFREG) &&
+         protected_entry("/opt/netpilot/netpilot-desktopd", S_IFREG) &&
+         protected_entry(kGrantTun, S_IFREG) && protected_entry(kPkexec, S_IFREG);
+}
+
+static void tun_grant_finished(GObject* source, GAsyncResult* result,
+                               gpointer data) {
+  g_autoptr(FlMethodCall) call = FL_METHOD_CALL(data);
+  auto* child = G_SUBPROCESS(source);
+  if (g_subprocess_wait_finish(child, result, nullptr) &&
+      g_subprocess_get_if_exited(child)) {
+    const int status = g_subprocess_get_exit_status(child);
+    if (status == 0 || status == 126) {  // pkexec returns 126 on cancellation.
+      g_autoptr(FlValue) granted = fl_value_new_bool(status == 0);
+      fl_method_call_respond_success(call, granted, nullptr);
+      return;
+    }
+  }
+  fl_method_call_respond_error(call, "grant_failed", "TUN permission grant failed",
+                               nullptr, nullptr);
+}
+
+static void grant_tun_permission(FlMethodCall* call) {
+  g_autoptr(GSubprocess) child = nullptr;
+  if (tun_grant_available()) {
+    child = g_subprocess_new(G_SUBPROCESS_FLAGS_NONE, nullptr, kPkexec, kGrantTun,
+                             nullptr);
+  }
+  if (!child) {
+    fl_method_call_respond_error(call, "grant_unavailable",
+                                 "Packaged TUN permission helper unavailable",
+                                 nullptr, nullptr);
+    return;
+  }
+  g_subprocess_wait_async(child, nullptr, tun_grant_finished, g_object_ref(call));
+}
+
 static void window_method(FlMethodChannel*, FlMethodCall* call, gpointer data) {
   auto* self = MY_APPLICATION(data);
   const gchar* name = fl_method_call_get_name(call);
@@ -424,6 +476,11 @@ static void window_method(FlMethodChannel*, FlMethodCall* call, gpointer data) {
       tray_action(G_APPLICATION(self), "quit");
     }
     forward_handoffs(self);
+  } else if (g_str_equal(name, "canGrantTunPermission")) {
+    g_autoptr(FlValue) available = fl_value_new_bool(tun_grant_available());
+    fl_method_call_respond_success(call, available, nullptr);
+  } else if (g_str_equal(name, "grantTunPermission")) {
+    grant_tun_permission(call);
   } else if (g_str_equal(name, "pickFile") || g_str_equal(name, "saveFile")) {
     choose_file(self, call, g_str_equal(name, "saveFile"));
   } else if (g_str_equal(name, "showWindow")) {

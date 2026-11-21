@@ -11,6 +11,9 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[1]
 FLUTTER = ROOT / "ui/flutter"
 OUTPUT = ROOT / "build"
+TUN_HELPER = "opt/netpilot/netpilot-grant-tun"
+TUN_POLICY = "usr/share/polkit-1/actions/app.netpilot.desktop.policy"
+RESOLVED_RULE = "usr/share/polkit-1/rules.d/50-netpilot-resolved.rules"
 LAUNCHER = """[Desktop Entry]
 Type=Application
 Name=NetPilot
@@ -35,6 +38,67 @@ case "$1" in
         ;;
 esac
 """
+
+# Every pathname is fixed. Root-owned, non-writable parent directories keep the
+# validated inode out of a desktop user's control between inspection and setcap.
+GRANT_TUN = """#!/bin/sh
+set -eu
+[ "$#" -eq 0 ] || exit 2
+export LC_ALL=C
+for dir in /opt /opt/netpilot; do
+    [ "$(/usr/bin/find -P "$dir" -maxdepth 0 -type d -uid 0 ! -perm /022 -print)" = "$dir" ] || exit 1
+done
+daemon=/opt/netpilot/netpilot-desktopd
+[ "$(/usr/bin/find -P "$daemon" -maxdepth 0 -type f -uid 0 -links 1 -perm 0755 -print)" = "$daemon" ] || exit 1
+[ "$(/usr/bin/od -An -tx1 -N4 "$daemon")" = ' 7f 45 4c 46' ] || exit 1
+exec /usr/bin/env -i /usr/sbin/setcap cap_net_admin=ep "$daemon"
+"""
+
+GRANT_POLICY = """<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE policyconfig PUBLIC "-//freedesktop//DTD PolicyKit Policy Configuration 1.0//EN"
+ "https://www.freedesktop.org/standards/PolicyKit/1/policyconfig.dtd">
+<policyconfig>
+  <action id="app.netpilot.desktop.grant-tun">
+    <description>Grant TUN permission to the installed NetPilot daemon</description>
+    <description xml:lang="zh_CN">授予已安装的 NetPilot 服务 TUN 权限</description>
+    <message>Administrator authentication is required to grant NetPilot TUN permission.</message>
+    <message xml:lang="zh_CN">授予 NetPilot TUN 权限需要管理员认证。</message>
+    <defaults>
+      <allow_any>no</allow_any>
+      <allow_inactive>no</allow_inactive>
+      <allow_active>auth_admin_keep</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/opt/netpilot/netpilot-grant-tun</annotate>
+  </action>
+</policyconfig>
+"""
+
+RESOLVED_RULES = """// resolved validates the requested link and checks the caller's CAP_NET_ADMIN
+// or the corresponding Polkit action. It supplies no interface name/index to
+// Polkit. These four operations therefore apply to any link resolved allows
+// this session to configure.
+polkit.addRule(function(action, subject) {
+    if (subject.local && subject.active) {
+        switch (action.id) {
+        case "org.freedesktop.resolve1.set-dns-servers":
+        case "org.freedesktop.resolve1.set-domains":
+        case "org.freedesktop.resolve1.set-default-route":
+        case "org.freedesktop.resolve1.revert":
+            return polkit.Result.YES;
+        }
+    }
+});
+"""
+
+
+def install_tun_permissions(root: Path) -> None:
+    for name, content, mode in ((TUN_HELPER, GRANT_TUN, 0o755), (TUN_POLICY, GRANT_POLICY, 0o644),
+                                (RESOLVED_RULE, RESOLVED_RULES, 0o644)):
+        path = root / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with path.open("x", encoding="utf-8") as dest:
+            dest.write(content)
+        path.chmod(mode)
 
 
 def require_versioned_dependencies(depends: str) -> None:
@@ -97,6 +161,7 @@ def main() -> None:
         work = Path(temp)
         root = work / "debian/netpilot"
         shutil.copytree(bundle, root / "opt/netpilot", symlinks=True)
+        install_tun_permissions(root)
         binaries = root / "usr/bin"
         binaries.mkdir(parents=True)
         (binaries / "netpilot").symlink_to("/opt/netpilot/netpilot")
@@ -111,17 +176,17 @@ def main() -> None:
         shutil.copyfile(bundle / "data/netpilot.png", icon)
         control = root / "DEBIAN/control"
         control.parent.mkdir()
-        depends = binary_dependencies(work, root)
+        depends = f"{binary_dependencies(work, root)}, libcap2-bin"
         control.write_text(
             f"Package: netpilot\nVersion: {version}\nArchitecture: amd64\n"
             "Section: net\nPriority: optional\nMaintainer: NetPilot contributors\n"
             f"Depends: {depends}\n"
-            "Recommends: dconf-cli, zenity | kdialog\n"
+            "Recommends: dconf-cli, zenity | kdialog, pkexec | policykit-1\n"
             "Description: NetPilot desktop proxy and routing diagnostics\n"
         )
         for hook in ("postinst", "postrm"):
             (control.parent / hook).write_text(CACHE_REFRESH)
-        executable_paths = {"opt/netpilot/netpilot", "opt/netpilot/netpilot-desktopd",
+        executable_paths = {"opt/netpilot/netpilot", "opt/netpilot/netpilot-desktopd", TUN_HELPER,
                             "DEBIAN/postinst", "DEBIAN/postrm"}
         # The build user's umask and bundle permissions must not be inherited by /opt or /usr.
         root.chmod(0o755)
@@ -156,7 +221,7 @@ def main() -> None:
             if script.stat().st_mode & 0o7777 != 0o755 or script.read_text() != CACHE_REFRESH:
                 raise ValueError(f"Invalid maintainer script: {hook}")
             subprocess.run(["sh", "-n", script], check=True)
-        for path in ("opt/netpilot/netpilot", "opt/netpilot/netpilot-desktopd", "usr/bin/netpilot -> /opt/netpilot/netpilot",
+        for path in (TUN_HELPER, TUN_POLICY, RESOLVED_RULE, "opt/netpilot/netpilot", "opt/netpilot/netpilot-desktopd", "usr/bin/netpilot -> /opt/netpilot/netpilot",
                      str(desktop.relative_to(root)), str(service.relative_to(root)), str(icon.relative_to(root))):
             if f"./{path}\n" not in listing:
                 raise ValueError(f"Missing package entry: {path}")

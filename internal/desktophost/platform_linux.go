@@ -387,17 +387,16 @@ func peerHasUID(c net.Conn, uid uint32) bool {
 	return err == nil && cred != nil && cred.Uid == uid
 }
 func (nativeTun) Readiness() tunCapability {
-	fd, err := unix.Open("/dev/net/tun", unix.O_RDWR|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
-	if errors.Is(err, os.ErrPermission) {
-		return tunCapability{TUNReason: "requires_elevation"}
-	}
-	if err != nil {
+	fd, openErr := unix.Open("/dev/net/tun", unix.O_RDWR|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
+	if openErr != nil && !errors.Is(openErr, os.ErrPermission) {
 		return tunCapability{TUNReason: "device_unavailable"}
 	}
-	defer unix.Close(fd)
-	flags, err := unix.IoctlGetInt(fd, unix.TUNGETFEATURES)
-	if err != nil || flags&unix.IFF_TUN == 0 {
-		return tunCapability{TUNReason: "device_unavailable"}
+	if openErr == nil {
+		defer unix.Close(fd)
+		flags, err := unix.IoctlGetInt(fd, unix.TUNGETFEATURES)
+		if err != nil || flags&unix.IFF_TUN == 0 {
+			return tunCapability{TUNReason: "device_unavailable"}
+		}
 	}
 	h := unix.CapUserHeader{Version: unix.LINUX_CAPABILITY_VERSION_3}
 	var caps [2]unix.CapUserData
@@ -406,6 +405,10 @@ func (nativeTun) Readiness() tunCapability {
 	}
 	if caps[0].Effective&(1<<unix.CAP_NET_ADMIN) == 0 {
 		return tunCapability{TUNReason: "requires_elevation"}
+	}
+	// A second setcap cannot grant access to a restricted device node.
+	if openErr != nil {
+		return tunCapability{TUNReason: "device_unavailable"}
 	}
 	return tunCapability{TUNAvailable: true, TUNReason: "ready"}
 }

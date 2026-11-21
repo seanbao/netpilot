@@ -155,6 +155,10 @@ class DesktopWindowChannel {
 
   late final Stream<AndroidLaunchDelivery> launchHandoffs = _readHandoffs();
 
+  // The native runner checks the package again immediately before invoking pkexec.
+  late final Future<bool> tunGrantAvailable = transport.canGrantTunPermission();
+  Future<bool> grantTunPermission() => transport.grantTunPermission();
+
   Stream<AndroidLaunchDelivery> _readHandoffs() async* {
     while (!_disposed) {
       if (_pending.isEmpty) {
