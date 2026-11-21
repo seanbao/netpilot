@@ -133,8 +133,10 @@ class _ProfileLifecyclePageState extends State<ProfileLifecyclePage>
   NetPilotMutationHandle? _pendingHandle;
   final _importName = _SubscriptionImportController();
   final _importUrl = _SubscriptionImportController();
+  late TextEditingValue _previousImportUrl;
   bool _importUrlWasEdited = false;
-  ({String url, String host})? _clipboardSubscription;
+  bool _importLinkUnwrapped = false;
+  SubscriptionPrefillCandidate? _clipboardSubscription;
   bool _importTrustedLanHttps = false;
   bool _scanningSubscriptionQr = false;
   String? _createdProfileName;
@@ -174,6 +176,8 @@ class _ProfileLifecyclePageState extends State<ProfileLifecyclePage>
       _importUrl.text = initialSubscription.url;
       _importName.text = initialSubscription.name ?? '';
     }
+    _previousImportUrl = _importUrl.value;
+    _importUrl.addListener(_onImportUrlEdit);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
       _initialLoadScheduled = false;
@@ -190,35 +194,86 @@ class _ProfileLifecyclePageState extends State<ProfileLifecyclePage>
     if (_importUrlWasEdited || _importUrl.text.isNotEmpty) return;
     final String? copied;
     try {
-      copied = (await readPlatformClipboardText())?.trim();
+      copied = await readPlatformClipboardText();
     } catch (_) {
       return; // Clipboard access is optional.
     }
     if (!mounted || _importUrlWasEdited || _importUrl.text.isNotEmpty) {
       return;
     }
-    final url = copied ?? '';
-    final uri = subscriptionPrefillUri(url);
-    if (uri != null) {
-      setState(() => _clipboardSubscription = (url: url, host: uri.host));
+    final candidate =
+        copied == null ? null : parseSubscriptionPrefillInput(copied);
+    if (candidate != null) {
+      setState(() => _clipboardSubscription = candidate);
     }
   }
 
-  void _pasteClipboardSubscription(String url) {
-    if (_importUrl.text.isNotEmpty || _profileMutationBlocked) return;
-    _importUrl.value = TextEditingValue(
+  void _setImportUrl(String url) {
+    // The controller notifies synchronously. Record our own replacement before
+    // listeners run so it cannot be confused with a second user edit.
+    _previousImportUrl = TextEditingValue(
       text: url,
       selection: TextSelection.collapsed(offset: url.length),
     );
-    _subscriptionUrlEdited();
+    _importUrl.value = _previousImportUrl;
+  }
+
+  void _prefillSubscription(SubscriptionPrefillCandidate candidate,
+      {bool unwrapped = false}) {
+    final name = candidate.suggestedName;
+    if (_importName.text.trim().isEmpty && name != null) {
+      _importName.text = name;
+    }
+    _setImportUrl(candidate.url);
+    _subscriptionUrlEdited(unwrapped: unwrapped);
+  }
+
+  void _pasteClipboardSubscription(SubscriptionPrefillCandidate candidate) {
+    if (_importUrl.text.isNotEmpty || _profileMutationBlocked) return;
+    _prefillSubscription(candidate);
     unawaited(const NetPilotHaptics().selectionClick());
   }
 
-  void _subscriptionUrlEdited() => setState(() {
+  void _subscriptionUrlEdited({bool unwrapped = false}) => setState(() {
         _importUrlWasEdited = true;
+        _importLinkUnwrapped = unwrapped;
         _clipboardSubscription = null;
         _importTrustedLanHttps = false;
       });
+
+  bool _unwrapInstallLink(String raw, SubscriptionPrefillCandidate? candidate) {
+    if (candidate == null || candidate.url == raw.trim()) return false;
+    _prefillSubscription(candidate, unwrapped: true);
+    return true;
+  }
+
+  void _onImportUrlEdit() {
+    final oldValue = _previousImportUrl;
+    final next = _importUrl.value;
+    _previousImportUrl = next;
+    final committedComposition =
+        !oldValue.composing.isCollapsed && next.composing.isCollapsed;
+    if (oldValue.text == next.text && !committedComposition) return;
+    final selection = oldValue.selection;
+    final replaced = selection.isValid ? selection.end - selection.start : 0;
+    // A partially typed URL can already be valid. Wait for paste, IME commit,
+    // or submission before replacing the user's input.
+    if (next.composing.isCollapsed &&
+        (committedComposition ||
+            next.text.length - oldValue.text.length + replaced > 1)) {
+      if (_unwrapInstallLink(
+          next.text, parseSubscriptionPrefillInput(next.text))) {
+        return;
+      }
+    }
+    _subscriptionUrlEdited();
+  }
+
+  SubscriptionPrefillCandidate? _submitImportUrl(String text) {
+    final candidate = parseSubscriptionPrefillInput(text);
+    _unwrapInstallLink(text, candidate);
+    return candidate;
+  }
 
   Future<void> _scanSubscriptionQr() async {
     final scan = widget.scanSubscriptionQr;
@@ -236,10 +291,7 @@ class _ProfileLifecyclePageState extends State<ProfileLifecyclePage>
           ModalRoute.isCurrentOf(context) == false) {
         return;
       }
-      _importUrl.value = TextEditingValue(
-        text: result.url,
-        selection: TextSelection.collapsed(offset: result.url.length),
-      );
+      _setImportUrl(result.url);
       if (result.name case final name?) _importName.text = name;
       _subscriptionUrlEdited();
     } catch (_) {
@@ -728,7 +780,7 @@ class _ProfileLifecyclePageState extends State<ProfileLifecyclePage>
       _createdProfileId = commit.profileId;
       _createdProfileName =
           reviewedSourceName ?? widget.profile?.sourceName ?? '';
-      _importUrl.clear();
+      _setImportUrl('');
     }
     if (ownsSelection) {
       _profileId = commit.profileId;
@@ -1243,9 +1295,9 @@ class _ProfileLifecyclePageState extends State<ProfileLifecyclePage>
 
   Future<void> _importSubscription() async {
     if (_createdProfileName != null || _profileMutationBlocked) return;
-    final url = _importUrl.text.trim();
-    final uri = _subscriptionUri(url);
-    if (uri == null) {
+    final candidate = _submitImportUrl(_importUrl.text);
+    final uri = candidate == null ? null : _subscriptionUri(candidate.url);
+    if (candidate == null || uri == null) {
       setState(() {
         _failed = true;
         _message =
@@ -1253,6 +1305,7 @@ class _ProfileLifecyclePageState extends State<ProfileLifecyclePage>
       });
       return;
     }
+    final url = candidate.url;
     final name =
         _importName.text.trim().isEmpty ? uri.host : _importName.text.trim();
     if (utf8.encode(name).length > 256 ||
@@ -1550,7 +1603,7 @@ class _ProfileLifecyclePageState extends State<ProfileLifecyclePage>
           autofocus:
               widget.initialSubscription == null && _importUrl.text.isEmpty,
           controller: _importUrl,
-          onChanged: (_) => _subscriptionUrlEdited(),
+          onSubmitted: _submitImportUrl,
           enabled: !blocked,
           keyboardType: TextInputType.url,
           textInputAction: TextInputAction.next,
@@ -1559,9 +1612,13 @@ class _ProfileLifecyclePageState extends State<ProfileLifecyclePage>
           enableIMEPersonalizedLearning: false,
           minLines: 1,
           maxLines: 4,
-          maxLength: 4096,
           decoration: InputDecoration(
               counterText: '',
+              helperText: _importLinkUnwrapped
+                  ? _t('已提取订阅地址，请核对后再下载。',
+                      'Subscription URL extracted. Review it before downloading.')
+                  : null,
+              helperMaxLines: 2,
               labelText: _t('HTTPS 订阅地址', 'HTTPS subscription URL')),
         ),
         SubscriptionShareButton(
@@ -1585,14 +1642,14 @@ class _ProfileLifecyclePageState extends State<ProfileLifecyclePage>
                 children: [
                   Text(_t('粘贴剪贴板订阅链接', 'Paste copied subscription link')),
                   Text(
-                    suggestion.host,
+                    Uri.parse(suggestion.url).host,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: Theme.of(context).textTheme.bodySmall,
                   ),
                 ],
               ),
-              onPressed: () => _pasteClipboardSubscription(suggestion.url),
+              onPressed: () => _pasteClipboardSubscription(suggestion),
             ),
           ),
         ],

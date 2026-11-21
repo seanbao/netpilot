@@ -413,10 +413,169 @@ void main() {
     }
   }
 
+  const importPlatforms = TargetPlatformVariant({
+    TargetPlatform.android,
+    TargetPlatform.linux,
+    TargetPlatform.windows,
+  });
+  for (final (scheme, existingName) in [
+    ('clash', ''),
+    ('netpilot', 'My name')
+  ]) {
+    testWidgets('clipboard $scheme link fills only empty fields on tap',
+        (tester) async {
+      const url = 'https://feed.example/private?token=a+b%2Bc';
+      final link =
+          '$scheme://install-config?url=${Uri.encodeComponent(url)}&name=Work%20profile';
+      _mockClipboard(() async => {'text': link});
+      final h = _Harness();
+      await h.mount(tester, creationSource: ProfileCreationSource.subscription);
+      final chip = find.byKey(const Key('subscription-import-clipboard'));
+      final urlField = find.byKey(const Key('subscription-import-url'));
+      final nameField = find.byKey(const Key('subscription-import-name'));
+      expect(find.descendant(of: chip, matching: find.text('feed.example')),
+          findsOneWidget);
+      expect(find.textContaining('token='), findsNothing);
+      expect(find.text('Work profile'), findsNothing);
+      expect(tester.widget<TextField>(urlField).controller!.text, isEmpty);
+      expect(tester.widget<TextField>(nameField).controller!.text, isEmpty);
+      if (existingName.isNotEmpty) {
+        await tester.enterText(nameField, existingName);
+      }
+      await tester.ensureVisible(chip);
+      await tester.tap(chip);
+      await _frame(tester);
+      expect(tester.widget<TextField>(urlField).controller!.text, url);
+      expect(tester.widget<TextField>(nameField).controller!.text,
+          existingName.isEmpty ? 'Work profile' : existingName);
+      expect(chip, findsNothing);
+      expect(h.client.downloads, isEmpty);
+      expect(h.client.previews, isEmpty);
+      expect(h.client.applies, isEmpty);
+    }, variant: importPlatforms);
+  }
+
+  for (final language in AppLanguage.values) {
+    testWidgets(
+        'paste unwraps a long install link for review in ${language.name}',
+        (tester) async {
+      final url = 'https://feed.example/${'a+' * 1100}?key=opaque%2Btail';
+      final link =
+          'NetPilot://install-config?url=${Uri.encodeComponent(url)}&name=Travel';
+      expect(link.length, greaterThan(4096));
+      String? clipboard;
+      _mockClipboard(() async => {'text': clipboard});
+      final h = _Harness(language: language);
+      await h.mount(tester, creationSource: ProfileCreationSource.subscription);
+      final field = find.byKey(const Key('subscription-import-url'));
+      final name = find.byKey(const Key('subscription-import-name'));
+      final download = find.byKey(const Key('subscription-import-download'));
+      final userNamed = language == AppLanguage.zh;
+      if (userNamed) await tester.enterText(name, '我的配置');
+      clipboard = link;
+      await tester.showKeyboard(field);
+      final editable =
+          find.descendant(of: field, matching: find.byType(EditableText));
+      await tester
+          .state<EditableTextState>(editable)
+          .pasteText(SelectionChangedCause.toolbar);
+      await _frame(tester);
+      expect(tester.widget<TextField>(field).controller!.text, url);
+      expect(tester.widget<TextField>(name).controller!.text,
+          userNamed ? '我的配置' : 'Travel');
+      expect(
+          find.text(userNamed
+              ? '已提取订阅地址，请核对后再下载。'
+              : 'Subscription URL extracted. Review it before downloading.'),
+          findsOneWidget);
+      expect(h.client.downloads, isEmpty);
+      expect(h.client.previews, isEmpty);
+      expect(h.client.applies, isEmpty);
+      await h.reveal(tester, download);
+      await tester.tap(download);
+      await _frame(tester);
+      expect(h.client.downloads.single.$1, url);
+      expect(
+          h.client.previews.single.sourceName, userNamed ? '我的配置' : 'Travel');
+      expect(h.client.applies, isEmpty);
+    }, variant: importPlatforms);
+  }
+
+  testWidgets(
+      'typing an install link preserves the full input until keyboard submission',
+      (tester) async {
+    final h = _Harness();
+    await h.mount(tester, creationSource: ProfileCreationSource.subscription);
+    final field = find.byKey(const Key('subscription-import-url'));
+    final name = find.byKey(const Key('subscription-import-name'));
+    const url = 'https://feed.example/sub?key=a+b';
+    const link = 'clash://install-config?url=$url&name=Travel';
+    await tester.showKeyboard(field);
+    for (var end = 1; end <= link.length; end++) {
+      tester.testTextInput.enterText(link.substring(0, end));
+    }
+    expect(tester.widget<TextField>(field).controller!.text, link);
+    await tester.testTextInput.receiveAction(TextInputAction.next);
+    await _frame(tester);
+    expect(tester.widget<TextField>(field).controller!.text, url);
+    expect(tester.widget<TextField>(name).controller!.text, 'Travel');
+    expect(h.client.downloads, isEmpty);
+    expect(h.client.previews, isEmpty);
+    expect(h.client.applies, isEmpty);
+  });
+
+  testWidgets(
+      'oversized paste stays invalid through submission without truncation',
+      (tester) async {
+    final h = _Harness(language: AppLanguage.en);
+    await h.mount(tester, creationSource: ProfileCreationSource.subscription);
+    final field = find.byKey(const Key('subscription-import-url'));
+    final download = find.byKey(const Key('subscription-import-download'));
+    final link =
+        'clash://install-config?url=https://feed.example&extra=${'a' * maxSubscriptionPrefillInputLength}';
+    await tester.enterText(field, link);
+    expect(tester.widget<TextField>(field).controller!.text, link);
+    await h.reveal(tester, download);
+    await tester.tap(download);
+    await _frame(tester);
+    expect(find.text('Enter a valid HTTPS subscription URL.'), findsOneWidget);
+    expect(h.client.downloads, isEmpty);
+    expect(h.client.previews, isEmpty);
+    expect(h.client.applies, isEmpty);
+  });
+
+  testWidgets(
+      'IME composition stays editable until the install link is committed',
+      (tester) async {
+    final h = _Harness();
+    await h.mount(tester, creationSource: ProfileCreationSource.subscription);
+    final field = find.byKey(const Key('subscription-import-url'));
+    const url = 'https://feed.example/work';
+    const link = 'netpilot://install-config?url=$url&name=Travel';
+    await tester.showKeyboard(field);
+    const composing = TextEditingValue(
+        text: link,
+        selection: TextSelection.collapsed(offset: link.length),
+        composing: TextRange(start: 0, end: link.length));
+    tester.testTextInput.updateEditingValue(composing);
+    expect(tester.widget<TextField>(field).controller!.text, link);
+    tester.testTextInput
+        .updateEditingValue(composing.copyWith(composing: TextRange.empty));
+    await _frame(tester);
+    expect(tester.widget<TextField>(field).controller!.text, url);
+    expect(h.client.downloads, isEmpty);
+    expect(h.client.previews, isEmpty);
+    expect(h.client.applies, isEmpty);
+  });
+
   for (final (label, copied) in [
     ('plain text', 'a note from the clipboard'),
     ('a file URL', 'file:///saved.yaml'),
     ('multiple URLs', 'https://one.example\nhttps://two.example'),
+    (
+      'duplicate install URLs',
+      'netpilot://install-config?url=https://one.example&url=https://two.example'
+    ),
   ]) {
     testWidgets('import ignores $label on the clipboard',
         (tester) async {

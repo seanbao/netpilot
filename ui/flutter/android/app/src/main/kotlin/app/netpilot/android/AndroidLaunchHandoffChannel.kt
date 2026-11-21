@@ -59,42 +59,40 @@ internal class AndroidLaunchHandoffChannel(
             inbox.complete(request, AndroidLaunchHandoffParser.subscription(data.toString()))
             return
         }
-        val source = yamlSource(intent)
-        if (source == null) {
+        val source = try {
+            if (intent.action == Intent.ACTION_SEND) sharedUri(intent) else data
+        } catch (_: RuntimeException) {
             inbox.complete(request, AndroidLaunchHandoff.Error.INVALID_FILE)
             return
         }
-        readFile(request, resolver, source)
-    }
-
-    private fun yamlSource(intent: Intent): Uri? {
-        val mimeType = intent.type
-        if (mimeType != null && !AndroidLaunchHandoffParser.isYamlMimeType(mimeType)) return null
-        val source = when (intent.action) {
-            Intent.ACTION_VIEW -> intent.data
-            Intent.ACTION_SEND -> if (mimeType != null) sharedUri(intent) else null
-            else -> null
+        if (source != null && (
+                source.scheme != ContentResolver.SCHEME_CONTENT || source.authority.isNullOrBlank() ||
+                    source.toString().length > AndroidLaunchHandoffParser.MAX_CONTENT_URI_LENGTH
+                )
+        ) {
+            inbox.complete(request, AndroidLaunchHandoff.Error.INVALID_FILE)
+            return
         }
-        return source?.takeIf {
-            it.scheme == ContentResolver.SCHEME_CONTENT && !it.authority.isNullOrBlank() &&
-                it.toString().length <= AndroidLaunchHandoffParser.MAX_CONTENT_URI_LENGTH
-        }
+        receiveContent(
+            intent.action, intent.type,
+            readFile = source?.let { uri -> { readFile(request, resolver, uri) } },
+            textExtra = intent::getCharSequenceExtra,
+            deliver = { inbox.complete(request, it) },
+        )
     }
 
     @Suppress("DEPRECATION")
-    private fun sharedUri(intent: Intent): Uri? = try {
+    private fun sharedUri(intent: Intent): Uri? {
         val stream = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
         } else {
             intent.getParcelableExtra<Uri>(Intent.EXTRA_STREAM)
         }
         val clip = intent.clipData
-        val clipUri = clip?.takeIf { it.itemCount == 1 }?.getItemAt(0)?.uri
-        if ((clip != null && clip.itemCount != 1) ||
-            (stream != null && clipUri != null && stream != clipUri)
-        ) null else stream ?: clipUri
-    } catch (_: RuntimeException) {
-        null
+        require(clip == null || clip.itemCount == 1)
+        val clipUri = clip?.getItemAt(0)?.uri
+        require(stream == null || clipUri == null || stream == clipUri)
+        return stream ?: clipUri
     }
 
     private fun readFile(request: Long, resolver: ContentResolver, source: Uri) {
@@ -108,20 +106,20 @@ internal class AndroidLaunchHandoffChannel(
                     val name = resolver.query(
                         source, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null, cancellation,
                     )?.use { if (it.moveToFirst()) it.getString(0) else null }
-                    val sourceName = AndroidLaunchHandoffParser.yamlName(name ?: source.lastPathSegment)
-                        ?: throw AndroidProfileFileSourceInvalidException("profile file must have a YAML extension")
-                    cancellation.throwIfCanceled()
-                    val descriptor = resolver.openAssetFileDescriptor(source, "r", cancellation)
-                        ?: throw AndroidProfileFilePermissionDeniedException()
-                    val input = try {
-                        descriptor.createInputStream()
-                    } catch (error: Exception) {
-                        runCatching(descriptor::close)
-                        throw error
+                    AndroidLaunchHandoffParser.yamlFile(name ?: source.lastPathSegment) {
+                        cancellation.throwIfCanceled()
+                        val descriptor = resolver.openAssetFileDescriptor(source, "r", cancellation)
+                            ?: throw AndroidProfileFilePermissionDeniedException()
+                        val input = try {
+                            descriptor.createInputStream()
+                        } catch (error: Exception) {
+                            runCatching(descriptor::close)
+                            throw error
+                        }
+                        activeInput.set(input)
+                        cancellation.throwIfCanceled()
+                        AndroidLaunchHandoffParser.readYaml(input)
                     }
-                    activeInput.set(input)
-                    cancellation.throwIfCanceled()
-                    AndroidLaunchHandoff.YamlFile(sourceName, AndroidLaunchHandoffParser.readYaml(input))
                 } catch (_: AndroidLaunchYamlTooLargeException) {
                     AndroidLaunchHandoff.Error.FILE_TOO_LARGE
                 } catch (_: AndroidProfileFileSourceInvalidException) {
@@ -167,7 +165,32 @@ internal class AndroidLaunchHandoffChannel(
         inbox.clear()
     }
 
-    private companion object {
-        val fileReads by lazy { AndroidBoundedProfileFileReadExecutor() }
+    companion object {
+        private val fileReads by lazy { AndroidBoundedProfileFileReadExecutor() }
+
+        internal fun receiveContent(
+            action: String?, mimeType: String?, readFile: (() -> Unit)?,
+            textExtra: (String) -> CharSequence?, deliver: (AndroidLaunchHandoff) -> Unit,
+        ) {
+            val viewing = action == Intent.ACTION_VIEW
+            val supportedType = mimeType?.let(AndroidLaunchHandoffParser::isYamlMimeType) ?: viewing
+            when {
+                (!viewing && action != Intent.ACTION_SEND) || !supportedType ->
+                    deliver(AndroidLaunchHandoff.Error.INVALID_FILE)
+                readFile != null -> readFile()
+                !viewing && mimeType != null && AndroidLaunchHandoffParser.baseMimeType(mimeType) == "text/plain" -> {
+                    val text = try {
+                        textExtra(Intent.EXTRA_TEXT)
+                            ?.takeIf { it.length <= AndroidLaunchHandoffParser.MAX_INSTALL_LINK_LENGTH }
+                            ?.toString()
+                    } catch (_: RuntimeException) {
+                        null
+                    }
+                    deliver(text?.let(AndroidLaunchHandoffParser::sharedSubscriptionText)
+                        ?: AndroidLaunchHandoff.Error.INVALID_SUBSCRIPTION)
+                }
+                else -> deliver(AndroidLaunchHandoff.Error.INVALID_FILE)
+            }
+        }
     }
 }

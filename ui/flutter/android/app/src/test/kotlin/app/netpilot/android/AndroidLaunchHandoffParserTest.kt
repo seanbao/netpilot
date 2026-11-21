@@ -13,6 +13,40 @@ import org.junit.Test
 
 class AndroidLaunchHandoffParserTest {
     @Test
+    fun `shared text preserves direct and wrapped subscription values`() {
+        val url = "https://example.com/feed?token=a+b%2Bc&group=1"
+        for (direct in listOf(url, "http://192.168.1.4:8080/sub.yml", "http://[fd12::1]:8080/sub.yml")) {
+            val handoff = AndroidLaunchHandoffParser.sharedSubscriptionText("  $direct  ") as AndroidLaunchHandoff.Subscription
+            assertEquals(direct, handoff.url)
+            assertNull(handoff.name)
+        }
+        for (scheme in listOf("CLASH", "NetPilot")) {
+            val wrapped = "$scheme://install-config?url=https%3A%2F%2Fexample.com%2Ffeed%3Ftoken%3Da+b%252Bc%26group%3D1"
+            val handoff = AndroidLaunchHandoffParser.sharedSubscriptionText("$wrapped&name=Travel%20%E9%85%8D%E7%BD%AE") as AndroidLaunchHandoff.Subscription
+            assertEquals(url, handoff.url)
+            assertEquals("Travel 配置", handoff.name)
+            assertNull((AndroidLaunchHandoffParser.sharedSubscriptionText("$wrapped&name=bad%00name") as AndroidLaunchHandoff.Subscription).name)
+        }
+    }
+
+    @Test
+    fun `shared text rejects non links controls raw oversize and bare LAN proxies`() {
+        val url = "https://example.com/feed"
+        val wrapped = installLink("netpilot", url)
+        for (invalid in listOf(
+            "", "some notes", "Share this: $url", "$url\n", "$url\u0000", "https://user@example.com/",
+            "http://192.168.1.4:7890/", "http://10.0.0.1:80", "$wrapped&url=$url", "$wrapped&url", "$wrapped#fragment",
+            "http://[fd12::1]:7890/", "http://[fe80::1]:7890",
+            "clash://install-config?url=%GG", " ".repeat(AndroidLaunchHandoffParser.MAX_INSTALL_LINK_LENGTH) + url,
+        )) {
+            assertSame(AndroidLaunchHandoff.Error.INVALID_SUBSCRIPTION, AndroidLaunchHandoffParser.sharedSubscriptionText(invalid))
+        }
+        val atLimit = url.padEnd(AndroidLaunchHandoffParser.MAX_INSTALL_LINK_LENGTH)
+        assertEquals(url, (AndroidLaunchHandoffParser.sharedSubscriptionText(atLimit) as AndroidLaunchHandoff.Subscription).url)
+        assertSame(AndroidLaunchHandoff.Error.INVALID_SUBSCRIPTION, AndroidLaunchHandoffParser.sharedSubscriptionText("$atLimit "))
+    }
+
+    @Test
     fun `scan trims padding and install schemes preserve literal and escaped plus`() {
         for (scheme in listOf("CLASH", "NetPilot")) {
             val link = "$scheme://install-config?url=https%3A%2F%2Fexample.com%2Fsub%3Fk%3Da+b%2Bc"
@@ -163,7 +197,9 @@ class AndroidLaunchHandoffParserTest {
             "配".repeat(84) + ".yaml")) {
             assertNull(AndroidLaunchHandoffParser.yamlName(name))
         }
-        assertFalse(AndroidLaunchHandoffParser.isYamlMimeType("application/octet-stream"))
+        assertTrue(AndroidLaunchHandoffParser.isYamlMimeType("application/octet-stream"))
+        assertTrue(AndroidLaunchHandoffParser.isYamlMimeType(" TEXT/YAML ; charset=utf-8"))
+        assertFalse(AndroidLaunchHandoffParser.isYamlMimeType("application/pdf"))
     }
 
     @Test

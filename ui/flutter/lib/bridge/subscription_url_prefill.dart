@@ -1,5 +1,11 @@
 import 'dart:convert';
 
+typedef SubscriptionPrefillCandidate = ({String url, String? suggestedName});
+
+const maxSubscriptionPrefillInputLength = 16 * 1024;
+final _installLink = RegExp(r'^([a-zA-Z]+)://install-config/?\?([^#]+)$');
+final _nonAscii = RegExp(r'[^\x00-\x7f]+');
+final _invalidName = RegExp(r'[\x00-\x1f\x7f-\x9f\u2028\u2029\ufffd]');
 final _invalidUrlCharacter =
     RegExp(r'[\s\x00-\x1f\x7f-\x9f\\"<>^`{|}]|%(?![\da-fA-F]{2})');
 final _authority = RegExp(r'^https?://([^/?#]+)', caseSensitive: false);
@@ -9,6 +15,53 @@ final _safeIpv6Host = RegExp(r'^[a-fA-F0-9:.]+$');
 
 bool hasInvalidHandoffUriCharacters(String value) =>
     _invalidUrlCharacter.hasMatch(value);
+
+/// Extracts editable form values while preserving the subscription token.
+SubscriptionPrefillCandidate? parseSubscriptionPrefillInput(String raw) {
+  if (raw.length > maxSubscriptionPrefillInputLength) return null;
+  final text = raw.trim();
+  if (subscriptionPrefillUri(text) != null) {
+    return (url: text, suggestedName: null);
+  }
+  if (hasInvalidHandoffUriCharacters(text)) return null;
+  final match = _installLink.firstMatch(text);
+  if (match == null) return null;
+  final scheme = match[1]!.toLowerCase();
+  if (scheme != 'clash' && scheme != 'netpilot') return null;
+
+  final fields = match[2]!.split('&');
+  String? parameter(String key) {
+    final field = fields
+        .where((field) => field == key || field.startsWith('$key='))
+        .singleOrNull;
+    if (field == null || field == key) return null;
+    // decodeComponent preserves '+'. Encode literal Unicode before decoding
+    // mixed escaped/unescaped input, and split only on the outer delimiters.
+    final encoded = field
+        .substring(key.length + 1)
+        .replaceAllMapped(_nonAscii, (match) => Uri.encodeComponent(match[0]!));
+    try {
+      return Uri.decodeComponent(encoded);
+    } on FormatException {
+      return null;
+    }
+  }
+
+  final url = parameter('url');
+  if (url == null ||
+      url.contains('\ufffd') ||
+      subscriptionPrefillUri(url) == null) {
+    return null;
+  }
+  final rawName = parameter('name');
+  final name =
+      rawName == null || _invalidName.hasMatch(rawName) ? '' : rawName.trim();
+  return (
+    url: url,
+    suggestedName:
+        name.isNotEmpty && utf8.encode(name).length <= 256 ? name : null,
+  );
+}
 
 /// Validates a proposed form value. Fetching still uses the subscription
 /// client's HTTPS and network policy when the user taps Download.

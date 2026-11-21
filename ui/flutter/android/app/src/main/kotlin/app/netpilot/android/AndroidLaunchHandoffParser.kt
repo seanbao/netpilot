@@ -57,9 +57,10 @@ internal object AndroidLaunchHandoffParser {
     const val MAX_CONTENT_URI_LENGTH = 4096
     // The system picker also supports larger backups; these handoffs are YAML only.
     const val MAX_YAML_BYTES = 1024 * 1024
-    private const val MAX_INSTALL_LINK_LENGTH = 16 * 1024
+    const val MAX_INSTALL_LINK_LENGTH = 16 * 1024
     private const val MAX_SUGGESTED_NAME_BYTES = 256
     private val yamlMimeTypes = setOf(
+        "application/octet-stream",
         "application/x-yaml",
         "text/yaml",
         "text/x-yaml",
@@ -69,7 +70,18 @@ internal object AndroidLaunchHandoffParser {
 
     fun isInstallScheme(scheme: String?): Boolean = scheme.equals("clash", ignoreCase = true) || scheme.equals("netpilot", ignoreCase = true)
 
-    fun isYamlMimeType(mimeType: String): Boolean = mimeType in yamlMimeTypes
+    fun baseMimeType(mimeType: String): String = mimeType.substringBefore(';').trim().lowercase(Locale.ROOT)
+
+    fun isYamlMimeType(mimeType: String): Boolean = baseMimeType(mimeType) in yamlMimeTypes
+
+    fun sharedSubscriptionText(rawText: String): AndroidLaunchHandoff {
+        if (rawText.length > MAX_INSTALL_LINK_LENGTH || rawText.any { it.isISOControl() }) {
+            return AndroidLaunchHandoff.Error.INVALID_SUBSCRIPTION
+        }
+        // The QR parser already distinguishes bare LAN proxy endpoints from subscriptions.
+        return scannedSubscription(rawText) as? AndroidLaunchHandoff.Subscription
+            ?: AndroidLaunchHandoff.Error.INVALID_SUBSCRIPTION
+    }
 
     fun scannedSubscription(scanned: String): AndroidQrScanResult {
         val invalid = AndroidQrScanResult.Hint.InvalidLink
@@ -78,10 +90,20 @@ internal object AndroidLaunchHandoffParser {
         val uri = parseUri(text) ?: return invalid
         if (isInstallScheme(uri.scheme)) return subscription(text) as? AndroidLaunchHandoff.Subscription ?: invalid
         if (!isSubscriptionPrefillUrl(text)) return invalid
-        if (uri.scheme.equals("http", ignoreCase = true) && uri.port in 1..65535 &&
-            uri.rawPath in listOf("", "/") && uri.rawQuery == null && AndroidLanAddressResolver.isLanIPv4(uri.host)
-        ) return AndroidQrScanResult.Hint.LanProxy
+        if (isBareLanProxy(uri)) return AndroidQrScanResult.Hint.LanProxy
         return AndroidLaunchHandoff.Subscription(text, null)
+    }
+
+    private fun isBareLanProxy(uri: URI): Boolean {
+        if (!uri.scheme.equals("http", ignoreCase = true) || uri.port !in 1..65535 ||
+            uri.rawPath !in listOf("", "/") || uri.rawQuery != null
+        ) return false
+        val host = uri.host
+        if (!host.startsWith('[')) return AndroidLanAddressResolver.isLanIPv4(host)
+        // URI has validated this IPv6 literal. Check unique-local and link-local
+        // prefixes directly so classifying a share never needs DNS.
+        val prefix = host.substring(1).substringBefore(':').toIntOrNull(16) ?: return false
+        return prefix in 0xfc00..0xfdff || prefix in 0xfe80..0xfebf
     }
 
     fun subscription(rawLink: String): AndroidLaunchHandoff {
@@ -105,7 +127,8 @@ internal object AndroidLaunchHandoffParser {
 
     private fun queryValue(parameters: List<String>, key: String): String? {
         val prefix = "$key="
-        val value = parameters.singleOrNull { it.startsWith(prefix) } ?: return null
+        val value = parameters.singleOrNull { it == key || it.startsWith(prefix) } ?: return null
+        if (value == key) return null
         // Decode this component once, after splitting the raw query. URI preserves literal '+'.
         return parseUri("?" + value.removePrefix(prefix))?.query
             ?.takeUnless { '\uFFFD' in it }
@@ -138,6 +161,11 @@ internal object AndroidLaunchHandoffParser {
         if (extension != "yaml" && extension != "yml") return null
         if (name.substringBeforeLast('.').isBlank()) return null
         return name.takeIf { AndroidProfileFileSourceMetadataPolicy.safeDisplayName(it) == it }
+    }
+
+    fun yamlFile(displayName: String?, readContent: () -> String): AndroidLaunchHandoff {
+        val name = yamlName(displayName) ?: return AndroidLaunchHandoff.Error.INVALID_FILE
+        return AndroidLaunchHandoff.YamlFile(name, readContent())
     }
 
     fun readYaml(input: InputStream): String {
