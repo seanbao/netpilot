@@ -17,6 +17,7 @@ import 'package:netpilot/activity/target_operation_coordinator.dart';
 import 'package:netpilot/app/netpilot_theme.dart';
 import 'package:netpilot/app_operation_state.dart';
 import 'package:netpilot/app_strings.dart';
+import 'package:netpilot/config/config_widgets.dart' show ConfigPage;
 import 'package:netpilot/bridge/control_v1_errors.dart';
 import 'package:netpilot/bridge/gen/netpilot/v1/common.pb.dart' as common;
 import 'package:netpilot/bridge/mock_bridge.dart';
@@ -211,6 +212,66 @@ void main() {
   }
 
   setUpAll(loadProductTestFonts);
+  for (final reduced in [false, true]) {
+    testWidgets(
+        'List to Path map releases search, returns to the top and preserves toolbar height (reduced: $reduced)',
+        (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(1070, 760);
+      addTearDown(tester.view.reset);
+      final client = TargetEvidenceFixtureClient();
+      addTearDown(client.targetOperations.dispose);
+      client.firstList = targetFixturePage(profile: client.profile, items: [
+        for (var i = 0; i < 40; i++)
+          TargetEvidenceItemView(
+              target: targetFixtureSummary(TargetIdentityView(
+                  kind: 'domain',
+                  value: 'row-$i.example',
+                  port: 443,
+                  protocol: 'tcp',
+                  family: 'any'))),
+      ]);
+      await tester
+          .pumpWidget(_app(client, inlineDetails: true, reduceMotion: reduced));
+      await tester.pumpAndSettle();
+      final search = find.byKey(ValueKey('target-search-${client.profile.id}'));
+      final focus = tester.widget<TextField>(search).focusNode!;
+      await tester.showKeyboard(search);
+      await tester.pumpAndSettle();
+      final records = tester
+          .widget<CustomScrollView>(find.byKey(const Key('target-list-scroll')))
+          .controller!;
+      records.jumpTo(80);
+      await tester.pump();
+      expect(focus.hasFocus, isTrue);
+      final toggle = find.byKey(const Key('target-toggle-spatial'));
+      final toolbar = find
+          .ancestor(of: toggle, matching: find.byType(ExperienceSection))
+          .first;
+      final height = tester.getSize(toolbar).height;
+      await tester
+          .tap(find.descendant(of: toggle, matching: find.text('Path map')));
+      await tester.pump();
+      expect(focus.hasFocus, isFalse);
+      if (!reduced) {
+        await tester.pump(const Duration(milliseconds: 90));
+        expect(records.offset, inExclusiveRange(0, 80));
+      } else {
+        expect(records.offset, 0);
+      }
+      await tester.pumpAndSettle();
+      expect(records.offset, 0);
+      expect(find.byKey(const Key('target-access-path-map')), findsOneWidget);
+      expect(tester.getSize(toolbar).height, height);
+      await tester
+          .tap(find.descendant(of: toggle, matching: find.text('List')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('target-access-path-map')), findsNothing);
+      expect(tester.getSize(toolbar).height, height);
+      expect(client.listReads, 1);
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+  }
   for (final size in [
     const Size(360, 640),
     const Size(393, 873),
@@ -1218,7 +1279,7 @@ void main() {
   });
 
   testWidgets(
-      'access browse conditions survive diagnostics Back and tab changes with fresh records',
+      'visited tabs retain their pages and Access snapshot through diagnostics and tab changes',
       (tester) async {
     tester.view.physicalSize = const Size(393, 873);
     tester.view.devicePixelRatio = 1;
@@ -1240,11 +1301,22 @@ void main() {
             theme: NetPilotTheme.data(),
             home: HomeScreen(controllerFactory: () => controller))));
     await tester.pumpAndSettle();
+    final home = tester.element(find.byType(SimpleHomePage));
+    expect(find.byType(TargetEvidencePage, skipOffstage: false), findsNothing);
+    expect(find.byType(ConfigPage, skipOffstage: false), findsNothing);
     client.profile = controller.state.workspace.profile!;
     client.firstList = targetFixturePage(profile: client.profile, items: [
       TargetEvidenceItemView(
           target: targetFixtureSummary(targetFixtureIdentity)),
       TargetEvidenceItemView(target: targetFixtureSummary(targetFixtureOther)),
+      for (var i = 0; i < 12; i++)
+        TargetEvidenceItemView(
+            target: targetFixtureSummary(TargetIdentityView(
+                kind: 'domain',
+                value: 'history-$i.example',
+                port: 443,
+                protocol: 'tcp',
+                family: 'any'))),
     ]);
     await tester.tap(find.bySemanticsIdentifier('netpilot.nav.activity'));
     await tester.pumpAndSettle();
@@ -1255,10 +1327,29 @@ void main() {
     await _tap(tester, find.byKey(const Key('target-list-filters')));
     await _tap(tester, find.widgetWithText(FilterChip, 'No clear result'));
     await _tap(tester, find.widgetWithText(FilterChip, 'TCP'));
+    await _reveal(tester, search);
     expect(tester.widget<TextField>(search).controller!.text, 'example');
     final reads = client.listReads;
-    await _tap(tester, find.byKey(const Key('target-open-diagnostics')));
+    final access = tester.state(find.byType(TargetEvidencePage));
+    final scroll = tester
+        .widget<CustomScrollView>(find.byKey(const Key('target-list-scroll')))
+        .controller!;
+    final diagnostics = find.byKey(const Key('target-open-diagnostics'));
+    await _reveal(tester, diagnostics);
+    scroll.jumpTo(12);
+    await tester.pump();
+    final offset = scroll.offset;
+    expect(offset, greaterThan(0));
+    expect(diagnostics.hitTestable(), findsOneWidget);
+    await tester.tap(diagnostics);
+    await tester.pumpAndSettle();
     expect(controller.state.route, HomeRoute.advancedDiagnostics);
+    expect(find.byType(TargetEvidencePage), findsNothing);
+    expect(
+        find.semantics.byPredicate(
+            (node) => node.identifier == 'netpilot.activity.records'),
+        findsNothing);
+    expect(TickerMode.valuesOf(access.context).enabled, isFalse);
     const fresh = TargetIdentityView(
         kind: 'domain',
         value: 'example.fresh',
@@ -1275,6 +1366,8 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(controller.state.route, HomeRoute.activity);
+    expect(tester.state(find.byType(TargetEvidencePage)), same(access));
+    expect(scroll.offset, offset);
     expect(tester.widget<TextField>(search).controller!.text, 'example');
     expect(
         tester
@@ -1287,6 +1380,9 @@ void main() {
             .widget<FilterChip>(find.widgetWithText(FilterChip, 'TCP'))
             .selected,
         isTrue);
+    expect(client.listReads, reads);
+    await _reveal(tester, targetAddressFinder('example.test:443'));
+    await _tap(tester, find.byKey(const Key('target-list-refresh')));
     expect(client.listReads, reads + 1);
     await _reveal(tester, targetAddressFinder('example.fresh:443'));
     expect(targetAddressFinder('example.test:443'), findsNothing);
@@ -1308,6 +1404,8 @@ void main() {
     final readsBeforeSwitch = client.listReads;
     await tester.tap(find.bySemanticsIdentifier('netpilot.nav.profiles'));
     await tester.pumpAndSettle();
+    final profiles = tester.element(find.byType(ConfigPage));
+    expect(find.byType(TargetEvidencePage), findsNothing);
     await tester.tap(find.bySemanticsIdentifier('netpilot.nav.activity'));
     await tester.pumpAndSettle();
     expect(tester.widget<TextField>(search).controller!.text, 'fresh');
@@ -1316,10 +1414,14 @@ void main() {
             .widget<FilterChip>(find.widgetWithText(FilterChip, 'UDP'))
             .selected,
         isTrue);
-    expect(client.listReads, readsBeforeSwitch + 1);
+    expect(client.listReads, readsBeforeSwitch);
+    expect(tester.element(find.byType(ConfigPage, skipOffstage: false)),
+        same(profiles));
+    expect(tester.state(find.byType(TargetEvidencePage)), same(access));
 
     await tester.tap(find.bySemanticsIdentifier('netpilot.nav.home'));
     await tester.pumpAndSettle();
+    expect(tester.element(find.byType(SimpleHomePage)), same(home));
     final problems = find.byKey(const Key('home-recent-access-problem'));
     await tester.scrollUntilVisible(problems, 160,
         scrollable: find
@@ -2238,6 +2340,7 @@ class _AddressFixtureClient extends TargetEvidenceFixtureClient
 Widget _app(TargetEvidenceFixtureClient client,
     {bool details = false,
     bool inlineDetails = false,
+    bool reduceMotion = true,
     TargetVerificationClientPort? verificationClient,
     bool useHomeShell = false,
     bool preferRecentProblems = false,
@@ -2296,7 +2399,7 @@ Widget _app(TargetEvidenceFixtureClient client,
             builder: (context, child) => MediaQuery(
                 data: MediaQuery.of(context).copyWith(
                     textScaler: TextScaler.linear(scale),
-                    disableAnimations: true),
+                    disableAnimations: reduceMotion),
                 child: child!),
             home: details
                 ? TargetDetailsPage(

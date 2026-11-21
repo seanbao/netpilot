@@ -639,9 +639,9 @@ class AppStrings {
       isZh ? '等待确认 v$source → v$target' : 'Review required v$source → v$target';
   String get adaptiveScope => isZh ? '自适应范围' : 'Adaptive scope';
   String get fallbackOnlyScope =>
-      isZh ? '最后 MATCH 兜底或未匹配流量' : 'Final MATCH fallback or unmatched traffic';
+      isZh ? '仅其余未匹配流量' : 'Remaining unmatched traffic only';
   String get selectedRulesScope =>
-      isZh ? '候选规则及最后 MATCH 兜底' : 'Candidate rules and final MATCH fallback';
+      isZh ? '已选规则与其余未匹配流量' : 'Selected rules and remaining traffic';
   String get routingExecution => isZh ? '是否实际改路' : 'Routing action';
   String get automaticEnforcement => isZh ? '按方案选择路径' : 'Apply the plan';
   String get observeOnlyEnforcement =>
@@ -1507,8 +1507,8 @@ class AppStrings {
         _ => '',
       };
   String get matchAllTrafficHint => isZh
-      ? 'MATCH 不需要填写内容；它会命中未被前序 NetPilot 规则处理的所有连接。'
-      : 'MATCH needs no value. It matches every connection not handled by an earlier NetPilot rule.';
+      ? 'MATCH 不需要填写内容；它会匹配前面规则都未命中的其余流量。'
+      : 'MATCH needs no value. It matches all remaining traffic not matched by earlier rules.';
   String get ruleStrategy => isZh ? '规则策略' : 'Rule strategy';
   String get addRule => isZh ? '添加规则' : 'Add rule';
   String get saveRule => isZh ? '保存规则' : 'Save rule';
@@ -2265,7 +2265,7 @@ class AppStrings {
 
   String get dnsHijack => isZh ? 'DNS 请求接管' : 'DNS request capture';
   String get firstMatchRuleTarget =>
-      isZh ? 'MATCH 兜底出口' : 'MATCH fallback outbound';
+      isZh ? '其余流量出口（MATCH）' : 'Remaining traffic outbound (MATCH)';
   String get routeRuleCount => isZh ? '路由规则' : 'Route rules';
   String get previewArtifactConfig => isZh
       ? '生成的运行配置（技术预览）'
@@ -2329,7 +2329,7 @@ class AppStrings {
       ? '匹配内容：$matchValue · 出口：$outbound'
       : 'Match value: $matchValue · Outbound: $outbound';
   String staticRuleFallbackSummary(String outbound) =>
-      isZh ? '兜底出口：$outbound' : 'Fallback outbound: $outbound';
+      isZh ? '默认出口：$outbound' : 'Default outbound: $outbound';
   String get succeeded => isZh ? '成功' : 'Succeeded';
   String get failed => isZh ? '失败' : 'failed';
   String get emptyBridgeResponse =>
@@ -2411,9 +2411,7 @@ class AppStrings {
       case 'IP-CIDR6':
         return isZh ? 'IPv6 CIDR' : 'IPv6 CIDR';
       case 'MATCH':
-        return isZh
-            ? '前面规则都未匹配的流量（MATCH 兜底）'
-            : 'Traffic unmatched by earlier rules (MATCH fallback)';
+        return isZh ? '其余流量（MATCH）' : 'Remaining traffic (MATCH)';
       default:
         return unknown;
     }

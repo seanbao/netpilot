@@ -220,7 +220,7 @@ abstract final class ExperienceMotion {
       _duration(context, const Duration(milliseconds: 120));
 
   static Duration transition(BuildContext context) =>
-      _duration(context, const Duration(milliseconds: 170));
+      _duration(context, const Duration(milliseconds: 180));
 
   static Duration inspection(BuildContext context) =>
       _duration(context, const Duration(milliseconds: 220));
@@ -230,6 +230,110 @@ abstract final class ExperienceMotion {
               MediaQuery.accessibleNavigationOf(context)
           ? Duration.zero
           : duration;
+}
+
+/// Defers a route's initial read until after its first frame and entrance.
+/// The owning State can cancel while the frame or the route is still pending.
+VoidCallback runAfterRouteTransition(
+    BuildContext context, VoidCallback action) {
+  Animation<double>? animation;
+  Timer? fallback;
+  var pending = true;
+  late final AnimationStatusListener listener;
+  void cancel() {
+    pending = false;
+    animation?.removeStatusListener(listener);
+    animation = null;
+    fallback?.cancel();
+  }
+
+  void run() {
+    if (!pending) return;
+    cancel();
+    if (context.mounted) action();
+  }
+
+  listener = (status) {
+    if (status == AnimationStatus.completed) run();
+    if (status == AnimationStatus.reverse ||
+        status == AnimationStatus.dismissed) {
+      cancel();
+    }
+  };
+  WidgetsBinding.instance.addPostFrameCallback((_) {
+    if (!pending || !context.mounted) return;
+    final entrance = ModalRoute.of(context)?.animation;
+    if (entrance?.status == AnimationStatus.reverse) return;
+    if (ExperienceMotion.transition(context) == Duration.zero ||
+        entrance == null ||
+        entrance.isCompleted) {
+      run();
+      return;
+    }
+    animation = entrance;
+    entrance.addStatusListener(listener);
+    fallback = Timer(const Duration(milliseconds: 350), run);
+  });
+  return cancel;
+}
+
+/// Owns a deferred read for routes composed by a stateless presenter.
+class AfterRouteTransition extends StatefulWidget {
+  const AfterRouteTransition(
+      {super.key, required this.onReady, required this.child});
+  final VoidCallback onReady;
+  final Widget child;
+
+  @override
+  State<AfterRouteTransition> createState() => _AfterRouteTransitionState();
+}
+
+class _AfterRouteTransitionState extends State<AfterRouteTransition> {
+  late final VoidCallback _cancel;
+
+  @override
+  void initState() {
+    super.initState();
+    _cancel = runAfterRouteTransition(context, () => widget.onReady());
+  }
+
+  @override
+  void dispose() {
+    _cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.child;
+}
+
+/// Reserves the same strip for idle, animated and reduced-motion progress.
+class ExperienceProgressSlot extends StatelessWidget {
+  const ExperienceProgressSlot(
+      {super.key, required this.busy, this.indicatorKey, this.label});
+
+  static const height = 3.0;
+  final bool busy;
+  final Key? indicatorKey;
+  final String? label;
+
+  @override
+  Widget build(BuildContext context) => SizedBox(
+        height: height,
+        width: double.infinity,
+        child: !busy
+            ? null
+            : Semantics(
+                label: label,
+                liveRegion: true,
+                child: ExperienceMotion.transition(context) == Duration.zero
+                    ? ColoredBox(
+                        key: indicatorKey,
+                        color: Theme.of(context).colorScheme.primary)
+                    : LinearProgressIndicator(
+                        key: indicatorKey, minHeight: height),
+              ),
+      );
 }
 
 /// The surrounding readout owns semantics. Keep the resting child's original layout.
@@ -319,33 +423,39 @@ class _ExperienceLoadFeedbackState extends State<ExperienceLoadFeedback> {
 
   @override
   Widget build(BuildContext context) {
-    if (!_visible) return const SizedBox.shrink();
-    return Align(
-        alignment: AlignmentDirectional.centerStart,
-        child: widget.refreshing
-            ? ExperienceStatusPill(
-                label: widget.label, tone: ExperienceTone.neutral)
-            : Semantics(
-                label: widget.label,
-                liveRegion: true,
-                child: SizedBox(
-                  key: const Key('experience-load-skeleton'),
-                  height: 56,
-                  width: 200,
-                  child: Column(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      spacing: 7,
-                      children: [
-                        for (final width in [176.0, 112.0])
-                          Container(
-                              width: width,
-                              height: 8,
-                              decoration: BoxDecoration(
-                                  color: NetPilotTheme.hairline,
-                                  borderRadius: BorderRadius.circular(4))),
-                      ]),
-                )));
+    return AnimatedSwitcher(
+      duration: ExperienceMotion.transition(context),
+      switchInCurve: ExperienceMotion.curve,
+      child: !_visible
+          ? const SizedBox.shrink()
+          : Align(
+              alignment: AlignmentDirectional.centerStart,
+              child: widget.refreshing
+                  ? ExperienceStatusPill(
+                      label: widget.label, tone: ExperienceTone.neutral)
+                  : Semantics(
+                      label: widget.label,
+                      liveRegion: true,
+                      child: SizedBox(
+                        key: const Key('experience-load-skeleton'),
+                        height: 56,
+                        width: 200,
+                        child: Column(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            spacing: 7,
+                            children: [
+                              for (final width in [176.0, 112.0])
+                                Container(
+                                    width: width,
+                                    height: 8,
+                                    decoration: BoxDecoration(
+                                        color: NetPilotTheme.hairline,
+                                        borderRadius:
+                                            BorderRadius.circular(4))),
+                            ]),
+                      ))),
+    );
   }
 }
 
@@ -408,10 +518,18 @@ class ExperienceViewTransition extends StatefulWidget {
     required this.position,
     required this.child,
     this.axis = Axis.horizontal,
-  });
+  }) : _sliver = false;
+
+  const ExperienceViewTransition.sliver({
+    super.key,
+    required this.position,
+    required this.child,
+  })  : axis = Axis.vertical,
+        _sliver = true;
 
   final int position;
   final Axis axis;
+  final bool _sliver;
   final Widget child;
 
   @override
@@ -424,7 +542,7 @@ class _ExperienceViewTransitionState extends State<ExperienceViewTransition>
   late final _controller = AnimationController(vsync: this, value: 1);
   late final _progress =
       _controller.drive(CurveTween(curve: ExperienceMotion.curve));
-  late final _opacity = _progress.drive(Tween(begin: .92, end: 1.0));
+  late final _opacity = _progress.drive(Tween(begin: .88, end: 1.0));
   double _travel = 0;
 
   @override
@@ -442,32 +560,35 @@ class _ExperienceViewTransitionState extends State<ExperienceViewTransition>
     super.didUpdateWidget(oldWidget);
     if (oldWidget.position != widget.position &&
         _controller.duration != Duration.zero) {
-      _travel = widget.position > oldWidget.position ? 8 : -8;
+      _travel = widget.position > oldWidget.position ? 12 : -12;
       _controller.forward(from: 0);
     }
   }
 
   @override
-  Widget build(BuildContext context) => AnimatedBuilder(
-        animation: _progress,
-        // Translate the existing opacity layer so the page keeps its recorded
-        // picture throughout the transition without another full-screen layer.
-        child: FadeTransition(
-          opacity: _opacity,
-          alwaysIncludeSemantics: true,
-          child: widget.child,
-        ),
-        builder: (context, child) {
-          final distance = _travel * (1 - _progress.value);
-          final rtl = Directionality.of(context) == TextDirection.rtl;
-          return Transform.translate(
-            offset: widget.axis == Axis.vertical
-                ? Offset(0, distance)
-                : Offset(rtl ? -distance : distance, 0),
-            child: child,
-          );
-        },
-      );
+  Widget build(BuildContext context) => widget._sliver
+      ? SliverFadeTransition(
+          opacity: _opacity, alwaysIncludeSemantics: true, sliver: widget.child)
+      : AnimatedBuilder(
+          animation: _progress,
+          // Translate the existing opacity layer so the page keeps its recorded
+          // picture throughout the transition without another full-screen layer.
+          child: FadeTransition(
+            opacity: _opacity,
+            alwaysIncludeSemantics: true,
+            child: widget.child,
+          ),
+          builder: (context, child) {
+            final distance = _travel * (1 - _progress.value);
+            final rtl = Directionality.of(context) == TextDirection.rtl;
+            return Transform.translate(
+              offset: widget.axis == Axis.vertical
+                  ? Offset(0, distance)
+                  : Offset(rtl ? -distance : distance, 0),
+              child: child,
+            );
+          },
+        );
 
   @override
   void dispose() {

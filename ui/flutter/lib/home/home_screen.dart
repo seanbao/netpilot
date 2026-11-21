@@ -67,6 +67,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   int _presentedLaunchId = 0;
   Future<void>? _yamlImport;
   final _activityBrowseStorage = PageStorageBucket();
+  final _primaryPages = <HomeRoute, Widget>{};
   PageStorageBucket? _recentProblemsBrowseStorage;
   bool _spatialAccess = false;
   int _accessRefresh = 0;
@@ -310,7 +311,25 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
             enableDevelopmentSampleProfile:
                 widget.enableDevelopmentSampleProfile,
           );
-          final page = presenter.build(context);
+          final route = state.route;
+          final current = presenter.build(context);
+          if (!route.isSecondary) _primaryPages[route] = current;
+          final page = Stack(fit: StackFit.expand, children: [
+            for (final entry in _primaryPages.entries)
+              Offstage(
+                key: ValueKey(entry.key),
+                offstage: entry.key != route,
+                child: TickerMode(
+                  enabled: entry.key == route,
+                  child: ExcludeSemantics(
+                    excluding: entry.key != route,
+                    child: ExcludeFocus(
+                        excluding: entry.key != route, child: entry.value),
+                  ),
+                ),
+              ),
+            if (route.isSecondary) current,
+          ]);
           void showConnectionEvidence() =>
               presenter.openStatusExplanation(context);
           final shell = PopScope<void>(
@@ -323,13 +342,11 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
             child: HomeShell(
               route: state.route,
               page: page,
-              connectionIdentity: state.route.isSecondary
-                  ? null
-                  : (previewBadge) => HomeConnectionIdentity(
-                        controller: _controller,
-                        onShowEvidence: showConnectionEvidence,
-                        previewBadge: previewBadge,
-                      ),
+              connectionIdentity: (previewBadge) => HomeConnectionIdentity(
+                controller: _controller,
+                onShowEvidence: showConnectionEvidence,
+                previewBadge: previewBadge,
+              ),
               connectionAction: state.route.isSecondary
                   ? null
                   : HomeConnectionControls(

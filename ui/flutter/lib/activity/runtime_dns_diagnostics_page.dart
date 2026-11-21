@@ -63,7 +63,10 @@ class _RuntimeDnsDiagnosticsPageState extends State<RuntimeDnsDiagnosticsPage>
       widget.profile.contentSha256 == _profile.contentSha256 &&
       widget.configurationRevision == _revision &&
       widget.isCurrentOwner();
-  bool get _busy => _reading || _acting || _reviewing || _beginning;
+  bool _waitingForEntrance = true;
+  bool get _busy =>
+      _waitingForEntrance || _reading || _acting || _reviewing || _beginning;
+  late final VoidCallback _cancelInitialRead;
 
   @override
   void initState() {
@@ -72,8 +75,11 @@ class _RuntimeDnsDiagnosticsPageState extends State<RuntimeDnsDiagnosticsPage>
     widget.authority?.addListener(_authorityChanged);
     _command = _client.retainedCommand;
     _receipt = _client.retainedReceipt;
-    unawaited(_read());
-    if (_command != null) unawaited(_readTicket());
+    _cancelInitialRead = runAfterRouteTransition(context, () {
+      setState(() => _waitingForEntrance = false);
+      unawaited(_read());
+      if (_command != null) unawaited(_readTicket());
+    });
   }
 
   @override
@@ -103,6 +109,7 @@ class _RuntimeDnsDiagnosticsPageState extends State<RuntimeDnsDiagnosticsPage>
 
   @override
   void dispose() {
+    _cancelInitialRead();
     _readEpoch++;
     _boundary?.cancel();
     _search.dispose();
@@ -749,7 +756,11 @@ class _RuntimeDnsDiagnosticsPageState extends State<RuntimeDnsDiagnosticsPage>
               body: text('原失败期限、配置或来源已变化。没有开始新的重查；可重新读取真实记录。',
                   'The original failure window, configuration or source changed. No new recheck began. You may reload actual records.')),
         ],
-        if (_reading) const LinearProgressIndicator(),
+        ExperienceProgressSlot(
+            busy: _reading, label: text('正在读取 DNS 记录', 'Reading DNS records')),
+        if ((_waitingForEntrance || _reading) && page == null)
+          ExperienceLoadFeedback(
+              label: text('正在读取 DNS 记录', 'Reading DNS records')),
         if (_readError != null) ...[
           const SizedBox(height: 12),
           ExperienceMessage(

@@ -159,7 +159,8 @@ void main() {
       await show(['GEOIP', 'GEOSITE', 'FINAL', 'MATCH']);
       expect(
           find.text(zh ? '地理规则 (2)' : 'Geographic rules (2)'), findsOneWidget);
-      expect(find.text(zh ? '默认规则 (2)' : 'Default rules (2)'), findsOneWidget);
+      expect(
+          find.text(zh ? '其余流量 (2)' : 'Remaining traffic (2)'), findsOneWidget);
       expect(find.textContaining(zh ? '其他 (' : 'Other ('), findsNothing);
       await show(['PROCESS-NAME-REGEX', 'AND', 'IN-PORT']);
       expect(find.text(zh ? '进程名称正则 (1)' : 'Process name regex (1)'),
@@ -1665,9 +1666,9 @@ void main() {
       ),
     );
 
-    expect(find.text('前面规则都未匹配的流量（MATCH 兜底）'), findsNWidgets(2));
-    expect(find.text('兜底出口：PROXY'), findsOneWidget);
-    expect(find.text('兜底出口：SELECT'), findsOneWidget);
+    expect(find.text('其余流量（MATCH）'), findsNWidgets(2));
+    expect(find.text('默认出口：PROXY'), findsOneWidget);
+    expect(find.text('默认出口：SELECT'), findsOneWidget);
     expect(find.textContaining('SELECT ->'), findsNothing);
     expect(find.byKey(const Key('static-rule-list-view-all')), findsNothing);
   });
@@ -1697,13 +1698,12 @@ void main() {
     final list = find.byType(ListView);
     expect(tester.widget<ListView>(list).shrinkWrap, isFalse);
     expect(find.text('121 matching rules'), findsOneWidget);
-    expect(find.text('Fallback outbound: Backup'), findsNothing);
+    expect(find.text('Default outbound: Backup'), findsNothing);
     final scrollable =
         find.descendant(of: list, matching: find.byType(Scrollable)).first;
-    await tester.scrollUntilVisible(find.text('Fallback outbound: Backup'), 480,
+    await tester.scrollUntilVisible(find.text('Default outbound: Backup'), 480,
         scrollable: scrollable);
-    expect(
-        find.text('Fallback outbound: Backup').hitTestable(), findsOneWidget);
+    expect(find.text('Default outbound: Backup').hitTestable(), findsOneWidget);
     final search = find.widgetWithText(TextField, 'Search rules');
     expect(search.hitTestable(), findsOneWidget);
     await tester.tap(search);
@@ -1717,12 +1717,12 @@ void main() {
       await tester.enterText(search, query);
       await tester.pump();
       expect(find.text('1 matching rule'), findsOneWidget);
-      expect(find.text('Fallback outbound: Backup'), findsOneWidget);
+      expect(find.text('Default outbound: Backup'), findsOneWidget);
     }
     await tester.enterText(search, 'missing value');
     await tester.pump();
     expect(find.text('0 matching rules'), findsOneWidget);
-    expect(find.text('Fallback outbound: Backup'), findsNothing);
+    expect(find.text('Default outbound: Backup'), findsNothing);
     await tester.tap(find.byTooltip('Clear search'));
     await tester.pump();
     expect(find.text('121 matching rules'), findsOneWidget);

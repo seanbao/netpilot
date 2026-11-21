@@ -432,7 +432,9 @@ void main() {
       final zh = language == AppLanguage.zh;
       expect(find.text(zh ? '匹配规则类型: 规则集' : 'Matched rule type: Rule set'),
           findsOneWidget);
-      expect(find.text(zh ? '匹配规则类型: 默认规则' : 'Matched rule type: Default rule'),
+      expect(
+          find.text(
+              zh ? '匹配规则类型: 其余流量' : 'Matched rule type: Remaining traffic'),
           findsOneWidget);
       expect(
           find.text(

@@ -372,9 +372,7 @@ class _AdaptiveRoutingDetails extends StatelessWidget {
           t.isZh ? '单一路径（原规则或固定规则）' : 'Single path (profile or fixed rule)',
         AdaptiveRouteConstraintClassView.adaptive =>
           t.isZh ? '候选规则允许的路径' : 'Paths allowed by a candidate rule',
-        AdaptiveRouteConstraintClassView.fallback => t.isZh
-            ? '最后 MATCH 兜底或未匹配流量'
-            : 'Final MATCH fallback or unmatched traffic',
+        AdaptiveRouteConstraintClassView.fallback => t.fallbackOnlyScope,
         null => '—',
       };
 

@@ -119,6 +119,7 @@ class _ProfileLifecyclePageState extends State<ProfileLifecyclePage>
   int? _pendingOwnerEpoch;
   bool _reloadAfterBusy = false;
   bool _busy = false;
+  bool _initialLoadScheduled = true;
   String? _message;
   bool _failed = false;
   bool _profileUnavailable = false;
@@ -175,6 +176,7 @@ class _ProfileLifecyclePageState extends State<ProfileLifecyclePage>
     }
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
+      _initialLoadScheduled = false;
       if (widget.creationSource == null) {
         unawaited(_loadInitial());
       } else if (widget.creationSource == ProfileCreationSource.subscription &&
@@ -1339,16 +1341,14 @@ class _ProfileLifecyclePageState extends State<ProfileLifecyclePage>
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    if (_busy)
-                      ExperienceMotion.transition(context) == Duration.zero
-                          ? Padding(
-                              padding: const EdgeInsets.all(8),
-                              child: Text(_t('正在处理…', 'Working…')))
-                          : const LinearProgressIndicator(),
+                    ExperienceProgressSlot(
+                        busy: _busy, label: _t('正在处理…', 'Working…')),
                     Expanded(
                         child: ListView(
                       key: const Key('profile-maintenance-scroll'),
-                      padding: NetPilotLayout.pagePadding,
+                      padding: NetPilotLayout.pagePadding.copyWith(
+                          top: NetPilotLayout.pagePadding.top -
+                              ExperienceProgressSlot.height),
                       children: [
                         if (_profileMutationBlocked) ...[
                           _profileMutationHint(),
@@ -1741,7 +1741,10 @@ class _ProfileLifecyclePageState extends State<ProfileLifecyclePage>
               )
             : null,
       ),
-      if (state == null)
+      if (state == null && (_busy || _initialLoadScheduled))
+        ExperienceLoadFeedback(
+            label: _t('正在读取配置状态…', 'Reading configuration state…'))
+      else if (state == null)
         ExperienceMessage(
           icon: Icons.description_outlined,
           title: _profileId == null

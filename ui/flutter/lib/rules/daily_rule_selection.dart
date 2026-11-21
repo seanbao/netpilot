@@ -496,7 +496,7 @@ class _DailyRuleSelectionState extends State<_DailyRuleSelection> {
       final independentlyManaged = locked(n);
       final unavailableBackup = backupUnavailable(n, a);
       final description = fallback
-          ? msg('未命中前面的规则', 'No earlier rule matched')
+          ? msg('未命中前面 YAML 规则的流量', 'Traffic not matched by earlier YAML rules')
           : dailyRuleKind(r.kind) == 'DOMAINSUFFIX'
               ? msg('此域名及其子域名', 'Domain and subdomains')
               : dailyRuleKind(r.kind) == 'RULESET'
@@ -517,10 +517,7 @@ class _DailyRuleSelectionState extends State<_DailyRuleSelection> {
           value: checked,
           selected: checked,
           selectedTileColor: colors.primaryContainer.withValues(alpha: .52),
-          title: Text(
-              fallback
-                  ? msg('命中默认规则的连接', 'Connections matching the default rule')
-                  : r.value,
+          title: Text(fallback ? msg('其余流量', 'Remaining traffic') : r.value,
               style: theme.textTheme.titleSmall?.copyWith(
                 color: checked ? colors.onSurface : null,
                 fontFamily: fallback ? null : 'monospace',

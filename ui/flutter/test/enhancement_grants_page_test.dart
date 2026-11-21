@@ -3288,13 +3288,9 @@ void main() {
                 loadSource: () => source.future))));
     await t.pump();
     expect(c.choiceReads, 0);
-    expect(find.text('正在读取当前范围信息…'), findsOneWidget);
-    expect(
-        t
-            .widget<OutlinedButton>(
-                find.byKey(const Key('grant-refresh-scope')))
-            .onPressed,
-        isNull);
+    await t.pump(const Duration(milliseconds: 150));
+    expect(find.byKey(const Key('experience-load-skeleton')), findsOneWidget);
+    expect(find.byKey(const Key('grant-refresh-scope')), findsNothing);
     expect(find.textContaining('连接此配置后'), findsNothing);
     await t.pumpWidget(const SizedBox());
     source.complete((

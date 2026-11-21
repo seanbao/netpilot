@@ -484,6 +484,33 @@ void main() {
     expect(find.bySemanticsLabel('Dismiss'), findsNothing);
   });
 
+  testWidgets(
+      'Android uses predictive back and reduced motion removes route time in both directions',
+      (tester) async {
+    final navigator = GlobalKey<NavigatorState>();
+    addTearDown(tester.platformDispatcher.clearAccessibilityFeaturesTestValue);
+    await tester
+        .pumpWidget(NetPilotApp(bridge: bridge, navigatorKey: navigator));
+    await tester.pumpAndSettle();
+    PageTransitionsTheme transitions() =>
+        Theme.of(navigator.currentContext!).pageTransitionsTheme;
+    expect(transitions().builders[TargetPlatform.android],
+        isA<PredictiveBackPageTransitionsBuilder>());
+    tester.platformDispatcher.accessibilityFeaturesTestValue =
+        const FakeAccessibilityFeatures(disableAnimations: true);
+    await tester.pump();
+    final route = MaterialPageRoute<void>(
+        builder: (_) => const Scaffold(body: Text('Detail')));
+    navigator.currentState!.push(route);
+    await tester.pump();
+    expect(route.transitionDuration, Duration.zero);
+    expect(route.reverseTransitionDuration, Duration.zero);
+    expect(route.animation!.isCompleted, isTrue);
+    navigator.currentState!.pop();
+    await tester.pumpAndSettle();
+    expect(find.text('Detail'), findsNothing);
+  });
+
   testWidgets('NetPilot home renders actions', (WidgetTester tester) async {
     await tester.pumpWidget(NetPilotApp(bridge: bridge));
     await tester.pumpAndSettle();
@@ -1175,7 +1202,7 @@ void main() {
     expect(find.text('Android 创建并交给代理内核'), findsOneWidget);
     expect(find.text('DNS 请求接管'), findsOneWidget);
     expect(find.text('Android 严格路由'), findsOneWidget);
-    expect(find.text('MATCH 兜底出口'), findsOneWidget);
+    expect(find.text('其余流量出口（MATCH）'), findsOneWidget);
     expect(find.text('AUTO'), findsWidgets);
     expect(find.text('路由规则'), findsOneWidget);
     expect(find.text('节点'), findsOneWidget);

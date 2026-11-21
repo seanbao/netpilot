@@ -118,9 +118,12 @@ class _NetPilotAppState extends State<NetPilotApp> with WidgetsBindingObserver {
             ],
             theme: NetPilotTheme.data(),
             themeMode: ThemeMode.light,
-            builder: (context, navigator) => FoldableWorkspace(
-              companion: FoldConnectionOverview(controller: _home),
-              child: navigator!,
+            builder: (context, navigator) => Theme(
+              data: NetPilotTheme.routeThemeOf(context),
+              child: FoldableWorkspace(
+                companion: FoldConnectionOverview(controller: _home),
+                child: navigator!,
+              ),
             ),
             home: window == null
                 ? home(null)

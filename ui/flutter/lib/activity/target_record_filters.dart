@@ -95,7 +95,25 @@ class TargetRecordFilters extends StatelessWidget {
       alignment: AlignmentDirectional.topStart,
       duration: duration,
       curve: ExperienceMotion.curve,
-      child: content,
+      child: AnimatedSwitcher(
+        duration: duration,
+        switchInCurve: ExperienceMotion.curve,
+        layoutBuilder: (current, outgoing) => Stack(
+          alignment: AlignmentDirectional.topStart,
+          children: [
+            for (final previous in outgoing)
+              PositionedDirectional(
+                  top: 0,
+                  start: 0,
+                  end: 0,
+                  child: ExcludeFocus(
+                      child: IgnorePointer(
+                          child: ExcludeSemantics(child: previous)))),
+            if (current != null) current,
+          ],
+        ),
+        child: KeyedSubtree(key: ValueKey(expanded), child: content),
+      ),
     );
   }
 }

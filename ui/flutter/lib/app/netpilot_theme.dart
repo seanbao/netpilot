@@ -1,3 +1,4 @@
+import 'package:flutter/cupertino.dart' show CupertinoPageTransitionsBuilder;
 import 'package:flutter/material.dart';
 
 /// Device posture tiers for slab phones, book foldables, and 16:10 wide foldables.
@@ -78,6 +79,19 @@ abstract final class NetPilotTheme {
 
   static ThemeData data() => _theme;
 
+  static final _stillPages = PageTransitionsTheme(builders: {
+    for (final platform in TargetPlatform.values)
+      platform: const _StillPageTransition(),
+  });
+
+  static ThemeData routeThemeOf(BuildContext context) {
+    final theme = Theme.of(context);
+    return MediaQuery.disableAnimationsOf(context) ||
+            MediaQuery.accessibleNavigationOf(context)
+        ? theme.copyWith(pageTransitionsTheme: _stillPages)
+        : theme;
+  }
+
   static ThemeData _build() {
     final colors = ColorScheme.fromSeed(
       seedColor: brand,
@@ -116,6 +130,14 @@ abstract final class NetPilotTheme {
     final base = ThemeData(
       useMaterial3: true,
       colorScheme: colors,
+      pageTransitionsTheme: const PageTransitionsTheme(builders: {
+        TargetPlatform.android: PredictiveBackPageTransitionsBuilder(),
+        TargetPlatform.iOS: CupertinoPageTransitionsBuilder(),
+        TargetPlatform.macOS: CupertinoPageTransitionsBuilder(),
+        TargetPlatform.linux: ZoomPageTransitionsBuilder(),
+        TargetPlatform.windows: ZoomPageTransitionsBuilder(),
+        TargetPlatform.fuchsia: ZoomPageTransitionsBuilder(),
+      }),
       scaffoldBackgroundColor: canvas,
       visualDensity: VisualDensity.standard,
       splashFactory: InkSparkle.splashFactory,
@@ -434,4 +456,20 @@ abstract final class NetPilotTheme {
       ),
     );
   }
+}
+
+class _StillPageTransition extends PageTransitionsBuilder {
+  const _StillPageTransition();
+
+  @override
+  Duration get transitionDuration => Duration.zero;
+
+  @override
+  Widget buildTransitions<T>(
+          PageRoute<T> route,
+          BuildContext context,
+          Animation<double> animation,
+          Animation<double> secondaryAnimation,
+          Widget child) =>
+      child;
 }

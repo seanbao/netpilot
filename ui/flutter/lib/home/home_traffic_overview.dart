@@ -359,7 +359,8 @@ class _HomeTrafficOverviewState extends State<HomeTrafficOverview>
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    final visible = ModalRoute.isCurrentOf(context) != false;
+    final visible = TickerMode.valuesOf(context).enabled &&
+        ModalRoute.isCurrentOf(context) != false;
     if (_visible == visible) return;
     final wasActive = _active;
     _visible = visible;

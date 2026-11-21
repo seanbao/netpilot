@@ -172,6 +172,9 @@ class _TargetDetailsPageState extends State<TargetDetailsPage> {
       widget.targetOperations?.busy != true;
   String text(String zh, String en) => targetText(context, zh, en);
 
+  late final VoidCallback _cancelInitialRead;
+  bool _waitingForEntrance = true;
+
   @override
   void initState() {
     super.initState();
@@ -179,7 +182,10 @@ class _TargetDetailsPageState extends State<TargetDetailsPage> {
     _lastDailyCatalog = _dailyCatalog;
     widget.authority?.addListener(_authorityChanged);
     widget.targetOperations?.addListener(_targetOperationChanged);
-    _load();
+    _cancelInitialRead = runAfterRouteTransition(context, () {
+      setState(() => _waitingForEntrance = false);
+      _load();
+    });
   }
 
   @override
@@ -223,6 +229,7 @@ class _TargetDetailsPageState extends State<TargetDetailsPage> {
 
   @override
   void dispose() {
+    _cancelInitialRead();
     widget.authority?.removeListener(_authorityChanged);
     widget.targetOperations?.removeListener(_targetOperationChanged);
     super.dispose();
@@ -258,7 +265,7 @@ class _TargetDetailsPageState extends State<TargetDetailsPage> {
   }
 
   Future<void> _load({bool refreshDailyMatch = false}) async {
-    if (_mutationBlocked || !_ownerCurrent) return;
+    if (_waitingForEntrance || _mutationBlocked || !_ownerCurrent) return;
     final generation = ++_generation;
     final profile = widget.profile;
     final target = widget.target;
@@ -1170,10 +1177,13 @@ class _TargetDetailsPageState extends State<TargetDetailsPage> {
     final refreshButton = IconButton(
         key: const Key('target-details-refresh'),
         tooltip: text('重新读取记录', 'Reload records'),
-        onPressed:
-            _loading || _scopedLoading || _mutationBlocked || !_ownerCurrent
-                ? null
-                : () => _load(refreshDailyMatch: true),
+        onPressed: _waitingForEntrance ||
+                _loading ||
+                _scopedLoading ||
+                _mutationBlocked ||
+                !_ownerCurrent
+            ? null
+            : () => _load(refreshDailyMatch: true),
         icon: const Icon(Icons.refresh, size: 20));
     final detailHeader = ExperienceSection(
       child: Padding(
@@ -1525,11 +1535,12 @@ class _TargetDetailsPageState extends State<TargetDetailsPage> {
                             ],
                           ),
                         ),
-                        if (_loading || _scopedLoading)
+                        if (_waitingForEntrance || _loading || _scopedLoading)
                           Padding(
                               padding: const EdgeInsets.all(16),
-                              child: Text(text(
-                                  '正在读取目标证据…', 'Loading target evidence…'))),
+                              child: ExperienceLoadFeedback(
+                                  label: text('正在读取目标证据…',
+                                      'Loading target evidence…'))),
                         if (_scopedError != null)
                           ExperienceMessage(
                               key: const Key('target-details-scoped-error'),
@@ -1757,7 +1768,7 @@ class _OrdinaryObservationRecord extends StatelessWidget {
     };
     final resolution = switch (event.resolutionKind) {
       'concrete_rule' => text('实际运行规则命中', 'Runtime rule matched'),
-      'profile_fallback' => text('原配置默认出口', 'Original configuration fallback'),
+      'profile_fallback' => context.t.firstMatchRuleTarget,
       'unmatched' => text('未匹配到运行规则', 'No runtime rule matched'),
       'engine_mode' => text('按引擎模式选路', 'Engine mode routing'),
       'special_proxy' => text('使用指定代理', 'Specified proxy routing'),

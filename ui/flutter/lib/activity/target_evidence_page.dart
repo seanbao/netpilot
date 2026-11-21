@@ -192,12 +192,15 @@ class _TargetEvidencePageState extends State<TargetEvidencePage> {
   bool _filtersExpanded = false;
   bool _preferRecentProblems = false;
   bool _spatial = false;
+  bool _scrollingToMap = false;
+  int _spatialChange = 0;
   TargetIdentityView? _selectedTarget;
   // An explicit visit owns the detail even when the first list page lacks it.
   // The user's next selection or filter change returns control to browsing.
   bool _requestedDetail = false;
   final _searchInput = TextEditingController();
   final _searchFocus = FocusNode(debugLabel: 'Access record search');
+  final _scroll = ScrollController();
   int _generation = 0;
   CoreStateVersionView? _minimumVersion;
   TargetAddressFilterView? _addressFilter;
@@ -231,6 +234,8 @@ class _TargetEvidencePageState extends State<TargetEvidencePage> {
   }
 
   void _resetBrowseConditions() {
+    _spatialChange++;
+    _scrollingToMap = false;
     _selectedTarget = widget.initialFocusedTarget;
     _requestedDetail = _selectedTarget != null;
     _search = widget.initialSearch;
@@ -336,14 +341,36 @@ class _TargetEvidencePageState extends State<TargetEvidencePage> {
     }
   }
 
-  void _selectSpatialView(bool spatial) {
+  Future<void> _selectSpatialView(bool spatial) async {
+    _searchFocus.unfocus();
     if (spatial == _spatial) return;
+    final change = ++_spatialChange;
+    final duration = ExperienceMotion.transition(context);
+    final returnToTop = spatial && _scroll.hasClients && _scroll.offset > 0;
+    if (_scrollingToMap && _scroll.hasClients) _scroll.jumpTo(_scroll.offset);
+    if (returnToTop && duration == Duration.zero) _scroll.jumpTo(0);
     setState(() {
       _requestedDetail = false;
       _spatial = spatial;
+      _scrollingToMap = returnToTop && duration != Duration.zero;
     });
     _rememberBrowseConditions();
     widget.onSpatialChanged?.call(spatial);
+    if (_scrollingToMap) {
+      // Keep the longer list laid out until it reaches the map's origin.
+      await _scroll.animateTo(0,
+          duration: duration, curve: ExperienceMotion.curve);
+      if (!mounted || change != _spatialChange) return;
+      final interrupted = _scroll.hasClients && _scroll.offset > 0;
+      setState(() {
+        _scrollingToMap = false;
+        _spatial = !interrupted;
+      });
+      if (interrupted) {
+        _rememberBrowseConditions();
+        widget.onSpatialChanged?.call(false);
+      }
+    }
   }
 
   void _rememberBrowseConditions() {
@@ -372,6 +399,7 @@ class _TargetEvidencePageState extends State<TargetEvidencePage> {
     widget.targetOperations?.removeListener(_operationChanged);
     _searchInput.dispose();
     _searchFocus.dispose();
+    _scroll.dispose();
     super.dispose();
   }
 
@@ -813,7 +841,7 @@ class _TargetEvidencePageState extends State<TargetEvidencePage> {
           final pinDetail = canSplit &&
               _ownsPendingSelection(
                   operations, widget.profile?.id, _selectedTarget);
-          final showSpatial = _spatial && spatialAvailable;
+          final showSpatial = _spatial && spatialAvailable && !_scrollingToMap;
           final wide = canSplit && !showSpatial;
           if (!_requestedDetail &&
               !pinDetail &&
@@ -824,6 +852,11 @@ class _TargetEvidencePageState extends State<TargetEvidencePage> {
           final selection =
               hasPage || pinDetail || _requestedDetail ? _selectedTarget : null;
           final split = wide && widget.client != null && selection != null;
+          const listFlex = 7, detailFlex = 11;
+          const splitPadding = EdgeInsets.fromLTRB(12, 8, 0, 16);
+          final splitListWidth = (available.maxWidth - NetPilotSpacing.md) *
+              listFlex /
+              (listFlex + detailFlex);
           final canOpenRecord = !_loading && widget.client != null;
           VoidCallback? recordAction(TargetIdentityView target) {
             if (!canOpenRecord) return null;
@@ -1068,67 +1101,81 @@ class _TargetEvidencePageState extends State<TargetEvidencePage> {
                       : null),
             if (showResults) ...[
               if (canBrowse) ...[
-                ExperienceSection(
-                  radius: NetPilotRadii.control,
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                  child: Wrap(
-                    alignment: WrapAlignment.spaceBetween,
-                    crossAxisAlignment: WrapCrossAlignment.center,
-                    spacing: 8,
-                    runSpacing: 4,
-                    children: [
-                      Text(
-                          isNarrowed || focusRecentProblems
-                              ? text(
-                                  '已加载 ${targets.length} 个目标，匹配 ${filtered.length} 个',
-                                  'Showing ${filtered.length} of ${targets.length} loaded targets')
-                              : text(
-                                  _scopedClient == null
-                                      ? '已加载 ${targets.length} / ${page?.totalRetainedItems ?? 0} 个保留目标'
-                                      : '已加载 ${targets.length} 个目标${_allSourcesComplete ? '' : ' · 仍有记录未读取'}',
-                                  _scopedClient == null
-                                      ? '${targets.length} of ${page?.totalRetainedItems ?? 0} retained targets loaded'
-                                      : '${targets.length} ${_allSourcesComplete ? 'retained targets loaded' : 'targets loaded · more records remain'}'),
-                          key: const Key('target-list-count'),
-                          style: Theme.of(context).textTheme.bodySmall),
-                      if (spatialAvailable && filtered.isNotEmpty)
-                        ExperienceSegmentedControl<bool>(
-                          key: const Key('target-toggle-spatial'),
-                          segments: [
-                            ButtonSegment(
-                                value: false, label: Text(text('列表', 'List'))),
-                            ButtonSegment(
-                                value: true,
-                                label: Text(text('线路图', 'Path map'))),
-                          ],
-                          selected: showSpatial,
-                          onChanged: _selectSpatialView,
-                        ),
-                      if (showAttention)
-                        FilterChip(
-                          key: const Key('target-attention-shortcut'),
-                          avatar: attentionSelected
-                              ? null
-                              : Icon(Icons.error_outline,
-                                  size: 16,
-                                  color: Theme.of(context).colorScheme.error),
-                          label: Text(text('需检查 · $attentionCount',
-                              'Needs attention · $attentionCount')),
-                          tooltip: attentionSelected
-                              ? text('取消结果筛选', 'Remove result filter')
-                              : text('只看已加载的需检查目标',
-                                  'Show loaded targets needing attention'),
-                          selected: attentionSelected,
-                          onSelected: (selected) => _changeBrowseConditions(() {
-                            _resultFilter = selected
-                                ? TargetResultCategory.needsAttention
-                                : null;
-                          }),
-                        ),
-                    ],
-                  ),
-                ),
+                // The map takes the full pane, but the toolbar keeps the same
+                // line breaks it had beside the detail pane.
+                Align(
+                    alignment: AlignmentDirectional.centerStart,
+                    child: SizedBox(
+                        width: canSplit &&
+                                selection != null &&
+                                widget.client != null
+                            ? splitListWidth - splitPadding.horizontal
+                            : double.infinity,
+                        child: ExperienceSection(
+                          radius: NetPilotRadii.control,
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 10, vertical: 6),
+                          child: Wrap(
+                            alignment: WrapAlignment.spaceBetween,
+                            crossAxisAlignment: WrapCrossAlignment.center,
+                            spacing: 8,
+                            runSpacing: 4,
+                            children: [
+                              Text(
+                                  isNarrowed || focusRecentProblems
+                                      ? text(
+                                          '已加载 ${targets.length} 个目标，匹配 ${filtered.length} 个',
+                                          'Showing ${filtered.length} of ${targets.length} loaded targets')
+                                      : text(
+                                          _scopedClient == null
+                                              ? '已加载 ${targets.length} / ${page?.totalRetainedItems ?? 0} 个保留目标'
+                                              : '已加载 ${targets.length} 个目标${_allSourcesComplete ? '' : ' · 仍有记录未读取'}',
+                                          _scopedClient == null
+                                              ? '${targets.length} of ${page?.totalRetainedItems ?? 0} retained targets loaded'
+                                              : '${targets.length} ${_allSourcesComplete ? 'retained targets loaded' : 'targets loaded · more records remain'}'),
+                                  key: const Key('target-list-count'),
+                                  style: Theme.of(context).textTheme.bodySmall),
+                              if (spatialAvailable && filtered.isNotEmpty)
+                                ExperienceSegmentedControl<bool>(
+                                  key: const Key('target-toggle-spatial'),
+                                  segments: [
+                                    ButtonSegment(
+                                        value: false,
+                                        label: Text(text('列表', 'List'))),
+                                    ButtonSegment(
+                                        value: true,
+                                        label: Text(text('线路图', 'Path map'))),
+                                  ],
+                                  selected: _spatial,
+                                  onChanged: _selectSpatialView,
+                                ),
+                              if (showAttention)
+                                FilterChip(
+                                  key: const Key('target-attention-shortcut'),
+                                  avatar: attentionSelected
+                                      ? null
+                                      : Icon(Icons.error_outline,
+                                          size: 16,
+                                          color: Theme.of(context)
+                                              .colorScheme
+                                              .error),
+                                  label: Text(text('需检查 · $attentionCount',
+                                      'Needs attention · $attentionCount')),
+                                  tooltip: attentionSelected
+                                      ? text('取消结果筛选', 'Remove result filter')
+                                      : text('只看已加载的需检查目标',
+                                          'Show loaded targets needing attention'),
+                                  selected: attentionSelected,
+                                  onSelected: (selected) =>
+                                      _changeBrowseConditions(() {
+                                    _resultFilter = selected
+                                        ? TargetResultCategory.needsAttention
+                                        : null;
+                                  }),
+                                ),
+                            ],
+                          ),
+                        ))),
                 if (_preferRecentProblems &&
                     !focusRecentProblems &&
                     !_loading &&
@@ -1313,9 +1360,7 @@ class _TargetEvidencePageState extends State<TargetEvidencePage> {
             );
           }
 
-          final padding = split
-              ? const EdgeInsets.fromLTRB(12, 8, 0, 16)
-              : NetPilotLayout.pagePadding;
+          final padding = split ? splitPadding : NetPilotLayout.pagePadding;
           final records = LayoutBuilder(builder: (context, constraints) {
             final twoColumns =
                 constraints.maxWidth - padding.horizontal >= 880 &&
@@ -1323,6 +1368,7 @@ class _TargetEvidencePageState extends State<TargetEvidencePage> {
                     MediaQuery.textScalerOf(context).scale(1) <= 1.25;
             return CustomScrollView(
               key: const Key('target-list-scroll'),
+              controller: _scroll,
               keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
               slivers: [
                 SliverPadding(
@@ -1330,24 +1376,29 @@ class _TargetEvidencePageState extends State<TargetEvidencePage> {
                   sliver: SliverMainAxisGroup(slivers: [
                     header,
                     if (showResults && filtered.isNotEmpty)
-                      if (showSpatial)
-                        SliverToBoxAdapter(
-                          child: AccessPathMap(
-                            key: const Key('target-access-path-map'),
-                            initialTarget: pinDetail
-                                ? selection
-                                : widget.initialFocusedTarget,
-                            targets: [
-                              for (final (item, result) in filtered)
-                                (identity: item.identity, result: result),
-                            ],
-                            recordAction: recordAction,
-                            onAdjustRouting:
-                                canOpenRecord ? widget.onAdjustRouting : null,
-                          ),
-                        )
-                      else
-                        recordRows(twoColumns),
+                      ExperienceViewTransition.sliver(
+                          position: showSpatial ? 1 : 0,
+                          child: showSpatial
+                              ? SliverToBoxAdapter(
+                                  child: AccessPathMap(
+                                    key: const Key('target-access-path-map'),
+                                    initialTarget: pinDetail
+                                        ? selection
+                                        : widget.initialFocusedTarget,
+                                    targets: [
+                                      for (final (item, result) in filtered)
+                                        (
+                                          identity: item.identity,
+                                          result: result
+                                        ),
+                                    ],
+                                    recordAction: recordAction,
+                                    onAdjustRouting: canOpenRecord
+                                        ? widget.onAdjustRouting
+                                        : null,
+                                  ),
+                                )
+                              : recordRows(twoColumns)),
                     footer,
                   ]),
                 )
@@ -1361,11 +1412,11 @@ class _TargetEvidencePageState extends State<TargetEvidencePage> {
               child: Row(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  Expanded(flex: 7, child: records),
+                  Expanded(flex: listFlex, child: records),
                   if (split) ...[
                     const SizedBox(width: NetPilotSpacing.md),
                     Expanded(
-                      flex: 11,
+                      flex: detailFlex,
                       child: _detail(selection,
                           embedded: true,
                           sharedScopePage: showResults &&

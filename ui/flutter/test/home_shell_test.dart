@@ -15,6 +15,49 @@ import 'package:netpilot/design/experience_navigation.dart';
 import 'support/tunnel_status_fixtures.dart';
 
 void main() {
+  testWidgets(
+      'keyboard collapses mounted navigation and route chrome stays 52 pixels high',
+      (tester) async {
+    tester.view.physicalSize = const Size(393, 873);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    Widget shell(HomeRoute route, double keyboard) => _wrap(
+          language: AppLanguage.en,
+          child: Builder(
+              builder: (context) => MediaQuery(
+                    data: MediaQuery.of(context).copyWith(
+                        viewInsets: EdgeInsets.only(bottom: keyboard)),
+                    child: HomeShell(
+                        route: route,
+                        page: const SizedBox(),
+                        operation: const UiOperationState.idle(),
+                        onRouteSelected: (_) {},
+                        onBack: () {}),
+                  )),
+        );
+    await tester.pumpWidget(shell(HomeRoute.home, 0));
+    final navigation = find.byType(ExperienceNavigation);
+    final element = tester.element(navigation);
+    final accessSemantics = find.semantics.byPredicate(
+        (node) => node.identifier == activityDestinationIdentifier);
+    expect(accessSemantics, findsOneWidget);
+    final dock =
+        find.ancestor(of: navigation, matching: find.byType(AnimatedAlign));
+    final height = tester.getSize(dock).height;
+    expect(tester.getSize(find.byType(AppBar)).height, 52);
+    await tester.pumpWidget(shell(HomeRoute.advancedDiagnostics, 260));
+    await tester.pump(const Duration(milliseconds: 90));
+    expect(tester.getSize(dock).height, inExclusiveRange(0, height));
+    expect(tester.getSize(find.byType(AppBar)).height, 52);
+    await tester.pumpAndSettle();
+    expect(tester.getSize(dock).height, 0);
+    expect(accessSemantics, findsNothing);
+    await tester.pumpWidget(shell(HomeRoute.activity, 0));
+    await tester.pumpAndSettle();
+    expect(tester.element(navigation), same(element));
+    expect(tester.getSize(dock).height, height);
+  });
+
   testWidgets('navigation paints the new page once during its transition',
       (tester) async {
     var paints = 0;

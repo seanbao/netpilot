@@ -1689,7 +1689,7 @@ class _RuleWaterfallStripState extends State<_RuleWaterfallStrip> {
           'SRC-GEOIP' => zh ? '来源 IP 地区' : 'Source IP region',
           'SRC-IP-ASN' => zh ? '来源自治系统' : 'Source autonomous system',
           'SRC-IP-SUFFIX' => zh ? '来源 IP 后缀' : 'Source IP suffix',
-          'FINAL' => zh ? '默认规则' : 'Default rules',
+          'FINAL' => zh ? '其余流量' : 'Remaining traffic',
           'PROCESS-NAME' => zh ? '进程名称' : 'Process name',
           'PROCESS-PATH' => zh ? '进程路径' : 'Process path',
           'PROCESS-NAME-REGEX' => zh ? '进程名称正则' : 'Process name regex',

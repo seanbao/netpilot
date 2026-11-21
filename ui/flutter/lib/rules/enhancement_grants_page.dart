@@ -19,6 +19,7 @@ import '../activity/target_operation_pending_card.dart';
 import '../activity/target_evidence_presentation.dart';
 import '../design/connection_controls.dart';
 import '../design/experience_components.dart';
+import '../design/experience_strings.dart';
 import '../design/netpilot_haptics.dart';
 import '../design/technical_details.dart';
 import 'daily_rule_draft.dart';
@@ -320,7 +321,10 @@ class _EnhancementGrantsPageState extends State<EnhancementGrantsPage> {
   final _otherGroups = <String>{};
   final _draftOtherGroups = <String>{};
   _GrantActivity? _activity;
-  bool get _busy => _activity != null;
+  bool _waitingForEntrance = true;
+  bool? _quickFirst;
+  late final VoidCallback _cancelInitialRead;
+  bool get _busy => _waitingForEntrance || _activity != null;
   common.MutationRef? _submittedGrant;
   common.MutationRef? _lastSaveFeedback;
   bool _within = false, _proxyToDirect = false, _directToProxy = false;
@@ -537,11 +541,15 @@ class _EnhancementGrantsPageState extends State<EnhancementGrantsPage> {
     _lastObservedAuthority = widget.authorityToken?.call();
     widget.operations.addListener(_operationChanged);
     widget.authority?.addListener(_authorityChanged);
-    _load();
+    _cancelInitialRead = runAfterRouteTransition(context, () {
+      setState(() => _waitingForEntrance = false);
+      _load();
+    });
   }
 
   @override
   void dispose() {
+    _cancelInitialRead();
     _readEpoch++;
     _deadlineTimer?.cancel();
     _editorScrollController.dispose();
@@ -572,6 +580,7 @@ class _EnhancementGrantsPageState extends State<EnhancementGrantsPage> {
         oldWidget.restoreGrantSha256 != widget.restoreGrantSha256 ||
         oldWidget.operations != widget.operations;
     if (ownerChanged) {
+      _quickFirst = null;
       _ownerEpoch++;
       _readEpoch++;
       _retireEditedReview();
@@ -1927,9 +1936,12 @@ class _EnhancementGrantsPageState extends State<EnhancementGrantsPage> {
                                       crossAxisAlignment:
                                           CrossAxisAlignment.stretch,
                                       children: [
-                                        if (_busy)
-                                          const LinearProgressIndicator(
-                                              key: Key('grant-save-busy')),
+                                        ExperienceProgressSlot(
+                                          busy: _busy,
+                                          indicatorKey:
+                                              const Key('grant-save-busy'),
+                                          label: context.t.operationInProgress,
+                                        ),
                                         if (_error != null)
                                           _errorFeedback('grant-save-error'),
                                         if (_outcome != null)
@@ -3049,10 +3061,15 @@ class _EnhancementGrantsPageState extends State<EnhancementGrantsPage> {
         _draftScopeLabel == null &&
         !_hasPermission &&
         !targetChoices.any(_canSelectTargetChoice);
-    final quickFirst = !waitingForTarget &&
-        (savedSlots.isEmpty || widget.showPresetsFirst && !_outcomeSucceeded) &&
-        !_pending &&
-        (_choices != null || _draftScopeLabel != null);
+    // Commit the editor's position only once the saved slots and the choice
+    // catalog belong to the same finished read. Keep it there during refresh.
+    if (!_waitingForEntrance && _activity != _GrantActivity.loading) {
+      _quickFirst = !waitingForTarget &&
+          (savedSlots.isEmpty ||
+              widget.showPresetsFirst && !_outcomeSucceeded) &&
+          !_pending &&
+          (_choices != null || _draftScopeLabel != null);
+    }
     final editor = <Widget>[
       Text(
           exactTarget == null
@@ -3262,7 +3279,10 @@ class _EnhancementGrantsPageState extends State<EnhancementGrantsPage> {
                           coordinator: widget.operations,
                           connectionControlsBuilder:
                               widget.connectionControlsBuilder),
-                      if (quickFirst) ...editor,
+                      if (_quickFirst == null)
+                        ExperienceLoadFeedback(
+                            label: s('正在读取授权范围…', 'Reading permission scope…')),
+                      if (_quickFirst == true) ...editor,
                       _contextOverview(exactTarget),
                       ExperienceSectionHeading(
                         key: _savedPermissionsKey,
@@ -3281,7 +3301,9 @@ class _EnhancementGrantsPageState extends State<EnhancementGrantsPage> {
                     savedSlots.isEmpty)
                   Text(s('此目标尚无单独的授权记录。',
                       'No individual permission is saved for this target.'))
-                else if (exactTarget == null && savedSlots.isEmpty)
+                else if (_desired != null &&
+                    exactTarget == null &&
+                    savedSlots.isEmpty)
                   Text(s('没有本版明确确认的授权。旧设置不会自动授予权限。',
                       'No explicitly confirmed current-version permissions. Older settings do not grant permission.')),
                 for (final slot in savedSlots)
@@ -3299,7 +3321,7 @@ class _EnhancementGrantsPageState extends State<EnhancementGrantsPage> {
                           'Manage all permissions for this profile')),
                     ),
                   ),
-                if (!waitingForTarget && !quickFirst) ...[
+                if (!waitingForTarget && _quickFirst == false) ...[
                   const Divider(height: 32),
                   ...editor,
                 ],
@@ -3310,7 +3332,8 @@ class _EnhancementGrantsPageState extends State<EnhancementGrantsPage> {
         bottomNavigationBar: ConnectionActionDock(
             contentWidth: NetPilotLayout.maximumContentWidth,
             controls: Padding(
-                padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
+                padding: const EdgeInsets.fromLTRB(
+                    16, 8 - ExperienceProgressSlot.height, 16, 12),
                 child: Column(
                     mainAxisSize: MainAxisSize.min,
                     crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -3319,9 +3342,11 @@ class _EnhancementGrantsPageState extends State<EnhancementGrantsPage> {
                         KeyedSubtree(
                             key: const Key('grant-error'),
                             child: _errorFeedback('grant-preview-error')),
-                      if (_busy)
-                        const LinearProgressIndicator(
-                            key: Key('grant-preview-busy')),
+                      ExperienceProgressSlot(
+                        busy: _busy,
+                        indicatorKey: const Key('grant-preview-busy'),
+                        label: context.t.operationInProgress,
+                      ),
                       if (_snapshotStale && !_busy && previewReason != null)
                         Semantics(
                             key: const Key('grant-snapshot-stale'),

@@ -278,6 +278,29 @@ List<pb.RuntimeDNSRetainedRecord> recordsWithObscuredFailure(DnsHost host) => [
     ];
 
 void main() {
+  testWidgets(
+      'DNS waits for the push and shows an empty state only after an empty reply',
+      (tester) async {
+    final host = DnsHost()
+      ..records = []
+      ..readReply = Completer();
+    await tester.pumpWidget(app(host));
+    await tester.tap(find.text('Open DNS'));
+    await tester.pump();
+    final empty = find.text('No retained DNS records');
+    expect(host.reads, isEmpty);
+    expect(empty, findsNothing);
+    await tester.pump(const Duration(milliseconds: 350));
+    await tester.pump();
+    expect(host.reads, [null]);
+    await tester.pump(const Duration(milliseconds: 200));
+    expect(find.byKey(const Key('experience-load-skeleton')), findsOneWidget);
+    expect(empty, findsNothing);
+    host.readReply!.complete(host.page());
+    await tester.pumpAndSettle();
+    expect(empty, findsOneWidget);
+    expect(find.byKey(const Key('experience-load-skeleton')), findsNothing);
+  });
   setUpAll(loadProductTestFonts);
   testWidgets(
       'DNS records build on demand, filter, and copy the displayed hostname',

@@ -18,6 +18,7 @@ import '../bridge/daily_use_models.dart';
 import '../bridge/control_v1_transport.dart' show scanAndroidSubscriptionQr;
 import '../bridge/models.dart';
 import '../design/connection_controls.dart';
+import '../design/experience_components.dart';
 import '../design/experience_navigation.dart' show homeNavigationRailWidth;
 import '../config/config_node_field.dart';
 import '../config/config_policy_presets.dart';
@@ -229,50 +230,53 @@ class HomePagePresenter {
   // A secondary page opened from a sheet or a target lives above that caller.
   // The main destinations continue to use the controller's route history.
   void openDetailDiagnostics(BuildContext context) {
-    unawaited(controller.refreshRuntimeData(force: true, full: true));
-    unawaited(controller.syncHostDiagnostics());
     Navigator.of(context).push<void>(MaterialPageRoute(
-      builder: (routeContext) => ConnectionControlsScope(
-        controlsBuilder: (context,
-                {required localOperationInProgress, required compact}) =>
-            HomeConnectionControls(
-                controller: controller,
-                localOperationInProgress: localOperationInProgress,
-                compact: compact),
-        child: Scaffold(
-          appBar: AppBar(
-            leading: Semantics(
-                identifier: homeBackSemanticsIdentifier,
-                child: const BackButton()),
-            title: Text(routeContext.t.diagnostics),
-          ),
-          body: SafeArea(
-              child: ListenableBuilder(
-            listenable: controller.presentationChanges,
-            builder: (context, _) => LayoutBuilder(
-                builder: (context, constraints) => Column(
-                      children: [
-                        Expanded(
-                            child: _buildPage(
-                                context, HomeRoute.advancedDiagnostics,
-                                stacked: true)),
-                        if (controller.state.operation.error ??
-                                controller.state.operation.notice
-                            case final message?)
-                          ConstrainedBox(
-                              constraints: BoxConstraints(
-                                  maxHeight: constraints.maxHeight * .34),
-                              child: SingleChildScrollView(
-                                  child: HomeOperationFeedback(
-                                      message: message,
-                                      isError:
-                                          controller.state.operation.error !=
+      builder: (routeContext) => AfterRouteTransition(
+          onReady: () {
+            unawaited(controller.refreshRuntimeData(force: true, full: true));
+            unawaited(controller.syncHostDiagnostics());
+          },
+          child: ConnectionControlsScope(
+            controlsBuilder: (context,
+                    {required localOperationInProgress, required compact}) =>
+                HomeConnectionControls(
+                    controller: controller,
+                    localOperationInProgress: localOperationInProgress,
+                    compact: compact),
+            child: Scaffold(
+              appBar: AppBar(
+                leading: Semantics(
+                    identifier: homeBackSemanticsIdentifier,
+                    child: const BackButton()),
+                title: Text(routeContext.t.diagnostics),
+              ),
+              body: SafeArea(
+                  child: ListenableBuilder(
+                listenable: controller.presentationChanges,
+                builder: (context, _) => LayoutBuilder(
+                    builder: (context, constraints) => Column(
+                          children: [
+                            Expanded(
+                                child: _buildPage(
+                                    context, HomeRoute.advancedDiagnostics,
+                                    stacked: true)),
+                            if (controller.state.operation.error ??
+                                    controller.state.operation.notice
+                                case final message?)
+                              ConstrainedBox(
+                                  constraints: BoxConstraints(
+                                      maxHeight: constraints.maxHeight * .34),
+                                  child: SingleChildScrollView(
+                                      child: HomeOperationFeedback(
+                                          message: message,
+                                          isError: controller
+                                                  .state.operation.error !=
                                               null))),
-                      ],
-                    )),
+                          ],
+                        )),
+              )),
+            ),
           )),
-        ),
-      ),
     ));
   }
 

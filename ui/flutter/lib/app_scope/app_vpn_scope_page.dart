@@ -80,11 +80,13 @@ class _AppVpnScopePageState extends State<AppVpnScopePage>
               controlsBuilder: widget.connectionControlsBuilder,
               child: builder(context)));
 
+  late final VoidCallback _cancelInitialRead;
+
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    _load();
+    _cancelInitialRead = runAfterRouteTransition(context, _load);
   }
 
   @override
@@ -109,6 +111,7 @@ class _AppVpnScopePageState extends State<AppVpnScopePage>
 
   @override
   void dispose() {
+    _cancelInitialRead();
     WidgetsBinding.instance.removeObserver(this);
     _search.dispose();
     _scrollController.dispose();

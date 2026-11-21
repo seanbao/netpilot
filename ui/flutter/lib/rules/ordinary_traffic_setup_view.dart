@@ -220,13 +220,13 @@ extension _OrdinaryTrafficSetup on _EnhancementGrantsPageState {
               tone: ExperienceTone.action,
               title: widget.profileName,
               body: _scopedUDPActive
-                  ? s('命中默认规则的新 TCP 连接和符合条件的新 UDP/QUIC 会话可换线。专用出口、内网和拒绝规则按原有优先级执行。',
-                      'New TCP connections and eligible new UDP/QUIC sessions reaching the default rule may switch paths. Specific exits, local traffic and blocks follow the original priorities.')
+                  ? s('未命中前面 YAML 规则的其余流量（新 TCP 连接和符合条件的新 UDP/QUIC 会话）可自动换线。前面已指定出口、内网和拦截规则按原有优先级执行。',
+                      'Remaining traffic not matched by earlier YAML rules (new TCP connections and eligible new UDP/QUIC sessions) may switch paths. Specific exits, local traffic and blocks keep their original priorities.')
                   : guided
-                      ? s('核对默认规则可以使用的线路。授权后，未命中前面 YAML 规则的新 TCP 连接才可换线。',
-                          'Review the paths for the default rule. Approval lets new TCP connections that miss the earlier YAML rules switch paths.')
-                      : s('此处授权适用于命中默认规则的新 TCP 连接。专用出口、内网和拒绝规则按原有优先级执行。',
-                          'This permission covers new TCP connections reaching the default rule. Specific exits, local traffic and blocks follow the original priorities.'),
+                      ? s('核对“其余流量”可以使用的线路。授权后，未命中前面 YAML 规则的新 TCP 连接才可自动换线。',
+                          'Review the paths for remaining traffic. Approval lets new TCP connections unmatched by earlier YAML rules switch paths.')
+                      : s('此处授权适用于未命中前面 YAML 规则的其余流量（新 TCP 连接）。前面已指定出口、内网和拦截规则按原有优先级执行。',
+                          'This permission covers remaining traffic (new TCP connections unmatched by earlier YAML rules). Specific exits, local traffic and blocks keep their original priorities.'),
             ),
             const SizedBox(height: 16),
             _rankingContext(
@@ -235,7 +235,7 @@ extension _OrdinaryTrafficSetup on _EnhancementGrantsPageState {
               TargetOperationPendingCard(
                   coordinator: widget.operations,
                   connectionControlsBuilder: widget.connectionControlsBuilder),
-            if (_busy) const LinearProgressIndicator(),
+            ExperienceProgressSlot(busy: _busy, label: t.operationInProgress),
             if (_error != null) _errorFeedback('ordinary-routing-error'),
             if (_outcome != null)
               Text(_outcome!, key: const Key('ordinary-routing-outcome')),
@@ -260,11 +260,11 @@ extension _OrdinaryTrafficSetup on _EnhancementGrantsPageState {
                       if (!_ordinaryCatalogRead || _snapshotStale)
                         Text(s('点“$readLabel”核对这条授权现在允许使用的线路。',
                             'Choose “$readLabel” to check the paths this permission covers.')),
-                      Text(s('关闭后撤销这条默认规则的授权。其他单独保存的设置仍按各自范围执行。',
-                          'Turning this off revokes this default-rule permission. Separate settings retain their own scopes.')),
+                      Text(s('关闭后撤销“其余流量”的自动换线授权。其他单独保存的规则授权仍按各自范围执行。',
+                          'Turning this off revokes automatic routing permission for remaining traffic. Separate rule permissions keep their own scopes.')),
                     ] else if (slots.isNotEmpty)
-                      Text(s('此配置已有默认规则授权需要单独管理。请在授权详情中查看或重新审阅。',
-                          'This profile has an existing default-rule permission. Open its details to inspect or review it.'))
+                      Text(s('此配置已有“其余流量”授权需要单独管理。请在授权详情中查看或重新审阅。',
+                          'This profile already has a separate permission for remaining traffic. Open its details to inspect or review it.'))
                     else if (!_busy &&
                         _error == null &&
                         (!_ordinaryCatalogRead || _snapshotStale))
@@ -274,12 +274,12 @@ extension _OrdinaryTrafficSetup on _EnhancementGrantsPageState {
                           : s('点“读取可用线路”开始核对。如果 VPN 还没连接这份配置，请先连接。',
                               'Read the available paths to get started. If the VPN is using another profile or is disconnected, connect with this profile first.'))
                     else if (!_busy && _error == null && rule == null)
-                      Text(s('当前配置没有可确认的普通兜底出口，继续按原规则连接。',
-                          'No eligible default route was found. Connections follow the original rules.'))
+                      Text(s('当前配置没有可确认的其余流量出口，继续按原规则连接。',
+                          'No eligible exit was found for remaining traffic. Connections follow the original rules.'))
                     else if (rule != null) ...[
                       Text(
-                          s('配置中的默认出口：${rule.originalAdapter}',
-                              'Default route in this profile: ${rule.originalAdapter}'),
+                          s('YAML 中其余流量的默认出口：${rule.originalAdapter}',
+                              'YAML default exit for remaining traffic: ${rule.originalAdapter}'),
                           style: Theme.of(context).textTheme.titleMedium),
                       const SizedBox(height: 12),
                       if (direct) ...[
@@ -336,8 +336,8 @@ extension _OrdinaryTrafficSetup on _EnhancementGrantsPageState {
                       onPressed: !_busy && _current && _mayReview
                           ? () => _revokeSavedSlot(slot)
                           : null,
-                      child:
-                          Text(s('关闭普通流量自动选路', 'Turn off for default traffic')),
+                      child: Text(
+                          s('关闭其余流量自动选路', 'Turn off for remaining traffic')),
                     ),
                   if (!managed && slots.isEmpty && rule != null)
                     FilledButton(

@@ -124,12 +124,14 @@ class _OrdinaryBackupPickerState extends State<_OrdinaryBackupPicker> {
                 SliverToBoxAdapter(
                   child: ListTile(
                     title: Text(
-                      zh ? '默认规则的备用代理组' : 'Backup group for the default rule',
+                      zh
+                          ? '其余直连流量的备用代理组'
+                          : 'Backup group for remaining direct traffic',
                       style: theme.textTheme.titleLarge,
                     ),
                     subtitle: Text(zh
-                        ? '默认规则的直连流量可改走所选组。代理能看到连接目标。'
-                        : 'Direct connections matching the default rule may use this group. The proxy can see the destination.'),
+                        ? '其余流量直连表现不佳时，可改走所选代理组。代理可见连接目标。'
+                        : 'Remaining direct traffic may use this group when direct access performs poorly. The proxy can see the destination.'),
                     trailing: IconButton(
                       key: const Key('backup-group-close'),
                       tooltip:
@@ -149,8 +151,9 @@ class _OrdinaryBackupPickerState extends State<_OrdinaryBackupPicker> {
                           leading: Icon(keepYaml
                               ? Icons.radio_button_checked
                               : Icons.radio_button_unchecked),
-                          title: Text(
-                              zh ? '默认规则沿用 YAML' : 'Keep the YAML default'),
+                          title: Text(zh
+                              ? '其余流量沿用 YAML 直连'
+                              : 'Keep remaining traffic on YAML default'),
                           subtitle: Text(otherChanges),
                           selected: keepYaml,
                           selectedTileColor:

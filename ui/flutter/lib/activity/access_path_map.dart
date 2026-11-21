@@ -148,6 +148,7 @@ class _AccessPathMapState extends State<AccessPathMap>
   bool _deviceSelected = false;
   String? _selectedRelay;
   _RouteGroup? _expandedGroup;
+  Map<_RouteGroup, List<int>>? _cachedGroups;
   _RouteZoom? _zoom;
   late final AnimationController _zoomController;
   final _groupFocus = FocusNode(debugLabel: 'Selected connection group');
@@ -168,7 +169,7 @@ class _AccessPathMapState extends State<AccessPathMap>
     _index = math.max(0, _preferredIndex());
   }
 
-  // Only the currently visible plot is retained, including during a zoom.
+  // Zoom frames use light curves and never replace a settled, collision-checked plot.
   ({
     Size box,
     Offset source,
@@ -179,6 +180,9 @@ class _AccessPathMapState extends State<AccessPathMap>
 
   _MapPlot _visiblePlot(Size box, Offset source, List<Offset> ends,
       List<AccessPathRouteVisual?> visuals) {
+    if (_zoom != null) {
+      return _layoutPlot(box, source, ends, visuals, avoidCollisions: false);
+    }
     final last = _lastPlot;
     if (last != null &&
         last.box == box &&
@@ -199,6 +203,10 @@ class _AccessPathMapState extends State<AccessPathMap>
   @override
   void didUpdateWidget(AccessPathMap oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (!identical(widget.targets, oldWidget.targets) ||
+        !identical(widget.routeVisuals, oldWidget.routeVisuals)) {
+      _cachedGroups = null;
+    }
     final previous = oldWidget.targets[_index].identity;
     final chosen = _hasTargetSelection
         ? _requestedTarget ?? previous
@@ -346,12 +354,19 @@ class _AccessPathMapState extends State<AccessPathMap>
     );
   }
 
+  Map<_RouteGroup, List<int>> get _groups {
+    if (_cachedGroups case final groups?) return groups;
+    final groups = <_RouteGroup, List<int>>{};
+    for (final (index, target) in widget.targets.indexed) {
+      groups.putIfAbsent(_groupFor(target), () => []).add(index);
+    }
+    return _cachedGroups = groups;
+  }
+
   _RouteGroup? _expandableGroupAt(int index) {
     if (widget.targets.length <= _windowSize) return null;
     final group = _groupFor(widget.targets[index]);
-    final hasPeers =
-        widget.targets.where((target) => _groupFor(target) == group).take(2);
-    return hasPeers.length == 2 ? group : null;
+    return _groups[group]!.length > 1 ? group : null;
   }
 
   void _saveSelection() {
@@ -563,10 +578,7 @@ class _AccessPathMapState extends State<AccessPathMap>
     final index = widget.targets.indexWhere((item) => item.identity == chosen);
     if (index < 0) return;
     final group = _groupFor(widget.targets[index]);
-    final related = [
-      for (final (i, target) in widget.targets.indexed)
-        if (_groupFor(target) == group) i,
-    ];
+    final related = _groups[group]!;
     if (widget.targets.length > _windowSize && related.length > 1) {
       _expand((group: group, indices: related), previous, targetIndex: index);
       return;
@@ -603,12 +615,9 @@ class _AccessPathMapState extends State<AccessPathMap>
   Widget build(BuildContext context) {
     String text(String zh, String en) => targetText(context, zh, en);
     final theme = Theme.of(context);
-    final groups = <_RouteGroup, List<int>>{};
-    for (final (index, target) in widget.targets.indexed) {
-      groups.putIfAbsent(_groupFor(target), () => []).add(index);
-    }
+    final groups = _groups;
     final grouped = widget.targets.length > _windowSize &&
-        groups.values.any((items) => items.length > 1);
+        groups.length < widget.targets.length;
     final expanded = grouped ? groups[_expandedGroup] : null;
     final overview = grouped && expanded == null;
     final branches = <_MapBranch>[
@@ -1149,7 +1158,7 @@ class _AccessPathMapState extends State<AccessPathMap>
               child: LayoutBuilder(builder: (context, constraints) {
                 final box = constraints.biggest;
                 final source = Offset(box.width / 2, box.height - 30);
-                return AnimatedBuilder(
+                final canvas = AnimatedBuilder(
                     animation: _zoomController,
                     builder: (context, _) {
                       final zoom = _zoom;
@@ -1318,12 +1327,13 @@ class _AccessPathMapState extends State<AccessPathMap>
                             ),
                             if (anchor != null && foregroundOpacity < 1)
                               Positioned.fill(
-                                  child: _ZoomGhost(
-                                      zoom: zoom!,
-                                      box: box,
-                                      source: source,
-                                      anchor: anchor,
-                                      openness: openness)),
+                                  child: RepaintBoundary(
+                                      child: _ZoomGhost(
+                                          zoom: zoom!,
+                                          box: box,
+                                          source: source,
+                                          anchor: anchor,
+                                          openness: openness))),
                             Positioned.fill(
                                 child: Opacity(
                               opacity: foregroundOpacity,
@@ -1361,7 +1371,8 @@ class _AccessPathMapState extends State<AccessPathMap>
                                 ),
                                 if (allowPackets)
                                   Positioned.fill(
-                                    child: _RerouteMotion(
+                                    child: RepaintBoundary(
+                                        child: _RerouteMotion(
                                       selected: _selectedPacket,
                                       paths: {
                                         for (final (i, target)
@@ -1374,7 +1385,7 @@ class _AccessPathMapState extends State<AccessPathMap>
                                               case final sample?)
                                             visible[i].identity: sample,
                                       },
-                                    ),
+                                    )),
                                   ),
                                 for (final (i, end) in ends.indexed)
                                   Positioned(
@@ -1607,6 +1618,7 @@ class _AccessPathMapState extends State<AccessPathMap>
                         ),
                       );
                     });
+                return RepaintBoundary(child: canvas);
               }),
             ),
           ),
@@ -1760,7 +1772,8 @@ typedef _MapPlot = ({
 });
 
 _MapPlot _layoutPlot(Size box, Offset source, List<Offset> ends,
-    List<AccessPathRouteVisual?> visuals) {
+    List<AccessPathRouteVisual?> visuals,
+    {bool avoidCollisions = true}) {
   final relayNames = {
     for (final visual in visuals)
       if (visual?.relay case final relay?) relay.id: relay.label,
@@ -1806,7 +1819,9 @@ _MapPlot _layoutPlot(Size box, Offset source, List<Offset> ends,
       bypass = Offset(lane, relayPoints.first.dy);
     }
     lines.add(_FlowLine(source, end, relay,
-        bypass: bypass, relayStamps: relayStamps));
+        bypass: bypass,
+        relayStamps: relayStamps,
+        avoidCollisions: avoidCollisions));
   }
   return (
     relayNames: relayNames,
@@ -1837,7 +1852,8 @@ class _ZoomGhost extends StatelessWidget {
     final ends = zoom.expanding
         ? original
         : [for (final end in original) Offset.lerp(anchor, end, openness)!];
-    final plot = _layoutPlot(box, source, ends, frame.visuals);
+    final plot =
+        _layoutPlot(box, source, ends, frame.visuals, avoidCollisions: false);
     return IgnorePointer(
       child: ExcludeSemantics(
         child: Opacity(
@@ -1910,15 +1926,17 @@ Path _flowCurve(Offset from, Offset to) {
 
 class _FlowLine {
   _FlowLine(this.source, this.target, this.relay,
-      {this.bypass, this.relayStamps = const []})
+      {this.bypass, this.relayStamps = const [], required this.avoidCollisions})
       : trunk = relay == null ? null : _flowCurve(source, relay),
         branch = bypass == null
             ? _flowCurve(relay ?? source, target)
-            : _bypassCurve(source, target, bypass, relayStamps);
+            : _bypassCurve(source, target, bypass, relayStamps,
+                avoidCollisions: avoidCollisions);
 
   final Offset source, target;
   final Offset? relay, bypass;
   final List<Rect> relayStamps;
+  final bool avoidCollisions;
   final Path? trunk;
   final Path branch;
   late final branchMetrics = branch.computeMetrics().toList(growable: false);
@@ -1928,13 +1946,16 @@ class _FlowLine {
       target == other.target &&
       relay == other.relay &&
       bypass == other.bypass &&
-      (bypass == null || listEquals(relayStamps, other.relayStamps));
+      (bypass == null ||
+          avoidCollisions == other.avoidCollisions &&
+              listEquals(relayStamps, other.relayStamps));
 }
 
 /// Leave room to read and tap the relay stamps without visually joining
 /// another flow to a relay it did not traverse.
 Path _bypassCurve(
-    Offset source, Offset target, Offset slot, List<Rect> relayStamps) {
+    Offset source, Offset target, Offset slot, List<Rect> relayStamps,
+    {required bool avoidCollisions}) {
   final below = source.dy - slot.dy;
   final above = slot.dy - target.dy;
   final smooth = Path()
@@ -1943,6 +1964,7 @@ Path _bypassCurve(
         slot.dx, slot.dy)
     ..cubicTo(slot.dx, slot.dy - above * .63, target.dx,
         target.dy + above * .48, target.dx, target.dy);
+  if (!avoidCollisions) return smooth;
   final clearsNodes = smooth.computeMetrics().every((curve) {
     for (var distance = 0.0; distance < curve.length; distance += 5) {
       final point = curve.getTangentForOffset(distance)?.position;
@@ -2696,15 +2718,13 @@ class _RerouteMotionState extends State<_RerouteMotion>
   Widget build(BuildContext context) => !_progress.isAnimating
       ? const SizedBox.expand()
       : IgnorePointer(
-          child: RepaintBoundary(
-            key: const Key('access-map-reroute-motion'),
-            child: CustomPaint(
-              painter: _RerouteMotionPainter(_progress, [
-                for (final id in _playing)
-                  if (widget.paths[id] case final path?) path
-              ]),
-              willChange: true,
-            ),
+          key: const Key('access-map-reroute-motion'),
+          child: CustomPaint(
+            painter: _RerouteMotionPainter(_progress, [
+              for (final id in _playing)
+                if (widget.paths[id] case final path?) path
+            ]),
+            willChange: true,
           ),
         );
 }
