@@ -2,6 +2,7 @@ import '../bridge/models.dart';
 import 'connection_readiness.dart';
 import 'diagnostic_findings.dart';
 import 'path_probe_coverage.dart';
+import 'runtime_session_scope.dart';
 import 'status_classifier.dart';
 
 enum PathDiagnosticsPrimaryActionKind { probePaths, startTunnel }
@@ -49,6 +50,7 @@ class PathDiagnosticsPanelModel {
 PathDiagnosticsPanelModel pathDiagnosticsPanelModel({
   required ProfileView? profile,
   RuntimeConfigView? runtimeConfig,
+  RuntimeSessionScope? evidenceScope,
   required bool busy,
   bool stopInProgress = false,
   bool failureResolutionInProgress = false,
@@ -67,6 +69,7 @@ PathDiagnosticsPanelModel pathDiagnosticsPanelModel({
     tunnelStatus,
     result,
     runtimeConfig: runtimeConfig,
+    evidenceScope: evidenceScope,
   );
   final showRuntimeAttention = runtimeStatusNeedsAttention(diagnosticStateKey);
   final showTunnelDetails =

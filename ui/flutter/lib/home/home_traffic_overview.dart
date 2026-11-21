@@ -217,10 +217,10 @@ typedef _CloseAllConnections = Future<LiveConnectionsCloseResult> Function();
 class _HomeTrafficOverviewState extends State<HomeTrafficOverview>
     with WidgetsBindingObserver {
   RuntimeConfigView? _snapshot;
-  LiveConnectionTelemetrySnapshot? _liveTelemetry;
+  final _liveTelemetry = ValueNotifier<LiveConnectionTelemetrySnapshot?>(null);
+  final _hasThroughput = ValueNotifier(false);
   StreamSubscription<void>? _telemetryEvents;
   final _throughput = ThroughputHistory();
-  final _sessionTraffic = ValueNotifier<RuntimeNodeTrafficView?>(null);
   Timer? _refresh, _telemetryTimer;
   bool _samplingTelemetry = false, _telemetryEventPending = false;
   int _generation = 0;
@@ -507,13 +507,11 @@ class _HomeTrafficOverviewState extends State<HomeTrafficOverview>
       if (!_active ||
           !_hasFreshSnapshot ||
           generation != _generation ||
-          identical(sample, _liveTelemetry)) {
+          identical(sample, _liveTelemetry.value)) {
         return;
       }
-      final hadChart = _throughput.length >= 2;
-      final rowsChanged = _updateLiveTelemetry(sample);
-      if (rowsChanged || hadChart != (_throughput.length >= 2)) setState(() {});
-      if (_inspectionOpen && rowsChanged) _connectionChanges.value++;
+      final ownersChanged = _updateLiveTelemetry(sample);
+      if (_browsingConnections && ownersChanged) _connectionChanges.value++;
     } finally {
       _samplingTelemetry = false;
       if (_telemetryEventPending || generation != _generation) {
@@ -524,7 +522,7 @@ class _HomeTrafficOverviewState extends State<HomeTrafficOverview>
   }
 
   bool _updateLiveTelemetry(LiveConnectionTelemetrySnapshot? telemetry) {
-    final previous = _liveTelemetry;
+    final previous = _liveTelemetry.value;
     final sample = telemetry?.throughput;
     final sameProducer = telemetry?.producerEpoch == previous?.producerEpoch;
     final changedOwners =
@@ -538,12 +536,9 @@ class _HomeTrafficOverviewState extends State<HomeTrafficOverview>
         (!sameProducer || telemetry.capturedMs > previous!.capturedMs)) {
       _throughput.add(sample);
     }
-    _liveTelemetry = telemetry;
-    _sessionTraffic.value = telemetry?.sessionTraffic;
-    return changedOwners ||
-        previous?.activeCount != telemetry?.activeCount ||
-        !mapEquals(previous?.connections, telemetry?.connections) ||
-        !setEquals(previous?.movingConnections, telemetry?.movingConnections);
+    _liveTelemetry.value = telemetry;
+    _hasThroughput.value = _throughput.length >= 2;
+    return changedOwners;
   }
 
   Future<void> _read() async {
@@ -637,7 +632,8 @@ class _HomeTrafficOverviewState extends State<HomeTrafficOverview>
   void dispose() {
     _refresh?.cancel();
     _telemetryTimer?.cancel();
-    _sessionTraffic.dispose();
+    _liveTelemetry.dispose();
+    _hasThroughput.dispose();
     unawaited(_telemetryEvents?.cancel());
     _throughput.dispose();
     _invalidateSelectorRead();
@@ -675,9 +671,29 @@ class _HomeTrafficOverviewState extends State<HomeTrafficOverview>
     return _projection;
   }
 
+  bool _hasSelectorControls(_HomeTrafficProjection projection) =>
+      (_liveSelectors?.groups.isNotEmpty == true ||
+          widget.snapshotAuthorityConfirmed &&
+              widget.onSelectGroupMember != null) &&
+      projection.scene.nodes.any((node) => node.selectorGroup != null);
+
   @override
-  Widget build(BuildContext context) =>
-      _buildTrafficView(context, _currentProjection);
+  Widget build(BuildContext context) {
+    final projection = _currentProjection;
+    // Only an empty workspace can switch from its waiting view to the chart.
+    if (widget.liveWorkspace &&
+        projection.scene.connections.isEmpty &&
+        _hasFreshSnapshot &&
+        !_hasSelectorControls(projection) &&
+        widget.onProbePaths == null &&
+        widget.onConfigureAdaptiveRouting == null) {
+      return ValueListenableBuilder(
+        valueListenable: _hasThroughput,
+        builder: (context, _, __) => _buildTrafficView(context, projection),
+      );
+    }
+    return _buildTrafficView(context, projection);
+  }
 
   Widget _buildTrafficView(
       BuildContext context, _HomeTrafficProjection projection,
@@ -720,15 +736,10 @@ class _HomeTrafficOverviewState extends State<HomeTrafficOverview>
         Text(text('近期记录中暂无已换线连接', 'No recent rerouted connections')),
       ]);
     }
-    final cachedSelectors = _liveSelectors?.groups.isNotEmpty == true;
-    final showSelectors = (cachedSelectors ||
-            widget.snapshotAuthorityConfirmed &&
-                widget.onSelectGroupMember != null) &&
-        projection.scene.nodes.any((node) => node.selectorGroup != null);
     final showLiveControls = widget.liveWorkspace &&
-        (showSelectors ||
+        (_hasSelectorControls(projection) ||
             _hasFreshSnapshot &&
-                (_throughput.length >= 2 ||
+                (_hasThroughput.value ||
                     widget.onProbePaths != null ||
                     widget.onConfigureAdaptiveRouting != null));
     if (ordered.isEmpty && !showLiveControls) {
@@ -833,9 +844,8 @@ class _HomeTrafficOverviewState extends State<HomeTrafficOverview>
             ? text('上次观察 · ${formatUnixTimestampMinute(mostRecentObservation)}',
                 'Last observations · ${formatUnixTimestampMinute(mostRecentObservation)}')
             : text('显示上次观察', 'Showing last observations');
-    final telemetry = _hasFreshSnapshot ? _liveTelemetry : null;
     LiveConnectionTelemetrySnapshot? currentTelemetry() =>
-        sameSceneOwner() && _hasFreshSnapshot ? _liveTelemetry : null;
+        sameSceneOwner() && _hasFreshSnapshot ? _liveTelemetry.value : null;
     AndroidConnectionOwnerView? appOwner(HomeNetworkConnection line) =>
         currentTelemetry()?.ownerFor(line.observation);
     void manageAppScope(String package) {
@@ -847,7 +857,7 @@ class _HomeTrafficOverviewState extends State<HomeTrafficOverview>
     final manage = widget.onManageAppScope == null ? null : manageAppScope;
     final inspectTarget = widget.onOpenWorkspaceTarget ?? open;
     String? connectionEpoch() =>
-        widget.desktopOwnerEpoch ?? _liveTelemetry?.producerEpoch;
+        widget.desktopOwnerEpoch ?? _liveTelemetry.value?.producerEpoch;
 
     Future<bool> Function()? closeAction(HomeNetworkConnection line) {
       final close = widget.closeConnection;
@@ -1198,7 +1208,7 @@ class _HomeTrafficOverviewState extends State<HomeTrafficOverview>
                   ? text('已换线连接', 'Rerouted connections')
                   : text('近期线路', 'Recent connections')),
           closeLabel: text('关闭线路列表', 'Close connection list'),
-          searchLabel: telemetry?.owners.isNotEmpty == true
+          searchLabel: currentTelemetry()?.owners.isNotEmpty == true
               ? text('搜索目标、出口或应用', 'Search destinations, exits or apps')
               : text('搜索目标或出口', 'Search destinations or exits'),
           items: lines(projection),
@@ -1240,7 +1250,7 @@ class _HomeTrafficOverviewState extends State<HomeTrafficOverview>
                     inPane: inPane,
                     onBack: onBack,
                     appOwner: appOwner(line),
-                    traffic: currentTelemetry()?.countersFor(line.observation),
+                    liveTelemetry: _liveTelemetry,
                     loadAppIcon: widget.loadAppIcon,
                     onCloseConnection: closeAction(line),
                     onManageAppScope: manage,
@@ -1393,15 +1403,15 @@ class _HomeTrafficOverviewState extends State<HomeTrafficOverview>
       AccessPathMap graph(BuildContext context, {Widget? closeButton}) =>
           AccessPathMap(
             liveSession: true,
-            packetSamples: {
-              if (_hasFreshSnapshot)
-                for (final entry in targets.entries)
-                  if (currentTelemetry()
-                              ?.packetSampleFor(entry.value.observation) ??
-                          entry.value.transfer?.packetSampleAt(
-                              DateTime.now().millisecondsSinceEpoch)
-                      case final sample?)
-                    entry.key: (entry.value.id, sample),
+            liveReadings: _hasFreshSnapshot ? _liveTelemetry : null,
+            readPacket: (identity) {
+              if (!sameSceneOwner() || !_hasFreshSnapshot) return null;
+              final line = targets[identity]!;
+              final sample = currentTelemetry()
+                      ?.packetSampleFor(line.observation) ??
+                  line.transfer
+                      ?.packetSampleAt(DateTime.now().millisecondsSinceEpoch);
+              return sample == null ? null : (line.id, sample);
             },
             startInOverview: true,
             closeButton: closeButton,
@@ -1478,8 +1488,7 @@ class _HomeTrafficOverviewState extends State<HomeTrafficOverview>
           desktopOwnerEpoch:
               _hasFreshSnapshot ? widget.desktopOwnerEpoch : null,
           sessionTraffic: _hasFreshSnapshot ? widget.sessionNodeTraffic : null,
-          telemetry: telemetry,
-          sessionTotals: _hasFreshSnapshot ? _sessionTraffic : null,
+          liveTelemetry: _hasFreshSnapshot ? _liveTelemetry : null,
           loadAppIcon: widget.loadAppIcon,
           onClearTargetMemory: widget.onClearTargetMemory,
           throughput: _hasFreshSnapshot ? _throughput : null,

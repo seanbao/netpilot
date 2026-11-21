@@ -3121,32 +3121,34 @@ class _EnhancementGrantsPageState extends State<EnhancementGrantsPage> {
                   icon: const Icon(Icons.refresh),
                   label: Text(s('刷新范围', 'Refresh scope'))),
             ])),
-      if (exactTarget == null && !_targets && !_rules)
-        RadioGroup<String>(
-            groupValue: _selectedGroup,
-            onChanged: (v) {
-              if (enabled) {
-                setState(() => _selectScope(group: v));
-              }
-            },
-            child: ExperienceSelectionRow.group([
-              for (final g
-                  in _choices?.groups ?? <pb.EnhancementGrantGroupChoice>[])
-                if (_showGroupChoices ||
-                    _selectedGroup == null ||
-                    g.name == _selectedGroup)
-                  ExperienceSelectionRow.radio<String>(
-                      value: g.name,
-                      enabled: enabled && _eligibleGroup(g),
-                      title: Text(g.name),
-                      subtitle: Text([
-                        if (g.rawSelected.isNotEmpty)
-                          s('配置所选成员 ${g.rawSelected}',
-                              'Profile selection: ${g.rawSelected}'),
-                        s('${g.effectiveMemberCount} 个可用成员',
-                            '${g.effectiveMemberCount} available members'),
-                      ].join(' · ')))
-            ])),
+      ExperienceAnimatedSize(
+          child: exactTarget == null && !_targets && !_rules
+              ? RadioGroup<String>(
+                  groupValue: _selectedGroup,
+                  onChanged: (v) {
+                    if (enabled) {
+                      setState(() => _selectScope(group: v));
+                    }
+                  },
+                  child: ExperienceSelectionRow.group([
+                    for (final g in _choices?.groups ??
+                        <pb.EnhancementGrantGroupChoice>[])
+                      if (_showGroupChoices ||
+                          _selectedGroup == null ||
+                          g.name == _selectedGroup)
+                        ExperienceSelectionRow.radio<String>(
+                            value: g.name,
+                            enabled: enabled && _eligibleGroup(g),
+                            title: Text(g.name),
+                            subtitle: Text([
+                              if (g.rawSelected.isNotEmpty)
+                                s('配置所选成员 ${g.rawSelected}',
+                                    'Profile selection: ${g.rawSelected}'),
+                              s('${g.effectiveMemberCount} 个可用成员',
+                                  '${g.effectiveMemberCount} available members'),
+                            ].join(' · ')))
+                  ]))
+              : const SizedBox.shrink()),
       if (exactTarget == null &&
           !_targets &&
           !_rules &&
@@ -3243,10 +3245,14 @@ class _EnhancementGrantsPageState extends State<EnhancementGrantsPage> {
           allowsRace: _fastestAllowsRace,
           onSelect: _selectPreset,
         ),
-        if (_editingBoundaries) ...[
-          const SizedBox(height: 8),
-          _permissionDetails(enabled: enabled && !_snapshotStale),
-        ],
+        ExperienceAnimatedSize(
+            child: _editingBoundaries
+                ? Padding(
+                    padding: const EdgeInsets.only(top: 8),
+                    child:
+                        _permissionDetails(enabled: enabled && !_snapshotStale),
+                  )
+                : const SizedBox.shrink()),
       ]),
       const SizedBox(height: 12),
     ];

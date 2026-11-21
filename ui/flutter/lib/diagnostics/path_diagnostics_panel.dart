@@ -8,12 +8,14 @@ import '../bridge/models.dart';
 import '../design/experience_components.dart';
 import '../widgets/tunnel_presentation.dart';
 import 'path_diagnostics_panel_model.dart';
+import 'runtime_session_scope.dart';
 
 class PathDiagnosticsPanel extends StatelessWidget {
   const PathDiagnosticsPanel({
     super.key,
     required this.profile,
     this.runtimeConfig,
+    this.evidenceScope,
     required this.busy,
     this.stopInProgress = false,
     this.failureResolutionInProgress = false,
@@ -34,6 +36,7 @@ class PathDiagnosticsPanel extends StatelessWidget {
 
   final ProfileView? profile;
   final RuntimeConfigView? runtimeConfig;
+  final RuntimeSessionScope? evidenceScope;
   final bool busy;
   final bool stopInProgress;
   final bool failureResolutionInProgress;
@@ -57,6 +60,7 @@ class PathDiagnosticsPanel extends StatelessWidget {
     final panel = pathDiagnosticsPanelModel(
       profile: profile,
       runtimeConfig: runtimeConfig,
+      evidenceScope: evidenceScope,
       busy: busy,
       stopInProgress: stopInProgress,
       failureResolutionInProgress: failureResolutionInProgress,
@@ -203,6 +207,7 @@ class PathDiagnosticsPanel extends StatelessWidget {
                 label: Text(t.probePresetCloudflare),
                 onPressed: panel.probePresetEnabled
                     ? () {
+                        FocusManager.instance.primaryFocus?.unfocus();
                         probeUrlController.text =
                             'https://cp.cloudflare.com/generate_204';
                       }
@@ -213,6 +218,7 @@ class PathDiagnosticsPanel extends StatelessWidget {
                 label: Text(t.probePresetBaidu),
                 onPressed: panel.probePresetEnabled
                     ? () {
+                        FocusManager.instance.primaryFocus?.unfocus();
                         probeUrlController.text = 'https://www.baidu.com';
                       }
                     : null,
@@ -222,91 +228,98 @@ class PathDiagnosticsPanel extends StatelessWidget {
                 label: Text(t.probePresetExample),
                 onPressed: panel.probePresetEnabled
                     ? () {
+                        FocusManager.instance.primaryFocus?.unfocus();
                         probeUrlController.text = 'https://example.com';
                       }
                     : null,
               ),
             ],
           ),
-          if (result != null) ...[
-            const SizedBox(height: 8),
-            Text(
-              result!.url,
-              style: Theme.of(context).textTheme.bodySmall,
-              overflow: TextOverflow.ellipsis,
-            ),
-            if (result!.expected.isNotEmpty) ...[
-              const SizedBox(height: 4),
-              Text(
-                '${t.probeExpected}: ${result!.expected}',
-                style: Theme.of(context).textTheme.bodySmall,
-              ),
-            ],
-            const SizedBox(height: 4),
-            Text(
-              t.pathProbeSampleStatus(
-                recordSamples: result!.recordSamples,
-                samplesRecorded: result!.samplesRecorded,
-                sampleCount: result!.sampleCount,
-                sampleError: result!.sampleError,
-              ),
-              style: Theme.of(context).textTheme.bodySmall,
-            ),
-            const SizedBox(height: 4),
-            Text(
-              t.routingCacheStatus(
-                cacheUpdated: result!.cacheUpdated,
-                reloadRequested: result!.reloadRequested,
-              ),
-              style: Theme.of(context).textTheme.bodySmall,
-            ),
-            const SizedBox(height: 4),
-            Text(
-              '${t.pathSource}: ${t.pathSourceLabel(result!.pathSource)}',
-              style: Theme.of(context).textTheme.bodySmall,
-            ),
-            if (panel.resultCoverage?.incomplete == true) ...[
-              const SizedBox(height: 8),
-              Container(
-                width: double.infinity,
-                padding: const EdgeInsets.all(NetPilotSpacing.sm),
-                decoration: BoxDecoration(
-                  color: Theme.of(context).colorScheme.tertiaryContainer,
-                  borderRadius: BorderRadius.circular(NetPilotRadii.control),
-                ),
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
+          ExperienceAnimatedSize(
+              child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    Icon(
-                      Icons.warning_amber_outlined,
-                      color: Theme.of(context).colorScheme.tertiary,
+                if (result != null) ...[
+                  const SizedBox(height: 8),
+                  Text(
+                    result!.url,
+                    style: Theme.of(context).textTheme.bodySmall,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                  if (result!.expected.isNotEmpty) ...[
+                    const SizedBox(height: 4),
+                    Text(
+                      '${t.probeExpected}: ${result!.expected}',
+                      style: Theme.of(context).textTheme.bodySmall,
                     ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: Text(
-                        t.diagnosticPathTruncated(
-                          panel.resultCoverage!.okCount,
-                          panel.resultCoverage!.returnedCount,
-                          panel.resultCoverage!.totalCount,
-                        ),
+                  ],
+                  const SizedBox(height: 4),
+                  Text(
+                    t.pathProbeSampleStatus(
+                      recordSamples: result!.recordSamples,
+                      samplesRecorded: result!.samplesRecorded,
+                      sampleCount: result!.sampleCount,
+                      sampleError: result!.sampleError,
+                    ),
+                    style: Theme.of(context).textTheme.bodySmall,
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    t.routingCacheStatus(
+                      cacheUpdated: result!.cacheUpdated,
+                      reloadRequested: result!.reloadRequested,
+                    ),
+                    style: Theme.of(context).textTheme.bodySmall,
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    '${t.pathSource}: ${t.pathSourceLabel(result!.pathSource)}',
+                    style: Theme.of(context).textTheme.bodySmall,
+                  ),
+                  if (panel.resultCoverage?.incomplete == true) ...[
+                    const SizedBox(height: 8),
+                    Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.all(NetPilotSpacing.sm),
+                      decoration: BoxDecoration(
+                        color: Theme.of(context).colorScheme.tertiaryContainer,
+                        borderRadius:
+                            BorderRadius.circular(NetPilotRadii.control),
+                      ),
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Icon(
+                            Icons.warning_amber_outlined,
+                            color: Theme.of(context).colorScheme.tertiary,
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              t.diagnosticPathTruncated(
+                                panel.resultCoverage!.okCount,
+                                panel.resultCoverage!.returnedCount,
+                                panel.resultCoverage!.totalCount,
+                              ),
+                            ),
+                          ),
+                        ],
                       ),
                     ),
                   ],
-                ),
-              ),
-            ],
-            const SizedBox(height: 8),
-            for (final item in panel.resultItems)
-              Padding(
-                key: ValueKey((item.path.key, item.tag)),
-                padding: const EdgeInsets.only(bottom: 6),
-                child: _ProbeMeasurement(
-                  item: item,
-                  fastest: fastest,
-                  slowest: slowest,
-                ),
-              ),
-          ],
+                  const SizedBox(height: 8),
+                  for (final item in panel.resultItems)
+                    Padding(
+                      key: ValueKey((item.path.key, item.tag)),
+                      padding: const EdgeInsets.only(bottom: 6),
+                      child: _ProbeMeasurement(
+                        item: item,
+                        fastest: fastest,
+                        slowest: slowest,
+                      ),
+                    ),
+                ]
+              ])),
         ],
       ),
     );

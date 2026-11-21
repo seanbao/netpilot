@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/material.dart';
 
 import '../app_scope/app_launcher_icon.dart';
@@ -571,7 +572,8 @@ class HomeLineDetails extends StatelessWidget {
       this.inPane = false,
       this.onBack,
       this.appOwner,
-      this.traffic,
+      RuntimeNodeTrafficView? traffic,
+      this.liveTelemetry,
       this.onManageAppScope,
       this.loadAppIcon,
       this.onCloseConnection,
@@ -579,13 +581,28 @@ class HomeLineDetails extends StatelessWidget {
       this.onCheck,
       this.onAdjustRouting,
       this.onRestoreRouting,
-      this.haptics = const NetPilotHaptics()});
+      this.haptics = const NetPilotHaptics()})
+      : _traffic = traffic;
 
   final HomeNetworkConnection line;
   final bool inPane;
   final VoidCallback? onBack;
   final AndroidConnectionOwnerView? appOwner;
-  final RuntimeNodeTrafficView? traffic;
+  final RuntimeNodeTrafficView? _traffic;
+  final ValueListenable<LiveConnectionTelemetrySnapshot?>? liveTelemetry;
+  RuntimeNodeTrafficView? get traffic => liveTelemetry == null
+      ? _traffic
+      : liveTelemetry!.value?.countersFor(line.observation);
+
+  Widget _withTraffic(Widget Function(RuntimeNodeTrafficView?) build) {
+    final source = liveTelemetry;
+    if (source == null) return build(_traffic);
+    return ValueListenableBuilder(
+        valueListenable: source,
+        builder: (_, sample, __) =>
+            build(sample?.countersFor(line.observation)));
+  }
+
   final ValueChanged<String>? onManageAppScope;
   final AppLauncherIconLoader? loadAppIcon;
   final Future<bool> Function()? onCloseConnection;
@@ -618,23 +635,24 @@ class HomeLineDetails extends StatelessWidget {
     final scope = package != null && onManageAppScope != null
         ? () => open(() => onManageAppScope!(package))
         : null;
-    final outcome = switch (flow.reason.trim().toLowerCase()) {
-      'timeout' ||
-      'deadline exceeded' =>
-        text('本次尝试超时。', 'This attempt timed out.'),
-      'connection refused' => text('连接被拒绝。', 'The connection was refused.'),
-      'closed without downstream traffic' =>
-        text('连接已结束，未收到下行数据。', 'The connection closed without receiving data.'),
-      'pre-connect candidate failed before winner' => text(
-          '这条候选线路未能建立连接，其他线路可能已连通。',
-          'This candidate failed to connect. Another path may have connected.'),
-      _
-          when (traffic?.upload ?? flow.uploadBytes) > 0 &&
-              (traffic?.download ?? flow.downloadBytes) > 0 =>
-        text('这条连接已收发数据。', 'This connection sent and received data.'),
-      _ => text('已记录连接，尚无法确认访问结果。',
-          'A connection was observed. Its outcome is unknown.'),
-    };
+    String outcome(RuntimeNodeTrafficView? traffic) =>
+        switch (flow.reason.trim().toLowerCase()) {
+          'timeout' ||
+          'deadline exceeded' =>
+            text('本次尝试超时。', 'This attempt timed out.'),
+          'connection refused' => text('连接被拒绝。', 'The connection was refused.'),
+          'closed without downstream traffic' => text('连接已结束，未收到下行数据。',
+              'The connection closed without receiving data.'),
+          'pre-connect candidate failed before winner' => text(
+              '这条候选线路未能建立连接，其他线路可能已连通。',
+              'This candidate failed to connect. Another path may have connected.'),
+          _
+              when (traffic?.upload ?? flow.uploadBytes) > 0 &&
+                  (traffic?.download ?? flow.downloadBytes) > 0 =>
+            text('这条连接已收发数据。', 'This connection sent and received data.'),
+          _ => text('已记录连接，尚无法确认访问结果。',
+              'A connection was observed. Its outcome is unknown.'),
+        };
     final canInvestigate = scope != null ||
         check != null ||
         onAdjustRouting != null ||
@@ -688,25 +706,25 @@ class HomeLineDetails extends StatelessWidget {
                         ),
                       ),
                     const SizedBox(height: 8),
-                    TargetDiagnosisCard(
-                      outcome: outcome,
-                      exitPath: homeNetworkPath(context, line),
-                      throughput: sample == null
-                          ? null
-                          : '↑ ${homeNetworkTransferRate(sample.averageUploadBytesPerSecond)} · ↓ ${homeNetworkTransferRate(sample.averageDownloadBytesPerSecond)}',
-                      checkScope: scope,
-                      scopeKey: const Key('network-line-app-scope'),
-                      checkRules: check,
-                      checkKey: const Key('network-line-check'),
-                      reviewRouting: onAdjustRouting == null
-                          ? null
-                          : () => open(() => onAdjustRouting!(target)),
-                      openRecords: onOpen == null
-                          ? null
-                          : () => open(() => onOpen!(target)),
-                      copyTarget: () =>
-                          copyTargetEndpoint(context, target, haptics: haptics),
-                    ),
+                    _withTraffic((traffic) => TargetDiagnosisCard(
+                          outcome: outcome(traffic),
+                          exitPath: homeNetworkPath(context, line),
+                          throughput: sample == null
+                              ? null
+                              : '↑ ${homeNetworkTransferRate(sample.averageUploadBytesPerSecond)} · ↓ ${homeNetworkTransferRate(sample.averageDownloadBytesPerSecond)}',
+                          checkScope: scope,
+                          scopeKey: const Key('network-line-app-scope'),
+                          checkRules: check,
+                          checkKey: const Key('network-line-check'),
+                          reviewRouting: onAdjustRouting == null
+                              ? null
+                              : () => open(() => onAdjustRouting!(target)),
+                          openRecords: onOpen == null
+                              ? null
+                              : () => open(() => onOpen!(target)),
+                          copyTarget: () => copyTargetEndpoint(context, target,
+                              haptics: haptics),
+                        )),
                     const SizedBox(height: 8),
                     Wrap(spacing: 8, runSpacing: 4, children: [
                       if (onCloseConnection case final close?)
@@ -768,7 +786,8 @@ class HomeLineDetails extends StatelessWidget {
                               rerouted: rerouted,
                               rule: line.observation.rule.trim()),
                           const SizedBox(height: 16),
-                          _TrafficReadings(line: line, traffic: traffic),
+                          _withTraffic((traffic) =>
+                              _TrafficReadings(line: line, traffic: traffic)),
                         ]),
                     const SizedBox(height: 10),
                     Text(

@@ -72,6 +72,14 @@ typedef _StoredMapSelection = ({
   bool insideGroup,
 });
 
+// Keep the static map geometry and hit targets outside the telemetry listener.
+Widget _liveReading(
+        ValueListenable<Object?>? source, Widget Function() build) =>
+    source == null
+        ? build()
+        : ValueListenableBuilder(
+            valueListenable: source, builder: (_, __, ___) => build());
+
 /// A planar view of connection evidence, with the device below the relays
 /// and destinations. Each link follows an observed route when available.
 class AccessPathMap extends StatefulWidget {
@@ -96,6 +104,8 @@ class AccessPathMap extends StatefulWidget {
       this.relayConnectionCounts = const {},
       this.routeVisuals = const {},
       this.packetSamples = const {},
+      this.liveReadings,
+      this.readPacket,
       this.liveSession = false,
       this.startInOverview = false,
       this.observationNotice,
@@ -124,6 +134,10 @@ class AccessPathMap extends StatefulWidget {
   final Map<String, int> relayConnectionCounts;
   final Map<TargetIdentityView, AccessPathRouteVisual> routeVisuals;
   final Map<TargetIdentityView, (String, int)> packetSamples;
+  final ValueListenable<Object?>? liveReadings;
+  final (String, int)? Function(TargetIdentityView)? readPacket;
+  (String, int)? packetFor(TargetIdentityView target) =>
+      readPacket?.call(target) ?? packetSamples[target];
   final bool liveSession;
   final bool startInOverview;
   final String? observationNotice;
@@ -303,7 +317,8 @@ class _AccessPathMapState extends State<AccessPathMap>
   (String, int)? _branchSample(_MapBranch branch) {
     (String, int)? newest;
     for (final i in branch.indices) {
-      final sample = widget.packetSamples[widget.targets[i].identity];
+      final identity = widget.targets[i].identity;
+      final sample = widget.packetFor(identity);
       if (sample != null && (newest == null || sample.$2 > newest.$2)) {
         newest = sample;
       }
@@ -1027,7 +1042,12 @@ class _AccessPathMapState extends State<AccessPathMap>
                 ],
               ),
             ),
-            readings: readings,
+            volumes: readings == null
+                ? null
+                : _liveReading(
+                    widget.liveReadings,
+                    () =>
+                        _LineVolumes(widget.lineReadings!(selected.identity))),
             facts: facts,
             actions: [
               if (canCheck)
@@ -1372,20 +1392,24 @@ class _AccessPathMapState extends State<AccessPathMap>
                                 if (allowPackets)
                                   Positioned.fill(
                                     child: RepaintBoundary(
-                                        child: _RerouteMotion(
-                                      selected: _selectedPacket,
-                                      paths: {
-                                        for (final (i, target)
-                                            in visible.indexed)
-                                          target.identity: lines[i]
-                                      },
-                                      samples: {
-                                        for (final (i, branch) in slice.indexed)
-                                          if (_branchSample(branch)
-                                              case final sample?)
-                                            visible[i].identity: sample,
-                                      },
-                                    )),
+                                        child: _liveReading(
+                                            widget.liveReadings,
+                                            () => _RerouteMotion(
+                                                  selected: _selectedPacket,
+                                                  paths: {
+                                                    for (final (i, target)
+                                                        in visible.indexed)
+                                                      target.identity: lines[i]
+                                                  },
+                                                  samples: {
+                                                    for (final (i, branch)
+                                                        in slice.indexed)
+                                                      if (_branchSample(branch)
+                                                          case final sample?)
+                                                        visible[i].identity:
+                                                            sample,
+                                                  },
+                                                ))),
                                   ),
                                 for (final (i, end) in ends.indexed)
                                   Positioned(
@@ -2357,12 +2381,12 @@ class _LineVolumes extends StatelessWidget {
 class _SelectionDock extends StatelessWidget {
   const _SelectionDock(
       {required this.heading,
-      required this.readings,
+      required this.volumes,
       required this.facts,
       required this.actions});
 
   final Widget heading;
-  final AccessMapLineReadings? readings;
+  final Widget? volumes;
   final List<String> facts;
   final List<Widget> actions;
 
@@ -2377,7 +2401,7 @@ class _SelectionDock extends StatelessWidget {
             MediaQuery.textScalerOf(context).scale(1) <= 1.3 &&
             (facts.isNotEmpty || actions.isNotEmpty);
         final controls = [
-          if (readings case final volume?) _LineVolumes(volume),
+          if (volumes != null) volumes!,
           if (facts.isNotEmpty)
             Wrap(
               key: const Key('access-map-inline-facts'),
@@ -2982,6 +3006,9 @@ class AccessPathCircuit extends StatefulWidget {
     this.onDevice,
     this.motionScope,
     this.motionTopology,
+    this.liveReadings,
+    this.readPacket,
+    this.readDeviceDetail,
   });
 
   final List<AccessCircuitPath> paths;
@@ -2989,6 +3016,11 @@ class AccessPathCircuit extends StatefulWidget {
   final double height;
   final VoidCallback? onDevice;
   final Object? motionScope;
+  final ValueListenable<Object?>? liveReadings;
+  final (String, int)? Function(int pathIndex)? readPacket;
+  (String, int)? packetAt(int pathIndex) =>
+      readPacket?.call(pathIndex) ?? paths[pathIndex].packet;
+  final String Function()? readDeviceDetail;
 
   /// The full topology when [paths] is a limited recent selection.
   final Set<AccessCircuitTopology>? motionTopology;
@@ -3216,29 +3248,31 @@ class _AccessPathCircuitState extends State<AccessPathCircuit> {
             ),
           ),
           Positioned.fill(
-            child: _CircuitMotionLayer(
-              key: _motion,
-              packets: {
-                for (final path in paths)
-                  (path.relay, path.destination): path.packet
-              },
-              scope: _CircuitMotionKey(
-                widget.motionScope,
-                widget.motionTopology ??
-                    {
-                      for (final path in paths)
-                        (
-                          destination: path.destination,
-                          relay: path.relay,
-                          rerouted: path.rerouted,
-                          problematic: path.problematic,
-                        ),
-                    },
-              ),
-              links: links,
-              animate: motion != Duration.zero &&
-                  TickerMode.valuesOf(context).enabled,
-            ),
+            child: _liveReading(
+                widget.liveReadings,
+                () => _CircuitMotionLayer(
+                      key: _motion,
+                      packets: {
+                        for (final (i, path) in paths.indexed)
+                          (path.relay, path.destination): widget.packetAt(i)
+                      },
+                      scope: _CircuitMotionKey(
+                        widget.motionScope,
+                        widget.motionTopology ??
+                            {
+                              for (final path in paths)
+                                (
+                                  destination: path.destination,
+                                  relay: path.relay,
+                                  rerouted: path.rerouted,
+                                  problematic: path.problematic,
+                                ),
+                            },
+                      ),
+                      links: links,
+                      animate: motion != Duration.zero &&
+                          TickerMode.valuesOf(context).enabled,
+                    )),
           ),
           Positioned.fill(
               child: GestureDetector(
@@ -3278,14 +3312,17 @@ class _AccessPathCircuitState extends State<AccessPathCircuit> {
                       letterSpacing: 0.3,
                       color: NetPilotTheme.graphMuted)),
             ),
-          chip(device, widget.deviceLabel,
-              detail: widget.deviceDetail,
-              wrap: true,
-              border: const Color(0xffcbd5e1),
-              borderWidth: 1.3,
-              detailInk: NetPilotTheme.brand,
-              radius: 9,
-              onTap: widget.onDevice),
+          _liveReading(
+              widget.liveReadings,
+              () => chip(device, widget.deviceLabel,
+                  detail:
+                      widget.readDeviceDetail?.call() ?? widget.deviceDetail,
+                  wrap: true,
+                  border: const Color(0xffcbd5e1),
+                  borderWidth: 1.3,
+                  detailInk: NetPilotTheme.brand,
+                  radius: 9,
+                  onTap: widget.onDevice)),
           chip(engine, widget.engineLabel,
               detail: widget.engineDetail,
               wrap: true,

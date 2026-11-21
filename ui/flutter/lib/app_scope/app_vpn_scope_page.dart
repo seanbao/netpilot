@@ -10,6 +10,8 @@ import '../bridge/control_v1_errors.dart';
 import '../bridge/daily_use_models.dart';
 import 'app_launcher_icon.dart';
 
+typedef _IndexedApp = ({InstalledAppView app, String label, String package});
+
 /// Edits one captured profile. Running updates use the Host's durable artifact
 /// replacement path; the form never issues a separate implicit VPN Start.
 class AppVpnScopePage extends StatefulWidget {
@@ -38,7 +40,15 @@ class _AppVpnScopePageState extends State<AppVpnScopePage>
     with WidgetsBindingObserver {
   final _scrollController = ScrollController();
   AppVpnScopeView? _baseline;
-  List<({InstalledAppView app, String label, String package})> _apps = const [];
+  List<_IndexedApp> _apps = const [];
+  bool _hasAppKinds = false;
+  int _selectedRevision = 0;
+  (List<_IndexedApp>, String, bool, bool?, bool)? _visibleKey;
+  int _visibleRevision = -1;
+  List<InstalledAppView> _visible = const [];
+  Map<String, int> _matchOrder = const {};
+  Set<String> _packagesToAdd = {};
+  int _totalApps = 0;
   Set<String> _installedPackages = const {};
   Map<String, int> _labelCounts = const {};
   final Set<String> _selected = {};
@@ -153,7 +163,9 @@ class _AppVpnScopePageState extends State<AppVpnScopePage>
         _apps = indexed;
         _installedPackages = {for (final app in apps) app.packageName};
         _labelCounts = labelCounts;
-        if (!apps.any((app) => app.isSystem != null)) _systemApps = null;
+        _hasAppKinds = apps.any((app) => app.isSystem != null);
+        if (!_hasAppKinds) _systemApps = null;
+        _selectedRevision++;
         _mode = scope.mode;
         _selected
           ..clear()
@@ -190,6 +202,7 @@ class _AppVpnScopePageState extends State<AppVpnScopePage>
   }
 
   Future<void> _save() async {
+    FocusManager.instance.primaryFocus?.unfocus();
     final baseline = _baseline;
     if (baseline == null ||
         _loading ||
@@ -236,6 +249,7 @@ class _AppVpnScopePageState extends State<AppVpnScopePage>
 
   Future<void> _persistSelection(AppVpnScopeView selection,
       {NetPilotMutationHandle? resumeHandle}) async {
+    FocusManager.instance.primaryFocus?.unfocus();
     setState(() {
       _saving = true;
       _failed = false;
@@ -293,9 +307,7 @@ class _AppVpnScopePageState extends State<AppVpnScopePage>
       if (mounted) {
         setState(() => _saving = false);
         WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (mounted && _scrollController.hasClients) {
-            _scrollController.jumpTo(0);
-          }
+          if (mounted) scrollToStart(context, _scrollController);
         });
       }
     }
@@ -336,6 +348,7 @@ class _AppVpnScopePageState extends State<AppVpnScopePage>
   }
 
   Future<void> _requestReload() async {
+    FocusManager.instance.primaryFocus?.unfocus();
     if (_editingBlocked) return;
     if (_dirty && !await _confirmDiscard(reload: true)) return;
     if (mounted) {
@@ -344,8 +357,10 @@ class _AppVpnScopePageState extends State<AppVpnScopePage>
     }
   }
 
-  void _setAppSelected(String package, bool selected) {
+  void _setAppSelected(InstalledAppView app, bool selected) {
+    final package = app.packageName;
     if (_editingBlocked ||
+        _selected.contains(package) == selected ||
         selected && _selected.length >= AppVpnScopeView.maxPackages) {
       return;
     }
@@ -355,19 +370,100 @@ class _AppVpnScopePageState extends State<AppVpnScopePage>
       } else {
         _selected.remove(package);
       }
+      if (_visibleRevision == _selectedRevision) {
+        // Only this row can move. Keep the original catalog order within
+        // the selected and unselected groups.
+        if (!_installedPackages.contains(package)) {
+          _visible = List.of(_visible)..remove(app);
+          _totalApps--;
+        } else {
+          if (_visible.length < _totalApps) {
+            if (selected) {
+              _packagesToAdd.remove(package);
+            } else {
+              _packagesToAdd.add(package);
+            }
+          }
+          if (_visibleKey?.$5 == true) {
+            final rows = List.of(_visible)..remove(app);
+            final index = rows.indexWhere((other) {
+              final otherSelected = _selected.contains(other.packageName);
+              return selected != otherSelected
+                  ? selected
+                  : _matchOrder[other.packageName]! > _matchOrder[package]!;
+            });
+            rows.insert(index < 0 ? rows.length : index, app);
+            _visible = rows;
+          }
+        }
+        _visibleRevision++;
+      }
+      _selectedRevision++;
+      _saved = false;
+    });
+  }
+
+  void _clearSelected() {
+    FocusManager.instance.primaryFocus?.unfocus();
+    setState(() {
+      _selected.clear();
+      _selectedRevision++;
       _saved = false;
     });
   }
 
   void _selectMatching(Set<String> packages) {
+    FocusManager.instance.primaryFocus?.unfocus();
     if (_editingBlocked ||
         _selected.union(packages).length > AppVpnScopeView.maxPackages) {
       return;
     }
     setState(() {
+      _selectedRevision++;
       _selected.addAll(packages);
       _saved = false;
     });
+  }
+
+  void _updateVisibleApps(String query, {required bool exactPackage}) {
+    final key = (_apps, query, exactPackage, _systemApps, _selectedFirst);
+    if (key == _visibleKey && _selectedRevision == _visibleRevision) return;
+    final missing =
+        _selected.where((p) => !_installedPackages.contains(p)).toList();
+    final matching = [
+      for (final entry in _apps)
+        if ((_systemApps == null || entry.app.isSystem == _systemApps) &&
+            (exactPackage
+                ? entry.package == query
+                : entry.label.contains(query) || entry.package.contains(query)))
+          entry.app,
+      if (_systemApps == null)
+        for (final name in missing)
+          if (exactPackage
+              ? name.toLowerCase() == query
+              : name.toLowerCase().contains(query))
+            InstalledAppView(packageName: name, label: ''),
+    ];
+    _totalApps = _apps.length + missing.length;
+    _packagesToAdd = {
+      if (matching.length < _totalApps)
+        for (final app in matching)
+          if (!_selected.contains(app.packageName)) app.packageName,
+    };
+    _matchOrder = {
+      if (_selectedFirst)
+        for (final (index, app) in matching.indexed) app.packageName: index,
+    };
+    _visible = _selectedFirst
+        ? [
+            for (final app in matching)
+              if (_selected.contains(app.packageName)) app,
+            for (final app in matching)
+              if (!_selected.contains(app.packageName)) app,
+          ]
+        : matching;
+    _visibleKey = key;
+    _visibleRevision = _selectedRevision;
   }
 
   @override
@@ -375,45 +471,10 @@ class _AppVpnScopePageState extends State<AppVpnScopePage>
     final query = _search.text.trim().toLowerCase();
     final initialQuery = widget.initialSearchQuery?.trim().toLowerCase() ?? '';
     final openedForApp = initialQuery.isNotEmpty;
-    final exactPackage = openedForApp && query == initialQuery;
     final showAppList = _baseline != null && (_mode != 'all' || openedForApp);
-    final hasAppKinds = _apps.any((entry) => entry.app.isSystem != null);
-    final missing =
-        _selected.where((name) => !_installedPackages.contains(name));
-    final matching = <InstalledAppView>[];
-    for (final entry in _apps) {
-      if (_systemApps != null && entry.app.isSystem != _systemApps) continue;
-      if (exactPackage
-          ? entry.package == query
-          : entry.label.contains(query) || entry.package.contains(query)) {
-        matching.add(entry.app);
-      }
-    }
-    if (_systemApps == null) {
-      for (final name in missing) {
-        if (exactPackage
-            ? name.toLowerCase() == query
-            : name.toLowerCase().contains(query)) {
-          matching.add(InstalledAppView(packageName: name, label: ''));
-        }
-      }
-    }
-    bool isSelected(InstalledAppView app) =>
-        _selected.contains(app.packageName);
-    final visible = _selectedFirst
-        ? [
-            for (final app in matching)
-              if (isSelected(app)) app,
-            for (final app in matching)
-              if (!isSelected(app)) app,
-          ]
-        : matching;
-    final totalApps = _apps.length + missing.length;
-    final packagesToAdd = <String>{
-      if (matching.length < totalApps)
-        for (final app in matching)
-          if (!isSelected(app)) app.packageName,
-    };
+    _updateVisibleApps(query,
+        exactPackage: openedForApp && query == initialQuery);
+    final visible = _visible;
     final scopeModes = [
       ExperienceSectionHeading(text('范围模式', 'Scope mode')),
       _scopeModes(context),
@@ -488,6 +549,8 @@ class _AppVpnScopePageState extends State<AppVpnScopePage>
                                     child: CustomScrollView(
                                   key: const Key('app-scope-scroll'),
                                   controller: _scrollController,
+                                  keyboardDismissBehavior:
+                                      ScrollViewKeyboardDismissBehavior.onDrag,
                                   slivers: [
                                     SliverPadding(
                                         padding: NetPilotLayout.pagePadding
@@ -518,28 +581,34 @@ class _AppVpnScopePageState extends State<AppVpnScopePage>
                                               if (_baseline != null &&
                                                   !openedForApp)
                                                 ...scopeModes,
-                                              if (_baseline != null &&
-                                                  _lockdownEnabled != false &&
-                                                  _mode != 'all')
-                                                ExperienceMessage(
-                                                  icon: Icons.lock_outline,
-                                                  tone: ExperienceTone.caution,
-                                                  title: _lockdownEnabled ==
-                                                          null
-                                                      ? _unknownLockdownMessage
-                                                      : text(
-                                                          '系统已开启“阻止未使用 VPN 的连接”（锁定模式）：未走 VPN 的应用将被系统拦截，无法直连。',
-                                                          'Android "Block connections without VPN" (Lockdown) is enabled: apps outside the VPN are blocked by the system instead of using direct network.'),
-                                                ),
+                                              ExperienceAnimatedSize(
+                                                  child: _baseline != null &&
+                                                          _lockdownEnabled !=
+                                                              false &&
+                                                          _mode != 'all'
+                                                      ? ExperienceMessage(
+                                                          icon: Icons
+                                                              .lock_outline,
+                                                          tone: ExperienceTone
+                                                              .caution,
+                                                          title: _lockdownEnabled ==
+                                                                  null
+                                                              ? _unknownLockdownMessage
+                                                              : text(
+                                                                  '系统已开启“阻止未使用 VPN 的连接”（锁定模式）：未走 VPN 的应用将被系统拦截，无法直连。',
+                                                                  'Android "Block connections without VPN" (Lockdown) is enabled: apps outside the VPN are blocked by the system instead of using direct network.'),
+                                                        )
+                                                      : const SizedBox
+                                                          .shrink()),
                                               if (showAppList) ...[
                                                 ExperienceSectionHeading(text(
                                                     '应用名单', 'Applications')),
                                                 _appListControls(
                                                   context,
-                                                  hasAppKinds: hasAppKinds,
-                                                  total: totalApps,
+                                                  hasAppKinds: _hasAppKinds,
+                                                  total: _totalApps,
                                                   visible: visible.length,
-                                                  packagesToAdd: packagesToAdd,
+                                                  packagesToAdd: _packagesToAdd,
                                                 ),
                                                 if (openedForApp &&
                                                     visible.isEmpty)
@@ -626,10 +695,11 @@ class _AppVpnScopePageState extends State<AppVpnScopePage>
                                                   : null,
                                               onChanged: _editingBlocked ||
                                                       (atLimit &&
-                                                          !isSelected(app))
+                                                          !_selected.contains(
+                                                              package))
                                                   ? null
                                                   : (value) => _setAppSelected(
-                                                      package, value == true),
+                                                      app, value == true),
                                             );
                                           },
                                         ),
@@ -788,7 +858,10 @@ class _AppVpnScopePageState extends State<AppVpnScopePage>
                     selected: _systemApps == kind,
                     onSelected: _editingBlocked
                         ? null
-                        : (_) => setState(() => _systemApps = kind),
+                        : (_) {
+                            FocusManager.instance.primaryFocus?.unfocus();
+                            setState(() => _systemApps = kind);
+                          },
                     materialTapTargetSize: MaterialTapTargetSize.padded,
                   ),
               if (_mode != 'all') ...[
@@ -798,18 +871,16 @@ class _AppVpnScopePageState extends State<AppVpnScopePage>
                   selected: _selectedFirst,
                   onSelected: _editingBlocked
                       ? null
-                      : (value) => setState(() => _selectedFirst = value),
+                      : (value) {
+                          FocusManager.instance.primaryFocus?.unfocus();
+                          setState(() => _selectedFirst = value);
+                        },
                   materialTapTargetSize: MaterialTapTargetSize.padded,
                 ),
                 if (selected > 0)
                   TextButton(
                     key: const Key('app-scope-clear-selected'),
-                    onPressed: _editingBlocked
-                        ? null
-                        : () => setState(() {
-                              _selected.clear();
-                              _saved = false;
-                            }),
+                    onPressed: _editingBlocked ? null : _clearSelected,
                     child: Text(text('清空已选', 'Clear selected')),
                   ),
                 if (packagesToAdd.isNotEmpty)
@@ -959,8 +1030,11 @@ class _AppVpnScopePageState extends State<AppVpnScopePage>
     });
   }
 
-  void _selectMode(String mode) => setState(() {
-        _mode = mode;
-        _saved = false;
-      });
+  void _selectMode(String mode) {
+    FocusManager.instance.primaryFocus?.unfocus();
+    setState(() {
+      _mode = mode;
+      _saved = false;
+    });
+  }
 }

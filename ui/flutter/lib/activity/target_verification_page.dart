@@ -150,6 +150,8 @@ class _TargetVerificationPageState extends State<TargetVerificationPage>
   bool _loadingScoped = false;
   int _scopedGeneration = 0;
   Timer? _scopedTicker;
+  late final _scopedClock = ValueNotifier<int>(_now);
+  int _checkSequence = 0;
   int get _now => widget.nowMs?.call() ?? DateTime.now().millisecondsSinceEpoch;
   bool _comparisonSelected = false;
   bool _quic = false, _editedEndpoint = false;
@@ -282,6 +284,7 @@ class _TargetVerificationPageState extends State<TargetVerificationPage>
     if (!_canReviewAgain) return;
     _poll?.cancel();
     setState(() {
+      _checkSequence++;
       _command = null;
       _receipt = null;
       _notSent = false;
@@ -309,7 +312,6 @@ class _TargetVerificationPageState extends State<TargetVerificationPage>
         selected == _comparisonSelected) {
       return;
     }
-    _scopedTicker?.cancel();
     setState(() {
       _scopedGeneration++;
       _loadingScoped = false;
@@ -328,12 +330,17 @@ class _TargetVerificationPageState extends State<TargetVerificationPage>
       }
       _comparisonSelected = selected;
     });
-    if (selected) {
-      _scopedTicker = Timer.periodic(const Duration(seconds: 1), (_) {
-        if (mounted && _foreground && _command == null) setState(() {});
-      });
-      _loadScopedChoices();
-    }
+    _syncScopedClock();
+    if (selected) _loadScopedChoices();
+  }
+
+  void _syncScopedClock() {
+    _scopedTicker?.cancel();
+    if (!_foreground || !_comparisonSelected || _command != null) return;
+    _scopedClock.value = _now;
+    _scopedTicker = Timer.periodic(const Duration(seconds: 1), (_) {
+      _scopedClock.value = _now;
+    });
   }
 
   @override
@@ -372,6 +379,7 @@ class _TargetVerificationPageState extends State<TargetVerificationPage>
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     _foreground = state == AppLifecycleState.resumed;
+    _syncScopedClock();
     if (!_foreground) {
       _poll?.cancel();
     } else {
@@ -463,6 +471,7 @@ class _TargetVerificationPageState extends State<TargetVerificationPage>
           choices.selectedScopedCandidate != null) {
         throw const FormatException('candidate-only scoped comparison differs');
       }
+      _scopedClock.value = _now;
       setState(() => _scopedChoices = choices);
     } catch (error) {
       if (mounted && generation == _scopedGeneration) {
@@ -482,6 +491,7 @@ class _TargetVerificationPageState extends State<TargetVerificationPage>
   void dispose() {
     _poll?.cancel();
     _scopedTicker?.cancel();
+    _scopedClock.dispose();
     _scopedGeneration++;
     _settingsController.dispose();
     _routeEvidenceController.dispose();
@@ -591,6 +601,7 @@ class _TargetVerificationPageState extends State<TargetVerificationPage>
         _command = command;
         _polls = 0;
       });
+      _syncScopedClock();
       final receipt = await widget.client.begin(command,
           persistBeforeBegin: (frozen) async {
         if (!mounted || !widget.isCurrentOwner()) {
@@ -823,60 +834,69 @@ class _TargetVerificationPageState extends State<TargetVerificationPage>
             child: ConstrainedBox(
                 constraints: const BoxConstraints(
                     maxWidth: ConnectionActionDock.maxWidth),
-                child: KeyedSubtree(
-                    // A new step starts at its heading. Receipt updates stay in
-                    // the same result step and preserve the reader's position.
-                    key: ValueKey(
-                        _command == null ? 'check-input' : 'check-result'),
-                    // Keep every field mounted while the fixed Start action
-                    // can submit from any scroll position.
-                    child: SingleChildScrollView(
-                        key: const Key('target-verification-scroll'),
-                        padding: NetPilotLayout.pagePadding,
-                        child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.stretch,
-                            children: [
-                              if (_command == null)
-                                TargetOperationPendingCard(
-                                    newCheckEntry: true,
-                                    coordinator: widget.targetOperations,
-                                    connectionControlsBuilder:
-                                        widget.connectionControlsBuilder),
-                              if (_command == null)
-                                InputDecorationTheme(
-                                  data:
-                                      InputDecorationTheme.of(context).copyWith(
-                                    constraints: const BoxConstraints(
-                                        minHeight: kMinInteractiveDimension),
-                                  ),
-                                  child: _input(),
-                                )
-                              else
-                                _result(),
-                              if (inlineStart) ...[
-                                const SizedBox(height: 12),
-                                _startAction(),
-                              ],
-                              if (_contextReason != null &&
-                                  (!_scopedEntry || _command != null)) ...[
-                                const SizedBox(height: 12),
-                                ..._contextMessages(),
-                              ],
-                              if (_command == null && _error != null) ...[
-                                const SizedBox(height: 12),
-                                _errorMessage(),
-                              ],
-                              if (!_newAllowed &&
-                                  _command == null &&
-                                  !widget.isCurrentOwner()) ...[
-                                const SizedBox(height: 12),
-                                ExperienceInfoStrip(
-                                  child: Text(text('配置或连接已变化，请返回后重新打开。',
-                                      'The configuration or connection changed. Go back and reopen this page.')),
-                                ),
-                              ],
-                              const SizedBox(height: 16),
-                            ]))))));
+                child: AnimatedSwitcher(
+                    key: ValueKey(_checkSequence),
+                    duration: ExperienceMotion.inspection(context),
+                    switchInCurve: ExperienceMotion.curve,
+                    switchOutCurve: ExperienceMotion.curve,
+                    layoutBuilder: experienceSwitchLayout,
+                    child: KeyedSubtree(
+                        // A new step starts at its heading. Receipt updates stay in
+                        // the same result step and preserve the reader's position.
+                        key: ValueKey(
+                            _command == null ? 'check-input' : 'check-result'),
+                        // Keep every field mounted while the fixed Start action
+                        // can submit from any scroll position.
+                        child: SingleChildScrollView(
+                            key: const Key('target-verification-scroll'),
+                            keyboardDismissBehavior:
+                                ScrollViewKeyboardDismissBehavior.onDrag,
+                            padding: NetPilotLayout.pagePadding,
+                            child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.stretch,
+                                children: [
+                                  if (_command == null)
+                                    TargetOperationPendingCard(
+                                        newCheckEntry: true,
+                                        coordinator: widget.targetOperations,
+                                        connectionControlsBuilder:
+                                            widget.connectionControlsBuilder),
+                                  if (_command == null)
+                                    InputDecorationTheme(
+                                      data: InputDecorationTheme.of(context)
+                                          .copyWith(
+                                        constraints: const BoxConstraints(
+                                            minHeight:
+                                                kMinInteractiveDimension),
+                                      ),
+                                      child: _input(),
+                                    )
+                                  else
+                                    _result(),
+                                  if (inlineStart) ...[
+                                    const SizedBox(height: 12),
+                                    _startAction(),
+                                  ],
+                                  if (_contextReason != null &&
+                                      (!_scopedEntry || _command != null)) ...[
+                                    const SizedBox(height: 12),
+                                    ..._contextMessages(),
+                                  ],
+                                  if (_command == null && _error != null) ...[
+                                    const SizedBox(height: 12),
+                                    _errorMessage(),
+                                  ],
+                                  if (!_newAllowed &&
+                                      _command == null &&
+                                      !widget.isCurrentOwner()) ...[
+                                    const SizedBox(height: 12),
+                                    ExperienceInfoStrip(
+                                      child: Text(text('配置或连接已变化，请返回后重新打开。',
+                                          'The configuration or connection changed. Go back and reopen this page.')),
+                                    ),
+                                  ],
+                                  const SizedBox(height: 16),
+                                ])))))));
   }
 
   Widget _startAction() => SizedBox(
@@ -1045,11 +1065,14 @@ class _TargetVerificationPageState extends State<TargetVerificationPage>
                         ],
                       ),
                     ],
-                    if (endpoint != null) ...[
-                      const SizedBox(height: 8),
-                      _endpointBadge(endpoint,
-                          textKey: const Key('verification-entered-endpoint')),
-                    ],
+                    ExperienceAnimatedSize(
+                        child: endpoint == null
+                            ? const SizedBox.shrink()
+                            : Padding(
+                                padding: const EdgeInsets.only(top: 8),
+                                child: _endpointBadge(endpoint,
+                                    textKey: const Key(
+                                        'verification-entered-endpoint')))),
                     if (!_unsupportedRecent &&
                         !_scopedEntry &&
                         (_checkingQUIC ||
@@ -1061,10 +1084,12 @@ class _TargetVerificationPageState extends State<TargetVerificationPage>
                               _matchesRecordedUDPEndpoint(
                                   address?.host, effectivePort)),
                     ],
-                    if (_checkingQUIC) ...[
-                      const SizedBox(height: 8),
-                      _quicScope(),
-                    ],
+                    ExperienceAnimatedSize(
+                        child: _checkingQUIC
+                            ? Padding(
+                                padding: const EdgeInsets.only(top: 8),
+                                child: _quicScope())
+                            : const SizedBox.shrink()),
                     if (_unsupportedRecent)
                       Padding(
                           padding: const EdgeInsets.only(top: 12),
@@ -1097,10 +1122,12 @@ class _TargetVerificationPageState extends State<TargetVerificationPage>
               ],
             ]),
           ),
-          if (_scopedEntry || _comparisonAvailable) ...[
-            const SizedBox(height: 12),
-            _pathPicker(),
-          ],
+          ExperienceAnimatedSize(
+              child: _scopedEntry || _comparisonAvailable
+                  ? Padding(
+                      padding: const EdgeInsets.only(top: 12),
+                      child: _pathPicker())
+                  : const SizedBox.shrink()),
           const SizedBox(height: 12),
           ExperienceSection(
             radius: NetPilotRadii.hero,
@@ -1195,73 +1222,85 @@ class _TargetVerificationPageState extends State<TargetVerificationPage>
                     onChanged: _editable && !_unsupportedRecent
                         ? (v) => setState(() => _http = v)
                         : null),
-                if (_http) ...[
-                  TextFormField(
-                      key: const Key('verification-http-path'),
-                      controller: _httpPath,
-                      enabled: _editable,
-                      decoration: InputDecoration(
-                          labelText: text('GET 路径', 'GET path'),
-                          hintText: '/health'),
-                      validator: (v) {
-                        final uri = Uri.tryParse(v ?? '');
-                        return !_http ||
-                                uri != null &&
-                                    v!.startsWith('/') &&
-                                    !v.startsWith('//') &&
-                                    uri.path == v &&
-                                    !uri.hasQuery &&
-                                    !uri.hasFragment &&
-                                    !uri.hasAuthority &&
-                                    v.length <= 1024
-                            ? null
-                            : text('填写无查询参数的明确路径',
-                                'Enter a specific path without query parameters.');
-                      }),
-                  const SizedBox(height: 12),
-                  TextFormField(
-                      key: const Key('verification-http-sha'),
-                      controller: _httpHash,
-                      enabled: _editable,
-                      autocorrect: false,
-                      decoration: InputDecoration(
-                          labelText:
-                              text('预期内容 SHA-256', 'Expected content SHA-256')),
-                      validator: (v) => !_http ||
-                              RegExp(r'^[0-9a-fA-F]{64}$')
-                                  .hasMatch(v?.trim() ?? '')
-                          ? null
-                          : text('填写已知内容的 64 位 SHA-256',
-                              'Provide the known content’s 64-character SHA-256.')),
-                  const SizedBox(height: 12),
-                  TextFormField(
-                      controller: _httpStatus,
-                      enabled: _editable,
-                      keyboardType: TextInputType.number,
-                      decoration: InputDecoration(
-                          labelText: _checkingQUIC
-                              ? text('预期 HTTP/3 状态码', 'Expected HTTP/3 status')
-                              : text('预期 HTTP 状态码', 'Expected HTTP status')),
-                      validator: (v) {
-                        final n = int.tryParse(v ?? '');
-                        return !_http || n != null && n >= 200 && n <= 299
-                            ? null
-                            : text('仅支持 200–299', 'Only 200–299 is supported.');
-                      }),
-                  const SizedBox(height: 12),
-                  TextFormField(
-                      controller: _httpLimit,
-                      enabled: _editable,
-                      keyboardType: TextInputType.number,
-                      decoration: InputDecoration(
-                          labelText: text('内容上限（字节）', 'Content limit (bytes)')),
-                      validator: (v) {
-                        final n = int.tryParse(v ?? '');
-                        return !_http || n != null && n >= 0 && n <= 65536
-                            ? null
-                            : text('范围为 0–65536', 'Must be 0–65536.');
-                      }),
-                ],
+                ExperienceAnimatedSize(
+                    child: _http
+                        ? Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                                TextFormField(
+                                    key: const Key('verification-http-path'),
+                                    controller: _httpPath,
+                                    enabled: _editable,
+                                    decoration: InputDecoration(
+                                        labelText: text('GET 路径', 'GET path'),
+                                        hintText: '/health'),
+                                    validator: (v) {
+                                      final uri = Uri.tryParse(v ?? '');
+                                      return !_http ||
+                                              uri != null &&
+                                                  v!.startsWith('/') &&
+                                                  !v.startsWith('//') &&
+                                                  uri.path == v &&
+                                                  !uri.hasQuery &&
+                                                  !uri.hasFragment &&
+                                                  !uri.hasAuthority &&
+                                                  v.length <= 1024
+                                          ? null
+                                          : text('填写无查询参数的明确路径',
+                                              'Enter a specific path without query parameters.');
+                                    }),
+                                const SizedBox(height: 12),
+                                TextFormField(
+                                    key: const Key('verification-http-sha'),
+                                    controller: _httpHash,
+                                    enabled: _editable,
+                                    autocorrect: false,
+                                    decoration: InputDecoration(
+                                        labelText: text('预期内容 SHA-256',
+                                            'Expected content SHA-256')),
+                                    validator: (v) => !_http ||
+                                            RegExp(r'^[0-9a-fA-F]{64}$')
+                                                .hasMatch(v?.trim() ?? '')
+                                        ? null
+                                        : text('填写已知内容的 64 位 SHA-256',
+                                            'Provide the known content’s 64-character SHA-256.')),
+                                const SizedBox(height: 12),
+                                TextFormField(
+                                    controller: _httpStatus,
+                                    enabled: _editable,
+                                    keyboardType: TextInputType.number,
+                                    decoration: InputDecoration(
+                                        labelText: _checkingQUIC
+                                            ? text('预期 HTTP/3 状态码',
+                                                'Expected HTTP/3 status')
+                                            : text('预期 HTTP 状态码',
+                                                'Expected HTTP status')),
+                                    validator: (v) {
+                                      final n = int.tryParse(v ?? '');
+                                      return !_http ||
+                                              n != null && n >= 200 && n <= 299
+                                          ? null
+                                          : text('仅支持 200–299',
+                                              'Only 200–299 is supported.');
+                                    }),
+                                const SizedBox(height: 12),
+                                TextFormField(
+                                    controller: _httpLimit,
+                                    enabled: _editable,
+                                    keyboardType: TextInputType.number,
+                                    decoration: InputDecoration(
+                                        labelText: text('内容上限（字节）',
+                                            'Content limit (bytes)')),
+                                    validator: (v) {
+                                      final n = int.tryParse(v ?? '');
+                                      return !_http ||
+                                              n != null && n >= 0 && n <= 65536
+                                          ? null
+                                          : text('范围为 0–65536',
+                                              'Must be 0–65536.');
+                                    }),
+                              ])
+                        : const SizedBox.shrink()),
                 if (_scopedEntry) ...[
                   const SizedBox(height: 12),
                   Text(text('两条路径检查同一个目标，最多 15 秒。',
@@ -1397,9 +1436,15 @@ class _TargetVerificationPageState extends State<TargetVerificationPage>
                           verificationChainUsesNode([scoped.originalAdapter]),
                     ),
                     const SizedBox(height: 8),
-                    if (!_currentScopedChoices)
-                      Text(text('这份来源已到期，开始时会重新核对。没有当前来源会保留设置，不发出探测。',
-                          'This source expired. Start will recheck it; without current facts your settings are kept and no probe is sent.')),
+                    ValueListenableBuilder<int>(
+                      valueListenable: _scopedClock,
+                      builder: (_, now, __) =>
+                          scopedTemporaryTargetContextIsCurrentAt(
+                                  scoped, Int64(now))
+                              ? const SizedBox.shrink()
+                              : Text(text('这份来源已到期，开始时会重新核对。没有当前来源会保留设置，不发出探测。',
+                                  'This source expired. Start will recheck it; without current facts your settings are kept and no probe is sent.')),
+                    ),
                     for (final candidate in alternatives) ...[
                       const SizedBox(height: 8),
                       VerificationRouteLane(
@@ -1573,7 +1618,8 @@ class _TargetVerificationPageState extends State<TargetVerificationPage>
                 ExperienceStatusPill(
                     label: title, tone: resultTone, dot: true, maxLines: 2),
               const SizedBox(height: 8),
-              _endpointBadge(targetEndpoint(_command!.target)),
+              ExperienceAnimatedSize(
+                  child: _endpointBadge(targetEndpoint(_command!.target))),
               if (_command!.facts.fixedDestinationIp.isNotEmpty)
                 Padding(
                   padding: const EdgeInsets.only(top: 5),

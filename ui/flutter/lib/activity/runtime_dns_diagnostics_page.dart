@@ -194,6 +194,7 @@ class _RuntimeDnsDiagnosticsPageState extends State<RuntimeDnsDiagnosticsPage>
       };
 
   Future<void> _review(DnsRetainedRecordView record) async {
+    FocusManager.instance.primaryFocus?.unfocus();
     if (!_canReview(record)) return;
     setState(() => _reviewing = true);
     bool accepted = false;
@@ -675,6 +676,8 @@ class _RuntimeDnsDiagnosticsPageState extends State<RuntimeDnsDiagnosticsPage>
                       ]),
                       ExpansionTile(
                           key: ValueKey('dns-record-details-$index'),
+                          onExpansionChanged: (_) =>
+                              FocusManager.instance.primaryFocus?.unfocus(),
                           tilePadding: EdgeInsets.zero,
                           title: Text(text('这条记录的依据', 'Record evidence')),
                           expandedCrossAxisAlignment:
@@ -847,7 +850,9 @@ class _RuntimeDnsDiagnosticsPageState extends State<RuntimeDnsDiagnosticsPage>
         if (page != null && page.nextPageToken.isNotEmpty)
           TextButton(
               key: const Key('dns-records-more'),
-              onPressed: _reading ? null : () => _read(more: true),
+              onPressed: _reading
+                  ? null
+                  : (() => _read(more: true)).withKeyboardDismissed,
               child: Text(text('读取更多历史', 'Read more history'))),
         const SizedBox(height: 24),
       ]),
@@ -857,7 +862,7 @@ class _RuntimeDnsDiagnosticsPageState extends State<RuntimeDnsDiagnosticsPage>
           IconButton(
               key: const Key('dns-records-reload'),
               tooltip: text('重新读取记录', 'Reload records'),
-              onPressed: _busy ? null : _read,
+              onPressed: _busy ? null : _read.withKeyboardDismissed,
               icon: const Icon(Icons.refresh))
         ]),
         body: SafeArea(

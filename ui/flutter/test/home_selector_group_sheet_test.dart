@@ -149,9 +149,13 @@ void main() {
     tester.view.viewInsets = const FakeViewPadding(bottom: 190);
     await tester.pumpAndSettle();
     expect(tester.getSize(list).height, lessThanOrEqualTo(170));
-    await tester.enterText(search, 'Near');
-    await tester.pump();
-    expect(tester.widget<CustomScrollView>(list).shrinkWrap, isTrue);
+    final heightWithKeyboard = tester.getSize(list).height;
+    for (final query in ['Near', 'Node 249', 'missing']) {
+      await tester.enterText(search, query);
+      await tester.pumpAndSettle();
+      expect(tester.widget<CustomScrollView>(list).shrinkWrap, isFalse);
+      expect(tester.getSize(list).height, heightWithKeyboard);
+    }
     expect(tester.testTextInput.hasAnyClients, isTrue);
     await tester.enterText(search, '');
     await tester.pump();

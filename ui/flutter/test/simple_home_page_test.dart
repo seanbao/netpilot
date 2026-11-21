@@ -13,6 +13,38 @@ import 'support/tunnel_status_fixtures.dart';
 
 void main() {
   testWidgets(
+      'the configured and live overviews crossfade in the same scroll view',
+      (tester) async {
+    final group = ProxyGroupView(name: 'Group', type: 'select');
+    await tester.pumpWidget(_app(_home(
+      stoppedSelectorGroups: [group],
+      trafficOverview: const Text('Configured overview'),
+    )));
+    await tester.pumpAndSettle();
+    final page = find.byKey(const ValueKey('simple-home-page'));
+    final scrollable =
+        find.descendant(of: page, matching: find.byType(Scrollable)).first;
+    final scrollState = tester.state(scrollable);
+    await tester.pumpWidget(_app(_home(
+      status: tunnelStatusFixture(
+        state: TunnelLifecycleStateView.running,
+        profileId: _profile.id,
+        ingressActive: true,
+        controlEndpointActive: true,
+      ),
+      networkWorkspaceActive: true,
+      trafficOverview: const Text('Live overview'),
+    )));
+    await tester.pump(const Duration(milliseconds: 50));
+    expect(find.text('Configured overview'), findsOneWidget);
+    expect(find.text('Live overview'), findsOneWidget);
+    expect(tester.state(scrollable), same(scrollState));
+    await tester.pumpAndSettle();
+    expect(find.text('Configured overview'), findsNothing);
+    expect(find.text('Live overview'), findsOneWidget);
+  });
+
+  testWidgets(
       'stopped selector inventory builds only nearby groups and reaches the last',
       (tester) async {
     final groups = [
@@ -324,14 +356,8 @@ void main() {
     );
     await tester.pumpWidget(page(running));
     expect(find.byKey(connectGuide), findsNothing);
-    final list =
-        tester.widget<ListView>(find.byKey(const Key('simple-home-page')));
-    final children =
-        (list.childrenDelegate as SliverChildListDelegate).children;
-    expect(
-      children.indexWhere((child) => child.key == routingGuide),
-      lessThan(children.indexWhere((child) => child.key == chart)),
-    );
+    expect(tester.getTopLeft(find.byKey(routingGuide)).dy,
+        lessThan(tester.getTopLeft(find.byKey(chart)).dy));
     expect(
       find
           .bySemanticsIdentifier(simpleHomeStopSemanticsIdentifier)

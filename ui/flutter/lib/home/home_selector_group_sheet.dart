@@ -258,7 +258,7 @@ class HomeSelectorMemberPicker extends StatefulWidget {
 
 class _SelectorGroupSheetState extends State<HomeSelectorMemberPicker> {
   final _search = TextEditingController();
-  // Keep the focused field mounted when filtering changes the viewport type.
+  // A refreshed member inventory can change the viewport type while editing.
   final _searchFieldKey = GlobalKey();
   late SelectorGroupOverridesView _overrides = widget.overrides;
   late LiveSelectorGroupView? _liveGroup = widget.liveGroup;
@@ -657,7 +657,7 @@ class _SelectorGroupSheetState extends State<HomeSelectorMemberPicker> {
       child: Padding(
         padding: EdgeInsets.fromLTRB(16, 4, 16, 12 + keyboardInset),
         child: SheetListLayout(
-          shrinkWrap: visibleMembers.length <= compactSheetListLimit,
+          shrinkWrap: members.length <= compactSheetListLimit,
           preferredHeight: ((MediaQuery.sizeOf(context).height -
                       MediaQuery.viewInsetsOf(context).bottom -
                       MediaQuery.paddingOf(context).bottom) *
@@ -695,103 +695,113 @@ class _SelectorGroupSheetState extends State<HomeSelectorMemberPicker> {
                           child: _dynamicPill(context),
                         ),
                       ),
-                    if (!scopeAvailable)
-                      Text(text('VPN 会话暂不可用', 'VPN session unavailable')),
-                    if (live != null &&
-                        live.defaultSelected.isNotEmpty &&
-                        !members.contains(live.defaultSelected))
-                      Padding(
-                        padding: const EdgeInsets.only(bottom: 8),
-                        child: Text(
-                          text('配置默认节点 · ${live.defaultSelected}',
-                              'Configured default · ${live.defaultSelected}'),
-                          style: style.bodySmall
-                              ?.copyWith(color: NetPilotTheme.graphMuted),
-                        ),
-                      ),
-                    if (liveStale && source.member != null)
-                      Text(text('当前成员尚未读取', 'Current member unread')),
-                    if (!members.contains(source.member))
-                      Padding(
-                        padding: const EdgeInsets.only(bottom: 8),
-                        child: Text([
-                          source.label,
-                          if (source.member != null) source.member!
-                        ].join(' · ')),
-                      ),
-                    if (_reading)
-                      ExperienceLoadFeedback(
-                          refreshing: members.isNotEmpty,
-                          label: members.isNotEmpty
-                              ? text('正在刷新', 'Refreshing')
-                              : text('正在读取实时节点', 'Reading live members')),
-                    if (scopeAvailable && members.isEmpty && !_reading)
-                      Padding(
-                        padding: const EdgeInsets.only(bottom: 8),
-                        child: Row(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            const Icon(Icons.info_outline,
-                                size: 17, color: NetPilotTheme.graphMuted),
-                            const SizedBox(width: 8),
-                            Expanded(
-                                child: Text(
-                              widget.onSelectGroupMember == null
-                                  ? text('该策略组依赖订阅集或动态筛选，连接 VPN 后可查看并切换实时节点。',
-                                      'This group resolves nodes dynamically; connect VPN to inspect and switch live members.')
-                                  : text('暂时无法读取实时节点。',
-                                      'Live members are temporarily unavailable.'),
-                              style: style.bodySmall
-                                  ?.copyWith(color: NetPilotTheme.graphMuted),
-                            )),
-                          ],
-                        ),
-                      ),
-                    if ((liveStale || scopeAvailable && members.isEmpty) &&
-                        widget.readLiveSelectors != null &&
-                        !_reading &&
-                        !_busy)
-                      Align(
-                        alignment: AlignmentDirectional.centerStart,
-                        child: TextButton(
-                          onPressed: () => _refresh(force: true),
-                          child: Text(text('重试读取', 'Retry')),
-                        ),
-                      ),
+                    ExperienceAnimatedSize(
+                        child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                          if (!scopeAvailable)
+                            Text(text('VPN 会话暂不可用', 'VPN session unavailable')),
+                          if (live != null &&
+                              live.defaultSelected.isNotEmpty &&
+                              !members.contains(live.defaultSelected))
+                            Padding(
+                              padding: const EdgeInsets.only(bottom: 8),
+                              child: Text(
+                                text('配置默认节点 · ${live.defaultSelected}',
+                                    'Configured default · ${live.defaultSelected}'),
+                                style: style.bodySmall
+                                    ?.copyWith(color: NetPilotTheme.graphMuted),
+                              ),
+                            ),
+                          if (liveStale && source.member != null)
+                            Text(text('当前成员尚未读取', 'Current member unread')),
+                          if (!members.contains(source.member))
+                            Padding(
+                              padding: const EdgeInsets.only(bottom: 8),
+                              child: Text([
+                                source.label,
+                                if (source.member != null) source.member!
+                              ].join(' · ')),
+                            ),
+                          if (_reading)
+                            ExperienceLoadFeedback(
+                                refreshing: members.isNotEmpty,
+                                label: members.isNotEmpty
+                                    ? text('正在刷新', 'Refreshing')
+                                    : text('正在读取实时节点', 'Reading live members')),
+                          if (scopeAvailable && members.isEmpty && !_reading)
+                            Padding(
+                              padding: const EdgeInsets.only(bottom: 8),
+                              child: Row(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  const Icon(Icons.info_outline,
+                                      size: 17,
+                                      color: NetPilotTheme.graphMuted),
+                                  const SizedBox(width: 8),
+                                  Expanded(
+                                      child: Text(
+                                    widget.onSelectGroupMember == null
+                                        ? text(
+                                            '该策略组依赖订阅集或动态筛选，连接 VPN 后可查看并切换实时节点。',
+                                            'This group resolves nodes dynamically; connect VPN to inspect and switch live members.')
+                                        : text('暂时无法读取实时节点。',
+                                            'Live members are temporarily unavailable.'),
+                                    style: style.bodySmall?.copyWith(
+                                        color: NetPilotTheme.graphMuted),
+                                  )),
+                                ],
+                              ),
+                            ),
+                          if ((liveStale ||
+                                  scopeAvailable && members.isEmpty) &&
+                              widget.readLiveSelectors != null &&
+                              !_reading &&
+                              !_busy)
+                            Align(
+                              alignment: AlignmentDirectional.centerStart,
+                              child: TextButton(
+                                onPressed: () => _refresh(force: true),
+                                child: Text(text('重试读取', 'Retry')),
+                              ),
+                            ),
+                        ])),
                     if (widget.savedGrant != null)
                       FutureBuilder<bool>(
                         future: widget.savedGrant,
-                        builder: (context, snapshot) => snapshot.data == true
-                            ? Padding(
-                                padding: const EdgeInsets.only(bottom: 10),
-                                child: ExperienceSection(
-                                  child: Padding(
-                                    padding: const EdgeInsets.all(10),
-                                    child: Row(
-                                      crossAxisAlignment:
-                                          CrossAxisAlignment.start,
-                                      children: [
-                                        const Icon(Icons.info_outline,
-                                            size: 17,
-                                            color: NetPilotTheme.brandDeep),
-                                        const SizedBox(width: 8),
-                                        Expanded(
-                                          child: Text(
-                                            text(
-                                              '手动切换后，该组已保存的自动换线授权将暂停生效，可按需重新确认',
-                                              'Manual switching pauses the saved auto-routing grant on this group until re-confirmed.',
+                        builder: (context, snapshot) => ExperienceAnimatedSize(
+                            child: snapshot.data == true
+                                ? Padding(
+                                    padding: const EdgeInsets.only(bottom: 10),
+                                    child: ExperienceSection(
+                                      child: Padding(
+                                        padding: const EdgeInsets.all(10),
+                                        child: Row(
+                                          crossAxisAlignment:
+                                              CrossAxisAlignment.start,
+                                          children: [
+                                            const Icon(Icons.info_outline,
+                                                size: 17,
+                                                color: NetPilotTheme.brandDeep),
+                                            const SizedBox(width: 8),
+                                            Expanded(
+                                              child: Text(
+                                                text(
+                                                  '手动切换后，该组已保存的自动换线授权将暂停生效，可按需重新确认',
+                                                  'Manual switching pauses the saved auto-routing grant on this group until re-confirmed.',
+                                                ),
+                                                style: style.bodySmall
+                                                    ?.copyWith(
+                                                        color: NetPilotTheme
+                                                            .graphMuted),
+                                              ),
                                             ),
-                                            style: style.bodySmall?.copyWith(
-                                                color:
-                                                    NetPilotTheme.graphMuted),
-                                          ),
+                                          ],
                                         ),
-                                      ],
+                                      ),
                                     ),
-                                  ),
-                                ),
-                              )
-                            : const SizedBox.shrink(),
+                                  )
+                                : const SizedBox.shrink()),
                       ),
                     if (showSearch)
                       Padding(
@@ -870,18 +880,23 @@ class _SelectorGroupSheetState extends State<HomeSelectorMemberPicker> {
                           ],
                         ),
                       ),
-                    if (_probing)
-                      ExperienceLoadFeedback(
-                          refreshing: hasReadings,
-                          label: hasReadings
-                              ? text('正在刷新', 'Refreshing')
-                              : text('正在测速', 'Testing speed')),
-                    if (canProbe && _probeFailed)
-                      Semantics(
-                        liveRegion: true,
-                        child: Text(text('测速未完成，请重试。',
-                            'Speed test could not finish. Try again.')),
-                      ),
+                    ExperienceAnimatedSize(
+                        child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                          if (_probing)
+                            ExperienceLoadFeedback(
+                                refreshing: hasReadings,
+                                label: hasReadings
+                                    ? text('正在刷新', 'Refreshing')
+                                    : text('正在测速', 'Testing speed')),
+                          if (canProbe && _probeFailed)
+                            Semantics(
+                              liveRegion: true,
+                              child: Text(text('测速未完成，请重试。',
+                                  'Speed test could not finish. Try again.')),
+                            ),
+                        ])),
                     if (hasReadings)
                       Wrap(
                         spacing: 6,
@@ -1046,53 +1061,52 @@ class _SelectorGroupSheetState extends State<HomeSelectorMemberPicker> {
               ),
             ],
           ),
-          footer: canChange || status != null
-              ? Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    if (canChange) const SizedBox(height: 4),
-                    if (canChange)
-                      ExperienceSection(
-                        child: SwitchListTile(
-                          key: const Key('home-selector-close-existing'),
-                          title: Text(
-                              text('同时断开该组旧连接',
-                                  'Close existing connections in this group'),
-                              style: style.titleSmall),
-                          value: _closeExisting,
-                          onChanged: busy
-                              ? null
-                              : (value) =>
-                                  setState(() => _closeExisting = value),
-                          contentPadding: const EdgeInsetsDirectional.only(
-                              start: 12, end: 8),
-                          dense: true,
-                        ),
-                      ),
-                    if (status != null)
-                      Padding(
-                        padding:
-                            const EdgeInsetsDirectional.only(start: 4, top: 8),
-                        child: Semantics(
-                          liveRegion: true,
-                          child: Text(status,
-                              maxLines: 3,
-                              overflow: TextOverflow.ellipsis,
-                              style: style.bodySmall?.copyWith(
-                                  color: _outcome ==
-                                              HomeSelectorSelectionStatus
-                                                  .failed ||
-                                          _outcome ==
-                                              HomeSelectorSelectionStatus
-                                                  .conflict
-                                      ? NetPilotTheme.problem
-                                      : NetPilotTheme.graphMuted)),
-                        ),
-                      ),
-                  ],
-                )
-              : null,
+          footer: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              if (canChange) const SizedBox(height: 4),
+              if (canChange)
+                ExperienceSection(
+                  child: SwitchListTile(
+                    key: const Key('home-selector-close-existing'),
+                    title: Text(
+                        text('同时断开该组旧连接',
+                            'Close existing connections in this group'),
+                        style: style.titleSmall),
+                    value: _closeExisting,
+                    onChanged: busy
+                        ? null
+                        : (value) => setState(() => _closeExisting = value),
+                    contentPadding:
+                        const EdgeInsetsDirectional.only(start: 12, end: 8),
+                    dense: true,
+                  ),
+                ),
+              ExperienceAnimatedSize(
+                  child: status == null
+                      ? const SizedBox.shrink()
+                      : Padding(
+                          padding: const EdgeInsetsDirectional.only(
+                              start: 4, top: 8),
+                          child: Semantics(
+                            liveRegion: true,
+                            child: Text(status,
+                                maxLines: 3,
+                                overflow: TextOverflow.ellipsis,
+                                style: style.bodySmall?.copyWith(
+                                    color: _outcome ==
+                                                HomeSelectorSelectionStatus
+                                                    .failed ||
+                                            _outcome ==
+                                                HomeSelectorSelectionStatus
+                                                    .conflict
+                                        ? NetPilotTheme.problem
+                                        : NetPilotTheme.graphMuted)),
+                          ),
+                        )),
+            ],
+          ),
         ),
       ),
     );

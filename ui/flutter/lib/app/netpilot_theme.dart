@@ -1,6 +1,8 @@
 import 'package:flutter/cupertino.dart' show CupertinoPageTransitionsBuilder;
 import 'package:flutter/material.dart';
 
+import '../design/experience_components.dart' show ExperienceMotion;
+
 /// Device posture tiers for slab phones, book foldables, and 16:10 wide foldables.
 enum NetPilotPosture { slab, bookFold, wideFold }
 
@@ -88,7 +90,10 @@ abstract final class NetPilotTheme {
     final theme = Theme.of(context);
     return MediaQuery.disableAnimationsOf(context) ||
             MediaQuery.accessibleNavigationOf(context)
-        ? theme.copyWith(pageTransitionsTheme: _stillPages)
+        ? theme.copyWith(
+            pageTransitionsTheme: _stillPages,
+            expansionTileTheme: theme.expansionTileTheme
+                .copyWith(expansionAnimationStyle: AnimationStyle.noAnimation))
         : theme;
   }
 
@@ -269,6 +274,10 @@ abstract final class NetPilotTheme {
         ),
       ),
       expansionTileTheme: const ExpansionTileThemeData(
+        expansionAnimationStyle: AnimationStyle(
+          curve: ExperienceMotion.curve,
+          duration: Duration(milliseconds: 180),
+        ),
         shape: Border(),
         collapsedShape: Border(),
       ),

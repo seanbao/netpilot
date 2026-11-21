@@ -169,6 +169,7 @@ class RulesPage extends StatelessWidget {
       child: Semantics(
         identifier: rulesPageScrollSemanticsIdentifier,
         child: ListView(
+          keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
           key: rulesPageScrollKey,
           restorationId: rulesPageScrollSemanticsIdentifier,
           padding: NetPilotLayout.pagePadding,

@@ -93,9 +93,18 @@ void main() {
     await tester.pumpWidget(panel(_probeResult()));
     await tester.pumpAndSettle();
     final element = tester.element(bar);
+    final fill =
+        find.descendant(of: bar, matching: find.byType(FractionallySizedBox));
+    final widthFactor = tester.widget<FractionallySizedBox>(fill).widthFactor;
+    expect(widthFactor, 1);
+    final settledHeight =
+        tester.getSize(find.byType(PathDiagnosticsPanel)).height;
     await tester.pumpWidget(panel(_probeResult(reversed: true)));
     expect(tester.element(bar), same(element));
-    expect(tester.hasRunningAnimations, isFalse);
+    expect(tester.widget<FractionallySizedBox>(fill).widthFactor, widthFactor);
+    await tester.pumpAndSettle();
+    expect(tester.getSize(find.byType(PathDiagnosticsPanel)).height,
+        closeTo(settledHeight, 0.001));
   });
 
   testWidgets('PathDiagnosticsPanel renders running probe results and presets',

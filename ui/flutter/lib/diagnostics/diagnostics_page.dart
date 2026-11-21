@@ -172,6 +172,7 @@ class DiagnosticsPage extends StatelessWidget {
           identifier: diagnosticsPageScrollSemanticsIdentifier,
           child: ListView(
             key: diagnosticsPageScrollKey,
+            keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
             restorationId: diagnosticsPageScrollSemanticsIdentifier,
             padding: NetPilotLayout.pagePadding,
             children: [
@@ -212,6 +213,7 @@ class DiagnosticsPage extends StatelessWidget {
                 ),
               ] else ...[
                 DiagnosticsOverviewCard(
+                  evidenceScope: evidenceScope,
                   profile: profile,
                   runtimeConfig: config,
                   smartRouting: smartRouting,
@@ -236,7 +238,7 @@ class DiagnosticsPage extends StatelessWidget {
                 const SizedBox(height: 10),
                 _CurrentConnectionCard(
                   profile: profile,
-                  runtimeConfig: config,
+                  evidenceScope: evidenceScope!,
                   tunnelStatus: tunnelStatus,
                   hostDiagnostics: hostDiagnostics,
                   pathProbeResult: result,
@@ -280,6 +282,7 @@ class DiagnosticsPage extends StatelessWidget {
                 if (onProbe != null) ...[
                   const SizedBox(height: 10),
                   PathDiagnosticsPanel(
+                    evidenceScope: evidenceScope,
                     profile: profile,
                     runtimeConfig: config,
                     busy: busy,
@@ -313,14 +316,14 @@ class DiagnosticsPage extends StatelessWidget {
 class _CurrentConnectionCard extends StatelessWidget {
   const _CurrentConnectionCard({
     required this.profile,
-    required this.runtimeConfig,
+    required this.evidenceScope,
     required this.tunnelStatus,
     required this.hostDiagnostics,
     required this.pathProbeResult,
   });
 
   final ProfileView? profile;
-  final RuntimeConfigView runtimeConfig;
+  final RuntimeSessionScope evidenceScope;
   final TunnelStatusView tunnelStatus;
   final HostDiagnosticsView? hostDiagnostics;
   final PathProbeResultView? pathProbeResult;
@@ -352,7 +355,8 @@ class _CurrentConnectionCard extends StatelessWidget {
                 healthState: diagnosticState(
                   tunnelStatus,
                   pathProbeResult,
-                  runtimeConfig: runtimeConfig,
+                  runtimeConfig: evidenceScope.config,
+                  evidenceScope: evidenceScope,
                   desktopHost: context.t.isDesktop,
                 ),
               ),
@@ -381,6 +385,7 @@ class _CurrentConnectionCard extends StatelessWidget {
 
 class DiagnosticsOverviewCard extends StatelessWidget {
   const DiagnosticsOverviewCard({
+    this.evidenceScope,
     required this.profile,
     required this.runtimeConfig,
     required this.smartRouting,
@@ -396,6 +401,7 @@ class DiagnosticsOverviewCard extends StatelessWidget {
 
   final ProfileView? profile;
   final RuntimeConfigView runtimeConfig;
+  final RuntimeSessionScope? evidenceScope;
   final bool smartRouting;
   final int compileWarningCount;
   final TunnelStatusView tunnelStatus;
@@ -409,7 +415,11 @@ class DiagnosticsOverviewCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final t = context.t;
     final colors = Theme.of(context).colorScheme;
+    final scope = evidenceScope ??
+        scopeRuntimeEvidenceToCurrentTunnelSession(
+            config: runtimeConfig, tunnelStatus: tunnelStatus);
     final findings = diagnosticFindings(
+      evidenceScope: scope,
       t: t,
       profile: profile,
       runtimeConfig: runtimeConfig,
@@ -430,8 +440,6 @@ class DiagnosticsOverviewCard extends StatelessWidget {
         .where((finding) => finding.action.isNotEmpty)
         .firstOrNull
         ?.action;
-    final scope = scopeRuntimeEvidenceToCurrentTunnelSession(
-        config: runtimeConfig, tunnelStatus: tunnelStatus);
     final currentObservations = scope.hasCurrentTunnelOwner
         ? scope.config.observations
         : const <RuntimeObservationView>[];

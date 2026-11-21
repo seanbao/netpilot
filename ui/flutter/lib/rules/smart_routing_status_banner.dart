@@ -108,7 +108,8 @@ class SmartRoutingStatusBanner extends StatelessWidget {
       if (showBoundaryPills && crosses) s('跨直连代理', 'DIRECT / proxy'),
       if (races) s('握手竞速', 'Handshake racing'),
     ];
-    return ExperienceMessage(
+    return ExperienceAnimatedSize(
+        child: ExperienceMessage(
       icon: paused ? Icons.pause_circle_outline : Icons.alt_route_rounded,
       tone: paused || count == null
           ? ExperienceTone.neutral
@@ -139,6 +140,6 @@ class SmartRoutingStatusBanner extends StatelessWidget {
                     'Switch to ${t.policyName(suggested.ref.id)}'))),
         ],
       ]),
-    );
+    ));
   }
 }

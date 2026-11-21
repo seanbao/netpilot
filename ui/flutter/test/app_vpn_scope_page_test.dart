@@ -1219,7 +1219,14 @@ void main() {
             expect(loadedIcons, contains('org.app18'));
             expect(loadedIcons, isNot(contains('org.app99')));
             final icon = find.descendant(of: row, matching: find.byType(Image));
-            expect(tester.widget<Image>(icon).image, MemoryImage(iconBytes));
+            final image = tester.widget<Image>(icon);
+            final decoded = image.image as ResizeImage;
+            expect(decoded.imageProvider, MemoryImage(iconBytes));
+            final pixels =
+                (image.width! * tester.view.devicePixelRatio).round();
+            expect((decoded.width, decoded.height), (pixels, pixels));
+            expect(image.gaplessPlayback, isTrue);
+            expect(image.filterQuality, FilterQuality.medium);
             await tester.tap(row);
             await tester.pumpAndSettle();
             expect(tester.widget<CheckboxListTile>(row).value, isTrue);

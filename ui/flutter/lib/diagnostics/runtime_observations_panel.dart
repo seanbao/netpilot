@@ -67,6 +67,14 @@ class RuntimeObservationsPanel extends StatefulWidget {
 class _RuntimeObservationsPanelState extends State<RuntimeObservationsPanel>
     with AutomaticKeepAliveClientMixin<RuntimeObservationsPanel> {
   final _filterController = TextEditingController();
+  void _selectFilter(String mode) {
+    FocusManager.instance.primaryFocus?.unfocus();
+    setState(() {
+      _filterMode = mode;
+      _visibleItemLimit = defaultRuntimeObservationPanelLimit;
+    });
+  }
+
   String _filterMode = 'all';
   String _filterText = '';
   int _visibleItemLimit = defaultRuntimeObservationPanelLimit;
@@ -271,47 +279,27 @@ class _RuntimeObservationsPanelState extends State<RuntimeObservationsPanel>
                           ChoiceChip(
                             selected: _filterMode == 'all',
                             label: Text(t.runtimeFilterAll),
-                            onSelected: (_) => setState(() {
-                              _filterMode = 'all';
-                              _visibleItemLimit =
-                                  defaultRuntimeObservationPanelLimit;
-                            }),
+                            onSelected: (_) => _selectFilter('all'),
                           ),
                           ChoiceChip(
                             selected: _filterMode == 'suspect',
                             label: Text(t.runtimeFilterSuspect),
-                            onSelected: (_) => setState(() {
-                              _filterMode = 'suspect';
-                              _visibleItemLimit =
-                                  defaultRuntimeObservationPanelLimit;
-                            }),
+                            onSelected: (_) => _selectFilter('suspect'),
                           ),
                           ChoiceChip(
                             selected: _filterMode == 'active',
                             label: Text(t.runtimeFilterActive),
-                            onSelected: (_) => setState(() {
-                              _filterMode = 'active';
-                              _visibleItemLimit =
-                                  defaultRuntimeObservationPanelLimit;
-                            }),
+                            onSelected: (_) => _selectFilter('active'),
                           ),
                           ChoiceChip(
                             selected: _filterMode == 'observations',
                             label: Text(t.runtimeFilterObservations),
-                            onSelected: (_) => setState(() {
-                              _filterMode = 'observations';
-                              _visibleItemLimit =
-                                  defaultRuntimeObservationPanelLimit;
-                            }),
+                            onSelected: (_) => _selectFilter('observations'),
                           ),
                           ChoiceChip(
                             selected: _filterMode == 'samples',
                             label: Text(t.runtimeFilterSamples),
-                            onSelected: (_) => setState(() {
-                              _filterMode = 'samples';
-                              _visibleItemLimit =
-                                  defaultRuntimeObservationPanelLimit;
-                            }),
+                            onSelected: (_) => _selectFilter('samples'),
                           ),
                         ],
                       ),
@@ -775,7 +763,10 @@ class _RuntimeObservationTileState extends State<_RuntimeObservationTile> {
   void _toggle() => setState(() => _expanded = !_expanded);
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) =>
+      ExperienceAnimatedSize(child: _row(context));
+
+  Widget _row(BuildContext context) {
     final t = context.t;
     final observation = widget.observation;
     final ruleDraft = widget.draft;

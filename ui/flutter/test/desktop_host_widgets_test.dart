@@ -681,10 +681,9 @@ void main() {
     expect(
         tester
             .widget<AccessPathCircuit>(find.byType(AccessPathCircuit))
-            .paths
-            .single
-            .packet,
-        isNotNull);
+            .packetAt(0)
+            ?.$2,
+        31000000000);
     expect(find.text('9 active'), findsWidgets);
     final row = find.text('↑ 310 B');
     await tester.ensureVisible(row);
@@ -712,7 +711,7 @@ void main() {
     frame(35, epoch);
     await tester.pumpAndSettle();
     final map = tester.widget<AccessPathMap>(find.byType(AccessPathMap));
-    expect(map.packetSamples.values.single.$2, 35000000000);
+    expect(map.packetFor(map.targets.single.identity)?.$2, 35000000000);
     await tester
         .pumpWidget(_app(const SizedBox.shrink(), TargetPlatform.linux));
     await tester.pumpAndSettle();

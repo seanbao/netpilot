@@ -31,6 +31,7 @@ String diagnosticState(
   TunnelStatusView status,
   PathProbeResultView? pathProbeResult, {
   RuntimeConfigView? runtimeConfig,
+  RuntimeSessionScope? evidenceScope,
   bool desktopHost = false,
 }) {
   final lifecycle = status.lifecycle;
@@ -78,13 +79,15 @@ String diagnosticState(
           return _hasCurrentTunnelBidirectionalTraffic(
             status,
             runtimeConfig,
+            evidenceScope,
           )
               ? 'ready'
               : 'running_data_plane_unverified';
         }
         return 'path_probe_partial_failure';
       }
-      return _hasCurrentTunnelBidirectionalTraffic(status, runtimeConfig)
+      return _hasCurrentTunnelBidirectionalTraffic(
+              status, runtimeConfig, evidenceScope)
           ? 'ready'
           : 'running_data_plane_unverified';
     case TunnelLifecycleStateView.stopping:
@@ -108,12 +111,14 @@ String diagnosticState(
 bool _hasCurrentTunnelBidirectionalTraffic(
   TunnelStatusView status,
   RuntimeConfigView? runtimeConfig,
+  RuntimeSessionScope? evidenceScope,
 ) {
   if (runtimeConfig == null) return false;
-  final scoped = scopeRuntimeEvidenceToCurrentTunnelSession(
-    config: runtimeConfig,
-    tunnelStatus: status,
-  );
+  final scoped = evidenceScope ??
+      scopeRuntimeEvidenceToCurrentTunnelSession(
+        config: runtimeConfig,
+        tunnelStatus: status,
+      );
   return scoped.config.observations.any(
     (observation) =>
         observation.uploadBytes > 0 && observation.downloadBytes > 0,
@@ -130,16 +135,23 @@ List<DiagnosticFinding> diagnosticFindings({
   required HostDiagnosticsView? hostDiagnostics,
   required NotificationPermissionView? notificationPermission,
   required PathProbeResultView? pathProbeResult,
+  RuntimeSessionScope? evidenceScope,
   int nowSeconds = 0,
 }) {
   final findings = <DiagnosticFinding>[];
   final lifecycle = tunnelStatus.lifecycle;
   final runtime = tunnelStatus.runtime;
+  final sessionScope = evidenceScope ??
+      (runtimeConfig == null
+          ? null
+          : scopeRuntimeEvidenceToCurrentTunnelSession(
+              config: runtimeConfig, tunnelStatus: tunnelStatus));
   final state = diagnosticState(
     tunnelStatus,
     pathProbeResult,
     runtimeConfig: runtimeConfig,
     desktopHost: t.isDesktop,
+    evidenceScope: sessionScope,
   );
   final action = t.diagnosticNextAction(
     state,
@@ -479,11 +491,7 @@ List<DiagnosticFinding> diagnosticFindings({
     }
   }
 
-  if (config != null) {
-    final sessionScope = scopeRuntimeEvidenceToCurrentTunnelSession(
-      config: config,
-      tunnelStatus: tunnelStatus,
-    );
+  if (sessionScope != null) {
     final currentSessionConfig = sessionScope.config;
     final latestRuntimeAt = latestRuntimeDataAtSeconds(currentSessionConfig);
     final currentSeconds = nowSeconds > 0

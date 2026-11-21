@@ -422,6 +422,9 @@ class SimpleHomePage extends StatelessWidget {
         );
       }
     }
+    if (introduction != null) {
+      introduction = ExperienceAnimatedSize(child: introduction);
+    }
     final needsSetup = profile == null && !profileAuthorityUnavailable;
     final setupTitle =
         hasProfileDraft ? t.unsavedProfileDraft : t.profileSourceRequiredTitle;
@@ -662,23 +665,29 @@ class SimpleHomePage extends StatelessWidget {
                             introduction,
                             const SizedBox(height: 8),
                           ],
-                          if (trafficOverview case final overview?) ...[
-                            // The keyboard can move the setup step above this
-                            // list child while its node picker is still open.
-                            if (overview.key == null)
-                              KeyedSubtree(
-                                key: ValueKey((
-                                  'home-traffic-overview',
-                                  profile!.id,
-                                  profile!.contentSha256,
-                                )),
-                                child: overview,
-                              )
-                            else
-                              overview,
-                            if (stoppedSelectorGroups.isEmpty)
-                              const SizedBox(height: 8),
-                          ],
+                          // Preserve the picker and scroll position during IME reflow.
+                          AnimatedSwitcher(
+                            key: ValueKey((
+                              'home-traffic-overview',
+                              profile!.id,
+                              profile!.contentSha256
+                            )),
+                            duration: ExperienceMotion.inspection(context),
+                            switchInCurve: ExperienceMotion.curve,
+                            switchOutCurve: ExperienceMotion.curve,
+                            layoutBuilder: experienceSwitchLayout,
+                            child: KeyedSubtree(
+                              key: ValueKey((
+                                networkWorkspaceActive,
+                                trafficOverview?.runtimeType,
+                                trafficOverview?.key
+                              )),
+                              child: trafficOverview ?? const SizedBox.shrink(),
+                            ),
+                          ),
+                          if (trafficOverview != null &&
+                              stoppedSelectorGroups.isEmpty)
+                            const SizedBox(height: 8),
                         ],
                       ],
                       afterGroups: [
@@ -798,22 +807,29 @@ class SimpleHomePage extends StatelessWidget {
           padding: NetPilotLayout.pagePadding,
           children: [...beforeGroups, ...afterGroups]);
     }
-    return CustomScrollView(
-        key: key,
-        restorationId: simpleHomeScrollSemanticsIdentifier,
-        slivers: [
-          SliverPadding(
-              padding: NetPilotLayout.pagePadding,
-              sliver: SliverMainAxisGroup(slivers: [
-                SliverList.list(children: beforeGroups),
-                SliverList.builder(
-                    itemCount: stoppedSelectorGroups.length,
-                    itemBuilder: (_, index) => HomeStoppedSelectorGroup(
-                        group: stoppedSelectorGroups[index],
-                        overrides: selectorOverrides)),
-                SliverList.list(children: afterGroups),
-              ])),
-        ]);
+    // Both inventories use the same scrollable so the overview can crossfade
+    // in place when a running session replaces the configured nodes.
+    final afterStart = beforeGroups.length + stoppedSelectorGroups.length;
+    return ListView.builder(
+      key: key,
+      restorationId: simpleHomeScrollSemanticsIdentifier,
+      padding: NetPilotLayout.pagePadding,
+      itemCount: afterStart + afterGroups.length,
+      findChildIndexCallback: (key) {
+        final before = beforeGroups.indexWhere((child) => child.key == key);
+        if (before >= 0) return before;
+        final after = afterGroups.indexWhere((child) => child.key == key);
+        return after < 0 ? null : afterStart + after;
+      },
+      itemBuilder: (_, index) {
+        if (index < beforeGroups.length) return beforeGroups[index];
+        if (index >= afterStart) return afterGroups[index - afterStart];
+        return HomeStoppedSelectorGroup(
+          group: stoppedSelectorGroups[index - beforeGroups.length],
+          overrides: selectorOverrides,
+        );
+      },
+    );
   }
 }
 
@@ -886,9 +902,8 @@ class _BeforeConnectSettingsState extends State<_BeforeConnectSettings> {
                     'exclude' => t.isZh
                         ? '已绕过 $count 个应用'
                         : '$appCount excluded from the VPN',
-                    'include' => t.isZh
-                        ? '仅代理 $count 个应用'
-                        : 'VPN limited to $appCount',
+                    'include' =>
+                      t.isZh ? '仅代理 $count 个应用' : 'VPN limited to $appCount',
                     _ => t.isZh
                         ? '选择走 VPN 或绕过的应用'
                         : 'Choose apps to use or bypass the VPN',

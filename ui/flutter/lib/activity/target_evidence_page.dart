@@ -342,7 +342,7 @@ class _TargetEvidencePageState extends State<TargetEvidencePage> {
   }
 
   Future<void> _selectSpatialView(bool spatial) async {
-    _searchFocus.unfocus();
+    FocusManager.instance.primaryFocus?.unfocus();
     if (spatial == _spatial) return;
     final change = ++_spatialChange;
     final duration = ExperienceMotion.transition(context);
@@ -652,6 +652,7 @@ class _TargetEvidencePageState extends State<TargetEvidencePage> {
   }
 
   Future<void> _verify() async {
+    FocusManager.instance.primaryFocus?.unfocus();
     final profile = widget.profile;
     final client = widget.verificationClient;
     final operations = widget.targetOperations;
@@ -734,7 +735,7 @@ class _TargetEvidencePageState extends State<TargetEvidencePage> {
           identifier: 'netpilot.activity.diagnostics',
           child: TextButton.icon(
               key: const Key('target-open-diagnostics'),
-              onPressed: widget.onOpenDiagnostics,
+              onPressed: widget.onOpenDiagnostics.withKeyboardDismissed,
               icon: const Icon(Icons.monitor_heart_outlined),
               label: Text(text('系统诊断', 'System diagnostics')))),
     ]);
@@ -905,7 +906,8 @@ class _TargetEvidencePageState extends State<TargetEvidencePage> {
                       identifier: 'netpilot.activity.diagnostics',
                       child: IconButton(
                           key: const Key('target-open-diagnostics'),
-                          onPressed: widget.onOpenDiagnostics,
+                          onPressed:
+                              widget.onOpenDiagnostics.withKeyboardDismissed,
                           icon: const Icon(Icons.monitor_heart_outlined,
                               size: 20),
                           tooltip: text('系统诊断', 'System diagnostics'))),
@@ -917,7 +919,8 @@ class _TargetEvidencePageState extends State<TargetEvidencePage> {
                       child: showDnsLabel
                           ? TextButton.icon(
                               key: const Key('target-open-dns-diagnostics'),
-                              onPressed: widget.onOpenDnsDiagnostics,
+                              onPressed: widget
+                                  .onOpenDnsDiagnostics?.withKeyboardDismissed,
                               style: TextButton.styleFrom(
                                 padding:
                                     const EdgeInsets.symmetric(horizontal: 8),
@@ -927,14 +930,15 @@ class _TargetEvidencePageState extends State<TargetEvidencePage> {
                             )
                           : IconButton(
                               key: const Key('target-open-dns-diagnostics'),
-                              onPressed: widget.onOpenDnsDiagnostics,
+                              onPressed: widget
+                                  .onOpenDnsDiagnostics?.withKeyboardDismissed,
                               icon: const Icon(Icons.dns_outlined, size: 20),
                             ),
                     ),
                   ),
                 IconButton(
                     key: const Key('target-list-refresh'),
-                    onPressed: canReload ? _load : null,
+                    onPressed: canReload ? _load.withKeyboardDismissed : null,
                     icon: const Icon(Icons.refresh, size: 20),
                     tooltip: text('重新读取', 'Reload records')),
               ]);
@@ -1003,9 +1007,7 @@ class _TargetEvidencePageState extends State<TargetEvidencePage> {
                       isSelected:
                           _filtersExpanded || hasFilters || focusRecentProblems,
                       onPressed: () {
-                        if (!_filtersExpanded) {
-                          _searchFocus.unfocus();
-                        }
+                        FocusManager.instance.primaryFocus?.unfocus();
                         setState(() => _filtersExpanded = !_filtersExpanded);
                         _rememberBrowseConditions();
                       },
@@ -1022,12 +1024,17 @@ class _TargetEvidencePageState extends State<TargetEvidencePage> {
                   result: resultFilter,
                   protocol: _protocol,
                   attentionShortcutVisible: showAttention,
-                  onResultChanged: (value) =>
-                      _changeBrowseConditions(() => _resultFilter = value),
-                  onProtocolChanged: (value) => _changeBrowseConditions(() {
-                    _resultFilter = resultFilter;
-                    _protocol = value;
-                  }),
+                  onResultChanged: (value) {
+                    FocusManager.instance.primaryFocus?.unfocus();
+                    _changeBrowseConditions(() => _resultFilter = value);
+                  },
+                  onProtocolChanged: (value) {
+                    FocusManager.instance.primaryFocus?.unfocus();
+                    _changeBrowseConditions(() {
+                      _resultFilter = resultFilter;
+                      _protocol = value;
+                    });
+                  },
                 ),
               if (canCheckSearch && (!hasPage || failure != null))
                 Align(
@@ -1052,7 +1059,8 @@ class _TargetEvidencePageState extends State<TargetEvidencePage> {
                   body: text('目标记录属于具体配置。',
                       'Target records belong to a specific configuration.'),
                   action: TextButton(
-                      onPressed: widget.onOpenConfiguration,
+                      onPressed:
+                          widget.onOpenConfiguration.withKeyboardDismissed,
                       child: Text(text('查看配置', 'Open configurations'))))
             else if (widget.client == null && _scopedClient == null)
               ExperienceMessage(
@@ -1096,7 +1104,8 @@ class _TargetEvidencePageState extends State<TargetEvidencePage> {
                   },
                   action: needsReload && !_hasMore
                       ? TextButton(
-                          onPressed: canReload ? _load : null,
+                          onPressed:
+                              canReload ? _load.withKeyboardDismissed : null,
                           child: Text(text('重新读取记录', 'Reload records')))
                       : null),
             if (showResults) ...[
@@ -1166,12 +1175,15 @@ class _TargetEvidencePageState extends State<TargetEvidencePage> {
                                       : text('只看已加载的需检查目标',
                                           'Show loaded targets needing attention'),
                                   selected: attentionSelected,
-                                  onSelected: (selected) =>
-                                      _changeBrowseConditions(() {
-                                    _resultFilter = selected
-                                        ? TargetResultCategory.needsAttention
-                                        : null;
-                                  }),
+                                  onSelected: (selected) {
+                                    FocusManager.instance.primaryFocus
+                                        ?.unfocus();
+                                    _changeBrowseConditions(() {
+                                      _resultFilter = selected
+                                          ? TargetResultCategory.needsAttention
+                                          : null;
+                                    });
+                                  },
                                 ),
                             ],
                           ),
@@ -1304,7 +1316,7 @@ class _TargetEvidencePageState extends State<TargetEvidencePage> {
                   padding: const EdgeInsets.symmetric(vertical: 16),
                   child: OutlinedButton(
                       key: const Key('target-reload-from-pagination'),
-                      onPressed: canReload ? _load : null,
+                      onPressed: canReload ? _load.withKeyboardDismissed : null,
                       child: Text(text('重新读取记录', 'Reload records')))),
           ]);
           Widget recordRows(bool twoColumnMatrix) {

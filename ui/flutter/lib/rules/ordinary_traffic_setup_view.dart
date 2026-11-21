@@ -156,6 +156,25 @@ extension _OrdinaryTrafficSetup on _EnhancementGrantsPageState {
     if (guided && _ordinarySetupSaved && _current) {
       return _savedOrdinarySetupPage();
     }
+    if (_waitingForEntrance ||
+        _activity == _GrantActivity.loading && _lastSourceReadUnixMs == null) {
+      return Scaffold(
+        appBar: AppBar(title: Text(t.automaticRerouting)),
+        body: Column(children: [
+          if (widget.connectionControlsBuilder case final controls?)
+            controls(context, localOperationInProgress: true, compact: true),
+          Expanded(
+              child: ExperiencePageContent(
+                  child: Padding(
+            padding: NetPilotLayout.pagePadding,
+            child: Align(
+                alignment: AlignmentDirectional.topStart,
+                child: ExperienceLoadFeedback(
+                    label: s('正在读取授权范围…', 'Reading permission scope…'))),
+          ))),
+        ]),
+      );
+    }
     final desired = _desired;
     final slots = desired == null
         ? <pb.EnhancementGrantSlot>[]
@@ -285,19 +304,19 @@ extension _OrdinaryTrafficSetup on _EnhancementGrantsPageState {
                       if (direct) ...[
                         Text(s('选择直连表现不佳时允许使用的代理组。经代理连接时，该代理能看到连接目标。',
                             'Choose the proxy group allowed when direct access performs poorly. The proxy can see the destination of those connections.')),
-                        if (names.isNotEmpty)
-                          _OrdinaryBackupButton(
-                              key: const Key('ordinary-routing-backup'),
-                              group: _otherGroups.singleOrNull,
-                              onPressed: !_busy &&
-                                      _mayReview &&
-                                      !_snapshotStale &&
-                                      !_ordinaryPaused
-                                  ? _chooseOrdinaryBackup
-                                  : null)
-                        else
-                          Text(s('没有可用的备用代理组。',
-                              'No eligible backup group is available.')),
+                        ExperienceAnimatedSize(
+                            child: names.isNotEmpty
+                                ? _OrdinaryBackupButton(
+                                    key: const Key('ordinary-routing-backup'),
+                                    group: _otherGroups.singleOrNull,
+                                    onPressed: !_busy &&
+                                            _mayReview &&
+                                            !_snapshotStale &&
+                                            !_ordinaryPaused
+                                        ? _chooseOrdinaryBackup
+                                        : null)
+                                : Text(s('没有可用的备用代理组。',
+                                    'No eligible backup group is available.'))),
                       ] else
                         Text(s(
                             '可选线路：${rule.originalAdapter} 和直连。直连时，网站可能看到当前网络的公网 IP。',

@@ -211,7 +211,7 @@ class _DailyRuleSelectionState extends State<_DailyRuleSelection> {
       _selectedOnly = selectedOnly;
       visible = _initialRuleCount;
     });
-    if (_ruleList.hasClients) _ruleList.jumpTo(0);
+    scrollToStart(context, _ruleList);
   }
 
   List<pb.EnhancementGrantRuleChoice> _visibleRules(Set<int> selected) {
@@ -569,17 +569,19 @@ class _DailyRuleSelectionState extends State<_DailyRuleSelection> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             choice(primary),
-            if (changes.addsDirectDefault)
-              Padding(
-                padding: const EdgeInsets.fromLTRB(12, 8, 12, 12),
-                child: _OrdinaryBackupButton(
-                  key: const Key('daily-backup'),
-                  group: changes.backupGroup,
-                  onPressed: mutable && !needsReadback && !missingHint
-                      ? _chooseBackup
-                      : null,
-                ),
-              ),
+            ExperienceAnimatedSize(
+                child: changes.addsDirectDefault
+                    ? Padding(
+                        padding: const EdgeInsets.fromLTRB(12, 8, 12, 12),
+                        child: _OrdinaryBackupButton(
+                          key: const Key('daily-backup'),
+                          group: changes.backupGroup,
+                          onPressed: mutable && !needsReadback && !missingHint
+                              ? _chooseBackup
+                              : null,
+                        ),
+                      )
+                    : const SizedBox.shrink()),
           ],
         ),
       ),

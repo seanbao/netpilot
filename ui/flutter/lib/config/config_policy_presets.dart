@@ -170,7 +170,8 @@ class _ConfigPolicyPresetsState extends State<ConfigPolicyPresets> {
     }
 
     return ExperienceSection(
-      child: Padding(
+      child: ExperienceAnimatedSize(
+          child: Padding(
         padding: const EdgeInsets.all(8),
         child: Column(
             mainAxisSize: MainAxisSize.min,
@@ -246,7 +247,7 @@ class _ConfigPolicyPresetsState extends State<ConfigPolicyPresets> {
                       child: Text(t.isZh ? '去授权' : 'Authorize')),
                 ]),
             ]),
-      ),
+      )),
     );
   }
 }

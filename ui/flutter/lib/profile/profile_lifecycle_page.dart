@@ -1485,14 +1485,23 @@ class _ProfileLifecyclePageState extends State<ProfileLifecyclePage>
                                 ),
                               ),
                           ]),
-                          ...switch (_section) {
-                            ProfileMaintenanceSection.updates =>
-                              _subscriptionContent(state, blocked),
-                            ProfileMaintenanceSection.backups =>
-                              _backupContent(state, blocked),
-                            ProfileMaintenanceSection.history =>
-                              _historyContent(state, blocked),
-                          },
+                          AnimatedSwitcher(
+                              duration: ExperienceMotion.transition(context),
+                              switchInCurve: ExperienceMotion.curve,
+                              switchOutCurve: ExperienceMotion.curve,
+                              layoutBuilder: experienceSwitchLayout,
+                              child: Column(
+                                  key: ValueKey(_section),
+                                  crossAxisAlignment:
+                                      CrossAxisAlignment.stretch,
+                                  children: switch (_section) {
+                                    ProfileMaintenanceSection.updates =>
+                                      _subscriptionContent(state, blocked),
+                                    ProfileMaintenanceSection.backups =>
+                                      _backupContent(state, blocked),
+                                    ProfileMaintenanceSection.history =>
+                                      _historyContent(state, blocked),
+                                  })),
                         ],
                       ],
                     )),

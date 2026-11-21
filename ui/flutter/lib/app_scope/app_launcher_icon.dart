@@ -94,7 +94,8 @@ class _AppLauncherIconState extends State<AppLauncherIcon> {
     final size = widget.size;
     final fallback = Icon(Icons.apps_outlined, size: size);
     return ExcludeSemantics(
-      child: FutureBuilder<Uint8List?>(
+      child: RepaintBoundary(
+          child: FutureBuilder<Uint8List?>(
         future: _icon,
         builder: (context, snapshot) {
           final bytes = snapshot.data;
@@ -102,16 +103,22 @@ class _AppLauncherIconState extends State<AppLauncherIcon> {
               snapshot.connectionState != ConnectionState.done) {
             return fallback;
           }
+          final pixels =
+              (size * MediaQuery.devicePixelRatioOf(context)).round();
           return ClipRRect(
             borderRadius: BorderRadius.circular(6),
             child: Image.memory(bytes,
                 width: size,
                 height: size,
                 fit: BoxFit.contain,
+                gaplessPlayback: true,
+                cacheWidth: pixels,
+                cacheHeight: pixels,
+                filterQuality: FilterQuality.medium,
                 errorBuilder: (_, __, ___) => fallback),
           );
         },
-      ),
+      )),
     );
   }
 }

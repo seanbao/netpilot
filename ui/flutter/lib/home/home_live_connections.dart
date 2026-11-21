@@ -51,9 +51,8 @@ Future<bool> confirmCloseAllLiveConnections(BuildContext context,
           content: Text(switch (result) {
         LiveConnectionsCloseResult.closed =>
           zh ? '已断开当前活跃连接' : 'Closed active connections',
-        LiveConnectionsCloseResult.partial => zh
-            ? '未能确认全部连接已断开'
-            : 'Could not confirm that all connections closed.',
+        LiveConnectionsCloseResult.partial =>
+          zh ? '未能确认全部连接已断开' : 'Could not confirm that all connections closed.',
         LiveConnectionsCloseResult.error =>
           zh ? '未能断开活跃连接' : 'Could not close active connections',
       })));
@@ -85,6 +84,11 @@ class _LiveConnectionProjection {
             fallbackCount++;
           case RuntimeRouteChangeReason.transferComparison:
             comparisonCount++;
+            final p = line.observation.provenance;
+            if (p != null && line.hops.isNotEmpty) {
+              learnedByProducer.putIfAbsent(
+                  '${p.producerOpaqueId}:${p.producerGeneration}', () => line);
+            }
           case RuntimeRouteChangeReason.trial:
             trialCount++;
           case RuntimeRouteChangeReason.unknown || null:
@@ -148,6 +152,7 @@ class _LiveConnectionProjection {
   final Map<String, HomeNetworkNode> byId;
   final nodeStats = <String, _NodeStats>{};
   final activeByExit = <String, int>{};
+  final learnedByProducer = <String, HomeNetworkConnection>{};
   final nodes = <HomeNetworkNode>[];
   final distinct = <TargetIdentityView, HomeNetworkConnection>{};
   final topology = <AccessCircuitTopology>{};
@@ -181,6 +186,7 @@ class HomeLiveConnections extends StatefulWidget {
     required this.sessionTraffic,
     this.sessionTotals,
     this.telemetry,
+    this.liveTelemetry,
     this.loadAppIcon,
     this.onClearTargetMemory,
     this.throughput,
@@ -210,6 +216,7 @@ class HomeLiveConnections extends StatefulWidget {
   final ValueListenable<Map<String, RuntimeNodeTrafficView>?>? sessionTraffic;
   final ValueListenable<RuntimeNodeTrafficView?>? sessionTotals;
   final LiveConnectionTelemetrySnapshot? telemetry;
+  final ValueListenable<LiveConnectionTelemetrySnapshot?>? liveTelemetry;
   final AppLauncherIconLoader? loadAppIcon;
   final ClearTargetMemory? onClearTargetMemory;
   final ValueListenable<List<LiveThroughputSample>>? throughput;
@@ -434,20 +441,13 @@ class _HomeLiveConnectionsState extends State<HomeLiveConnections> {
       final distinct = projection.distinct;
       final slim = posture == NetPilotPosture.slab || scaled;
       final current = widget.observationNotice == null;
-      final nowMs = DateTime.now().millisecondsSinceEpoch;
-      final telemetry = current ? widget.telemetry : null;
-      final learned = telemetry == null
-          ? null
-          : projection.rerouted
-              .where((line) =>
-                  telemetry.matches(line.observation) &&
-                  line.hops.isNotEmpty &&
-                  line.observation.routeDecision?.reason ==
-                      RuntimeRouteChangeReason.transferComparison)
-              .firstOrNull;
-      final learnedRate =
-          learned?.transfer?.averageDownloadBytesPerSecond.round();
-      final active = telemetry?.activeCount ?? projection.active;
+      final telemetry = current && widget.liveTelemetry != null
+          ? widget.liveTelemetry!
+          : AlwaysStoppedAnimation<LiveConnectionTelemetrySnapshot?>(
+              current ? widget.telemetry : null);
+      int activeCount() => telemetry.value?.activeCount ?? projection.active;
+      final displayed =
+          distinct.values.take(slim ? 3 : 4).toList(growable: false);
       final reroutedCount = projection.rerouted.length;
       final attentionCount = projection.attention.length;
       final adaptiveAction =
@@ -457,6 +457,7 @@ class _HomeLiveConnectionsState extends State<HomeLiveConnections> {
       final showTotals = current && textScale <= 1 && (wide || book);
       Widget buildPilot(RuntimeNodeTrafficView? aggregate,
           {bool sessionTotal = true}) {
+        final active = activeCount();
         return current &&
                 (projection.lines.isNotEmpty ||
                     adaptiveAction != null ||
@@ -544,7 +545,7 @@ class _HomeLiveConnectionsState extends State<HomeLiveConnections> {
               owner: widget.desktopOwnerEpoch, builder: buildPilot);
         }
         return buildPilot(
-            active == 0
+            activeCount() == 0
                 ? null
                 : (
                     upload: projection.activeUpload,
@@ -554,14 +555,16 @@ class _HomeLiveConnectionsState extends State<HomeLiveConnections> {
       }
 
       final totals = widget.sessionTotals;
-      final pilot = !showTotals
-          ? buildPilot(null)
-          : totals == null
-              ? pilotWithTotals(telemetry?.sessionTraffic)
-              : ValueListenableBuilder<RuntimeNodeTrafficView?>(
-                  valueListenable: totals,
-                  builder: (_, total, __) => pilotWithTotals(total),
-                );
+      final pilot = ValueListenableBuilder(
+          valueListenable: telemetry,
+          builder: (_, sample, __) => !showTotals
+              ? buildPilot(null)
+              : totals == null
+                  ? pilotWithTotals(sample?.sessionTraffic)
+                  : ValueListenableBuilder<RuntimeNodeTrafficView?>(
+                      valueListenable: totals,
+                      builder: (_, total, __) => pilotWithTotals(total),
+                    ));
       final telemetryBadge = current && (!slim || reroutedCount > 0)
           ? Container(
               padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2.5),
@@ -569,17 +572,22 @@ class _HomeLiveConnectionsState extends State<HomeLiveConnections> {
                 color: const Color(0xfff1f5f9),
                 borderRadius: BorderRadius.circular(6),
               ),
-              child: Text(
-                reroutedCount > 0
-                    ? text('$active 活跃 · $reroutedCount 已换线',
-                        '$active active · $reroutedCount rerouted')
-                    : text('$active 条活跃', '$active active'),
-                style: theme.textTheme.labelSmall?.copyWith(
-                  fontSize: 10.5,
-                  fontWeight: FontWeight.w600,
-                  color: const Color(0xff475569),
-                ),
-              ),
+              child: ValueListenableBuilder(
+                  valueListenable: telemetry,
+                  builder: (_, sample, __) {
+                    final active = sample?.activeCount ?? projection.active;
+                    return Text(
+                      reroutedCount > 0
+                          ? text('$active 活跃 · $reroutedCount 已换线',
+                              '$active active · $reroutedCount rerouted')
+                          : text('$active 条活跃', '$active active'),
+                      style: theme.textTheme.labelSmall?.copyWith(
+                        fontSize: 10.5,
+                        fontWeight: FontWeight.w600,
+                        color: const Color(0xff475569),
+                      ),
+                    );
+                  }),
             )
           : null;
       final browse = _PanelLink(
@@ -621,7 +629,7 @@ class _HomeLiveConnectionsState extends State<HomeLiveConnections> {
                         motionScope: _filter,
                         motionTopology: projection.topology,
                         paths: [
-                          for (final line in distinct.values.take(slim ? 3 : 4))
+                          for (final line in displayed)
                             (
                               destination: targetEndpoint(line.target),
                               compactDestination: line.target.port == 443
@@ -639,14 +647,7 @@ class _HomeLiveConnectionsState extends State<HomeLiveConnections> {
                                   : text('最近记录', 'Recent'),
                               color: _color(line),
                               active: current && line.observation.active,
-                              packet: switch (current
-                                  ? telemetry
-                                          ?.packetSampleFor(line.observation) ??
-                                      line.transfer?.packetSampleAt(nowMs)
-                                  : null) {
-                                final sample? => (line.id, sample),
-                                null => null,
-                              },
+                              packet: null,
                               direct: line.direct,
                               problematic: _attention(line),
                               rerouted: _rerouted(line),
@@ -658,10 +659,27 @@ class _HomeLiveConnectionsState extends State<HomeLiveConnections> {
                               onDestination: () => widget.onInspectLine(line),
                             ),
                         ],
+                        liveReadings: current ? telemetry : null,
+                        readPacket: current
+                            ? (i) {
+                                final line = displayed[i];
+                                final sample = telemetry.value
+                                        ?.packetSampleFor(line.observation) ??
+                                    line.transfer?.packetSampleAt(
+                                        DateTime.now().millisecondsSinceEpoch);
+                                return sample == null
+                                    ? null
+                                    : (line.id, sample);
+                              }
+                            : null,
                         deviceLabel: text('本机应用', 'Device apps'),
-                        deviceDetail: current
-                            ? text('$active 条活跃', '$active active')
-                            : text('最近记录', 'Recent'),
+                        deviceDetail: text('最近记录', 'Recent'),
+                        readDeviceDetail: current
+                            ? () {
+                                final active = activeCount();
+                                return text('$active 条活跃', '$active active');
+                              }
+                            : null,
                         engineLabel: text('分流引擎', 'Rules engine'),
                         engineDetail: current
                             ? text('已接管', 'In session')
@@ -872,8 +890,7 @@ class _HomeLiveConnectionsState extends State<HomeLiveConnections> {
               problematic: _attention(line),
               showDetails: wide,
               showProtocol: !scaled,
-              appOwner: widget.telemetry?.ownerFor(line.observation),
-              liveCounters: telemetry?.countersFor(line.observation),
+              telemetry: telemetry,
               loadAppIcon: widget.loadAppIcon,
               onTap: () => widget.onInspectLine(line),
             ),
@@ -891,34 +908,49 @@ class _HomeLiveConnectionsState extends State<HomeLiveConnections> {
               if (current && widget.throughput != null)
                 ValueListenableBuilder(
                     valueListenable: widget.throughput!,
-                    builder: (_, samples, __) => samples.length < 2
-                        ? const SizedBox.shrink()
-                        : Padding(
-                            padding: const EdgeInsets.only(bottom: 6),
-                            child: ThroughputSparkline(samples: samples),
-                          )),
-              if (learned != null)
-                Padding(
-                  padding: const EdgeInsets.only(bottom: 6),
-                  child: FastestRouteInsightsCard(
-                      key: ValueKey(learned.id),
-                      observations: [
-                        (
-                          kind: FastestRouteObservationKind.learned,
-                          target: learned.target,
-                          direct: learned.direct,
-                          exit: learned.hops.last,
-                          tlsElapsedUs: null,
-                          backupWon: null,
-                          downloadBytesPerSec:
-                              learnedRate != null && learnedRate > 0
-                                  ? learnedRate
-                                  : null,
-                        )
-                      ],
-                      onInspectTarget: widget.onOpenTarget,
-                      onClearTargetMemory: widget.onClearTargetMemory),
-                ),
+                    builder: (_, samples, __) => ExperienceAnimatedSize(
+                        child: samples.length < 2
+                            ? const SizedBox.shrink()
+                            : Padding(
+                                padding: const EdgeInsets.only(bottom: 6),
+                                child: ThroughputSparkline(samples: samples),
+                              ))),
+              ValueListenableBuilder(
+                  valueListenable: telemetry,
+                  builder: (_, sample, __) {
+                    final learned =
+                        projection.learnedByProducer[sample?.producerEpoch];
+                    final learnedRate = learned
+                        ?.transfer?.averageDownloadBytesPerSecond
+                        .round();
+                    return ExperienceAnimatedSize(
+                        child: learned == null
+                            ? const SizedBox.shrink()
+                            : Padding(
+                                padding: const EdgeInsets.only(bottom: 6),
+                                child: FastestRouteInsightsCard(
+                                    key: ValueKey(learned.id),
+                                    observations: [
+                                      (
+                                        kind:
+                                            FastestRouteObservationKind.learned,
+                                        target: learned.target,
+                                        direct: learned.direct,
+                                        exit: learned.hops.last,
+                                        tlsElapsedUs: null,
+                                        backupWon: null,
+                                        downloadBytesPerSec:
+                                            learnedRate != null &&
+                                                    learnedRate > 0
+                                                ? learnedRate
+                                                : null,
+                                      )
+                                    ],
+                                    onInspectTarget: widget.onOpenTarget,
+                                    onClearTargetMemory:
+                                        widget.onClearTargetMemory),
+                              ));
+                  }),
               if (!wide) filters,
               AnimatedSwitcher(
                 duration: ExperienceMotion.transition(context),
@@ -1275,8 +1307,7 @@ class _ConnectionRow extends StatelessWidget {
     required this.showDetails,
     required this.showProtocol,
     required this.onTap,
-    this.appOwner,
-    this.liveCounters,
+    required this.telemetry,
     this.loadAppIcon,
   });
 
@@ -1286,8 +1317,7 @@ class _ConnectionRow extends StatelessWidget {
   final Color accent;
   final bool problematic, showDetails, showProtocol;
   final VoidCallback onTap;
-  final AndroidConnectionOwnerView? appOwner;
-  final RuntimeNodeTrafficView? liveCounters;
+  final ValueListenable<LiveConnectionTelemetrySnapshot?> telemetry;
   final AppLauncherIconLoader? loadAppIcon;
 
   @override
@@ -1316,19 +1346,30 @@ class _ConnectionRow extends StatelessWidget {
     final sample = line.transfer;
     final rate = sample?.averageDownloadBytesPerSecond;
     final observation = line.observation;
-    final traffic = [
-      Text(
-          '↑ ${formatByteCount(liveCounters?.upload ?? observation.uploadBytes)}',
-          style: muted),
-      Text(
-          '↓ ${formatByteCount(liveCounters?.download ?? observation.downloadBytes)}',
-          style: muted),
-      if (rate != null && rate > 0)
-        Tooltip(
-          message: t.isZh ? '实测平均下载速度' : 'Measured mean download rate',
-          child: Text('↓ ${homeNetworkTransferRate(rate)}', style: muted),
-        ),
-    ];
+    final traffic = ValueListenableBuilder(
+        valueListenable: telemetry,
+        builder: (_, sample, __) {
+          final liveCounters = sample?.countersFor(observation);
+          return Wrap(
+              alignment: showDetails ? WrapAlignment.end : WrapAlignment.start,
+              spacing: showDetails ? 5 : 6,
+              runSpacing: showDetails ? 0 : 1,
+              children: [
+                Text(
+                    '↑ ${formatByteCount(liveCounters?.upload ?? observation.uploadBytes)}',
+                    style: muted),
+                Text(
+                    '↓ ${formatByteCount(liveCounters?.download ?? observation.downloadBytes)}',
+                    style: muted),
+                if (rate != null && rate > 0)
+                  Tooltip(
+                    message:
+                        t.isZh ? '实测平均下载速度' : 'Measured mean download rate',
+                    child: Text('↓ ${homeNetworkTransferRate(rate)}',
+                        style: muted),
+                  ),
+              ]);
+        });
     return InkWell(
       key: rowKey,
       onTap: onTap,
@@ -1352,12 +1393,18 @@ class _ConnectionRow extends StatelessWidget {
                           fontSize: 12.2,
                           fontWeight: FontWeight.w700,
                           color: NetPilotTheme.ink)),
-                  if (appOwner case final owner?)
-                    Padding(
-                      padding: const EdgeInsets.only(top: 3),
-                      child: HomeConnectionOwnerBadge(
-                          owner: owner, loadAppIcon: loadAppIcon),
-                    ),
+                  ValueListenableBuilder(
+                      valueListenable: telemetry,
+                      builder: (_, sample, __) {
+                        final owner = sample?.ownerFor(observation);
+                        return owner == null
+                            ? const SizedBox.shrink()
+                            : Padding(
+                                padding: const EdgeInsets.only(top: 3),
+                                child: HomeConnectionOwnerBadge(
+                                    owner: owner, loadAppIcon: loadAppIcon),
+                              );
+                      }),
                   if (_rerouted(line) ||
                       sample?.recentDownloadRateDropped == true)
                     Padding(
@@ -1381,7 +1428,7 @@ class _ConnectionRow extends StatelessWidget {
                   if (!showDetails)
                     Padding(
                       padding: const EdgeInsets.only(top: 2),
-                      child: Wrap(spacing: 6, runSpacing: 1, children: traffic),
+                      child: traffic,
                     ),
                 ],
               ),
@@ -1421,11 +1468,7 @@ class _ConnectionRow extends StatelessWidget {
               const SizedBox(width: 6),
               SizedBox(
                 width: 84,
-                child: Wrap(
-                  alignment: WrapAlignment.end,
-                  spacing: 5,
-                  children: traffic,
-                ),
+                child: traffic,
               ),
             ],
             const SizedBox(width: 8),

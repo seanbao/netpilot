@@ -232,6 +232,61 @@ abstract final class ExperienceMotion {
           : duration;
 }
 
+// Keep the outgoing step visible during its fade, with input and tickers
+// owned only by the current step.
+Widget experienceSwitchLayout(Widget? current, List<Widget> previous) {
+  Widget entry(Widget child, {required bool active}) => TickerMode(
+      key: child.key,
+      enabled: active,
+      child: ExcludeFocus(
+          excluding: !active,
+          child: IgnorePointer(
+              ignoring: !active,
+              child: ExcludeSemantics(excluding: !active, child: child))));
+  return Stack(
+      alignment: Alignment.topCenter,
+      fit: StackFit.passthrough,
+      children: [
+        for (final child in previous) entry(child, active: false),
+        if (current != null) entry(current, active: true),
+      ]);
+}
+
+class ExperienceAnimatedSize extends StatelessWidget {
+  const ExperienceAnimatedSize({super.key, required this.child});
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final duration = ExperienceMotion.transition(context);
+    if (duration == Duration.zero) return child;
+    return AnimatedSize(
+      duration: duration,
+      curve: ExperienceMotion.curve,
+      alignment: Alignment.topCenter,
+      child: child,
+    );
+  }
+}
+
+extension KeyboardDismissAction on VoidCallback {
+  VoidCallback get withKeyboardDismissed => () {
+        FocusManager.instance.primaryFocus?.unfocus();
+        this();
+      };
+}
+
+void scrollToStart(BuildContext context, ScrollController controller) {
+  if (!controller.hasClients) return;
+  final duration = ExperienceMotion.inspection(context);
+  if (duration == Duration.zero) {
+    controller.jumpTo(0);
+  } else {
+    controller.animateTo(0, duration: duration, curve: ExperienceMotion.curve);
+  }
+}
+
 /// Defers a route's initial read until after its first frame and entrance.
 /// The owning State can cancel while the frame or the route is still pending.
 VoidCallback runAfterRouteTransition(
@@ -599,7 +654,7 @@ class _ExperienceViewTransitionState extends State<ExperienceViewTransition>
 
 /// Choreographed Bento entrance: crisp upward glide + fade + micro-scale.
 /// Immediately settles to identity when reduced motion is active.
-class AeroGridEntrance extends StatelessWidget {
+class AeroGridEntrance extends StatefulWidget {
   const AeroGridEntrance({
     super.key,
     required this.child,
@@ -612,10 +667,19 @@ class AeroGridEntrance extends StatelessWidget {
   final double offsetY;
 
   @override
+  State<AeroGridEntrance> createState() => _AeroGridEntranceState();
+}
+
+class _AeroGridEntranceState extends State<AeroGridEntrance> {
+  // Keep the panel mounted when the completed transition sheds its layers.
+  final _contentKey = GlobalKey();
+
+  @override
   Widget build(BuildContext context) {
+    final content = KeyedSubtree(key: _contentKey, child: widget.child);
     final base = ExperienceMotion.inspection(context);
-    if (base == Duration.zero) return child;
-    final clampedOrder = order.clamp(0, 6);
+    if (base == Duration.zero) return content;
+    final clampedOrder = widget.order.clamp(0, 6);
     final delayFraction = (clampedOrder * 0.10).clamp(0.0, 0.45);
     final total = Duration(
       milliseconds: base.inMilliseconds + clampedOrder * 45,
@@ -624,9 +688,10 @@ class AeroGridEntrance extends StatelessWidget {
       tween: Tween(begin: 0, end: 1),
       duration: total,
       curve: Interval(delayFraction, 1, curve: ExperienceMotion.curve),
-      child: child,
+      child: content,
       builder: (context, t, child) {
-        final dy = offsetY * (1 - t);
+        if (t >= 1.0) return child!;
+        final dy = widget.offsetY * (1 - t);
         final scale = 0.988 + 0.012 * t;
         return Opacity(
           opacity: t.clamp(0.0, 1.0),

@@ -849,11 +849,17 @@ void main() {
     await tester.pumpAndSettle();
     await tester.enterText(hash, 'a' * 64);
     await tester.testTextInput.receiveAction(TextInputAction.done);
+    await tester.pumpAndSettle();
+    final hostField = find.byKey(const Key('verification-host'));
+    final inputBeforeExpiry = tester.widget<TextFormField>(hostField);
+    expect(find.textContaining('This source expired.'), findsNothing);
     host.clock =
         host.routes.template.scoped.observationValidUntilUnixMs.toInt() + 1;
     host.routes.reviewAt = host.clock;
     host.grants.observationAvailable = false;
     await tester.pump(const Duration(seconds: 1));
+    expect(find.textContaining('This source expired.'), findsOneWidget);
+    expect(tester.widget<TextFormField>(hostField), same(inputBeforeExpiry));
     final start = find.byKey(const Key('verification-start'));
     expect(tester.widget<FilledButton>(start).onPressed, isNotNull);
     await tester.ensureVisible(start);

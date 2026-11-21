@@ -13,6 +13,7 @@ import 'package:netpilot/bridge/daily_use_models.dart';
 import 'package:netpilot/bridge/live_connection_telemetry.dart';
 import 'package:netpilot/bridge/models.dart';
 import 'package:netpilot/bridge/target_evidence_models.dart';
+import 'package:netpilot/design/experience_components.dart';
 import 'package:netpilot/design/netpilot_haptics.dart';
 import 'package:netpilot/home/fastest_route_insights_card.dart';
 import 'package:netpilot/home/home_live_connections.dart';
@@ -114,6 +115,26 @@ final _sheet = find.byType(BottomSheet);
 
 void main() {
   setUpAll(loadProductTestFonts);
+
+  testWidgets('cockpit entrance drops its layers and keeps its panel mounted',
+      (tester) async {
+    const panel = SizedBox(key: Key('panel'));
+    await tester
+        .pumpWidget(const MaterialApp(home: AeroGridEntrance(child: panel)));
+    final entrance = find.byType(AeroGridEntrance);
+    final opacity =
+        find.descendant(of: entrance, matching: find.byType(Opacity));
+    final transforms =
+        find.descendant(of: entrance, matching: find.byType(Transform));
+    final element = tester.element(find.byWidget(panel));
+    await tester.pump(const Duration(milliseconds: 50));
+    expect(opacity, findsOneWidget);
+    expect(transforms, findsNWidgets(2));
+    await tester.pumpAndSettle();
+    expect(opacity, findsNothing);
+    expect(transforms, findsNothing);
+    expect(tester.element(find.byWidget(panel)), same(element));
+  });
 
   for (final impact in [true, false]) {
     testWidgets(
@@ -1127,11 +1148,16 @@ void main() {
     addTearDown(tester.view.reset);
     var reads = 0, coreReads = 0;
     String producer = _producer;
-    Future<AndroidLiveConnectionTelemetry> telemetry(
+    Future<LiveConnectionTelemetrySnapshot> telemetry(
             RuntimeEvidenceOwner _) async =>
-        AndroidLiveConnectionTelemetry(
+        LiveConnectionTelemetrySnapshot(
           producerEpoch: producer,
           capturedMs: ++reads,
+          activeCount: 20 + reads,
+          connections: {
+            'activity-0': (upload: reads * 102400, download: reads * 16777216),
+          },
+          movingConnections: const {'activity-0'},
           sessionTraffic: (upload: reads * 1000, download: reads * 2000),
           throughput: (upBytesPerSec: reads, downBytesPerSec: 1000 * reads),
           owners: const {'activity-0': _browser},
@@ -1164,8 +1190,25 @@ void main() {
     expect(find.byType(FastestRouteInsightsCard), findsOneWidget);
     expect(find.textContaining('Download measurements favored Edge West'),
         findsOneWidget);
+    final circuit =
+        tester.widget<AccessPathCircuit>(find.byType(AccessPathCircuit));
+    final grids = tester
+        .widgetList<IntrinsicHeight>(find.descendant(
+            of: find.byType(HomeLiveConnections),
+            matching: find.byType(IntrinsicHeight)))
+        .toList();
+    expect(grids, isNotEmpty);
     await tester.pump(const Duration(seconds: 2));
     await tester.pumpAndSettle();
+    expect(tester.widget<AccessPathCircuit>(find.byType(AccessPathCircuit)),
+        same(circuit));
+    expect(
+        tester.widgetList<IntrinsicHeight>(find.descendant(
+            of: find.byType(HomeLiveConnections),
+            matching: find.byType(IntrinsicHeight))),
+        grids);
+    expect(find.text('22 active'), findsWidgets);
+    expect(find.text('↑ 200.0 KB'), findsOneWidget);
     expect(tester.widget<ThroughputSparkline>(graph).samples.length, 2);
     final home =
         tester.widget<HomeLiveConnections>(find.byType(HomeLiveConnections));
