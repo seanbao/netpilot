@@ -1490,8 +1490,8 @@ void main() {
           find.descendant(
               of: banner,
               matching: find.textContaining(language == AppLanguage.zh
-                  ? '查询仍可能使用系统 DNS'
-                  : 'Queries may still use your system DNS')),
+                  ? '请确认已授予 NetPilot TUN 权限'
+                  : 'Ensure NetPilot has TUN permission')),
           findsOneWidget);
     });
   }
@@ -1587,7 +1587,7 @@ void main() {
               await tester.tap(copy);
               await tester.pump();
               final command = customPath == null
-                  ? "sudo setcap cap_net_admin=ep '/opt/netpilot/netpilot-desktopd'"
+                  ? '/usr/bin/pkexec /opt/netpilot/netpilot-grant-tun'
                   : r"sudo setcap cap_net_admin=ep '/tmp/owner'\''s bundle/netpilot-desktopd'";
               expect(copied, command);
               expect(find.textContaining(command), findsOneWidget);
@@ -1600,7 +1600,9 @@ void main() {
               messenger.setMockMethodCallHandler(SystemChannels.platform, null);
             }
             final hint = platform == TargetPlatform.linux
-                ? 'setcap cap_net_admin=ep'
+                ? (customPath == null
+                    ? 'netpilot-grant-tun'
+                    : 'setcap cap_net_admin=ep')
                 : language == AppLanguage.zh
                     ? 'Program Files'
                     : 'Run as Administrator';

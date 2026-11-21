@@ -419,6 +419,7 @@ static bool tun_grant_available() {
          protected_entry("/opt/netpilot", S_IFDIR) &&
          protected_entry("/opt/netpilot/netpilot", S_IFREG) &&
          protected_entry("/opt/netpilot/netpilot-desktopd", S_IFREG) &&
+         protected_entry("/opt/netpilot/netpilot-tun-launch", S_IFREG) &&
          protected_entry(kGrantTun, S_IFREG) && protected_entry(kPkexec, S_IFREG);
 }
 

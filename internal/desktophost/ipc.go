@@ -434,6 +434,11 @@ type desktopEvent struct {
 func (h *Coordinator) event() (desktopEvent, <-chan struct{}) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	// Subscribe before reading the device: a simultaneous DNS update must
+	// either be in this snapshot or wake the next one.
+	h.changeMu.Lock()
+	changed := h.changed
+	h.changeMu.Unlock()
 	h.proxyMu.Lock()
 	pending := h.engine.proxy.restorePending
 	h.proxyMu.Unlock()
@@ -443,7 +448,7 @@ func (h *Coordinator) event() (desktopEvent, <-chan struct{}) {
 		event.Mixed = e.in.listener.Address()
 		event.TUN = e.tun != nil
 		if e.tun != nil {
-			event.tunDNSStatus = e.tun.dns
+			event.tunDNSStatus = e.tun.dnsStatus()
 		}
 		event.Owner = e.epoch
 		event.SystemProxy = e.options.SystemProxy
@@ -457,7 +462,7 @@ func (h *Coordinator) event() (desktopEvent, <-chan struct{}) {
 			return true
 		})
 	}
-	return event, h.changed
+	return event, changed
 }
 func (s *Server) events(c net.Conn) {
 	ticker := time.NewTicker(time.Second)

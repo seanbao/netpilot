@@ -8,7 +8,8 @@ import '../../app/netpilot_theme.dart';
 import '../../app_strings.dart';
 import '../../design/experience_components.dart';
 import '../../bridge/desktop_control_v1_transport.dart';
-import '../../bridge/desktop_daemon_supervisor.dart' show DesktopTunReadiness;
+import '../../bridge/desktop_daemon_supervisor.dart'
+    show DesktopTunReadiness, packagedLinuxDaemon;
 import '../../bridge/models/tunnel_models.dart' show RuntimeNodeTrafficView;
 import 'desktop_window_channel.dart';
 
@@ -262,11 +263,11 @@ String _tunStatus(DesktopProxySnapshot event, bool zh) {
   return zh ? '当前模式：本地代理 · $readiness' : 'Mode: Local proxy · $readiness';
 }
 
-const _packagedLinuxDaemon = '/opt/netpilot/netpilot-desktopd';
-
 String _linuxTunCommand(String? verifiedPath) {
-  final path = verifiedPath ?? _packagedLinuxDaemon;
-  final quoted = path.replaceAll("'", r"'\''");
+  if (verifiedPath == null || verifiedPath == packagedLinuxDaemon) {
+    return '/usr/bin/pkexec /opt/netpilot/netpilot-grant-tun';
+  }
+  final quoted = verifiedPath.replaceAll("'", r"'\''");
   return "sudo setcap cap_net_admin=ep '$quoted'";
 }
 
@@ -322,7 +323,7 @@ class _DesktopProxyTileState extends State<DesktopProxyTile> {
   Future<void> _grantTun(
       DesktopWindowChannel window, DesktopProxyController host) async {
     final zh = context.t.isZh;
-    if (host.verifiedDaemonPath != _packagedLinuxDaemon || _changing) return;
+    if (host.verifiedDaemonPath != packagedLinuxDaemon || _changing) return;
     setState(() => _changing = true);
     try {
       final granted = await window.grantTunPermission();
@@ -580,15 +581,15 @@ class _DesktopProxyTileState extends State<DesktopProxyTile> {
                         Expanded(
                             child: Text(
                                 zh
-                                    ? 'systemd-resolved 未确认 TUN DNS 路由。查询仍可能使用系统 DNS。请安装 .deb 中的 Polkit 规则，或请管理员配置 TUN DNS。'
-                                    : 'systemd-resolved did not confirm TUN DNS routing. Queries may still use your system DNS. Install the .deb Polkit rule or ask an administrator to configure TUN DNS.',
+                                    ? 'systemd-resolved 未确认 TUN DNS 路由。查询仍可能使用系统 DNS。请确认已授予 NetPilot TUN 权限，或由管理员检查 TUN 接口的 DNS 设置。'
+                                    : 'systemd-resolved did not confirm TUN DNS routing. Queries may still use your system DNS. Ensure NetPilot has TUN permission or ask an administrator to configure TUN DNS.',
                                 style: styles.bodySmall?.copyWith(
                                     color: colors.onErrorContainer))),
                       ]),
                 ),
               if (permissionCommand != null) ...[
                 if (scope?.window != null &&
-                    transport?.verifiedDaemonPath == _packagedLinuxDaemon)
+                    transport?.verifiedDaemonPath == packagedLinuxDaemon)
                   FutureBuilder<bool>(
                     future: scope!.window!.tunGrantAvailable,
                     builder: (_, result) => result.data == true

@@ -17,6 +17,8 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/godbus/dbus/v5"
+	"github.com/metacubex/sing-tun/resolved"
 	"github.com/sagernet/netlink"
 	"golang.org/x/sys/unix"
 )
@@ -79,29 +81,54 @@ func platformDNSFacts(servers []string) ([]string, error) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 400*time.Millisecond)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "/usr/bin/resolvectl", "--no-pager", "dns")
-	cmd.Env = append(os.Environ(), "LC_ALL=C", "SYSTEMD_COLORS=0")
-	var perLink []byte
-	if pipe, err := cmd.StdoutPipe(); err == nil {
-		if err = cmd.Start(); err == nil {
-			data, readErr := readLimited(pipe, 64<<10)
-			pipe.Close()
-			if err = cmd.Wait(); err == nil && readErr == nil {
-				perLink = data
-			}
+	var upstream []resolvedUpstream
+	// This background observation can also run while resolved is stopped.
+	conn, err := dbus.ConnectSystemBus(dbus.WithContext(ctx))
+	if err == nil {
+		defer conn.Close()
+		manager := conn.Object(resolved.Service, resolved.Path)
+		call := manager.CallWithContext(ctx, properties+".Get", dbus.FlagNoAutoStart, resolved.Manager, "DNSEx")
+		if call.Store(&upstream) != nil {
+			upstream = nil
 		}
 	}
-	return resolvedDNSFacts(servers, string(perLink), "/run/systemd/resolve/resolv.conf")
+	return resolvedDNSFacts(servers, upstream, "/run/systemd/resolve/resolv.conf")
 }
 
-func resolvedDNSFacts(stub []string, perLink, fallback string) ([]string, error) {
-	var links []string
-	for _, line := range strings.Split(perLink, "\n") {
-		label, values, found := strings.Cut(line, ":")
-		if values = strings.Join(strings.Fields(values), " "); found && values != "" &&
-			(label == "Global" || strings.HasPrefix(label, "Link ")) {
-			links = append(links, label+": "+values)
+type resolvedUpstream struct {
+	Index   int32
+	Family  int32
+	Address []byte
+	Port    uint16
+	Name    string
+}
+
+func resolvedDNSFacts(stub []string, upstream []resolvedUpstream, fallback string) ([]string, error) {
+	byLink := make(map[int32][]string)
+	for _, dns := range upstream {
+		ip, ok := netip.AddrFromSlice(dns.Address)
+		if !ok || (ip.Is4() && dns.Family != unix.AF_INET) || (ip.Is6() && dns.Family != unix.AF_INET6) {
+			continue
 		}
+		server := ip.String()
+		if dns.Port != 0 {
+			server = netip.AddrPortFrom(ip, dns.Port).String()
+		}
+		if dns.Name != "" {
+			server += "#" + dns.Name
+		}
+		byLink[dns.Index] = append(byLink[dns.Index], server)
+	}
+	var links []string
+	for index, servers := range byLink {
+		label := "Global"
+		if index > 0 {
+			label = "Link " + strconv.Itoa(int(index))
+			if link, err := net.InterfaceByIndex(int(index)); err == nil {
+				label += " (" + link.Name + ")"
+			}
+		}
+		links = append(links, label+": "+strings.Join(servers, " "))
 	}
 	if len(links) != 0 {
 		slices.Sort(links)
@@ -120,19 +147,19 @@ func resolvedDNSFacts(stub []string, perLink, fallback string) ([]string, error)
 	if err != nil {
 		return nil, err
 	}
-	var upstream []string
+	var addresses []string
 	for _, line := range strings.Split(string(data), "\n") {
 		fields := strings.Fields(line)
 		if len(fields) >= 2 && fields[0] == "nameserver" {
 			if ip, err := netip.ParseAddr(fields[1]); err == nil && !slices.Contains(stub, ip.String()) {
-				upstream = append(upstream, ip.String())
+				addresses = append(addresses, ip.String())
 			}
 		}
 	}
-	if len(upstream) == 0 {
+	if len(addresses) == 0 {
 		return nil, errors.New("no observed systemd-resolved upstream DNS")
 	}
-	return append(slices.Clone(stub), upstream...), nil
+	return append(slices.Clone(stub), addresses...), nil
 }
 
 func defaultDataDir() (string, error) {

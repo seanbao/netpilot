@@ -138,6 +138,7 @@ class _ProfileLifecyclePageState extends State<ProfileLifecyclePage>
   bool _importLinkUnwrapped = false;
   SubscriptionPrefillCandidate? _clipboardSubscription;
   bool _importTrustedLanHttps = false;
+  String? _importTrustedLanUrl;
   bool _scanningSubscriptionQr = false;
   String? _createdProfileName;
   String? _createdProfileId;
@@ -238,41 +239,43 @@ class _ProfileLifecyclePageState extends State<ProfileLifecyclePage>
         _importUrlWasEdited = true;
         _importLinkUnwrapped = unwrapped;
         _clipboardSubscription = null;
-        _importTrustedLanHttps = false;
+        if (_importTrustedLanUrl != _importUrl.text.trim()) {
+          _importTrustedLanHttps = false;
+          _importTrustedLanUrl = null;
+        }
       });
-
-  bool _unwrapInstallLink(String raw, SubscriptionPrefillCandidate? candidate) {
-    if (candidate == null || candidate.url == raw.trim()) return false;
-    _prefillSubscription(candidate, unwrapped: true);
-    return true;
-  }
 
   void _onImportUrlEdit() {
     final oldValue = _previousImportUrl;
     final next = _importUrl.value;
     _previousImportUrl = next;
-    final committedComposition =
-        !oldValue.composing.isCollapsed && next.composing.isCollapsed;
-    if (oldValue.text == next.text && !committedComposition) return;
+    if (oldValue.text == next.text) return;
     final selection = oldValue.selection;
-    final replaced = selection.isValid ? selection.end - selection.start : 0;
-    // A partially typed URL can already be valid. Wait for paste, IME commit,
-    // or submission before replacing the user's input.
-    if (next.composing.isCollapsed &&
-        (committedComposition ||
-            next.text.length - oldValue.text.length + replaced > 1)) {
-      if (_unwrapInstallLink(
-          next.text, parseSubscriptionPrefillInput(next.text))) {
+    final replacesField = oldValue.text.trim().isEmpty ||
+        (selection.isValid &&
+            selection.start == 0 &&
+            selection.end == oldValue.text.length);
+    if (next.composing.isCollapsed && replacesField) {
+      final link = parseInstallLinkPrefillInput(next.text);
+      if (link != null) {
+        _prefillSubscription(link, unwrapped: true);
         return;
       }
     }
     _subscriptionUrlEdited();
   }
 
-  SubscriptionPrefillCandidate? _submitImportUrl(String text) {
-    final candidate = parseSubscriptionPrefillInput(text);
-    _unwrapInstallLink(text, candidate);
-    return candidate;
+  String _submitImportUrl(String text) {
+    final trimmed = text.trim();
+    if (RegExp(r'^(clash|netpilot)://', caseSensitive: false)
+        .hasMatch(trimmed)) {
+      final link = parseInstallLinkPrefillInput(text);
+      if (link != null) {
+        _prefillSubscription(link, unwrapped: true);
+        return link.url;
+      }
+    }
+    return trimmed;
   }
 
   Future<void> _scanSubscriptionQr() async {
@@ -1295,9 +1298,9 @@ class _ProfileLifecyclePageState extends State<ProfileLifecyclePage>
 
   Future<void> _importSubscription() async {
     if (_createdProfileName != null || _profileMutationBlocked) return;
-    final candidate = _submitImportUrl(_importUrl.text);
-    final uri = candidate == null ? null : _subscriptionUri(candidate.url);
-    if (candidate == null || uri == null) {
+    final url = _submitImportUrl(_importUrl.text);
+    final uri = _subscriptionUri(url);
+    if (uri == null) {
       setState(() {
         _failed = true;
         _message =
@@ -1305,7 +1308,6 @@ class _ProfileLifecyclePageState extends State<ProfileLifecyclePage>
       });
       return;
     }
-    final url = candidate.url;
     final name =
         _importName.text.trim().isEmpty ? uri.host : _importName.text.trim();
     if (utf8.encode(name).length > 256 ||
@@ -1317,7 +1319,8 @@ class _ProfileLifecyclePageState extends State<ProfileLifecyclePage>
       });
       return;
     }
-    final trustedLanHttps = _importTrustedLanHttps;
+    final trustedLanHttps =
+        _importTrustedLanHttps && _importTrustedLanUrl == url;
     final hash = 'sha256:${sha256.convert(utf8.encode(url))}';
     await _withContent(
         () => widget.client
@@ -1679,9 +1682,14 @@ class _ProfileLifecyclePageState extends State<ProfileLifecyclePage>
         ),
         _TrustedLanSubscriptionChoice(
             value: _importTrustedLanHttps,
-            onChanged: blocked || _importUrl.text.trim().isEmpty
-                ? null
-                : (value) => setState(() => _importTrustedLanHttps = value)),
+            onChanged:
+                blocked || _subscriptionUri(_importUrl.text.trim()) == null
+                    ? null
+                    : (value) => setState(() {
+                          _importTrustedLanHttps = value;
+                          _importTrustedLanUrl =
+                              value ? _importUrl.text.trim() : null;
+                        })),
         const SizedBox(height: 16),
         FilledButton.icon(
           key: const Key('subscription-import-download'),
@@ -2073,20 +2081,8 @@ class _SubscriptionImportController extends TextEditingController {
 }
 
 Uri? _subscriptionUri(String url) {
-  if (!url.startsWith('https://') ||
-      utf8.encode(url).length > 4096 ||
-      RegExp(r'[\s\x00-\x1f\x7f]').hasMatch(url)) {
-    return null;
-  }
-  final uri = Uri.tryParse(url);
-  if (uri == null ||
-      uri.host.isEmpty ||
-      uri.authority.contains('@') ||
-      uri.hasFragment ||
-      (uri.hasPort && uri.port != 443)) {
-    return null;
-  }
-  return uri;
+  final uri = subscriptionPrefillUri(url, allowInternationalHost: true);
+  return uri != null && uri.scheme == 'https' && uri.port == 443 ? uri : null;
 }
 
 /// The input owns its controller until the route actually unmounts, including

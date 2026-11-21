@@ -11,6 +11,7 @@ replace github.com/metacubex/mihomo => ./third_party/mihomo
 replace github.com/metacubex/sing-tun => ./third_party/mihomo/third_party/sing-tun
 
 require (
+	github.com/godbus/dbus/v5 v5.2.2
 	github.com/metacubex/http v0.1.6
 	github.com/metacubex/mihomo v1.19.28
 	github.com/metacubex/quic-go v0.59.1-0.20260606115121-0662b57ad5bf
@@ -53,7 +54,6 @@ require (
 	github.com/gobwas/httphead v0.1.0 // indirect
 	github.com/gobwas/pool v0.2.1 // indirect
 	github.com/gobwas/ws v1.4.0 // indirect
-	github.com/godbus/dbus/v5 v5.2.2 // indirect
 	github.com/gofrs/uuid/v5 v5.4.0 // indirect
 	github.com/golang/groupcache v0.0.0-20241129210726-2c02b8208cf8 // indirect
 	github.com/golang/snappy v1.0.0 // indirect

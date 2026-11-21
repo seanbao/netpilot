@@ -97,6 +97,7 @@ type Coordinator struct {
 	subscriptionClient func(bool) *http.Client
 	quotas             subscriptionQuotas
 	picker             bool
+	changeMu           sync.Mutex // also permits TUN watchers to signal while Close holds mu
 	changed            chan struct{}
 	closed             bool
 }
@@ -144,7 +145,7 @@ func openCoordinator(o Options, backend proxyBackend, canProxy bool) (ready *Coo
 	}
 	h := &Coordinator{changed: make(chan struct{}), activity: make(map[string]*activityRecord), pending: make(map[string]bool),
 		canProxy: canProxy, picker: pickerAvailable(), pick: pickFile, subscriptionClient: fetchClient, statePath: filepath.Join(o.DataDir, "desktop-host.json")}
-	h.engine = engine{options: o, tunAdapter: nativeTun{}, proxy: systemProxy{backend: backend}, lanInterfaces: detectDesktopLanInterfaces}
+	h.engine = engine{options: o, tunAdapter: nativeTun{signal: h.signal}, proxy: systemProxy{backend: backend}, lanInterfaces: detectDesktopLanInterfaces}
 	h.quotas = make(subscriptionQuotas)
 	defer func() {
 		if ready == nil {
@@ -222,9 +223,11 @@ func (h *Coordinator) Close() error {
 		h.mu.Unlock()
 		return proxyErr
 	}
+	h.changeMu.Lock()
 	h.closed = true
-	clear(h.quotas)
 	close(h.changed)
+	h.changeMu.Unlock()
+	clear(h.quotas)
 	for _, a := range h.activity {
 		if a.cancel != nil {
 			a.cancel()
@@ -237,7 +240,14 @@ func (h *Coordinator) Close() error {
 	defer h.mu.Unlock()
 	return errors.Join(h.stop(context.Background()), appservice.DefaultService().Close())
 }
-func (h *Coordinator) signal() { close(h.changed); h.changed = make(chan struct{}) }
+func (h *Coordinator) signal() {
+	h.changeMu.Lock()
+	defer h.changeMu.Unlock()
+	if !h.closed {
+		close(h.changed)
+		h.changed = make(chan struct{})
+	}
+}
 
 // A cancel read must be able to observe a request while the lifecycle lock is held.
 func (h *Coordinator) cancelDisposition(id string) pb.CancelDisposition {

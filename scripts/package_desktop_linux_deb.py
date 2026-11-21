@@ -13,7 +13,9 @@ FLUTTER = ROOT / "ui/flutter"
 OUTPUT = ROOT / "build"
 TUN_HELPER = "opt/netpilot/netpilot-grant-tun"
 TUN_POLICY = "usr/share/polkit-1/actions/app.netpilot.desktop.policy"
-RESOLVED_RULE = "usr/share/polkit-1/rules.d/50-netpilot-resolved.rules"
+TUN_LAUNCH = "opt/netpilot/netpilot-tun-launch"
+EXECUTABLE_PATHS = {"opt/netpilot/netpilot", "opt/netpilot/netpilot-desktopd", TUN_HELPER, TUN_LAUNCH,
+                    "DEBIAN/postinst", "DEBIAN/postrm"}
 LAUNCHER = """[Desktop Entry]
 Type=Application
 Name=NetPilot
@@ -45,13 +47,30 @@ GRANT_TUN = """#!/bin/sh
 set -eu
 [ "$#" -eq 0 ] || exit 2
 export LC_ALL=C
-for dir in /opt /opt/netpilot; do
+uid=${PKEXEC_UID:-}
+case "$uid" in ''|0*|*[!0-9]*) exit 2 ;; esac
+[ "$(/usr/bin/getent passwd "$uid" | /usr/bin/cut -d: -f3)" = "$uid" ] || exit 2
+for dir in / /opt /opt/netpilot /var /var/lib; do
     [ "$(/usr/bin/find -P "$dir" -maxdepth 0 -type d -uid 0 ! -perm /022 -print)" = "$dir" ] || exit 1
 done
-daemon=/opt/netpilot/netpilot-desktopd
-[ "$(/usr/bin/find -P "$daemon" -maxdepth 0 -type f -uid 0 -links 1 -perm 0755 -print)" = "$daemon" ] || exit 1
-[ "$(/usr/bin/od -An -tx1 -N4 "$daemon")" = ' 7f 45 4c 46' ] || exit 1
-exec /usr/bin/env -i /usr/sbin/setcap cap_net_admin=ep "$daemon"
+launcher=/opt/netpilot/netpilot-tun-launch
+for binary in /opt/netpilot/netpilot-desktopd "$launcher"; do
+    [ "$(/usr/bin/find -P "$binary" -maxdepth 0 -type f -uid 0 -gid 0 -links 1 -perm 0755 -print)" = "$binary" ] || exit 1
+    [ "$(/usr/bin/od -An -tx1 -N4 "$binary")" = ' 7f 45 4c 46' ] || exit 1
+done
+auth=/var/lib/netpilot/tun-authorized-uids
+for dir in /var/lib/netpilot "$auth"; do
+    if [ ! -d "$dir" ]; then
+        /usr/bin/mkdir -m 0755 -- "$dir" || [ -d "$dir" ] || exit 1
+    fi
+    [ "$(/usr/bin/find -P "$dir" -maxdepth 0 -type d -uid 0 -gid 0 -perm 0755 -print)" = "$dir" ] || exit 1
+done
+marker=$(/usr/bin/mktemp -- "$auth/.grant.XXXXXXXX")
+trap '/usr/bin/rm -f -- "$marker"' EXIT
+/usr/bin/chown 0:0 "$marker"
+/usr/bin/chmod 0644 "$marker"
+/usr/bin/env -i /usr/sbin/setcap cap_net_admin=eip "$launcher"
+/usr/bin/mv -fT -- "$marker" "$auth/$uid"
 """
 
 GRANT_POLICY = """<?xml version="1.0" encoding="UTF-8"?>
@@ -59,8 +78,8 @@ GRANT_POLICY = """<?xml version="1.0" encoding="UTF-8"?>
  "https://www.freedesktop.org/standards/PolicyKit/1/policyconfig.dtd">
 <policyconfig>
   <action id="app.netpilot.desktop.grant-tun">
-    <description>Grant TUN permission to the installed NetPilot daemon</description>
-    <description xml:lang="zh_CN">授予已安装的 NetPilot 服务 TUN 权限</description>
+    <description>Grant this user TUN access in NetPilot</description>
+    <description xml:lang="zh_CN">授权此用户在 NetPilot 中使用 TUN</description>
     <message>Administrator authentication is required to grant NetPilot TUN permission.</message>
     <message xml:lang="zh_CN">授予 NetPilot TUN 权限需要管理员认证。</message>
     <defaults>
@@ -73,32 +92,32 @@ GRANT_POLICY = """<?xml version="1.0" encoding="UTF-8"?>
 </policyconfig>
 """
 
-RESOLVED_RULES = """// resolved validates the requested link and checks the caller's CAP_NET_ADMIN
-// or the corresponding Polkit action. It supplies no interface name/index to
-// Polkit. These four operations therefore apply to any link resolved allows
-// this session to configure.
-polkit.addRule(function(action, subject) {
-    if (subject.local && subject.active) {
-        switch (action.id) {
-        case "org.freedesktop.resolve1.set-dns-servers":
-        case "org.freedesktop.resolve1.set-domains":
-        case "org.freedesktop.resolve1.set-default-route":
-        case "org.freedesktop.resolve1.revert":
-            return polkit.Result.YES;
-        }
-    }
-});
+POSTRM = CACHE_REFRESH + """
+if [ "$1" = purge ] && [ -d /var/lib/netpilot ] && [ ! -L /var/lib/netpilot ]; then
+    /usr/bin/rm -rf -- /var/lib/netpilot/tun-authorized-uids
+    /usr/bin/rmdir --ignore-fail-on-non-empty -- /var/lib/netpilot
+fi
 """
+
+HOOKS = {"postinst": CACHE_REFRESH, "postrm": POSTRM}
 
 
 def install_tun_permissions(root: Path) -> None:
-    for name, content, mode in ((TUN_HELPER, GRANT_TUN, 0o755), (TUN_POLICY, GRANT_POLICY, 0o644),
-                                (RESOLVED_RULE, RESOLVED_RULES, 0o644)):
+    for name, content, mode in ((TUN_HELPER, GRANT_TUN, 0o755), (TUN_POLICY, GRANT_POLICY, 0o644)):
         path = root / name
         path.parent.mkdir(parents=True, exist_ok=True)
         with path.open("x", encoding="utf-8") as dest:
             dest.write(content)
         path.chmod(mode)
+
+
+def set_package_modes(root: Path) -> None:
+    # The build user's umask and bundle permissions must not be inherited by /opt or /usr.
+    root.chmod(0o755)
+    for entry in root.rglob("*"):
+        if not entry.is_symlink():
+            executable = entry.is_dir() or entry.relative_to(root).as_posix() in EXECUTABLE_PATHS
+            entry.chmod(0o755 if executable else 0o644)
 
 
 def require_versioned_dependencies(depends: str) -> None:
@@ -126,7 +145,7 @@ def binary_dependencies(work: Path, root: Path) -> str:
         "Source: netpilot\nSection: net\nPriority: optional\nMaintainer: NetPilot contributors\n\n"
         "Package: netpilot\nArchitecture: amd64\nDescription: NetPilot desktop proxy\n"
     )
-    binaries = [bundle / "netpilot", bundle / "netpilot-desktopd"]
+    binaries = [bundle / "netpilot", bundle / "netpilot-desktopd", root / TUN_LAUNCH]
     for library in sorted((bundle / "lib").rglob("*")):
         if library.is_file():
             with library.open("rb") as f:
@@ -151,11 +170,13 @@ def main() -> None:
     subprocess.run(["dpkg", "--validate-version", version], check=True)
     subprocess.run(["make", "desktop-linux"], cwd=ROOT, check=True)
     bundle = FLUTTER / "build/linux/x64/release/bundle"
-    for name in ("netpilot", "netpilot-desktopd", "lib/libapp.so", "lib/libflutter_linux_gtk.so"):
+    for name in ("netpilot", "netpilot-desktopd", "netpilot-tun-launch", "lib/libapp.so", "lib/libflutter_linux_gtk.so"):
         with (bundle / name).open("rb") as f:
             header = f.read(20)
         if header[:6] != b"\x7fELF\x02\x01" or header[18:20] != b"\x3e\x00":
             raise ValueError(f"Expected an x86-64 ELF in {name}")
+        if "security.capability" in os.listxattr(bundle / name):
+            raise ValueError(f"Refusing to package a file capability on {name}")
     OUTPUT.mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="desktop-deb-", dir=OUTPUT) as temp:
         work = Path(temp)
@@ -184,16 +205,9 @@ def main() -> None:
             "Recommends: dconf-cli, zenity | kdialog, pkexec | policykit-1\n"
             "Description: NetPilot desktop proxy and routing diagnostics\n"
         )
-        for hook in ("postinst", "postrm"):
-            (control.parent / hook).write_text(CACHE_REFRESH)
-        executable_paths = {"opt/netpilot/netpilot", "opt/netpilot/netpilot-desktopd", TUN_HELPER,
-                            "DEBIAN/postinst", "DEBIAN/postrm"}
-        # The build user's umask and bundle permissions must not be inherited by /opt or /usr.
-        root.chmod(0o755)
-        for entry in root.rglob("*"):
-            if not entry.is_symlink():
-                executable = entry.is_dir() or entry.relative_to(root).as_posix() in executable_paths
-                entry.chmod(0o755 if executable else 0o644)
+        for hook, content in HOOKS.items():
+            (control.parent / hook).write_text(content)
+        set_package_modes(root)
         package = Path(temp) / f"netpilot_{version}_amd64.deb"
         subprocess.run(["dpkg-deb", "--root-owner-group", "-Zxz", "-z3", "--build", root, package], check=True)
         subprocess.run(["dpkg-deb", "--info", package], check=True)
@@ -211,17 +225,17 @@ def main() -> None:
             elif mode.startswith("d"):
                 expected = "drwxr-xr-x"
             else:
-                expected = "-rwxr-xr-x" if path.removeprefix("./") in executable_paths else "-rw-r--r--"
+                expected = "-rwxr-xr-x" if path.removeprefix("./") in EXECUTABLE_PATHS else "-rw-r--r--"
             if (mode, owner) != (expected, "root/root"):
                 raise ValueError(f"Unexpected package permissions: {line}")
         metadata = Path(temp) / "control"
         subprocess.run(["dpkg-deb", "--control", package, metadata], check=True)
-        for hook in ("postinst", "postrm"):
+        for hook, content in HOOKS.items():
             script = metadata / hook
-            if script.stat().st_mode & 0o7777 != 0o755 or script.read_text() != CACHE_REFRESH:
+            if script.stat().st_mode & 0o7777 != 0o755 or script.read_text() != content:
                 raise ValueError(f"Invalid maintainer script: {hook}")
             subprocess.run(["sh", "-n", script], check=True)
-        for path in (TUN_HELPER, TUN_POLICY, RESOLVED_RULE, "opt/netpilot/netpilot", "opt/netpilot/netpilot-desktopd", "usr/bin/netpilot -> /opt/netpilot/netpilot",
+        for path in (TUN_HELPER, TUN_POLICY, TUN_LAUNCH, "opt/netpilot/netpilot", "opt/netpilot/netpilot-desktopd", "usr/bin/netpilot -> /opt/netpilot/netpilot",
                      str(desktop.relative_to(root)), str(service.relative_to(root)), str(icon.relative_to(root))):
             if f"./{path}\n" not in listing:
                 raise ValueError(f"Missing package entry: {path}")

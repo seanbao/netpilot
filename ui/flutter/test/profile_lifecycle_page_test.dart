@@ -545,7 +545,7 @@ void main() {
   });
 
   testWidgets(
-      'IME composition stays editable until the install link is committed',
+      'IME commit leaves an incremental install link editable until submission',
       (tester) async {
     final h = _Harness();
     await h.mount(tester, creationSource: ProfileCreationSource.subscription);
@@ -561,6 +561,8 @@ void main() {
     expect(tester.widget<TextField>(field).controller!.text, link);
     tester.testTextInput
         .updateEditingValue(composing.copyWith(composing: TextRange.empty));
+    expect(tester.widget<TextField>(field).controller!.text, link);
+    await tester.testTextInput.receiveAction(TextInputAction.next);
     await _frame(tester);
     expect(tester.widget<TextField>(field).controller!.text, url);
     expect(h.client.downloads, isEmpty);
@@ -1241,6 +1243,64 @@ void main() {
       expect(h.client.subscriptions, isEmpty);
     });
   }
+  for (final submitField in [true, false]) {
+    testWidgets(
+        'incremental install URL and exact LAN consent, submitField=$submitField',
+        (tester) async {
+      final h = _Harness(language: AppLanguage.en);
+      await h.mount(tester, creationSource: ProfileCreationSource.subscription);
+      final field = find.byKey(const Key('subscription-import-url'));
+      final consent = find.byKey(const Key('subscription-trusted-lan'));
+      final download = find.byKey(const Key('subscription-import-download'));
+      const base = 'clash://install-config?url=https%3A%2F%2Ffeed';
+      const link = '$base.example%2Fconfig';
+      await tester.showKeyboard(field);
+      for (final part in ['clash:', base, '$base.example', link]) {
+        tester.testTextInput.enterText(part);
+        await _frame(tester);
+        expect(tester.widget<TextField>(field).controller!.text, part);
+        expect(tester.widget<CheckboxListTile>(consent).onChanged, isNull);
+      }
+      if (submitField) {
+        await tester.testTextInput.receiveAction(TextInputAction.next);
+        await _frame(tester);
+        expect(tester.widget<TextField>(field).controller!.text,
+            'https://feed.example/config');
+        expect(tester.widget<CheckboxListTile>(consent).onChanged, isNotNull);
+        await h.reveal(tester, consent);
+        await tester.tap(consent);
+        await _frame(tester);
+      }
+      await h.reveal(tester, download);
+      await tester.tap(download);
+      await _frame(tester);
+      expect(h.client.downloads.single.$1, 'https://feed.example/config');
+      expect(h.client.downloadLanConsent.single, submitField);
+    });
+  }
+  testWidgets(
+      'whole selection replacement unwraps and manual Unicode host reaches the fetcher',
+      (tester) async {
+    final h = _Harness(language: AppLanguage.en);
+    await h.mount(tester, creationSource: ProfileCreationSource.subscription);
+    final field = find.byKey(const Key('subscription-import-url'));
+    await tester.enterText(field, 'old address');
+    final controller = tester.widget<TextField>(field).controller!;
+    controller.selection =
+        TextSelection(baseOffset: 0, extentOffset: controller.text.length);
+    tester.testTextInput
+        .enterText('clash://install-config?url=https://feed.example/config');
+    expect(controller.text, 'https://feed.example/config');
+    const international = 'https://münchen.example/feed';
+    await tester.enterText(field, international);
+    final download = find.byKey(const Key('subscription-import-download'));
+    await h.reveal(tester, download);
+    await tester.tap(download);
+    await _frame(tester);
+    expect(h.client.downloads.single.$1, international);
+    expect(h.client.downloadLanConsent.single, isFalse);
+  });
+
   testWidgets('trusted LAN consent binds to the entered subscription URL',
       (tester) async {
     final h = _Harness(language: AppLanguage.en);

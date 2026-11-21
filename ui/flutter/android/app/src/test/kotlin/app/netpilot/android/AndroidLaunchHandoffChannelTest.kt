@@ -8,6 +8,28 @@ import org.junit.Test
 
 class AndroidLaunchHandoffChannelTest {
     @Test
+    fun `plain share distinguishes a preview from an explicit file before reading content`() {
+        val url = "https://feed.example/config"
+        val preview = "content://share/preview.jpg"
+        val yaml = "content://share/profile.yaml"
+        fun send(stream: String?, count: Int, clip: String?): AndroidLaunchHandoff {
+            val source = AndroidLaunchHandoffChannel.selectSharedFile(
+                "TEXT/PLAIN; charset=utf-8", stream != null, stream, count, clip)
+            return receive(Intent.ACTION_SEND, "text/plain", url, file = source?.let { file -> {
+                file.read(file.uri.substringAfterLast('/'),
+                    { AndroidLaunchHandoffChannel.sharedText { url } },
+                    { check(file.uri == yaml); "proxies: []" })
+            } })
+        }
+        assertEquals(url, (send(null, 1, preview) as AndroidLaunchHandoff.Subscription).url)
+        val imported = send(null, 1, yaml) as AndroidLaunchHandoff.YamlFile
+        assertEquals("profile.yaml", imported.name)
+        assertEquals("proxies: []", imported.content)
+        assertSame(AndroidLaunchHandoff.Error.INVALID_FILE, send(preview, 1, preview))
+        assertEquals(url, (send(null, 2, null) as AndroidLaunchHandoff.Subscription).url)
+    }
+
+    @Test
     fun `plain text shares read EXTRA_TEXT and deliver only editable subscription fields`() {
         val url = "https://example.com/sub?key=a+b"
         for ((text, name) in listOf(

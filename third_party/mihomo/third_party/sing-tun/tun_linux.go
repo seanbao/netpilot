@@ -1,19 +1,15 @@
 package tun
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"math/rand"
 	"net"
 	"net/netip"
 	"os"
-	"os/exec"
 	"runtime"
-	"strings"
 	"sync"
 	"syscall"
-	"time"
 	"unsafe"
 
 	"github.com/metacubex/sing-tun/internal/gtcpip/checksum"
@@ -35,6 +31,7 @@ type NativeTun struct {
 	tunFile           *os.File
 	interfaceCallback *list.Element[DefaultInterfaceUpdateCallback]
 	options           Options
+	ifIndex           int
 	resolvedErr       error
 	ruleIndex6        []int
 	readAccess        sync.Mutex
@@ -61,6 +58,7 @@ func New(options Options) (Tun, error) {
 			return nil, E.Errors(err, unix.Close(tunFd))
 		}
 		nativeTun = &NativeTun{
+			ifIndex: tunLink.Attrs().Index,
 			tunFd:   tunFd,
 			tunFile: os.NewFile(uintptr(tunFd), "tun"),
 			options: options,
@@ -272,8 +270,12 @@ func init() {
 	}
 }
 
+func openTunDevice(path string) (int, error) {
+	return unix.Open(path, unix.O_RDWR|unix.O_CLOEXEC, 0)
+}
+
 func open(name string, vnetHdr bool) (int, error) {
-	fd, err := unix.Open(controlPath, unix.O_RDWR, 0)
+	fd, err := openTunDevice(controlPath)
 	if err != nil {
 		return -1, err
 	}
@@ -406,8 +408,9 @@ func (t *NativeTun) configure(tunLink netlink.Link) error {
 		return err
 	}
 
-	if SystemdResolvedActive() {
-		t.resolvedErr = t.setSearchDomainForSystemdResolved()
+	t.resolvedErr = t.setSearchDomainForSystemdResolved(true)
+	if t.resolvedErr != nil && t.options.Logger != nil {
+		t.options.Logger.Warn(t.resolvedErr)
 	}
 
 	if t.options.AutoRoute && runtime.GOOS == "android" {
@@ -443,8 +446,8 @@ func (t *NativeTun) Close() error {
 	if t.interfaceCallback != nil {
 		t.options.InterfaceMonitor.UnregisterCallback(t.interfaceCallback)
 	}
-	if SystemdResolvedActive() {
-		t.unsetSearchDomainForSystemdResolved()
+	if err := t.setSearchDomainForSystemdResolved(false); err != nil && t.options.Logger != nil {
+		t.options.Logger.Warn(err)
 	}
 	t.unsetAddresses()
 	return E.Errors(t.unsetRoute(), t.unsetRules(), common.Close(common.PtrOrNil(t.tunFile)))
@@ -1042,84 +1045,7 @@ func (t *NativeTun) routeUpdate(_ *control.Interface, flags int) {
 	}
 }
 
-// SystemdResolvedActive checks the resolver's runtime files, including when
-// its stub listener is disabled. Installing the CLI alone does not activate it.
-func SystemdResolvedActive() bool {
-	for _, name := range []string{"stub-resolv.conf", "resolv.conf"} {
-		if info, err := os.Stat("/run/systemd/resolve/" + name); err == nil && info.Mode().IsRegular() {
-			return true
-		}
-	}
-	socket, err := os.Stat("/run/systemd/resolve/io.systemd.Resolve")
-	return err == nil && socket.Mode()&os.ModeSocket != 0
-}
+// InterfaceIndex identifies the link acquired with this TUN descriptor.
+func (t *NativeTun) InterfaceIndex() int { return t.ifIndex }
 
-// SystemdResolvedError is the result of the link setup, fixed before New returns.
 func (t *NativeTun) SystemdResolvedError() error { return t.resolvedErr }
-
-func (t *NativeTun) runResolvectl(ctx context.Context, path string, args ...string) error {
-	cmd := exec.CommandContext(ctx, path, args...)
-	cmd.Env = append(os.Environ(), "LC_ALL=C", "SYSTEMD_COLORS=0")
-	if _, err := cmd.Output(); err != nil {
-		var exit *exec.ExitError
-		if ctx.Err() != nil {
-			err = ctx.Err()
-		} else if errors.As(err, &exit) && len(exit.Stderr) != 0 {
-			err = fmt.Errorf("%w: %s", err, strings.Join(strings.Fields(string(exit.Stderr)), " "))
-		}
-		err = fmt.Errorf("resolvectl %s %s: %w", args[0], t.options.Name, err)
-		if t.options.Logger != nil {
-			t.options.Logger.Warn(err)
-		}
-		return err
-	}
-	return nil
-}
-
-func (t *NativeTun) setSearchDomainForSystemdResolved() error {
-	if t.options.EXP_DisableDNSHijack {
-		return nil
-	}
-	ctlPath, err := exec.LookPath("resolvectl")
-	if err != nil {
-		return nil
-	}
-	dnsServer := t.options.DNSServers
-	if len(dnsServer) == 0 {
-		if len(t.options.Inet4Address) > 0 && HasNextAddress(t.options.Inet4Address[0], 1) {
-			dnsServer = append(dnsServer, t.options.Inet4Address[0].Addr().Next())
-		}
-		if len(t.options.Inet6Address) > 0 && HasNextAddress(t.options.Inet6Address[0], 1) {
-			dnsServer = append(dnsServer, t.options.Inet6Address[0].Addr().Next())
-		}
-	}
-	if len(dnsServer) == 0 {
-		return nil
-	}
-	// Finish before publishing the device or allowing Close to revert the link.
-	// Set servers before directing lookups to them.
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-	defer cancel()
-	if err := t.runResolvectl(ctx, ctlPath, append([]string{"dns", t.options.Name}, common.Map(dnsServer, netip.Addr.String)...)...); err != nil {
-		return err
-	}
-	if err := t.runResolvectl(ctx, ctlPath, "domain", t.options.Name, "~."); err != nil {
-		return err
-	}
-	return t.runResolvectl(ctx, ctlPath, "default-route", t.options.Name, "true")
-}
-
-func (t *NativeTun) unsetSearchDomainForSystemdResolved() {
-	if t.options.EXP_DisableDNSHijack {
-		return
-	}
-	ctlPath, err := exec.LookPath("resolvectl")
-	if err != nil {
-		return
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-	defer cancel()
-	if err := t.runResolvectl(ctx, ctlPath, "revert", t.options.Name); err == nil && t.options.Logger != nil {
-		t.options.Logger.Debug("cleaned up DNS configuration for interface: ", t.options.Name)
-	}
-}

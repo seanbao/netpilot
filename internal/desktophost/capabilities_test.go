@@ -107,7 +107,7 @@ func (d *openingTun) Open(_ context.Context, config LC.Tun) (*tunDevice, error) 
 	d.routed = config.AutoRoute
 	close(d.opened)
 	<-d.release
-	return &tunDevice{d, d.dns}, nil
+	return &tunDevice{Closer: d, dns: d.dns}, nil
 }
 
 func (d *openingTun) Close() error {
@@ -160,7 +160,7 @@ func (t *testTun) Open(_ context.Context, config LC.Tun) (*tunDevice, error) {
 	if t.fail {
 		return nil, errors.New("fixture open error")
 	}
-	return &tunDevice{t, t.dns}, nil
+	return &tunDevice{Closer: t, dns: t.dns}, nil
 }
 
 func TestAbandonedTUNRequestCannotChangeRoutes(t *testing.T) {

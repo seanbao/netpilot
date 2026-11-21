@@ -7,6 +7,7 @@ void main() {
       'https://feed.example/订阅?token=a+b%2Bc',
       'http://host.example:8080/work.yml',
     ]) {
+      expect(parseInstallLinkPrefillInput(url), isNull);
       expect(parseSubscriptionPrefillInput('  $url  '),
           (url: url, suggestedName: null));
     }
@@ -20,6 +21,8 @@ void main() {
     for (final scheme in ['clash', 'NetPilot', 'CLASH']) {
       final link =
           '$scheme://install-config/?name=%20旅%E8%A1%8C+1%20&url=$encoded';
+      expect(parseInstallLinkPrefillInput(link),
+          (url: url, suggestedName: '旅行+1'));
       expect(parseSubscriptionPrefillInput(link),
           (url: url, suggestedName: '旅行+1'));
       expect(

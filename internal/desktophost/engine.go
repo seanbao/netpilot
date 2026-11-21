@@ -41,7 +41,22 @@ type tunDNSStatus struct {
 
 type tunDevice struct {
 	io.Closer
-	dns tunDNSStatus
+	dnsMu   sync.RWMutex
+	dns     tunDNSStatus
+	stopDNS func()
+}
+
+func (d *tunDevice) dnsStatus() tunDNSStatus {
+	d.dnsMu.RLock()
+	defer d.dnsMu.RUnlock()
+	return d.dns
+}
+
+func (d *tunDevice) Close() error {
+	if d.stopDNS != nil {
+		d.stopDNS()
+	}
+	return d.Closer.Close()
 }
 
 type tunCapability struct {
@@ -67,14 +82,16 @@ func newWindowsTUNProbe(checkDLL func() error) func(uint32, bool) tunCapability 
 	}
 }
 
-type nativeTun struct{}
+type nativeTun struct{ signal func() }
 
-func (nativeTun) Open(ctx context.Context, t LC.Tun) (*tunDevice, error) {
+func (adapter nativeTun) Open(ctx context.Context, t LC.Tun) (*tunDevice, error) {
 	l, err := sing_tun.New(t, tunnel.Tunnel)
 	if err != nil {
 		return nil, err
 	}
-	return &tunDevice{l, platformTunDNS(ctx, t.Device, l.SystemdResolvedError())}, nil
+	device := &tunDevice{Closer: l}
+	platformWatchTunDNS(ctx, device, l.InterfaceIndex(), l.SystemdResolvedError(), adapter.signal)
+	return device, nil
 }
 
 type engine struct {

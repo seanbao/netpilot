@@ -266,7 +266,7 @@ func sameUser(net.Conn) bool { return false }
 
 var windowsTUNProbe = newWindowsTUNProbe(tun.ProbeWintun)
 
-func platformTunDNS(context.Context, string, error) tunDNSStatus { return tunDNSStatus{} }
+func platformWatchTunDNS(context.Context, *tunDevice, int, error, func()) {}
 
 func (nativeTun) Readiness() tunCapability {
 	return windowsTUNProbe(windows.RtlGetVersion().MajorVersion, windows.GetCurrentProcessToken().IsElevated())

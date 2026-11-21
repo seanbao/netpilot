@@ -355,7 +355,7 @@ func TestLinuxDefaultRoutesAndResolvedUpstreams(t *testing.T) {
 	}
 	stub := []string{"127.0.0.53"}
 	fallback := filepath.Join(t.TempDir(), "resolv.conf")
-	sig := func(links string) string {
+	sig := func(links []resolvedUpstream) string {
 		t.Helper()
 		servers, err := resolvedDNSFacts(stub, links, fallback)
 		if err != nil {
@@ -363,12 +363,17 @@ func TestLinuxDefaultRoutesAndResolvedUpstreams(t *testing.T) {
 		}
 		return networkSignature(nil, routes, servers)
 	}
-	const initial = "Global:\nLink 2 (eth0): 192.0.2.53\nLink 3 (wifi): 2001:db8::53\n"
-	if sig(initial) == sig(strings.Replace(initial, "192.0.2.53", "192.0.2.54", 1)) ||
-		sig(initial) == sig(strings.Replace(initial, "Link 2", "Link 4", 1)) {
+	initial := []resolvedUpstream{
+		{Index: 2, Family: unix.AF_INET, Address: []byte{192, 0, 2, 53}},
+		{Index: 3, Family: unix.AF_INET6, Address: netip.MustParseAddr("2001:db8::53").AsSlice()},
+	}
+	changedIP, changedLink := slices.Clone(initial), slices.Clone(initial)
+	changedIP[0].Address = []byte{192, 0, 2, 54}
+	changedLink[0].Index = 4
+	if sig(initial) == sig(changedIP) || sig(initial) == sig(changedLink) {
 		t.Fatal("stub masked upstream or link change")
 	}
-	if _, err := resolvedDNSFacts(stub, "", fallback); err == nil {
+	if _, err := resolvedDNSFacts(stub, nil, fallback); err == nil {
 		t.Fatal("asserted a DNS identity with no observable upstream")
 	}
 	write := func(content string) {
@@ -378,9 +383,9 @@ func TestLinuxDefaultRoutesAndResolvedUpstreams(t *testing.T) {
 		}
 	}
 	write("nameserver 192.0.2.53\n")
-	old := sig("")
+	old := sig(nil)
 	write("# DHCP update\nnameserver 2001:db8::53\n")
-	if sig("") == old {
+	if sig(nil) == old {
 		t.Fatal("fallback missed upstream change")
 	}
 }

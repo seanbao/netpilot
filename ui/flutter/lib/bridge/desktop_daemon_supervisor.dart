@@ -18,6 +18,40 @@ String selectWindowsDaemon(WindowsLaunchPolicy policy,
   return policy.daemonPath;
 }
 
+const packagedLinuxDaemon = '/opt/netpilot/netpilot-desktopd';
+const _linuxTunLauncher = '/opt/netpilot/netpilot-tun-launch';
+
+String packagedLinuxLaunchPath(
+    String Function() readStatus, bool Function(String) exists) {
+  if (exists(_linuxTunLauncher)) {
+    try {
+      final uid = RegExp(r'^Uid:[ \t]+([1-9][0-9]*)[ \t]', multiLine: true)
+          .firstMatch(readStatus())
+          ?.group(1);
+      if (uid != null && exists('/var/lib/netpilot/tun-authorized-uids/$uid')) {
+        return _linuxTunLauncher;
+      }
+    } on FileSystemException {
+      // The ordinary daemon remains available if procfs is inaccessible.
+    }
+  }
+  return packagedLinuxDaemon;
+}
+
+String? verifiedLinuxDaemonPath(String launchPath, String running) {
+  if (launchPath == _linuxTunLauncher) {
+    return running == packagedLinuxDaemon ? running : null;
+  }
+  if (!running.startsWith('/') ||
+      !running.endsWith('/netpilot-desktopd') ||
+      RegExp(r'[\x00-\x1f\x7f-\x9f\u2028\u2029\u202a-\u202e\u2066-\u2069]')
+          .hasMatch(running) ||
+      File(launchPath).resolveSymbolicLinksSync() != running) {
+    return null;
+  }
+  return running;
+}
+
 int? desktopLoopbackPort(String address) {
   final match = RegExp(r'^127\.0\.0\.1:([0-9]{1,5})$').firstMatch(address);
   if (match == null) return null;
@@ -185,15 +219,8 @@ final class DesktopDaemonSupervisor {
     try {
       // procfs identifies the executable of this ready child, including when
       // the launch path was a symlink or the binary has since been replaced.
-      final running = Link('/proc/$pid/exe').targetSync();
-      if (!running.startsWith('/') ||
-          !running.endsWith('/netpilot-desktopd') ||
-          RegExp(r'[\x00-\x1f\x7f-\x9f\u2028\u2029\u202a-\u202e\u2066-\u2069]')
-              .hasMatch(running) ||
-          File(launchPath).resolveSymbolicLinksSync() != running) {
-        return null;
-      }
-      return running;
+      return verifiedLinuxDaemonPath(
+          launchPath, Link('/proc/$pid/exe').targetSync());
     } on FileSystemException {
       return null;
     }
@@ -202,10 +229,17 @@ final class DesktopDaemonSupervisor {
   DesktopDaemonInterruption? get interruption => _interruption;
   Stream<DesktopDaemonInterruption> get interruptions => _interruptions.stream;
 
-  static String _locateOrdinaryExecutable() {
-    final override = Platform.environment['NETPILOT_DESKTOPD_BIN'];
+  String _locateOrdinaryExecutable() {
+    final override = environment['NETPILOT_DESKTOPD_BIN'] ??
+        Platform.environment['NETPILOT_DESKTOPD_BIN'];
     if (override != null && override.isNotEmpty) {
       return File(override).absolute.path;
+    }
+    if (Platform.isLinux &&
+        Platform.resolvedExecutable == '/opt/netpilot/netpilot') {
+      return packagedLinuxLaunchPath(
+          () => File('/proc/self/status').readAsStringSync(),
+          (path) => File(path).existsSync());
     }
     final os = Platform.operatingSystem;
     final name =

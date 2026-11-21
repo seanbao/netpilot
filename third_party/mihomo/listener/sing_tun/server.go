@@ -733,6 +733,13 @@ func (l *Listener) Config() LC.Tun {
 	return l.options
 }
 
+func (l *Listener) InterfaceIndex() int {
+	if link, ok := l.tunIf.(interface{ InterfaceIndex() int }); ok {
+		return link.InterfaceIndex()
+	}
+	return 0
+}
+
 func (l *Listener) SystemdResolvedError() error {
 	if link, ok := l.tunIf.(interface{ SystemdResolvedError() error }); ok {
 		return link.SystemdResolvedError()

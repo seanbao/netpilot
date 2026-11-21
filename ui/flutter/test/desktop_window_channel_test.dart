@@ -15,6 +15,28 @@ import 'package:netpilot/platform/desktop/desktop_file_dialog.dart';
 import 'package:netpilot/platform/desktop/desktop_window_channel.dart';
 
 void main() {
+  test('packaged Linux TUN launcher requires a marker for the real UID', () {
+    const launcher = '/opt/netpilot/netpilot-tun-launch';
+    const marker = '/var/lib/netpilot/tun-authorized-uids/1234';
+    String select(String status, Set<String> files) =>
+        packagedLinuxLaunchPath(() => status, files.contains);
+    const status = 'Name: netpilot\nUid:\t1234\t2222\t2222\t2222\n';
+    expect(select(status, {launcher, marker}), launcher);
+    expect(
+        select(
+            status, {launcher, '/var/lib/netpilot/tun-authorized-uids/2222'}),
+        packagedLinuxDaemon);
+    expect(select(status, {marker}), packagedLinuxDaemon);
+    expect(select('Uid: 0 1234 1234 1234', {launcher, marker}),
+        packagedLinuxDaemon);
+    expect(select('Uid: bad', {launcher, marker}), packagedLinuxDaemon);
+    expect(verifiedLinuxDaemonPath(launcher, packagedLinuxDaemon),
+        packagedLinuxDaemon);
+    expect(verifiedLinuxDaemonPath(launcher, '/tmp/netpilot-desktopd'), isNull);
+    expect(verifiedLinuxDaemonPath(launcher, '$packagedLinuxDaemon (deleted)'),
+        isNull);
+  });
+
   TestWidgetsFlutterBinding.ensureInitialized();
 
   test(

@@ -23,6 +23,12 @@ SubscriptionPrefillCandidate? parseSubscriptionPrefillInput(String raw) {
   if (subscriptionPrefillUri(text) != null) {
     return (url: text, suggestedName: null);
   }
+  return parseInstallLinkPrefillInput(raw);
+}
+
+SubscriptionPrefillCandidate? parseInstallLinkPrefillInput(String raw) {
+  if (raw.length > maxSubscriptionPrefillInputLength) return null;
+  final text = raw.trim();
   if (hasInvalidHandoffUriCharacters(text)) return null;
   final match = _installLink.firstMatch(text);
   if (match == null) return null;
@@ -65,7 +71,8 @@ SubscriptionPrefillCandidate? parseSubscriptionPrefillInput(String raw) {
 
 /// Validates a proposed form value. Fetching still uses the subscription
 /// client's HTTPS and network policy when the user taps Download.
-Uri? subscriptionPrefillUri(String text) {
+Uri? subscriptionPrefillUri(String text,
+    {bool allowInternationalHost = false}) {
   const maxBytes = 4096;
   if (text.length > maxBytes ||
       utf8.encode(text).length > maxBytes ||
@@ -94,7 +101,16 @@ Uri? subscriptionPrefillUri(String text) {
     }
     final host = uri.host;
     final safeHost = host.contains(':') ? _safeIpv6Host : _safeHost;
-    return safeHost.hasMatch(host) ? uri : null;
+    if (safeHost.hasMatch(host)) return uri;
+    // Dart percent-encodes Unicode in Uri.host. Validate the literal labels
+    // from the original authority, keeping ASCII punctuation checks intact.
+    final literalHost = authority.split(':').first;
+    if (allowInternationalHost &&
+        _nonAscii.hasMatch(literalHost) &&
+        _safeHost.hasMatch(literalHost.replaceAll(_nonAscii, 'x'))) {
+      return uri;
+    }
+    return null;
   } on FormatException {
     return null;
   }
