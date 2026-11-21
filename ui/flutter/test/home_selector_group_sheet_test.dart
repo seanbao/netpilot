@@ -526,6 +526,56 @@ void main() {
         tester.widget<FilledButton>(find.byKey(_fastestKey)).onPressed, isNull);
   });
 
+  for (final language in AppLanguage.values) {
+    testWidgets(
+        'reachable filter keeps a timed-out current member and offers a reset in ${language.name}',
+        (tester) async {
+      const names = ['Current', 'Second', 'Third'];
+      final zh = language == AppLanguage.zh;
+      final failures = selectorProbeFixture(measurements: [
+        for (final name in names) _reading(name, -1, error: 'timeout'),
+      ]);
+      final mixed = selectorProbeFixture(measurements: [
+        _reading('Current', -1, error: 'timeout'),
+        _reading('Second', 15),
+        _reading('Third', -1, error: 'refused'),
+      ]);
+      var probes = 0;
+      await _show(tester,
+          members: names,
+          language: language,
+          onProbeGroup: () async => probes++ == 0 ? mixed : failures);
+      final filter = find.byKey(const Key('selector-hide-timeouts'));
+      expect(filter, findsNothing);
+      await tester.tap(find.byKey(const Key('home-selector-probe')));
+      await tester.pumpAndSettle();
+      expect(tester.widget<FilterChip>(filter).selected, isFalse);
+      await tester.tap(filter);
+      await tester.pumpAndSettle();
+      expect(_member('Current'), findsOneWidget);
+      expect(
+          find.descendant(
+              of: _member('Current'),
+              matching: find.text(zh ? '当前成员' : 'Current member')),
+          findsOneWidget);
+      expect(_member('Second'), findsOneWidget);
+      expect(_member('Third'), findsNothing);
+      await tester.tap(find.byKey(const Key('home-selector-probe')));
+      await tester.pumpAndSettle();
+      expect(_member('Current'), findsOneWidget);
+      expect(_member('Second'), findsNothing);
+      expect(find.text(zh ? '没有测得可用成员。' : 'No reachable members.'),
+          findsOneWidget);
+      await tester.tap(find.text(zh ? '显示全部节点' : 'Show all nodes'));
+      await tester.pumpAndSettle();
+      expect(tester.widget<FilterChip>(filter).selected, isFalse);
+      for (final name in names) {
+        expect(_member(name), findsOneWidget);
+      }
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+  }
+
   testWidgets(
       'one group batch refreshes the sheet and Pick fastest switches with haptics',
       (tester) async {

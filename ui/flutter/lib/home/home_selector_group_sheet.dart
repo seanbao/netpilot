@@ -574,9 +574,7 @@ class _SelectorGroupSheetState extends State<HomeSelectorMemberPicker> {
     final needsScopedReading =
         !currentBatch && canProbe && widget.recentProbes != null;
     int? nativeDelayFor(String member) =>
-        needsScopedReading && measurements.containsKey(member)
-            ? null
-            : native?[member];
+        measurements.containsKey(member) ? null : native?[member];
     int? reachableDelay(String member) {
       if (recent[member] case final item?) return item.ok ? item.delayMs : null;
       if (currentBatch || _probeFailed) return null;
@@ -585,10 +583,10 @@ class _SelectorGroupSheetState extends State<HomeSelectorMemberPicker> {
       return item?.ok == true ? item!.delayMs : null;
     }
 
-    final hasReadings = showTools &&
-        (measurements.isNotEmpty ||
-            recent.isNotEmpty ||
-            (native?.keys.any(memberNames.contains) ?? false));
+    final hasReadings = recent.isNotEmpty ||
+        showTools &&
+            (measurements.isNotEmpty ||
+                (native?.keys.any(memberNames.contains) ?? false));
     String? fastest;
     int? fastestDelay;
     if (hasReadings && !_probeFailed && !stale && !unconfirmed) {
@@ -605,13 +603,22 @@ class _SelectorGroupSheetState extends State<HomeSelectorMemberPicker> {
       }
     }
     final query = _search.text.trim().toLowerCase();
+    final keepConfirmed =
+        scopeAvailable && (_busy || liveStale) && _lastLiveMember != null;
+    final selectedMember = keepConfirmed ? _lastLiveMember : source.member;
+    final hideTimeouts = hasReadings && _reachableOnly;
+    final noneReachable = hideTimeouts &&
+        members.isNotEmpty &&
+        !members.any((member) => reachableDelay(member) != null);
     final visibleMembers = [
       for (final (index, member) in members.indexed)
         if ((query.isEmpty ||
                 member.toLowerCase().contains(query) ||
                 (widget.memberTypes[member]?.toLowerCase().contains(query) ??
                     false)) &&
-            (!hasReadings || !_reachableOnly || reachableDelay(member) != null))
+            (!hideTimeouts ||
+                member == selectedMember ||
+                reachableDelay(member) != null))
           (index: index, name: member),
     ];
     if (hasReadings && _fastestFirst) {
@@ -916,6 +923,7 @@ class _SelectorGroupSheetState extends State<HomeSelectorMemberPicker> {
                             materialTapTargetSize: MaterialTapTargetSize.padded,
                           ),
                           FilterChip(
+                            key: const Key('selector-hide-timeouts'),
                             label: Text(text('仅看可用', 'Reachable only')),
                             selected: _reachableOnly,
                             onSelected: (value) =>
@@ -924,7 +932,17 @@ class _SelectorGroupSheetState extends State<HomeSelectorMemberPicker> {
                           ),
                         ],
                       ),
-                    if (visibleMembers.isEmpty && members.isNotEmpty)
+                    if (noneReachable && query.isEmpty)
+                      ExperienceMessage(
+                        icon: Icons.wifi_off_rounded,
+                        title: text('没有测得可用成员。', 'No reachable members.'),
+                        action: TextButton(
+                          onPressed: () =>
+                              setState(() => _reachableOnly = false),
+                          child: Text(text('显示全部节点', 'Show all nodes')),
+                        ),
+                      )
+                    else if (visibleMembers.isEmpty && members.isNotEmpty)
                       ExperienceMessage(
                         icon: Icons.search_off,
                         title: query.isNotEmpty
@@ -946,9 +964,6 @@ class _SelectorGroupSheetState extends State<HomeSelectorMemberPicker> {
                 itemBuilder: (context, index) {
                   final member = visibleMembers[index].name;
                   final pending = scopeAvailable && member == _pendingMember;
-                  final keepConfirmed = scopeAvailable &&
-                      (_busy || liveStale) &&
-                      _lastLiveMember != null;
                   final active = keepConfirmed
                       ? member == _lastLiveMember
                       : !liveUnconfirmed && member == source.member;

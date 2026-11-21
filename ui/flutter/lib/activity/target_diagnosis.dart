@@ -13,6 +13,7 @@ class TargetDiagnosisCard extends StatelessWidget {
     this.latencyMs,
     this.verified = false,
     this.checkScope,
+    this.scopeLabel,
     this.checkRules,
     this.reviewRouting,
     this.openRecords,
@@ -23,7 +24,7 @@ class TargetDiagnosisCard extends StatelessWidget {
   });
 
   final String outcome;
-  final String? exitPath, throughput;
+  final String? exitPath, throughput, scopeLabel;
   final int? latencyMs;
   final bool verified, enabled;
   final VoidCallback? checkScope,
@@ -40,7 +41,7 @@ class TargetDiagnosisCard extends StatelessWidget {
         switch ((checkScope, verified, checkRules, reviewRouting)) {
       (final scope?, _, _, _) => (
           scope,
-          text('检查此应用的 VPN 范围', 'Check this app’s VPN scope'),
+          scopeLabel ?? text('检查此应用的 VPN 范围', 'Check this app’s VPN scope'),
           Icons.apps_outlined,
           scopeKey
         ),

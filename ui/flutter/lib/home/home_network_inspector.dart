@@ -53,6 +53,49 @@ String? _originalRoute(BuildContext context, HomeNetworkConnection line) {
   ]);
 }
 
+String? homeNetworkRouteComparison(
+    BuildContext context, HomeNetworkConnection line) {
+  if (line.observation.routeSource != RuntimeRouteSource.netpilot) return null;
+  final decision = line.observation.routeDecision;
+  final chosen = line.hops.lastOrNull;
+  if (decision == null || decision.originalAdapter.isEmpty || chosen == null) {
+    return null;
+  }
+  return _routePath(context, [
+    decision.originalLeaf.isEmpty
+        ? decision.originalAdapter
+        : decision.originalLeaf,
+    chosen,
+  ]);
+}
+
+class HomeConnectionAppFilter {
+  const HomeConnectionAppFilter(this.owner, this.epoch);
+
+  final AndroidConnectionOwnerView owner;
+  final String epoch;
+
+  bool matches(
+      HomeNetworkConnection line, LiveConnectionTelemetrySnapshot? sample) {
+    if (sample == null || sample.producerEpoch != epoch) return false;
+    final candidate = sample.ownerFor(line.observation);
+    if (candidate == null) return false;
+    return owner.packageName != null
+        ? candidate.packageName == owner.packageName
+        : candidate.uid == owner.uid && candidate.label == owner.label;
+  }
+
+  Widget chip(BuildContext context, VoidCallback clear) => InputChip(
+        key: const Key('live-connections-app-filter'),
+        avatar: const Icon(Icons.apps_rounded, size: 16),
+        label: Text(owner.label ?? owner.packageName!),
+        tooltip: owner.packageName,
+        onDeleted: clear,
+        deleteButtonTooltipMessage:
+            targetText(context, '清除应用筛选', 'Clear app filter'),
+      );
+}
+
 String? _routeReason(BuildContext context, HomeNetworkConnection line) =>
     switch (line.observation.routeDecision?.reason) {
       RuntimeRouteChangeReason.fallback => targetText(
@@ -228,6 +271,7 @@ Future<void> showAutopilotImpactSheet(
   required List<HomeNetworkConnection> rerouted,
   required int fallbackCount,
   required int comparisonCount,
+  Widget? winsLink,
   required ValueChanged<HomeNetworkConnection> onOpenLine,
 }) async {
   final line = await showHomeNetworkInspectionSheet<HomeNetworkConnection>(
@@ -252,7 +296,7 @@ Future<void> showAutopilotImpactSheet(
         builder: (shrinkWrap) => ListView.builder(
           shrinkWrap: shrinkWrap,
           padding: const EdgeInsets.fromLTRB(16, 2, 16, 16),
-          itemCount: rerouted.length + 1,
+          itemCount: rerouted.length + 1 + (winsLink == null ? 0 : 1),
           itemBuilder: (context, index) {
             if (index == 0) {
               return _ImpactSummary(
@@ -261,6 +305,7 @@ Future<void> showAutopilotImpactSheet(
                 comparisonCount: comparisonCount,
               );
             }
+            if (index > rerouted.length) return winsLink!;
             final line = rerouted[index - 1];
             return Padding(
               padding: const EdgeInsets.only(top: 8),
@@ -505,6 +550,7 @@ Future<void> showHomeLineDetails(
   AndroidConnectionOwnerView? appOwner,
   RuntimeNodeTrafficView? traffic,
   ValueChanged<String>? onManageAppScope,
+  VoidCallback? onFilterByApp,
   AppLauncherIconLoader? loadAppIcon,
   Future<bool> Function()? onCloseConnection,
 }) =>
@@ -519,6 +565,7 @@ Future<void> showHomeLineDetails(
             appOwner: appOwner,
             traffic: traffic,
             onManageAppScope: onManageAppScope,
+            onFilterByApp: onFilterByApp,
             loadAppIcon: loadAppIcon,
             onCloseConnection: onCloseConnection,
             onOpen: onOpen,
@@ -575,6 +622,7 @@ class HomeLineDetails extends StatelessWidget {
       RuntimeNodeTrafficView? traffic,
       this.liveTelemetry,
       this.onManageAppScope,
+      this.onFilterByApp,
       this.loadAppIcon,
       this.onCloseConnection,
       this.onOpen,
@@ -604,6 +652,7 @@ class HomeLineDetails extends StatelessWidget {
   }
 
   final ValueChanged<String>? onManageAppScope;
+  final VoidCallback? onFilterByApp;
   final AppLauncherIconLoader? loadAppIcon;
   final Future<bool> Function()? onCloseConnection;
   final ValueChanged<TargetIdentityView>? onOpen, onCheck, onAdjustRouting;
@@ -635,6 +684,10 @@ class HomeLineDetails extends StatelessWidget {
     final scope = package != null && onManageAppScope != null
         ? () => open(() => onManageAppScope!(package))
         : null;
+    final filter = owner?.packageName != null || owner?.label != null
+        ? onFilterByApp
+        : null;
+    final comparison = homeNetworkRouteComparison(context, line);
     String outcome(RuntimeNodeTrafficView? traffic) =>
         switch (flow.reason.trim().toLowerCase()) {
           'timeout' ||
@@ -706,6 +759,14 @@ class HomeLineDetails extends StatelessWidget {
                         ),
                       ),
                     const SizedBox(height: 8),
+                    if (comparison != null)
+                      Align(
+                        alignment: AlignmentDirectional.centerStart,
+                        child: ExperienceStatusPill(
+                            label: comparison,
+                            tone: ExperienceTone.action,
+                            maxLines: 3),
+                      ),
                     _withTraffic((traffic) => TargetDiagnosisCard(
                           outcome: outcome(traffic),
                           exitPath: homeNetworkPath(context, line),
@@ -713,6 +774,8 @@ class HomeLineDetails extends StatelessWidget {
                               ? null
                               : '↑ ${homeNetworkTransferRate(sample.averageUploadBytesPerSecond)} · ↓ ${homeNetworkTransferRate(sample.averageDownloadBytesPerSecond)}',
                           checkScope: scope,
+                          scopeLabel:
+                              text('在应用分流中定位此应用', 'Manage in App VPN scope'),
                           scopeKey: const Key('network-line-app-scope'),
                           checkRules: check,
                           checkKey: const Key('network-line-check'),
@@ -730,6 +793,14 @@ class HomeLineDetails extends StatelessWidget {
                       if (onCloseConnection case final close?)
                         _CloseConnectionButton(
                             onClose: close, inPane: inPane, haptics: haptics),
+                      if (filter != null)
+                        OutlinedButton.icon(
+                          key: const Key('network-line-filter-app'),
+                          onPressed: () => open(filter),
+                          style: style,
+                          icon: const Icon(Icons.filter_alt_outlined),
+                          label: Text(text('只看该应用连接', 'Filter by this app')),
+                        ),
                       if (onAdjustRouting != null)
                         OutlinedButton.icon(
                           key: const Key('network-line-adjust-routing'),

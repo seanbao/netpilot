@@ -71,7 +71,9 @@ class _DailyUse extends Fake implements DailyUseClientPort {
   @override
   Future<AppVpnScopeView> appVpnScope(String profileId) async =>
       AppVpnScopeView(
-          mode: mode, packages: const [], configurationRevision: 'revision-a');
+          mode: mode,
+          packages: mode == 'include' ? [_video.packageName] : const [],
+          configurationRevision: 'revision-a');
 
   @override
   Future<List<InstalledAppView>> installedApps() async => const [
@@ -651,6 +653,7 @@ void main() {
   for (final (mode, language, size) in [
     ('all', AppLanguage.en, const Size(360, 640)),
     ('exclude', AppLanguage.zh, const Size(760, 900)),
+    ('include', AppLanguage.en, const Size(390, 900)),
   ]) {
     testWidgets('owner scope tap opens the exact installed app in $mode mode',
         (tester) async {
@@ -684,7 +687,7 @@ void main() {
                                     builder: (_) => AppVpnScopePage(
                                           client: client,
                                           profileId: owner.profileId,
-                                          initialSearchQuery: package,
+                                          initialHighlightPackage: package,
                                         ))),
                           )
                         ],
@@ -697,8 +700,8 @@ void main() {
       final manage = find.byKey(_manageKey);
       expect(
           find.text(language == AppLanguage.zh
-              ? '检查此应用的 VPN 范围'
-              : 'Check this app’s VPN scope'),
+              ? '在应用分流中定位此应用'
+              : 'Manage in App VPN scope'),
           findsOneWidget);
       expect(tester.getSize(manage).height, greaterThanOrEqualTo(48));
       expect(find.byKey(_routeKey), findsNothing);
@@ -707,7 +710,7 @@ void main() {
       expect(_sheet, findsNothing);
       final scope =
           tester.widget<AppVpnScopePage>(find.byType(AppVpnScopePage));
-      expect(scope.initialSearchQuery, 'org.browser.app');
+      expect(scope.initialHighlightPackage, _browser.packageName);
       expect(scope.profileId, owner.profileId);
       expect(
           tester
@@ -724,6 +727,130 @@ void main() {
               .widget<FilledButton>(find.byKey(const Key('app-scope-save')))
               .onPressed,
           isNull);
+      final exact = find.byKey(const Key('app-scope-org.browser.app'));
+      if (mode == 'all') {
+        expect(tester.widget<ListTile>(exact).shape,
+            isA<RoundedRectangleBorder>());
+        await tester.tap(find.text('Bypass VPN'));
+      } else {
+        expect(tester.widget<CheckboxListTile>(exact).shape,
+            isA<RoundedRectangleBorder>());
+        await tester.tap(exact);
+      }
+      await tester.pumpAndSettle();
+      expect(tester.widget<CheckboxListTile>(exact).value, isTrue);
+      expect(
+          tester
+              .widget<FilledButton>(find.byKey(const Key('app-scope-save')))
+              .onPressed,
+          isNotNull);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+  }
+
+  for (final (width, scale, split) in [
+    (390.0, 1.0, false),
+    (760.0, 1.3, true),
+    (900.0, 1.4, false)
+  ]) {
+    testWidgets(
+        'app filter and live detail at ${width}dp with text scale $scale',
+        (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = Size(width, 900);
+      addTearDown(tester.view.reset);
+      disableMotion(tester);
+      final owner = trafficOwner('7');
+      const lookalike = (
+        uid: 10424,
+        packageName: 'org.browser.app.beta',
+        label: 'Research Browser'
+      );
+      var bytes = 20000000;
+      await tester.pumpWidget(_panel(
+          AppLanguage.en,
+          scale,
+          Scaffold(
+              body: ListView(children: [
+            HomeTrafficOverview(
+                owner: owner,
+                minimumStateVersion: targetFixtureVersion,
+                liveWorkspace: true,
+                read: (_) async => _snapshot(owner, learned: true),
+                readLiveConnectionTelemetry: (_) async =>
+                    LiveConnectionTelemetrySnapshot(
+                      producerEpoch: _producer,
+                      capturedMs: bytes,
+                      owners: const {
+                        'activity-0': _browser,
+                        'activity-1': lookalike
+                      },
+                      connections: {
+                        'activity-0': (upload: 100000, download: bytes)
+                      },
+                    ),
+                onManageAppScope: (_) {},
+                onOpen: (_) {},
+                closeConnection: (_, __, ___) async =>
+                    LiveConnectionCloseResult.closed),
+          ]))));
+      await tester.pumpAndSettle();
+      final homeRow = _row('download.example:443');
+      await tester.ensureVisible(homeRow);
+      await tester.tap(homeRow);
+      await tester.pumpAndSettle();
+      expect(find.byKey(_detailKey), split ? findsOneWidget : findsNothing);
+      final detail = find.byType(HomeLineDetails);
+      expect(tester.widget<HomeLineDetails>(detail).inPane, split);
+      expect(tester.widget<HomeLineDetails>(detail).traffic?.download, bytes);
+      expect(
+          find.descendant(
+              of: detail, matching: find.text('Direct → Edge West')),
+          findsOneWidget);
+      expect(
+          find.descendant(
+              of: detail, matching: find.byType(HomeConnectionOwnerBadge)),
+          findsOneWidget);
+      if (split) {
+        final other = find.descendant(
+            of: _sheet,
+            matching: find.widgetWithText(ListTile, 'stream.example:443'));
+        expect(
+            tester.getRect(other).right, lessThan(tester.getRect(detail).left));
+        bytes += 1000000;
+        await tester.pump(const Duration(seconds: 8));
+        await tester.pumpAndSettle();
+        expect(tester.widget<HomeLineDetails>(detail).traffic?.download, bytes);
+      }
+      final filter = find.text('Filter by this app');
+      await tester.ensureVisible(filter);
+      await tester.tap(filter);
+      await tester.pumpAndSettle();
+      expect(_sheet, findsNothing);
+      final chip = find.byKey(const Key('live-connections-app-filter'));
+      expect(chip, findsOneWidget);
+      expect(_row('download.example:443'), findsOneWidget);
+      expect(_row('stream.example:443'), findsNothing);
+      final browse = find.byTooltip('Browse all observations');
+      await tester.ensureVisible(browse);
+      await tester.tap(browse);
+      await tester.pumpAndSettle();
+      expect(find.descendant(of: _sheet, matching: chip), findsOneWidget);
+      expect(
+          find.descendant(
+              of: _sheet,
+              matching: find.widgetWithText(ListTile, 'stream.example:443')),
+          findsNothing);
+      final clear = find.descendant(
+          of: _sheet, matching: find.byTooltip('Clear app filter'));
+      await tester.tap(clear);
+      await tester.pumpAndSettle();
+      expect(
+          find.descendant(
+              of: _sheet,
+              matching: find.widgetWithText(ListTile, 'stream.example:443')),
+          findsOneWidget);
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox.shrink());
     });
@@ -1134,6 +1261,83 @@ void main() {
     expect((reads, polls), (3, 3));
     await tester.pump(const Duration(seconds: 2));
     expect((reads, polls), (3, 4));
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets(
+      'session wins survive row rotation, count each reroute once and reset on a new producer',
+      (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(980, 900);
+    addTearDown(tester.view.reset);
+    disableMotion(tester);
+    final owner = trafficOwner('7');
+    final first = trafficSnapshot(owner, [
+      for (final name in ['rescue', 'learned', 'trial'])
+        (
+          host: '$name.example',
+          exit: 'DIRECT',
+          sent: 100,
+          received: 500,
+          concern: false,
+          probe: false
+        ),
+    ], rerouted: {
+      'rescue.example': const RuntimeRouteDecisionView(
+          originalAdapter: 'Exit A', reason: RuntimeRouteChangeReason.fallback),
+      'learned.example': const RuntimeRouteDecisionView(
+          originalAdapter: 'Exit B',
+          reason: RuntimeRouteChangeReason.transferComparison),
+      'trial.example': const RuntimeRouteDecisionView(
+          originalAdapter: 'Exit C', reason: RuntimeRouteChangeReason.trial),
+    });
+    var snapshot = first;
+    var producer = _producer;
+    var rate = 1250000, tick = 0;
+    await tester.pumpWidget(_panel(
+        AppLanguage.en,
+        1,
+        Scaffold(
+            body: ListView(children: [
+          HomeTrafficOverview(
+              owner: owner,
+              minimumStateVersion: targetFixtureVersion,
+              liveWorkspace: true,
+              read: (_) async => snapshot,
+              readLiveConnectionTelemetry: (_) async =>
+                  LiveConnectionTelemetrySnapshot(
+                      producerEpoch: producer,
+                      capturedMs: ++tick,
+                      throughput: (upBytesPerSec: 0, downBytesPerSec: rate))),
+        ]))));
+    await tester.pumpAndSettle();
+    final link = find.text('View all 2 routing wins ›');
+    await tester.ensureVisible(link);
+    await tester.tap(link);
+    await tester.pumpAndSettle();
+    final sheet = find.byType(BottomSheet);
+    Finder inside(String text) =>
+        find.descendant(of: sheet, matching: find.text(text));
+    expect(inside('Verified reroutes this session: 2'), findsOneWidget);
+    expect(inside('Peak measured download: 10.0 Mbps'), findsOneWidget);
+    expect(inside('Exit A → Direct'), findsOneWidget);
+    expect(inside('trial.example:443'), findsNothing);
+    expect(inside('First-packet fallback'), findsOneWidget);
+    snapshot = trafficSnapshot(owner, []);
+    rate = 10;
+    await tester.pump(const Duration(seconds: 8));
+    await tester.pumpAndSettle();
+    expect(inside('rescue.example:443'), findsOneWidget);
+    expect(inside('Peak measured download: 10.0 Mbps'), findsOneWidget);
+    snapshot = first;
+    await tester.pump(const Duration(seconds: 8));
+    await tester.pumpAndSettle();
+    expect(inside('Verified reroutes this session: 2'), findsOneWidget);
+    producer = 'rm1:${'e' * 32}:1';
+    await tester.pump(const Duration(seconds: 8));
+    await tester.pumpAndSettle();
+    expect(inside('rescue.example:443'), findsNothing);
+    expect(inside('No verified observations'), findsOneWidget);
     await tester.pumpWidget(const SizedBox.shrink());
   });
 

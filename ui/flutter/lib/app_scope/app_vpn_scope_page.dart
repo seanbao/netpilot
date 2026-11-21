@@ -20,6 +20,7 @@ class AppVpnScopePage extends StatefulWidget {
       required this.client,
       required this.profileId,
       this.initialSearchQuery,
+      this.initialHighlightPackage,
       this.loadAppIcon,
       this.readLockdownEnabled,
       this.onSaved,
@@ -28,6 +29,7 @@ class AppVpnScopePage extends StatefulWidget {
   final DailyUseClientPort client;
   final String profileId;
   final String? initialSearchQuery;
+  final String? initialHighlightPackage;
   final AppLauncherIconLoader? loadAppIcon;
   final Future<bool?> Function()? readLockdownEnabled;
   final Future<void> Function(RuntimeMutationCommit)? onSaved;
@@ -53,8 +55,11 @@ class _AppVpnScopePageState extends State<AppVpnScopePage>
   Map<String, int> _labelCounts = const {};
   final Set<String> _selected = {};
   String _mode = 'all';
-  late final _search =
-      TextEditingController(text: widget.initialSearchQuery?.trim());
+  String get _initialQuery =>
+      widget.initialHighlightPackage?.trim() ??
+      widget.initialSearchQuery?.trim() ??
+      '';
+  late final _search = TextEditingController(text: _initialQuery);
   bool _selectedFirst = false;
   bool? _systemApps;
   bool _loading = true;
@@ -434,13 +439,17 @@ class _AppVpnScopePageState extends State<AppVpnScopePage>
       for (final entry in _apps)
         if ((_systemApps == null || entry.app.isSystem == _systemApps) &&
             (exactPackage
-                ? entry.package == query
+                ? (widget.initialHighlightPackage == null
+                    ? entry.package == query
+                    : entry.app.packageName == _initialQuery)
                 : entry.label.contains(query) || entry.package.contains(query)))
           entry.app,
       if (_systemApps == null)
         for (final name in missing)
           if (exactPackage
-              ? name.toLowerCase() == query
+              ? (widget.initialHighlightPackage == null
+                  ? name.toLowerCase() == query
+                  : name == _initialQuery)
               : name.toLowerCase().contains(query))
             InstalledAppView(packageName: name, label: ''),
     ];
@@ -469,7 +478,7 @@ class _AppVpnScopePageState extends State<AppVpnScopePage>
   @override
   Widget build(BuildContext context) {
     final query = _search.text.trim().toLowerCase();
-    final initialQuery = widget.initialSearchQuery?.trim().toLowerCase() ?? '';
+    final initialQuery = _initialQuery.toLowerCase();
     final openedForApp = initialQuery.isNotEmpty;
     final showAppList = _baseline != null && (_mode != 'all' || openedForApp);
     _updateVisibleApps(query,
@@ -633,6 +642,22 @@ class _AppVpnScopePageState extends State<AppVpnScopePage>
                                             final app = visible[index];
                                             final label = app.label.trim();
                                             final package = app.packageName;
+                                            final highlighted = package ==
+                                                    widget
+                                                        .initialHighlightPackage
+                                                        ?.trim() &&
+                                                _installedPackages
+                                                    .contains(package);
+                                            final outline = highlighted
+                                                ? RoundedRectangleBorder(
+                                                    side: const BorderSide(
+                                                        color: NetPilotTheme
+                                                            .brand),
+                                                    borderRadius:
+                                                        BorderRadius.circular(
+                                                            NetPilotRadii
+                                                                .control))
+                                                : null;
                                             final icon = AppLauncherIcon(
                                               packageName: _installedPackages
                                                       .contains(package)
@@ -642,11 +667,34 @@ class _AppVpnScopePageState extends State<AppVpnScopePage>
                                             );
                                             if (_mode == 'all') {
                                               return ListTile(
+                                                shape: outline,
                                                 key: ValueKey(
                                                     'app-scope-$package'),
                                                 minTileHeight: NetPilotLayout
                                                     .minimumTouchTarget,
                                                 leading: icon,
+                                                trailing: highlighted
+                                                    ? TextButton(
+                                                        onPressed:
+                                                            _editingBlocked
+                                                                ? null
+                                                                : () =>
+                                                                    setState(
+                                                                        () {
+                                                                      _mode =
+                                                                          'exclude';
+                                                                      _selected
+                                                                        ..clear()
+                                                                        ..add(
+                                                                            package);
+                                                                      _selectedRevision++;
+                                                                      _saved =
+                                                                          false;
+                                                                    }),
+                                                        child: Text(text(
+                                                            '绕过 VPN',
+                                                            'Bypass VPN')))
+                                                    : null,
                                                 title: Text(label.isEmpty
                                                     ? package
                                                     : label),
@@ -665,6 +713,7 @@ class _AppVpnScopePageState extends State<AppVpnScopePage>
                                                         .toLowerCase()
                                                         .contains(query);
                                             return CheckboxListTile(
+                                              shape: outline,
                                               key: ValueKey(
                                                   'app-scope-${app.packageName}'),
                                               dense: true,

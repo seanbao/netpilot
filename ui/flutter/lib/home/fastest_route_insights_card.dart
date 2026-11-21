@@ -4,204 +4,69 @@ import 'package:flutter/material.dart';
 
 import '../activity/target_evidence_presentation.dart';
 import '../app_strings.dart';
-import '../bridge/control_v1_enhancement_target_cache.dart';
-import '../bridge/gen/netpilot/v1/control.pb.dart' as pb;
 import '../bridge/target_evidence_models.dart';
 import '../design/experience_components.dart';
 import '../design/netpilot_haptics.dart';
 import '../diagnostics/value_formatters.dart';
+import 'fastest_route_observations.dart';
+import 'home_network_inspector.dart';
+import 'home_session_routing_wins.dart';
 
-enum FastestRouteObservationKind { tlsHello, learned }
-
-typedef FastestRouteObservation = ({
-  TargetIdentityView target,
-  FastestRouteObservationKind kind,
-  bool? direct,
-  String? exit,
-  int? tlsElapsedUs,
-  bool? backupWon,
-  int? downloadBytesPerSec,
-});
-
-bool currentFastestRoutePermission(pb.EnhancementGrantSlot slot,
-        pb.ReadEnhancementGrantsResponse desired, int now) =>
-    slot.desiredState == 'active' &&
-    slot.record.origin == 'explicit_review_confirm' &&
-    slot.record.source.profileId == desired.profileId &&
-    slot.record.source.configurationRevision == desired.configurationRevision &&
-    (slot.record.expiresAtUnixMs.toInt() == 0 ||
-        slot.record.expiresAtUnixMs.toInt() > now);
-
-/// Surface at most one recent win of each kind from the current cache scope.
-/// A comparison without a matching native selection is only a prediction.
-List<({FastestRouteObservation observation, int until})>
-    latestFastestRouteInsights(
-  EnhancementTargetCachePage page,
-  pb.ReadEnhancementGrantsResponse desired, {
-  required String owner,
-  required String artifact,
-  required int now,
-  String? network,
-}) {
-  if (owner.isEmpty ||
-      artifact.isEmpty ||
-      !page.freshAt(now) ||
-      page.facts.profileId != desired.profileId ||
-      page.facts.sourceStateVersion.lineage !=
-          desired.sourceStateVersion.lineage) {
-    return const [];
-  }
-  final granted = {
-    for (final slot in desired.slots)
-      if (currentFastestRoutePermission(slot, desired, now))
-        slot.record.identitySha256: slot,
-  };
-  ({FastestRouteObservation observation, int at, int until})? raceWin,
-      learnedWin;
-  for (final entry in page.facts.entries) {
-    final source = entry.source;
-    final slot = granted[source.recordSha256];
-    final entryUntil = entry.validUntilUnixMs.toInt();
-    if (slot == null ||
-        entryUntil <= now ||
-        source.scopeSha256 != slot.scopeSha256 ||
-        source.configurationRevision != desired.configurationRevision ||
-        source.publication.ownerEpoch != owner ||
-        source.publication.artifactSha256 != artifact ||
-        (network != null && source.networkContextId != network)) {
-      continue;
-    }
-    final until = [
-      entryUntil,
-      page.readUnixMs + enhancementCacheSnapshotTtlMs,
-      if (slot.record.expiresAtUnixMs.toInt() > 0)
-        slot.record.expiresAtUnixMs.toInt(),
-    ].reduce((a, b) => a < b ? a : b);
-    final race = entry.lastTlsHelloRace;
-    final raceAt = race.observedAtUnixMs.toInt();
-    final tlsUs = race.clientHelloToServerHelloUs.toInt();
-    final winner = race.winnerCandidateIdentity;
-    if (entry.hasLastTlsHelloRace() &&
-        entry.target.protocol == 'tcp' &&
-        winner.isNotEmpty &&
-        (winner == race.primaryCandidateIdentity ||
-            winner == race.secondaryCandidateIdentity) &&
-        tlsUs > 0 &&
-        raceAt <= page.readUnixMs &&
-        raceAt > (raceWin?.at ?? 0)) {
-      // Each path can have a separate record at several evidence levels.
-      final types = {
-        for (final record in entry.paths)
-          if (record.candidateIdentity == winner) record.path.type,
-      };
-      final adopted = entry.transfer.adoptions
-          .where((adoption) =>
-              adoption.attemptId == race.winnerAttemptId &&
-              adoption.candidateIdentity == winner &&
-              adoption.stage != 'adapter_error')
-          .firstOrNull;
-      final path = entry.transfer.paths
-          .where((path) => path.candidateIdentity == winner)
-          .singleOrNull;
-      final direct = switch (types.singleOrNull) {
-        'direct' => true,
-        'node' => false,
-        _ => switch (path?.direction) {
-            'direct' => true,
-            'proxy' => false,
-            _ => null,
-          },
-      };
-      raceWin = (
-        at: raceAt,
-        until: until,
-        observation: (
-          kind: FastestRouteObservationKind.tlsHello,
-          target: enhancementCacheTargetView(entry.target),
-          direct: direct,
-          exit: adopted?.adapterChain.firstOrNull ??
-              (path?.consistentIdentity == true
-                  ? path?.adapterChain.firstOrNull
-                  : null),
-          tlsElapsedUs: tlsUs,
-          backupWon: winner == race.secondaryCandidateIdentity,
-          downloadBytesPerSec: null,
-        )
-      );
-    }
-
-    final transfer = entry.transfer;
-    final transferUntil = transfer.validUntilUnixMs.toInt();
-    if (!entry.hasTransfer() ||
-        transfer.state != 'comparison_ready' ||
-        transfer.comparisonIdentitySha256.isEmpty ||
-        !transfer.current.sourceCurrent ||
-        !transfer.current.permissionCurrent ||
-        !transfer.current.receiptCustodyCurrent ||
-        transferUntil <= now) {
-      continue;
-    }
-    for (final adoption in transfer.adoptions) {
-      final selection = adoption.selection;
-      final at = adoption.observedAtUnixMs.toInt();
-      if (at <= (learnedWin?.at ?? 0) ||
-          at > page.readUnixMs ||
-          at < transfer.createdAtUnixMs.toInt() ||
-          selection.rankBasis != 'target_transfer_preferred' ||
-          selection.actualAttemptLane != 'rank_selected' ||
-          selection.comparisonIdentitySha256 !=
-              transfer.comparisonIdentitySha256 ||
-          selection.selectedCandidateIdentity != adoption.candidateIdentity ||
-          !const {
-            'adapter_return',
-            'transport_opened',
-            'transport_progress',
-            'transport_closed'
-          }.contains(adoption.stage)) {
-        continue;
-      }
-      final path = transfer.paths
-          .where((path) => path.candidateIdentity == adoption.candidateIdentity)
-          .singleOrNull;
-      if (path == null || !const {'direct', 'proxy'}.contains(path.direction)) {
-        continue;
-      }
-      final lower = path.lowerBytesPerSecond.toInt();
-      learnedWin = (
-        at: at,
-        until: transferUntil < until ? transferUntil : until,
-        observation: (
-          kind: FastestRouteObservationKind.learned,
-          target: enhancementCacheTargetView(entry.target),
-          direct: path.direction == 'direct',
-          exit: adoption.adapterChain.firstOrNull,
-          tlsElapsedUs: null,
-          backupWon: null,
-          downloadBytesPerSec: lower > 0 ? lower : null,
-        )
-      );
-    }
-  }
-  return [
-    if (raceWin != null)
-      (observation: raceWin.observation, until: raceWin.until),
-    if (learnedWin != null)
-      (observation: learnedWin.observation, until: learnedWin.until),
-  ];
-}
+export 'fastest_route_observations.dart';
 
 typedef ClearTargetMemory = Future<bool> Function(TargetIdentityView target);
 
 class FastestRouteInsightsCard extends StatefulWidget {
-  const FastestRouteInsightsCard(
-      {super.key,
-      required this.observations,
-      this.onInspectTarget,
-      this.onClearTargetMemory});
+  const FastestRouteInsightsCard({
+    super.key,
+    required this.observations,
+    this.reroutes,
+    this.peakDownloadBps,
+    this.linkOnly = false,
+    this.onInspectTarget,
+    this.onClearTargetMemory,
+    this.onInspectionChanged,
+  });
 
   final List<FastestRouteObservation> observations;
+  final int? reroutes, peakDownloadBps;
+  final bool linkOnly;
   final ValueChanged<TargetIdentityView>? onInspectTarget;
   final ClearTargetMemory? onClearTargetMemory;
+  final ValueChanged<bool>? onInspectionChanged;
+
+  static FastestRouteInsightsCard? forSession(
+    HomeSessionRoutingWins wins, {
+    required String? producer,
+    bool compactHome = false,
+    bool hasRetainedReroutes = false,
+    bool linkOnly = false,
+    ValueChanged<TargetIdentityView>? onInspectTarget,
+    ClearTargetMemory? onClearTargetMemory,
+    ValueChanged<bool>? onInspectionChanged,
+  }) {
+    if (!wins.matchesProducer(producer) || wins.recent.isEmpty) return null;
+    // The compact status strip already exposes a lone unmeasured fallback.
+    if (compactHome &&
+        hasRetainedReroutes &&
+        (producer == null ||
+            wins.reroutes == 1 &&
+                wins.recent.first.kind ==
+                    FastestRouteObservationKind.fallback &&
+                wins.peakDownloadBps == 0)) {
+      return null;
+    }
+    return FastestRouteInsightsCard(
+      key: ValueKey((wins, producer)),
+      observations: wins.recent,
+      reroutes: wins.reroutes,
+      peakDownloadBps: wins.peakDownloadBps,
+      linkOnly: linkOnly,
+      onInspectTarget: onInspectTarget,
+      onClearTargetMemory: onClearTargetMemory,
+      onInspectionChanged: onInspectionChanged,
+    );
+  }
 
   @override
   State<FastestRouteInsightsCard> createState() =>
@@ -209,112 +74,258 @@ class FastestRouteInsightsCard extends StatefulWidget {
 }
 
 class _FastestRouteInsightsCardState extends State<FastestRouteInsightsCard> {
+  final _revision = ValueNotifier(0);
+  bool _sheetOpen = false;
   TargetIdentityView? _pending;
-  final _cleared = <TargetIdentityView>{};
+  final _cleared = <TargetIdentityView, int>{};
+  List<FastestRouteObservation> get _visible => widget.observations
+      .where((win) =>
+          win.kind != FastestRouteObservationKind.tlsHello ||
+          (win.tlsElapsedUs ?? 0) > 0)
+      .take(fastestRouteObservationLimit)
+      .toList(growable: false);
 
   @override
   void didUpdateWidget(FastestRouteInsightsCard oldWidget) {
     super.didUpdateWidget(oldWidget);
-    _cleared.retainAll(widget.observations.map((item) => item.target));
-  }
-
-  Future<void> _reset(
-      TargetIdentityView target, ClearTargetMemory clear) async {
-    if (_pending != null || _cleared.contains(target)) return;
-    final messenger = ScaffoldMessenger.maybeOf(context);
-    final zh = context.t.isZh;
-    setState(() => _pending = target);
-    unawaited(const NetPilotHaptics().selection());
-    var cleared = false;
-    try {
-      cleared = await clear(target);
-    } catch (_) {
-      // The durable target operation retains any unconfirmed receipt.
-    }
-    if (mounted) {
-      setState(() {
-        _pending = null;
-        if (cleared) _cleared.add(target);
+    _cleared.removeWhere((target, at) =>
+        !widget.observations.any((w) => w.target == target) ||
+        widget.observations.any((w) => w.target == target && w.at > at));
+    if (_sheetOpen) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && _sheetOpen) _revision.value++;
       });
     }
-    if (messenger?.mounted != true) return;
-    final message = cleared
-        ? (zh ? '测速记忆已重置' : 'Route memory reset')
-        : (zh ? '未能确认测速记忆已重置' : 'Could not confirm the memory reset');
-    messenger!
-      ..hideCurrentSnackBar()
-      ..showSnackBar(SnackBar(content: Text(message)));
+  }
+
+  @override
+  void dispose() {
+    // The modal can outlive its originating session or grant.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _revision.value++;
+      _revision.dispose();
+    });
+    super.dispose();
+  }
+
+  Future<void> _reset(BuildContext anchor, TargetIdentityView target) async {
+    if (_pending != null || _cleared.containsKey(target)) return;
+    final messenger = ScaffoldMessenger.maybeOf(anchor);
+    final zh = anchor.t.isZh;
+    final inspection = _sheetOpen ? null : widget.onInspectionChanged;
+    setState(() => _pending = target);
+    _revision.value++;
+    inspection?.call(true);
+    try {
+      final confirmed = await showDialog<bool>(
+        context: anchor,
+        builder: (context) => AlertDialog(
+          scrollable: true,
+          title:
+              Text(zh ? '清除该目标记忆？' : 'Clear this destination’s route memory?'),
+          content: Text(targetEndpoint(target)),
+          actions: [
+            TextButton(
+                onPressed: () => Navigator.pop(context, false),
+                child: Text(zh ? '取消' : 'Cancel')),
+            FilledButton(
+                key: const Key('routing-win-confirm-reset'),
+                onPressed: () => Navigator.pop(context, true),
+                child: Text(zh ? '清除记忆' : 'Clear memory')),
+          ],
+        ),
+      );
+      if (confirmed != true || !mounted) return;
+      final clear = widget.onClearTargetMemory;
+      final latest = _visible.where((w) => w.target == target).firstOrNull;
+      if (clear == null || latest == null) return;
+      unawaited(const NetPilotHaptics().selection());
+      var cleared = false;
+      try {
+        cleared = await clear(target);
+      } catch (_) {
+        // A failed or unconfirmed receipt leaves the action available to retry.
+      }
+      if (mounted && cleared) _cleared[target] = latest.at;
+      if (messenger?.mounted != true) return;
+      final message = cleared
+          ? (zh ? '测速记忆已重置' : 'Route memory reset')
+          : (zh ? '未能确认测速记忆已重置' : 'Could not confirm the memory reset');
+      messenger!
+        ..hideCurrentSnackBar()
+        ..showSnackBar(SnackBar(content: Text(message)));
+    } finally {
+      if (mounted) {
+        setState(() => _pending = null);
+        _revision.value++;
+      }
+      inspection?.call(false);
+    }
+  }
+
+  String _reason(FastestRouteObservationKind kind, bool zh) => switch (kind) {
+        FastestRouteObservationKind.tlsHello =>
+          zh ? '冷启动竞速' : 'Cold-start race',
+        FastestRouteObservationKind.learned => zh ? '速度学习' : 'Speed learning',
+        FastestRouteObservationKind.fallback =>
+          zh ? '首包回退' : 'First-packet fallback',
+      };
+
+  String _routeName(String? name, bool zh) {
+    if (name == null || name.isEmpty) return zh ? '未记录' : 'Unrecorded';
+    return name.toUpperCase() == 'DIRECT' ? (zh ? '直连' : 'Direct') : name;
+  }
+
+  Widget _row(BuildContext context, FastestRouteObservation win,
+      {bool expanded = false}) {
+    final zh = context.t.isZh;
+    String text(String chinese, String english) => zh ? chinese : english;
+    final style = Theme.of(context).textTheme;
+    final inspect = widget.onInspectTarget;
+    final clear = widget.onClearTargetMemory;
+    final actionStyle = TextButton.styleFrom(
+        minimumSize: const Size(48, 48), visualDensity: VisualDensity.standard);
+    final chosen = win.exit ?? (win.direct == true ? 'DIRECT' : null);
+    return Padding(
+      padding: const EdgeInsets.only(top: 6),
+      child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          spacing: 2,
+          children: [
+            Text(targetEndpoint(win.target), style: style.labelLarge),
+            if (expanded || win.original?.isNotEmpty == true)
+              Wrap(
+                  spacing: 8,
+                  runSpacing: 4,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    ExperienceStatusPill(
+                        label: _reason(win.kind, zh),
+                        tone: ExperienceTone.action),
+                    Text(
+                        '${_routeName(win.original, zh)} → ${_routeName(chosen, zh)}',
+                        style: style.labelLarge),
+                  ]),
+            Text(_summary(win, text), style: style.bodySmall),
+            Wrap(spacing: 4, children: [
+              if (inspect != null)
+                TextButton.icon(
+                  style: actionStyle,
+                  onPressed: () {
+                    if (expanded) Navigator.pop(context);
+                    inspect(win.target);
+                  },
+                  icon: const Icon(Icons.arrow_forward_rounded, size: 16),
+                  label: Text(text('查看目标详情', 'Inspect destination')),
+                ),
+              if (clear != null &&
+                  win.target.value.isNotEmpty &&
+                  win.target.port > 0)
+                if (!_cleared.containsKey(win.target))
+                  TextButton.icon(
+                    style: actionStyle,
+                    onPressed: _pending == null
+                        ? () => _reset(context, win.target)
+                        : null,
+                    icon: const Icon(Icons.restart_alt_rounded, size: 18),
+                    label: Text(expanded
+                        ? text('清除该目标记忆', 'Clear target memory')
+                        : text('重置测速', 'Reset memory')),
+                  )
+                else if (expanded)
+                  Text(text('测速记忆已重置', 'Route memory reset')),
+            ]),
+          ]),
+    );
+  }
+
+  Future<void> _showAll() async {
+    if (_sheetOpen) return;
+    final inspection = widget.onInspectionChanged;
+    _sheetOpen = true;
+    inspection?.call(true);
+    try {
+      await showHomeNetworkInspectionSheet<void>(
+        context,
+        constraints: const BoxConstraints(maxWidth: 760),
+        builder: (context) => ListenableBuilder(
+            listenable: _revision,
+            builder: (context, _) {
+              final zh = context.t.isZh;
+              final rows =
+                  mounted ? _visible : const <FastestRouteObservation>[];
+              final count = mounted ? widget.reroutes : null;
+              var peak = mounted ? widget.peakDownloadBps ?? 0 : 0;
+              for (final row in rows) {
+                final measured = (row.peakDownloadBytesPerSec ??
+                        row.downloadBytesPerSec ??
+                        0) *
+                    8;
+                if (measured > peak) peak = measured;
+              }
+              return SafeArea(
+                  top: false,
+                  child: SizedBox(
+                    height: MediaQuery.sizeOf(context).height * .72,
+                    child: ListView(
+                        padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
+                        children: [
+                          HomeNetworkInspectionHeader(
+                            icon: Icons.insights_rounded,
+                            title: zh ? '本次优选战绩' : 'Routing wins this session',
+                            closeLabel: zh ? '关闭优选战绩' : 'Close routing wins',
+                          ),
+                          if (count != null)
+                            Text(zh
+                                ? '本次已观测换线 $count 次'
+                                : 'Verified reroutes this session: $count'),
+                          if (peak > 0)
+                            Text(zh
+                                ? '最高实测下载速率 ${formatThroughputBps(peak)}'
+                                : 'Peak measured download: ${formatThroughputBps(peak)}'),
+                          if (rows.isEmpty)
+                            Text(zh ? '暂无已验证记录' : 'No verified observations'),
+                          for (final row in rows) ...[
+                            const Divider(),
+                            _row(context, row, expanded: true),
+                          ],
+                        ]),
+                  ));
+            }),
+      );
+    } finally {
+      _sheetOpen = false;
+      inspection?.call(false);
+    }
   }
 
   @override
   Widget build(BuildContext context) {
-    final visible = widget.observations
-        .where((win) =>
-            win.kind != FastestRouteObservationKind.tlsHello ||
-            (win.tlsElapsedUs ?? 0) > 0)
-        .toList(growable: false);
+    final visible = _visible;
     if (visible.isEmpty) return const SizedBox.shrink();
-    final t = context.t;
-    String text(String zh, String en) => t.isZh ? zh : en;
-    final theme = Theme.of(context);
-    final inspect = widget.onInspectTarget;
-    final clear = widget.onClearTargetMemory;
-
+    final zh = context.t.isZh;
+    final count = visible.length;
+    final link = TextButton(
+      key: const Key('routing-wins-view-all'),
+      onPressed: _showAll,
+      child:
+          Text(zh ? '查看全部 $count 条优选战绩 ›' : 'View all $count routing wins ›'),
+    );
+    if (widget.linkOnly) return link;
     return ExperienceSection(
       tone: ExperienceTone.action,
       padding: const EdgeInsets.fromLTRB(12, 8, 12, 6),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Semantics(
-              header: true,
-              child: Text(text('极速选路洞察', 'Fastest-route insights'),
-                  style: theme.textTheme.titleSmall)),
-          for (final (index, win) in visible.indexed) ...[
-            if (index > 0) const Divider(height: 10),
-            Padding(
-              padding: const EdgeInsets.only(top: 6),
-              child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  spacing: 2,
-                  children: [
-                    Text(targetEndpoint(win.target),
-                        style: theme.textTheme.labelLarge),
-                    Text(_summary(win, text), style: theme.textTheme.bodySmall),
-                    Wrap(spacing: 4, children: [
-                      if (inspect != null)
-                        TextButton.icon(
-                          onPressed: () => inspect(win.target),
-                          icon:
-                              const Icon(Icons.arrow_forward_rounded, size: 16),
-                          label: Text(text('查看目标详情', 'Inspect destination')),
-                          style: TextButton.styleFrom(
-                            minimumSize: const Size(48, 48),
-                            visualDensity: VisualDensity.standard,
-                          ),
-                        ),
-                      if (clear != null &&
-                          win.kind == FastestRouteObservationKind.learned &&
-                          win.target.value.isNotEmpty &&
-                          win.target.port > 0 &&
-                          !_cleared.contains(win.target))
-                        TextButton.icon(
-                          onPressed: _pending != null
-                              ? null
-                              : () => _reset(win.target, clear),
-                          icon: const Icon(Icons.restart_alt_rounded, size: 18),
-                          label: Text(text('重置测速', 'Reset memory')),
-                          style: TextButton.styleFrom(
-                            minimumSize: const Size(48, 48),
-                            visualDensity: VisualDensity.standard,
-                          ),
-                        ),
-                    ]),
-                  ]),
-            ),
-          ],
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Semantics(
+            header: true,
+            child: Text(zh ? '极速选路洞察' : 'Fastest-route insights',
+                style: Theme.of(context).textTheme.titleSmall)),
+        for (final (index, win) in visible.take(2).indexed) ...[
+          if (index > 0) const Divider(height: 10),
+          _row(context, win),
         ],
-      ),
+        if (count > 2 || (widget.reroutes ?? 0) > 0) link,
+      ]),
     );
   }
 
@@ -330,7 +341,8 @@ class _FastestRouteInsightsCardState extends State<FastestRouteInsightsCard> {
       (false, _, null) => text('代理线路', 'a proxy route'),
       (null, final exit?, _) when exit.isNotEmpty => exit,
       (null, _, true) => text('备用线路', 'The backup route'),
-      _ => text('首选线路', 'The primary route'),
+      (null, _, false) => text('首选线路', 'The primary route'),
+      _ => text('未记录出口', 'an unrecorded exit'),
     };
     final tlsElapsedUs = win.tlsElapsedUs;
     if (win.kind == FastestRouteObservationKind.tlsHello &&
@@ -340,8 +352,9 @@ class _FastestRouteInsightsCardState extends State<FastestRouteInsightsCard> {
           '$route won the TLS ClientHello race. ServerHello arrived in $elapsed ms.');
     }
     final bytes = win.downloadBytesPerSec;
-    final reason =
-        text('根据下载记录选用 $route。', 'Download measurements favored $route.');
+    final reason = win.kind == FastestRouteObservationKind.fallback
+        ? text('首包回退后选用 $route。', 'First-packet fallback used $route.')
+        : text('根据下载记录选用 $route。', 'Download measurements favored $route.');
     if (bytes == null) return reason;
     final rate = formatThroughputBps(bytes * 8);
     return '$reason ${text('实测速率 $rate。', 'Measured $rate.')}';

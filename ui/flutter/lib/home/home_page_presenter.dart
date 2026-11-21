@@ -443,7 +443,8 @@ class HomePagePresenter {
             localOperationInProgress: localOperationInProgress,
             compact: compact);
 
-    void openAppScope({String? initialSearchQuery}) {
+    void openAppScope(
+        {String? initialSearchQuery, String? initialHighlightPackage}) {
       final client = controller.dailyUseClient;
       final latest = controller.state;
       if (!context.mounted ||
@@ -454,7 +455,8 @@ class HomePagePresenter {
           latest.operation.busy ||
           latest.tunnelMutationBlocked ||
           latest.profileEditor.hasUnsavedChanges ||
-          (initialSearchQuery != null && !currentLiveScope())) {
+          ((initialSearchQuery != null || initialHighlightPackage != null) &&
+              !currentLiveScope())) {
         return;
       }
       Navigator.of(context).push<void>(MaterialPageRoute(
@@ -462,6 +464,7 @@ class HomePagePresenter {
           client: client,
           profileId: profile.id,
           initialSearchQuery: initialSearchQuery,
+          initialHighlightPackage: initialHighlightPackage,
           loadAppIcon: controller.androidInspections?.loadInstalledAppIcon,
           readLockdownEnabled:
               controller.androidInspections?.readVpnLockdownEnabled,
@@ -913,7 +916,8 @@ class HomePagePresenter {
                         controller.dailyUseClient != null &&
                         !interactionsBlocked &&
                         !state.profileEditor.hasUnsavedChanges
-                    ? (package) => openAppScope(initialSearchQuery: package)
+                    ? (package) =>
+                        openAppScope(initialHighlightPackage: package)
                     : null,
                 onOpen: openTarget,
                 onOpenWorkspaceTarget: openTarget != null &&

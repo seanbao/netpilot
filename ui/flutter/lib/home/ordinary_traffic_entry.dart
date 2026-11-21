@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import '../app_strings.dart';
 import '../bridge/control_v1_enhancement_grants.dart';
@@ -112,18 +113,21 @@ class OrdinaryTrafficEntry extends StatefulWidget {
 class _OrdinaryTrafficEntryState extends State<OrdinaryTrafficEntry> {
   int readId = 0;
   bool visible = false, loading = false;
+  bool _inspectingWins = false;
   bool scopeReadFailed = false;
   Timer? refresh;
   pb.ReadEnhancementGrantsResponse? desired;
+  pb.ReadEnhancementGrantsResponse? _historyGrants;
   ({String target, String direction, int at, int until})? adoption;
-  List<({FastestRouteObservation observation, int until})> insights = const [];
+  List<VerifiedRouteInsight> insights = const [];
+  final _peaksByGrant = <String, int>{};
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    final v = ModalRoute.isCurrentOf(context) ?? true;
+    final v = (ModalRoute.isCurrentOf(context) ?? true) || _inspectingWins;
     if (v != visible) {
       visible = v;
-      _restart();
+      _restart(keepHistory: true);
     }
   }
 
@@ -160,15 +164,21 @@ class _OrdinaryTrafficEntryState extends State<OrdinaryTrafficEntry> {
     }
   }
 
-  void _restart() {
+  void _restart({bool keepHistory = false}) {
     readId++;
     loading = false;
     scopeReadFailed = false;
     desired = null;
     adoption = null;
-    insights = const [];
+    if (!keepHistory) _forgetWins();
     refresh?.cancel();
     if (visible && !widget.safetyFences) unawaited(_read());
+  }
+
+  void _forgetWins() {
+    _historyGrants = null;
+    insights = const [];
+    _peaksByGrant.clear();
   }
 
   Future<void> _read() async {
@@ -183,21 +193,36 @@ class _OrdinaryTrafficEntryState extends State<OrdinaryTrafficEntry> {
         setState(() {
           desired = null;
           adoption = null;
-          insights = const [];
+          _forgetWins();
           scopeReadFailed = true;
         });
         return;
       }
+      final now = DateTime.now().millisecondsSinceEpoch;
       setState(() {
-        if (desired != d) {
+        final previous = _historyGrants;
+        if (previous != d) {
+          final oldSlots = previous != null &&
+                  previous.sourceStateVersion.lineage ==
+                      d.sourceStateVersion.lineage
+              ? previous.slots.toSet()
+              : const <pb.EnhancementGrantSlot>{};
+          final retained = {
+            for (final slot in d.slots)
+              if (oldSlots.contains(slot) &&
+                  currentFastestRoutePermission(slot, d, now))
+                slot.record.identitySha256,
+          };
+          _peaksByGrant.removeWhere((grant, _) => !retained.contains(grant));
+          insights =
+              insights.where((win) => retained.contains(win.grant)).toList();
           adoption = null;
-          insights = const [];
         }
+        _historyGrants = d;
         desired = d;
         scopeReadFailed = false;
       });
       final cache = widget.cache;
-      final now = DateTime.now().millisecondsSinceEpoch;
       final readInsights = widget.onInspectTarget != null &&
           d.slots.any((s) => currentFastestRoutePermission(s, d, now));
       if (widget.connected &&
@@ -206,34 +231,75 @@ class _OrdinaryTrafficEntryState extends State<OrdinaryTrafficEntry> {
           cache != null &&
           (readInsights ||
               d.slots.any((s) => currentOrdinaryPermission(s, d, now)))) {
-        final p = await cache.read(widget.profileId, limit: 16);
+        final first = await cache.read(widget.profileId, limit: 8);
         if (!mounted || id != readId) return;
+        final pages = [first];
+        while (readInsights && pages.last.facts.nextPageToken.isNotEmpty) {
+          final previous = pages.last;
+          final next = await cache.next(previous);
+          if (!mounted || id != readId) return;
+          if (!next.continues(previous) || next.offset <= previous.offset) {
+            throw const FormatException(
+                'Routing insight snapshot changed while reading');
+          }
+          pages.add(next);
+        }
         final now = DateTime.now().millisecondsSinceEpoch;
         setState(() {
-          adoption = latestDailyAdoption(p, d,
-              owner: widget.owner,
-              artifact: widget.artifact,
-              network: widget.network,
-              now: now);
-          insights = readInsights
-              ? latestFastestRouteInsights(p, d,
-                  owner: widget.owner,
-                  artifact: widget.artifact,
-                  network: widget.network,
-                  now: now)
-              : const [];
+          adoption = null;
+          for (final page in pages) {
+            final observed = latestDailyAdoption(page, d,
+                owner: widget.owner,
+                artifact: widget.artifact,
+                network: widget.network,
+                now: now);
+            if (observed != null && observed.at > (adoption?.at ?? 0)) {
+              adoption = observed;
+            }
+          }
+          if (readInsights &&
+              first.readUnixMs <= now &&
+              first.facts.profileId == d.profileId &&
+              first.facts.sourceStateVersion.lineage ==
+                  d.sourceStateVersion.lineage) {
+            final batch = fastestRouteInsightsForPages(pages, d,
+                owner: widget.owner,
+                artifact: widget.artifact,
+                network: widget.network,
+                now: now);
+            for (final peak in batch.peaksByGrant.entries) {
+              _peaksByGrant[peak.key] =
+                  math.max(peak.value, _peaksByGrant[peak.key] ?? 0);
+            }
+            // Keep witnessed attempts after their cache entry expires.
+            final byAttempt = {
+              for (final old in insights) old.observation.identity: old
+            };
+            for (final next in batch.recent) {
+              final old = byAttempt[next.observation.identity];
+              if (old == null || next.observation.at >= old.observation.at) {
+                byAttempt[next.observation.identity] = next;
+              }
+            }
+            final merged = byAttempt.values.toList()
+              ..sort((a, b) =>
+                  recentRoutingWinsFirst(a.observation, b.observation));
+            insights = merged.take(fastestRouteObservationLimit).toList();
+          } else {
+            _forgetWins();
+          }
         });
       } else {
         setState(() {
           adoption = null;
-          insights = const [];
+          _forgetWins();
         });
       }
     } catch (_) {
       if (mounted && id == readId) {
         setState(() {
           adoption = null;
-          insights = const [];
+          _forgetWins();
           scopeReadFailed = true;
         });
       }
@@ -535,15 +601,25 @@ class _OrdinaryTrafficEntryState extends State<OrdinaryTrafficEntry> {
             trailing: const Icon(Icons.chevron_right_rounded, size: 19),
             onTap: widget.onOpen));
     final now = DateTime.now().millisecondsSinceEpoch;
+    final grants = {
+      if (d != null)
+        for (final slot in d.slots)
+          if (currentFastestRoutePermission(slot, d, now))
+            slot.record.identitySha256,
+    };
     final observations = [
       for (final insight in insights)
-        if (insight.until > now) insight.observation,
+        if (grants.contains(insight.grant)) insight.observation,
     ];
     if (observations.isEmpty) return entry;
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       entry,
       FastestRouteInsightsCard(
           observations: observations,
+          peakDownloadBps: grants
+              .map((grant) => _peaksByGrant[grant] ?? 0)
+              .fold<int>(0, math.max),
+          onInspectionChanged: (open) => _inspectingWins = open,
           onInspectTarget: widget.onInspectTarget,
           onClearTargetMemory: widget.onClearTargetMemory == null
               ? null

@@ -16,6 +16,7 @@ import 'fastest_route_insights_card.dart';
 import 'home_network_inspector.dart';
 import 'home_network_scene.dart';
 import 'home_selector_group_sheet.dart';
+import 'home_session_routing_wins.dart';
 import 'throughput_sparkline.dart';
 
 enum _ConnectionFilter { all, rerouted, attention }
@@ -84,11 +85,6 @@ class _LiveConnectionProjection {
             fallbackCount++;
           case RuntimeRouteChangeReason.transferComparison:
             comparisonCount++;
-            final p = line.observation.provenance;
-            if (p != null && line.hops.isNotEmpty) {
-              learnedByProducer.putIfAbsent(
-                  '${p.producerOpaqueId}:${p.producerGeneration}', () => line);
-            }
           case RuntimeRouteChangeReason.trial:
             trialCount++;
           case RuntimeRouteChangeReason.unknown || null:
@@ -152,7 +148,6 @@ class _LiveConnectionProjection {
   final Map<String, HomeNetworkNode> byId;
   final nodeStats = <String, _NodeStats>{};
   final activeByExit = <String, int>{};
-  final learnedByProducer = <String, HomeNetworkConnection>{};
   final nodes = <HomeNetworkNode>[];
   final distinct = <TargetIdentityView, HomeNetworkConnection>{};
   final topology = <AccessCircuitTopology>{};
@@ -188,7 +183,12 @@ class HomeLiveConnections extends StatefulWidget {
     this.telemetry,
     this.liveTelemetry,
     this.loadAppIcon,
+    this.appFilter,
+    this.onClearAppFilter,
+    this.sessionRoutingWins,
     this.onClearTargetMemory,
+    this.onRoutingInspectionChanged,
+    this.inspectionChanges,
     this.throughput,
     this.desktopOwnerEpoch,
     required this.onInspectNode,
@@ -218,7 +218,12 @@ class HomeLiveConnections extends StatefulWidget {
   final LiveConnectionTelemetrySnapshot? telemetry;
   final ValueListenable<LiveConnectionTelemetrySnapshot?>? liveTelemetry;
   final AppLauncherIconLoader? loadAppIcon;
+  final HomeConnectionAppFilter? appFilter;
+  final VoidCallback? onClearAppFilter;
+  final HomeSessionRoutingWins? sessionRoutingWins;
   final ClearTargetMemory? onClearTargetMemory;
+  final ValueChanged<bool>? onRoutingInspectionChanged;
+  final Listenable? inspectionChanges;
   final ValueListenable<List<LiveThroughputSample>>? throughput;
   final ValueChanged<HomeNetworkNode> onInspectNode;
   final ValueChanged<HomeNetworkConnection> onInspectLine;
@@ -244,6 +249,7 @@ class HomeLiveConnections extends StatefulWidget {
 class _HomeLiveConnectionsState extends State<HomeLiveConnections> {
   _ConnectionFilter _filter = _ConnectionFilter.all;
   final _streamKey = GlobalKey();
+  late final _localWins = HomeSessionRoutingWins();
   (HomeNetworkScene, String)? _projectionKey;
   late _LiveConnectionProjection _projection;
   PathProbeResultView? _lastProbe;
@@ -260,11 +266,38 @@ class _HomeLiveConnectionsState extends State<HomeLiveConnections> {
   @override
   void didUpdateWidget(HomeLiveConnections oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (widget.appFilter != null && widget.appFilter != oldWidget.appFilter) {
+      _filter = _ConnectionFilter.all;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (_streamKey.currentContext case final anchor?) {
+          Scrollable.ensureVisible(anchor);
+        }
+      });
+    }
     if (widget.sessionTraffic != oldWidget.sessionTraffic) {
       oldWidget.sessionTraffic?.removeListener(_updateNodeTraffic);
       widget.sessionTraffic?.addListener(_updateNodeTraffic);
       _updateNodeTraffic();
     }
+  }
+
+  Widget? _routingWins({bool linkOnly = false, bool compactHome = false}) {
+    if (!mounted || widget.observationNotice != null) return null;
+    final sample = widget.liveTelemetry == null
+        ? widget.telemetry
+        : widget.liveTelemetry!.value;
+    final producer = widget.desktopOwnerEpoch ?? sample?.producerEpoch;
+    if (widget.sessionRoutingWins == null && producer == null) return null;
+    final wins = widget.sessionRoutingWins ??
+        (_localWins..observe(widget.scene, producer, sample?.throughput));
+    return FastestRouteInsightsCard.forSession(wins,
+        producer: producer,
+        compactHome: compactHome,
+        hasRetainedReroutes: _projection.rerouted.isNotEmpty,
+        linkOnly: linkOnly,
+        onInspectTarget: widget.onOpenTarget,
+        onClearTargetMemory: widget.onClearTargetMemory,
+        onInspectionChanged: widget.onRoutingInspectionChanged);
   }
 
   void _updateNodeTraffic() {
@@ -526,13 +559,30 @@ class _HomeLiveConnectionsState extends State<HomeLiveConnections> {
                     : () => openLine(projection.attention.first),
                 onOpenImpact: reroutedCount == 0
                     ? null
-                    : () => showAutopilotImpactSheet(
-                          context,
-                          rerouted: projection.rerouted,
-                          fallbackCount: projection.fallbackCount,
-                          comparisonCount: projection.comparisonCount,
-                          onOpenLine: openLine,
-                        ),
+                    : () async {
+                        final changed = widget.onRoutingInspectionChanged;
+
+                        final updates = widget.inspectionChanges ?? telemetry;
+                        changed?.call(true);
+                        try {
+                          await showAutopilotImpactSheet(
+                            context,
+                            rerouted: projection.rerouted,
+                            fallbackCount: projection.fallbackCount,
+                            comparisonCount: projection.comparisonCount,
+                            winsLink: telemetry.value == null
+                                ? null
+                                : ListenableBuilder(
+                                    listenable: updates,
+                                    builder: (_, __) =>
+                                        _routingWins(linkOnly: true) ??
+                                        const SizedBox.shrink()),
+                            onOpenLine: openLine,
+                          );
+                        } finally {
+                          changed?.call(false);
+                        }
+                      },
               )
             : const SizedBox.shrink();
       }
@@ -690,7 +740,7 @@ class _HomeLiveConnectionsState extends State<HomeLiveConnections> {
             fullMap,
             badge: telemetryBadge,
             separateBadge: !wide && reroutedCount > 0,
-            expandBody: wide,
+            expandBody: wide && distinct.isNotEmpty,
           ));
 
       final matrixWidth = (wide
@@ -781,8 +831,8 @@ class _HomeLiveConnectionsState extends State<HomeLiveConnections> {
                   ])
                 : browseNodes,
             separateAction: showProbe && (matrixWidth < 244 || scaled),
-            fill: wide,
-            footer: wide
+            fill: wide && projection.nodes.isNotEmpty,
+            footer: wide && projection.nodes.isNotEmpty
                 ? Align(
                     alignment: AlignmentDirectional.centerStart,
                     child: _PanelLink(
@@ -794,22 +844,36 @@ class _HomeLiveConnectionsState extends State<HomeLiveConnections> {
                   )
                 : null,
           ));
+      final appFilter = widget.appFilter;
+      List<HomeNetworkConnection> forApp(List<HomeNetworkConnection> lines) =>
+          appFilter == null
+              ? lines
+              : lines
+                  .where((line) => appFilter.matches(line, telemetry.value))
+                  .toList();
+      final allLines = forApp(projection.lines);
+      final reroutedLines = forApp(projection.rerouted);
+      final attentionLines = forApp(projection.attention);
       final selected = switch (_filter) {
-        _ConnectionFilter.all => projection.lines,
-        _ConnectionFilter.rerouted => projection.rerouted,
-        _ConnectionFilter.attention => projection.attention,
+        _ConnectionFilter.all => allLines,
+        _ConnectionFilter.rerouted => reroutedLines,
+        _ConnectionFilter.attention => attentionLines,
       };
       final filters = Wrap(
         spacing: 5,
         children: [
           for (final (kind, label, count) in [
-            (_ConnectionFilter.all, text('全部', 'All'), projection.lines.length),
+            (_ConnectionFilter.all, text('全部', 'All'), allLines.length),
             (
               _ConnectionFilter.rerouted,
               text('已换线', 'Rerouted'),
-              reroutedCount
+              reroutedLines.length
             ),
-            (_ConnectionFilter.attention, text('需关注', 'Check'), attentionCount),
+            (
+              _ConnectionFilter.attention,
+              text('需关注', 'Check'),
+              attentionLines.length
+            ),
           ])
             _ConnectionSegment(
               key: ValueKey('live-connections-filter-${kind.name}'),
@@ -823,6 +887,10 @@ class _HomeLiveConnectionsState extends State<HomeLiveConnections> {
         key: ValueKey((_filter, selected.isEmpty)),
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
+          if (appFilter != null && widget.onClearAppFilter != null)
+            Align(
+                alignment: AlignmentDirectional.centerStart,
+                child: appFilter.chip(context, widget.onClearAppFilter!)),
           if (_filter == _ConnectionFilter.rerouted &&
               widget.reroutedGroups != null)
             widget.reroutedGroups!,
@@ -890,6 +958,8 @@ class _HomeLiveConnectionsState extends State<HomeLiveConnections> {
               problematic: _attention(line),
               showDetails: wide,
               showProtocol: !scaled,
+              showComparison:
+                  _filter == _ConnectionFilter.rerouted || appFilter != null,
               telemetry: telemetry,
               loadAppIcon: widget.loadAppIcon,
               onTap: () => widget.onInspectLine(line),
@@ -918,38 +988,15 @@ class _HomeLiveConnectionsState extends State<HomeLiveConnections> {
               ValueListenableBuilder(
                   valueListenable: telemetry,
                   builder: (_, sample, __) {
-                    final learned =
-                        projection.learnedByProducer[sample?.producerEpoch];
-                    final learnedRate = learned
-                        ?.transfer?.averageDownloadBytesPerSecond
-                        .round();
+                    final card = current && _filter == _ConnectionFilter.all
+                        ? _routingWins(compactHome: true)
+                        : null;
                     return ExperienceAnimatedSize(
-                        child: learned == null
+                        child: card == null
                             ? const SizedBox.shrink()
                             : Padding(
                                 padding: const EdgeInsets.only(bottom: 6),
-                                child: FastestRouteInsightsCard(
-                                    key: ValueKey(learned.id),
-                                    observations: [
-                                      (
-                                        kind:
-                                            FastestRouteObservationKind.learned,
-                                        target: learned.target,
-                                        direct: learned.direct,
-                                        exit: learned.hops.last,
-                                        tlsElapsedUs: null,
-                                        backupWon: null,
-                                        downloadBytesPerSec:
-                                            learnedRate != null &&
-                                                    learnedRate > 0
-                                                ? learnedRate
-                                                : null,
-                                      )
-                                    ],
-                                    onInspectTarget: widget.onOpenTarget,
-                                    onClearTargetMemory:
-                                        widget.onClearTargetMemory),
-                              ));
+                                child: card));
                   }),
               if (!wide) filters,
               AnimatedSwitcher(
@@ -968,6 +1015,12 @@ class _HomeLiveConnectionsState extends State<HomeLiveConnections> {
                 ),
                 child: streamBody,
               ),
+              if (current && _filter == _ConnectionFilter.rerouted)
+                ValueListenableBuilder(
+                    valueListenable: telemetry,
+                    builder: (_, __, ___) =>
+                        _routingWins(linkOnly: true) ??
+                        const SizedBox.shrink()),
             ]),
             wide
                 ? Row(mainAxisSize: MainAxisSize.min, children: [
@@ -1306,6 +1359,7 @@ class _ConnectionRow extends StatelessWidget {
     required this.problematic,
     required this.showDetails,
     required this.showProtocol,
+    required this.showComparison,
     required this.onTap,
     required this.telemetry,
     this.loadAppIcon,
@@ -1315,7 +1369,7 @@ class _ConnectionRow extends StatelessWidget {
   final HomeNetworkConnection line;
   final String exit;
   final Color accent;
-  final bool problematic, showDetails, showProtocol;
+  final bool problematic, showDetails, showProtocol, showComparison;
   final VoidCallback onTap;
   final ValueListenable<LiveConnectionTelemetrySnapshot?> telemetry;
   final AppLauncherIconLoader? loadAppIcon;
@@ -1346,6 +1400,7 @@ class _ConnectionRow extends StatelessWidget {
     final sample = line.transfer;
     final rate = sample?.averageDownloadBytesPerSecond;
     final observation = line.observation;
+    final comparison = homeNetworkRouteComparison(context, line);
     final traffic = ValueListenableBuilder(
         valueListenable: telemetry,
         builder: (_, sample, __) {
@@ -1411,12 +1466,27 @@ class _ConnectionRow extends StatelessWidget {
                       padding: const EdgeInsets.only(top: 3),
                       child: Wrap(spacing: 4, runSpacing: 3, children: [
                         if (_rerouted(line))
-                          ExperienceStatusPill(
-                            label: homeNetworkRouteReasonLabel(
-                                context, observation.routeDecision?.reason),
-                            tone: ExperienceTone.action,
-                            maxLines: 2,
-                          ),
+                          Tooltip(
+                              message: comparison ?? exit,
+                              child: ExperienceStatusPill(
+                                label: homeNetworkRouteReasonLabel(
+                                    context, observation.routeDecision?.reason),
+                                tone: ExperienceTone.action,
+                                maxLines: 2,
+                              )),
+                        if (comparison != null)
+                          ValueListenableBuilder(
+                              valueListenable: telemetry,
+                              builder: (_, sample, __) => showComparison ||
+                                      (sample?.throughput != null &&
+                                          sample!.matches(observation)) ||
+                                      sample?.ownerFor(observation) != null ||
+                                      sample?.countersFor(observation) != null
+                                  ? ExperienceStatusPill(
+                                      label: comparison,
+                                      tone: ExperienceTone.action,
+                                      maxLines: 3)
+                                  : const SizedBox.shrink()),
                         if (sample?.recentDownloadRateDropped == true)
                           ExperienceStatusPill(
                             label: t.isZh ? '下载变慢' : 'Download slowed',

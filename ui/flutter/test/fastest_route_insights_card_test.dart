@@ -106,6 +106,7 @@ pb.ReadRuntimeEnhancementTargetCacheResponse _observed(int now) {
       ],
       adoptions: [
         pb.RuntimeEnhancementTargetTransferAdoption(
+          attemptId: 'download-attempt',
           observedAtUnixMs: at,
           stage: 'transport_progress',
           candidateIdentity: 'learned-exit',
@@ -150,13 +151,24 @@ class _Cache extends Fake implements EnhancementTargetCacheClientPort {
   _Cache(this.observations);
   final _Observations observations;
   Future<EnhancementTargetCachePage>? pending;
+  EnhancementTargetCachePage? continuation;
+  int continuationsRead = 0;
 
   @override
   Future<EnhancementTargetCachePage> read(String profileId,
-          {TargetIdentityView? target,
-          int? limit,
-          CoreStateVersionView? minimumStateVersion}) async =>
-      pending ?? Future.value(observations.recent());
+      {TargetIdentityView? target,
+      int? limit,
+      CoreStateVersionView? minimumStateVersion}) async {
+    expect(limit, inInclusiveRange(1, 8));
+    return pending ?? Future.value(observations.recent());
+  }
+
+  @override
+  Future<EnhancementTargetCachePage> next(
+      EnhancementTargetCachePage previous) async {
+    continuationsRead++;
+    return continuation!;
+  }
 }
 
 void main() {
@@ -189,17 +201,24 @@ void main() {
         },
       ))),
     ));
-    final reset = find.text('Reset memory');
-    expect(reset, findsOneWidget);
-    expect(tester.getSize(find.byType(TextButton)).height,
+    final reset = find.text('Reset memory').last;
+    expect(find.text('Reset memory'), findsNWidgets(2));
+    expect(tester.getSize(find.byType(TextButton).last).height,
         greaterThanOrEqualTo(48));
     await tester.tap(reset);
-    await tester.tap(reset);
+    await tester.pumpAndSettle();
+    expect(
+        find.descendant(
+            of: find.byType(AlertDialog),
+            matching: find.text('download.example:443')),
+        findsOneWidget);
+    expect(cleared, isEmpty);
+    await tester.tap(find.byKey(const Key('routing-win-confirm-reset')));
     await tester.pump();
     expect(cleared.map((target) => target.value), ['download.example']);
     receipt.complete(true);
     await tester.pumpAndSettle();
-    expect(reset, findsNothing);
+    expect(find.text('Reset memory'), findsOneWidget);
     expect(find.text('Route memory reset'), findsOneWidget);
   });
 
@@ -219,12 +238,16 @@ void main() {
           network: network,
           now: at,
         ).map((row) => row.observation.kind).toList();
-    expect(kinds(), FastestRouteObservationKind.values);
+    const verified = [
+      FastestRouteObservationKind.tlsHello,
+      FastestRouteObservationKind.learned
+    ];
+    expect(kinds(), verified);
     final race = response.entries.first;
     race.paths.add(race.paths.single.deepCopy()..level = 'tls_hello');
-    expect(kinds(), FastestRouteObservationKind.values);
+    expect(kinds(), verified);
     race.paths.clear();
-    expect(kinds(), FastestRouteObservationKind.values);
+    expect(kinds(), verified);
     expect(kinds(owner: 'old'), isEmpty);
     expect(kinds(network: 'old'), isEmpty);
     expect(kinds(at: now + 30000), isEmpty);
@@ -238,14 +261,17 @@ void main() {
     expect(kinds(), isEmpty);
   });
 
-  testWidgets('grant revocation clears insights while the cache read is pending',
+  testWidgets(
+      'grant revocation clears insights while the cache read is pending',
       (tester) async {
     final grants = _Observations(hasObservations: true);
     final cache = _Cache(grants);
     await tester.pumpWidget(AppStringsScope(
       language: AppLanguage.en,
       onLanguageChanged: (_) {},
-      child: MaterialApp(home: Scaffold(body: OrdinaryTrafficEntry(
+      child: MaterialApp(
+          home: Scaffold(
+              body: OrdinaryTrafficEntry(
         client: grants,
         cache: cache,
         profileId: _profile,
@@ -263,7 +289,8 @@ void main() {
     expect(insights, findsOneWidget);
 
     final desired = _grants();
-    final other = desired.slots.single.deepCopy()..record.identitySha256 = 'other';
+    final other = desired.slots.single.deepCopy()
+      ..record.identitySha256 = 'other';
     desired.slots.single.desiredState = 'revoked';
     desired.slots.add(other);
     grants.desired = desired;
@@ -275,6 +302,165 @@ void main() {
     response.complete(grants.recent());
     await tester.pumpAndSettle();
     expect(insights, findsNothing);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets(
+      'expired cache pages cannot add wins, and revocation retires session history',
+      (tester) async {
+    final now = DateTime.now().millisecondsSinceEpoch;
+    final grants = _Observations(hasObservations: true);
+    final cache = _Cache(grants);
+    await tester.pumpWidget(AppStringsScope(
+      language: AppLanguage.en,
+      onLanguageChanged: (_) {},
+      child: MaterialApp(
+          home: Scaffold(
+              body: OrdinaryTrafficEntry(
+        client: grants,
+        cache: cache,
+        profileId: _profile,
+        configurationRevision: _revision,
+        connected: true,
+        owner: _owner,
+        artifact: _artifact,
+        network: _network,
+        onOpen: () async {},
+        onInspectTarget: (_) {},
+      ))),
+    ));
+    await tester.pumpAndSettle();
+    expect(find.text('tls.example:443'), findsOneWidget);
+    final stale = _observed(now - enhancementCacheSnapshotTtlMs - 10000);
+    stale.entries.first.target.value = 'unverified.example';
+    final advanced = _grants()
+      ..ensureSourceStateVersion().generation = Int64(2);
+    advanced.slots.add(advanced.slots.single.deepCopy()
+      ..record.identitySha256 = 'another-grant');
+    grants.desired = advanced;
+    cache.pending = Future.value(EnhancementTargetCachePage(stale,
+        target: null, limit: 8, receivedUnixMs: now));
+    await tester.pump(const Duration(seconds: 20));
+    await tester.pumpAndSettle();
+    expect(find.text('tls.example:443'), findsOneWidget);
+    expect(find.text('unverified.example:443'), findsNothing);
+    grants.desired = _grants()..slots.single.desiredState = 'revoked';
+    await tester.pump(const Duration(seconds: 20));
+    await tester.pumpAndSettle();
+    expect(find.byType(FastestRouteInsightsCard), findsNothing);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets(
+      'Home expands the eight newest distinct attempts and resets the confirmed destination',
+      (tester) async {
+    final now = DateTime.now().millisecondsSinceEpoch;
+    final response = _observed(now);
+    final race = response.entries.first;
+    final learned = response.entries.last;
+    learned.source.originalAdapter = 'DIRECT';
+    learned.transfer.paths.single.upperBytesPerSecond = Int64(8000000);
+    final earlier = learned.deepCopy()..id = 'earlier-stage';
+    earlier.transfer.adoptions.single
+      ..stage = 'adapter_return'
+      ..observedAtUnixMs = Int64(now - 150);
+    response.entries.add(earlier);
+    for (var i = 1; i <= 9; i++) {
+      final item = race.deepCopy()..id = 'observation-$i';
+      item.target.value = 'race-$i.example';
+      item.source.originalAdapter = 'Exit-$i';
+      item.lastTlsHelloRace
+        ..winnerAttemptId = 'attempt-$i'
+        ..observedAtUnixMs = Int64(now - 110 - i);
+      response.entries.add(item);
+    }
+    response.entries.add(race.deepCopy()..id = 'duplicate');
+    final cachePage = EnhancementTargetCachePage(response,
+        target: null, limit: 16, receivedUnixMs: now);
+    final grants = _Observations(hasObservations: true);
+    final entries = [...response.entries.where((e) => e != learned), learned];
+    EnhancementTargetCachePage page(int offset, bool last) {
+      final part = response.deepCopy()
+        ..offset = offset
+        ..totalEntries = entries.length
+        ..nextOffset = last ? entries.length : 8
+        ..nextPageToken = last ? '' : 'continuation'
+        ..complete = last;
+      part.entries
+        ..clear()
+        ..addAll(entries.skip(offset).take(8));
+      return EnhancementTargetCachePage(part,
+          target: null, limit: 8, receivedUnixMs: now);
+    }
+
+    final cache = _Cache(grants)
+      ..pending = Future.value(page(0, false))
+      ..continuation = page(8, true);
+    final rows = latestFastestRouteInsights(cachePage, _grants(),
+        owner: _owner, artifact: _artifact, network: _network, now: now);
+    expect(rows.map((row) => row.observation.target.value), [
+      'tls.example',
+      'download.example',
+      for (var i = 1; i <= 6; i++) 'race-$i.example',
+    ]);
+    final cleared = <TargetIdentityView>[];
+    await tester.pumpWidget(AppStringsScope(
+      language: AppLanguage.en,
+      onLanguageChanged: (_) {},
+      child: MaterialApp(
+          home: Scaffold(
+              body: ListView(children: [
+        OrdinaryTrafficEntry(
+            client: grants,
+            cache: cache,
+            profileId: _profile,
+            configurationRevision: _revision,
+            connected: true,
+            owner: _owner,
+            artifact: _artifact,
+            network: _network,
+            onOpen: () async {},
+            onInspectTarget: (_) {},
+            onClearTargetMemory: (target) async {
+              cleared.add(target);
+              return true;
+            }),
+      ]))),
+    ));
+    await tester.pumpAndSettle();
+    expect(cache.continuationsRead, 1);
+    expect(find.text('race-1.example:443'), findsNothing);
+    final link = find.text('View all 8 routing wins ›');
+    await tester.ensureVisible(link);
+    await tester.tap(link);
+    await tester.pumpAndSettle();
+    final sheet = find.byType(BottomSheet);
+    Finder inside(Finder f) => find.descendant(of: sheet, matching: f);
+    expect(
+        inside(find.text('Peak measured download: 64.0 Mbps')), findsOneWidget);
+    expect(inside(find.text('Direct → Edge Japan')), findsOneWidget);
+    expect(inside(find.text('Cold-start race')), findsWidgets);
+    expect(inside(find.text('Speed learning')), findsOneWidget);
+    expect(inside(find.textContaining('18.30 ms')), findsWidgets);
+    final list = inside(find.byType(Scrollable)).last;
+    final lastTarget = inside(find.text('race-6.example:443'));
+    await tester.scrollUntilVisible(lastTarget, 250, scrollable: list);
+    final row =
+        find.ancestor(of: lastTarget, matching: find.byType(Column)).first;
+    final reset =
+        find.descendant(of: row, matching: find.text('Clear target memory'));
+    await tester.ensureVisible(reset);
+    await tester.tap(reset);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+    expect(cleared, isEmpty);
+    await tester.tap(reset);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('routing-win-confirm-reset')));
+    await tester.pumpAndSettle();
+    expect(cleared.single.value, 'race-6.example');
+    expect(cleared.single.port, 443);
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
