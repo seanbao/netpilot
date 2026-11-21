@@ -19,6 +19,9 @@
 - [x] 建立 `SOURCE.md` 对应源码合同和已知 `THIRD_PARTY_NOTICES.md`；
 - [x] 将 GPL、第三方声明、源码说明和 Preview 隐私说明纳入 APK contract；
 
+- [ ] 为 Ubuntu amd64 桌面 bundle 和 `.deb` 记录 Flutter 引擎、守护进程、TUN 启动器、Polkit helper/policy、安装及卸载 hooks 与 SHA-256。
+- [ ] 为 Windows x64 ZIP 和从该归档构建的 Inno Setup 安装程序核对守护进程、Flutter 引擎、Wintun DLL 和每个随包分发的 MSVC runtime DLL。绑定对应源码、工具链、版本、哈希与许可。
+
 ## 3. 已知第三方重点
 
 | 组件 | 当前来源 | 已知状态 | 发布动作 |
@@ -29,10 +32,13 @@
 | Go modules | 实际 AAR native buildinfo、`go.mod` / `go.sum` | Preview SBOM 记录实际模块身份，许可证审查未完成 | 逐依赖确认许可证、外部对应源码与分发要求 |
 | Flutter/Android dependencies | 实际编译 kernel 输入、`pubspec.lock`、Gradle runtime graph | Preview SBOM 绑定实际输入，完整 notices 未完成 | 冻结版本、保留 license、检查 SDK、asset 与 GitHub 分发要求 |
 
+Windows 的 sing-tun 内嵌 Wintun 0.14.1 签名 DLL。四种架构的 SHA-256、上游 ZIP 来源和 WireGuard 预编译二进制许可见[第三方声明](../THIRD_PARTY_NOTICES.md#desktop-preview-distributions)。Windows x64 使用 amd64 字节。按实际包核对这些条款及 Visual Studio REDIST 授权。
+
 ## 4. 隐私与 GitHub 分发
 
 - [x] 提供 Preview 隐私说明，覆盖 Profile、运行记录、DNS、provider、探测和诊断导出；
 - [ ] 发布适用于 GitHub Releases 的准确隐私说明，明确维护者、联系入口、保留期和适用的用户权利流程；
+- [ ] 发布 `.deb` 前，在源码包和二进制包的 `Maintainer` 字段填写项目实际维护的联系邮箱。Windows 安装程序使用经确认的发布者名称和官方支持地址。
 - [ ] 核对 Android 权限、前台服务、VPN service 和 Quick Settings 声明；
 - [ ] 在 GitHub Release 说明中列明 APK 架构、Android 支持范围、签名与升级方式和实际验证范围；
 - [ ] 定义日志留存、用户删除、支持和安全事件处理流程；
@@ -44,6 +50,8 @@
 - [ ] Debug 与 Release artifact 完全分离；
 - [ ] 可重复构建或可解释差异；
 - [ ] 升级、回滚、密钥轮换、制品保留和撤回演练；
+- [ ] 以实际桌面候选包在 Ubuntu 和 Windows 验证安装、升级、卸载、系统代理恢复、TUN/DNS 和签名状态。
+
 - [ ] 支持矩阵完成 L4/L5 验证。
 
 完成证据必须绑定精确 release source 和 artifact，不能复用其他 hash 的真机结论。

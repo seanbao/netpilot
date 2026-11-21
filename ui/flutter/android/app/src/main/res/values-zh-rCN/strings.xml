@@ -3,7 +3,7 @@
     <string name="app_name">NetPilot</string>
     <string name="shortcut_profiles">配置</string>
     <string name="shortcut_activity">活动</string>
-    <string name="shortcut_access">快速授权</string>
+    <string name="shortcut_access">智能选路</string>
     <string name="shortcut_toggle_vpn">切换连接</string>
     <string name="qr_scan_title">扫码导入</string>
     <string name="qr_scan_close">关闭扫码</string>

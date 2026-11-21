@@ -19,6 +19,8 @@ EXECUTABLE_PATHS = {"opt/netpilot/netpilot", "opt/netpilot/netpilot-desktopd", T
 LAUNCHER = """[Desktop Entry]
 Type=Application
 Name=NetPilot
+Comment=Manage a local HTTP/SOCKS5 proxy and optional TUN routing
+Comment[zh_CN]=管理本地 HTTP/SOCKS5 代理，按需启用 TUN 选路
 DBusActivatable=true
 Exec=/usr/bin/netpilot %U
 MimeType=x-scheme-handler/clash;x-scheme-handler/netpilot;application/x-yaml;text/yaml;
@@ -80,8 +82,8 @@ GRANT_POLICY = """<?xml version="1.0" encoding="UTF-8"?>
   <action id="app.netpilot.desktop.grant-tun">
     <description>Grant this user TUN access in NetPilot</description>
     <description xml:lang="zh_CN">授权此用户在 NetPilot 中使用 TUN</description>
-    <message>Administrator authentication is required to grant NetPilot TUN permission.</message>
-    <message xml:lang="zh_CN">授予 NetPilot TUN 权限需要管理员认证。</message>
+    <message>Authenticate as an administrator to allow the current user to use TUN in NetPilot.</message>
+    <message xml:lang="zh_CN">请通过管理员身份验证，允许当前用户在 NetPilot 中使用 TUN。</message>
     <defaults>
       <allow_any>no</allow_any>
       <allow_inactive>no</allow_inactive>
@@ -204,6 +206,8 @@ def main() -> None:
             f"Depends: {depends}\n"
             "Recommends: dconf-cli, zenity | kdialog, pkexec | policykit-1\n"
             "Description: NetPilot desktop proxy and routing diagnostics\n"
+            " Use a local HTTP/SOCKS5 proxy with a Clash or Mihomo profile.\n"
+            " An administrator can enable optional TUN routing for individual users.\n"
         )
         for hook, content in HOOKS.items():
             (control.parent / hook).write_text(content)

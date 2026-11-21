@@ -15,6 +15,12 @@ try {
     go build -ldflags "-H=windowsgui -X github.com/seanbao/netpilot/internal/desktophost.releaseVersion=$version" -o $daemon ./cmd/netpilot-desktopd
     if ($LASTEXITCODE -ne 0) { throw 'Windows daemon build failed' }
 
+    $wintun = 'third_party/mihomo/third_party/sing-tun/internal/wintun'
+    $wintunHash = (Get-FileHash (Join-Path $wintun 'amd64/wintun.dll') -Algorithm SHA256).Hash
+    if ($wintunHash -ne 'e5da8447dc2c320edc0fc52fa01885c103de8c118481f683643cacc3220dafce') {
+        throw 'The embedded amd64 DLL differs from the recorded Wintun 0.14.1 binary.'
+    }
+
     Push-Location ui/flutter
     try {
         flutter build windows --release
@@ -24,6 +30,18 @@ try {
     $bundle = 'ui/flutter/build/windows/x64/runner/Release'
     $required = @('netpilot.exe', 'netpilot-desktopd.exe', 'flutter_windows.dll',
                   'data/app.so', 'data/icudtl.dat', 'data/flutter_assets/AssetManifest.bin')
+    New-Item -Force -ItemType Directory (Join-Path $bundle 'licenses') | Out-Null
+    $wintunNotice = 'licenses/wintun-0.14.1.txt'
+    Copy-Item (Join-Path $wintun 'prebuilt-binaries-license.txt') (Join-Path $bundle $wintunNotice) -Force
+    $required += $wintunNotice
+    $sources = @{
+        'netpilot-desktopd.exe' = $daemon
+        $wintunNotice = (Join-Path $wintun 'prebuilt-binaries-license.txt')
+    }
+    foreach ($asset in (Get-ChildItem 'ui/flutter/assets/legal' -File)) {
+        $sources["data/flutter_assets/assets/legal/$($asset.Name)"] = $asset.FullName
+    }
+
     # Flutter's engine uses the Visual C++ runtime. Ship the x64
     # redistributable from the build toolchain for clean portable installs.
     $runtime = @('msvcp140.dll', 'vcruntime140.dll', 'vcruntime140_1.dll')
@@ -40,12 +58,15 @@ try {
             }
         }
     }
-    if ($redist) {
-        $crt = Get-ChildItem (Join-Path $redist 'x64/Microsoft.VC*.CRT') -Directory |
-            Select-Object -First 1
-        if ($crt) {
-            Copy-Item (Join-Path $crt.FullName '*.dll') -Destination $bundle -Force
-        }
+    if (!$redist) { throw 'The x64 Visual C++ redistributable directory is required.' }
+    $crt = Get-ChildItem (Join-Path $redist 'x64/Microsoft.VC*.CRT') -Directory | Select-Object -First 1
+    if (!$crt) { throw 'The x64 Visual C++ CRT files are missing.' }
+    foreach ($dll in (Get-ChildItem (Join-Path $crt.FullName '*.dll') -File)) {
+        Copy-Item -LiteralPath $dll.FullName -Destination $bundle -Force
+        $sources[$dll.Name] = $dll.FullName
+    }
+    foreach ($name in $runtime) {
+        if (!$sources.ContainsKey($name)) { throw "Redistributable does not supply $name" }
     }
     $required += $runtime
     foreach ($entry in $required) {
@@ -62,6 +83,16 @@ try {
             $paths = $archive.Entries | ForEach-Object { $_.FullName.Replace('\', '/') }
             foreach ($entry in $required) {
                 if ($entry -notin $paths) { throw "Missing archive entry $entry" }
+            }
+            foreach ($name in $sources.Keys) {
+                $entry = $archive.Entries | Where-Object { $_.FullName.Replace('\', '/') -eq $name }
+                if (@($entry).Count -ne 1) { throw "Expected one archive entry for $name" }
+                $stream = $entry.Open()
+                try { $actual = (Get-FileHash -InputStream $stream -Algorithm SHA256).Hash }
+                finally { $stream.Dispose() }
+                if ($actual -ne (Get-FileHash -LiteralPath $sources[$name] -Algorithm SHA256).Hash) {
+                    throw "Archived $name differs from its build input"
+                }
             }
         } finally { $archive.Dispose() }
         Move-Item -Force $temp $zip

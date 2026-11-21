@@ -6,5 +6,12 @@ ui/flutter/android/gradlew.bat text eol=crlf
 *.der binary
 *.actual-client-body binary
 *.actual-server-body binary
+# The app verifies the bundled notices by byte length and SHA-256.
+/LICENSE text eol=lf
+/PRIVACY.md text eol=lf
+/SOURCE.md text eol=lf
+/THIRD_PARTY_NOTICES.md text eol=lf
+ui/flutter/assets/legal/** -text
 ui/flutter/assets/legal/*.pom -text -whitespace
+third_party/mihomo/third_party/sing-tun/internal/wintun/prebuilt-binaries-license.txt -text -whitespace
 ui/flutter/test/fonts/OFL.txt -text -whitespace

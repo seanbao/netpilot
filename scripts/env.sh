@@ -6,7 +6,9 @@ export ANDROID_HOME="${ANDROID_HOME:-$NETPILOT_TOOLCHAINS/android-sdk}"
 export ANDROID_SDK_ROOT="${ANDROID_SDK_ROOT:-$ANDROID_HOME}"
 export ANDROID_NDK_HOME="${ANDROID_NDK_HOME:-$ANDROID_HOME/ndk/29.0.14206865}"
 export FLUTTER_HOME="${FLUTTER_HOME:-$NETPILOT_TOOLCHAINS/flutter}"
-export FLUTTER_STORAGE_BASE_URL="${FLUTTER_STORAGE_BASE_URL:-https://storage.flutter-io.cn}"
+if [[ "${NETPILOT_USE_CN_MIRROR:-}" == 1 && -z "${FLUTTER_STORAGE_BASE_URL:-}" ]]; then
+    export FLUTTER_STORAGE_BASE_URL="https://storage.flutter-io.cn"
+fi
 if [ -x "$NETPILOT_TOOLCHAINS/jdk-17/bin/javac" ]; then
     export JAVA_HOME="${JAVA_HOME:-$NETPILOT_TOOLCHAINS/jdk-17}"
 fi

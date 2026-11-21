@@ -158,7 +158,7 @@ class _DesktopRegistrationTileState extends State<_DesktopRegistrationTile> {
         ? (zh
             ? '注册 clash:// 与 netpilot:// 协议链接'
             : 'Register clash:// & netpilot:// links')
-        : (zh ? '开机自启' : 'Launch at login'));
+        : (zh ? '登录时启动' : 'Launch at login'));
     final host = _host;
     if (host != null && !_pending && _enabled == null) {
       return ListTile(
@@ -263,26 +263,15 @@ String _tunStatus(DesktopProxySnapshot event, bool zh) {
   return zh ? '当前模式：本地代理 · $readiness' : 'Mode: Local proxy · $readiness';
 }
 
-String _linuxTunCommand(String? verifiedPath) {
-  if (verifiedPath == null || verifiedPath == packagedLinuxDaemon) {
-    return '/usr/bin/pkexec /opt/netpilot/netpilot-grant-tun';
-  }
-  final quoted = verifiedPath.replaceAll("'", r"'\''");
-  return "sudo setcap cap_net_admin=ep '$quoted'";
-}
-
-String _linuxTunRestart(bool zh) => zh
-    ? '运行命令后，重启 NetPilot 以应用服务权限。'
-    : 'Then restart NetPilot to apply the daemon permission.';
-
-String _tunElevationHint(
-    bool zh, TargetPlatform? platform, String? verifiedPath) {
+String _tunElevationHint(bool zh, TargetPlatform? platform) {
   if (platform == TargetPlatform.windows) {
     return zh
         ? '请将 NetPilot 安装在受保护的 Program Files 目录，再以管理员身份重启以启用 Wintun 透明代理。'
         : 'Install NetPilot in a protected Program Files directory. Run as Administrator to enable Wintun TUN mode.';
   }
-  return '${_linuxTunCommand(verifiedPath)}\n${_linuxTunRestart(zh)}';
+  return zh
+      ? '本地代理可继续使用。安装 Ubuntu .deb 软件包后，可为当前用户启用 TUN。'
+      : 'You can keep using the local proxy. Install the Ubuntu .deb package to enable TUN for this user.';
 }
 
 class _DesktopProxyTileState extends State<DesktopProxyTile> {
@@ -312,7 +301,7 @@ class _DesktopProxyTileState extends State<DesktopProxyTile> {
     try {
       await window.relaunchElevated();
     } on DesktopProtectedInstallRequired {
-      _feedback(_tunElevationHint(zh, TargetPlatform.windows, null));
+      _feedback(_tunElevationHint(zh, TargetPlatform.windows));
     } catch (_) {
       _feedback(zh ? '无法以管理员身份重启' : 'Could not restart as Administrator');
     } finally {
@@ -344,8 +333,8 @@ class _DesktopProxyTileState extends State<DesktopProxyTile> {
         ));
     } catch (_) {
       _feedback(zh
-          ? '未能授予 TUN 权限，可使用下方命令。'
-          : 'Could not grant TUN permission. You can use the command below.');
+          ? '未能为当前用户启用 TUN。可继续使用本地代理。'
+          : 'Could not enable TUN for this user. You can keep using the local proxy.');
     } finally {
       if (mounted) setState(() => _changing = false);
     }
@@ -372,8 +361,8 @@ class _DesktopProxyTileState extends State<DesktopProxyTile> {
       await transport.setTunEnabled(enabled);
     } catch (error) {
       _feedback(switch (error) {
-        DesktopTunException(reason: 'requires_elevation') => _tunElevationHint(
-            zh, t.desktopPlatform, transport.verifiedDaemonPath),
+        DesktopTunException(reason: 'requires_elevation') =>
+          _tunElevationHint(zh, t.desktopPlatform),
         DesktopTunException(reason: 'device_unavailable') =>
           zh ? 'TUN 设备不可用' : 'TUN device unavailable',
         DesktopTunException(reason: 'driver_unavailable') =>
@@ -407,18 +396,16 @@ class _DesktopProxyTileState extends State<DesktopProxyTile> {
       builder: (_, state) {
         final event = state.data;
         final issue = transport?.interruption;
-        final permissionCommand = t.desktopPlatform == TargetPlatform.linux &&
-                event?.tunReadiness == DesktopTunReadiness.requiresElevation &&
-                issue == null &&
-                !state.hasError
-            ? _linuxTunCommand(transport?.verifiedDaemonPath)
-            : null;
+        final needsLinuxGrant = t.desktopPlatform == TargetPlatform.linux &&
+            event?.tunReadiness == DesktopTunReadiness.requiresElevation &&
+            issue == null &&
+            !state.hasError;
         final address =
             state.hasError || issue != null ? null : event?.mixedProxy;
         final colors = Theme.of(context).colorScheme;
         final styles = Theme.of(context).textTheme;
         final description = issue?.reason is DesktopProtectedInstallRequired
-            ? _tunElevationHint(zh, TargetPlatform.windows, null)
+            ? _tunElevationHint(zh, TargetPlatform.windows)
             : issue?.exhausted == true
                 ? (zh
                     ? '桌面服务已停止。请重试。'
@@ -587,57 +574,37 @@ class _DesktopProxyTileState extends State<DesktopProxyTile> {
                                     color: colors.onErrorContainer))),
                       ]),
                 ),
-              if (permissionCommand != null) ...[
+              if (needsLinuxGrant)
                 if (scope?.window != null &&
                     transport?.verifiedDaemonPath == packagedLinuxDaemon)
                   FutureBuilder<bool>(
                     future: scope!.window!.tunGrantAvailable,
-                    builder: (_, result) => result.data == true
-                        ? TextButton.icon(
-                            key: const Key('desktop-grant-tun'),
-                            icon: const Icon(
-                                Icons.admin_panel_settings_outlined,
-                                size: 18),
-                            label: Text(
-                                zh ? '一键授权 TUN 权限' : 'Grant TUN permission'),
-                            onPressed: _changing
-                                ? null
-                                : () => _grantTun(scope.window!, transport!))
-                        : const SizedBox.shrink(),
-                  ),
-                Row(children: [
-                  Expanded(
-                      child: SingleChildScrollView(
-                    scrollDirection: Axis.horizontal,
-                    child: SelectableText(permissionCommand,
-                        style: styles.bodySmall),
-                  )),
-                  IconButton(
-                    key: const Key('desktop-tun-copy-command'),
-                    tooltip: zh ? '复制 TUN 授权命令' : 'Copy TUN permission command',
-                    icon: const Icon(Icons.copy, size: 18),
-                    onPressed: () async {
-                      try {
-                        if (permissionCommand !=
-                            _linuxTunCommand(transport?.verifiedDaemonPath)) {
-                          setState(() {});
-                          _feedback(zh
-                              ? '服务路径已变更，请重新复制。'
-                              : 'The service path changed. Copy the updated command.');
-                          return;
-                        }
-                        await writePlatformClipboardText(permissionCommand);
-                        _feedback(zh
-                            ? 'TUN 授权命令已复制'
-                            : 'TUN permission command copied');
-                      } catch (_) {
-                        _feedback(zh ? '无法访问剪贴板' : 'Clipboard unavailable');
+                    builder: (_, result) {
+                      if (result.connectionState != ConnectionState.done) {
+                        return const SizedBox.shrink();
                       }
+                      if (result.data != true) {
+                        return Text(
+                            zh
+                                ? '本地代理可继续使用。请检查 Ubuntu 软件包及 Polkit 是否已安装。'
+                                : 'You can keep using the local proxy. Check that the Ubuntu package and Polkit are installed.',
+                            style: styles.bodySmall);
+                      }
+                      return TextButton.icon(
+                        key: const Key('desktop-grant-tun'),
+                        icon: const Icon(Icons.admin_panel_settings_outlined,
+                            size: 18),
+                        label: Text(
+                            zh ? '为当前用户启用 TUN' : 'Allow TUN for this user'),
+                        onPressed: _changing
+                            ? null
+                            : () => _grantTun(scope.window!, transport!),
+                      );
                     },
-                  ),
-                ]),
-                Text(_linuxTunRestart(zh), style: styles.bodySmall),
-              ],
+                  )
+                else
+                  Text(_tunElevationHint(zh, t.desktopPlatform),
+                      style: styles.bodySmall),
               if (windows &&
                   event?.tunReadiness ==
                       DesktopTunReadiness.requiresElevation &&
@@ -647,7 +614,7 @@ class _DesktopProxyTileState extends State<DesktopProxyTile> {
                     crossAxisAlignment: WrapCrossAlignment.center,
                     spacing: NetPilotSpacing.sm,
                     children: [
-                      Text(_tunElevationHint(zh, t.desktopPlatform, null),
+                      Text(_tunElevationHint(zh, t.desktopPlatform),
                           style: styles.bodySmall),
                       TextButton.icon(
                         key: const Key('desktop-tun-relaunch-admin'),

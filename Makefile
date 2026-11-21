@@ -133,6 +133,8 @@ test-mihomo-patch:
 	cd third_party/mihomo && go test -count=1 ./tunnel/statistic
 	cd third_party/mihomo && go test -count=1 ./tunnel
 	go test -count=1 github.com/metacubex/sing-tun -run '^TestNetpilotSystemAccept'
+	cd third_party/mihomo && go test -count=1 ./component/dialer ./component/sniffer ./transport/trusttunnel
+	go test -count=1 github.com/metacubex/sing-tun -run '^Test(ResolvedLinkRequests|TunDeviceDescriptorIsCloseOnExec|DaemonDNSPermit)$$'
 
 .PHONY: test-transfer-native
 test-transfer-native:
@@ -154,6 +156,8 @@ test-mihomo-patch-race:
 	cd third_party/mihomo && CGO_ENABLED=1 go test -race -count=1 ./tunnel/statistic
 	cd third_party/mihomo && CGO_ENABLED=1 go test -race -count=1 ./tunnel
 	CGO_ENABLED=1 go test -race -count=1 github.com/metacubex/sing-tun -run '^TestNetpilotSystemAccept'
+	cd third_party/mihomo && CGO_ENABLED=1 go test -race -count=1 ./component/dialer ./component/sniffer ./transport/trusttunnel
+	CGO_ENABLED=1 go test -race -count=1 github.com/metacubex/sing-tun -run '^Test(ResolvedLinkRequests|TunDeviceDescriptorIsCloseOnExec|DaemonDNSPermit)$$'
 
 test-go-portability:
 	scripts/check-go-portability.sh

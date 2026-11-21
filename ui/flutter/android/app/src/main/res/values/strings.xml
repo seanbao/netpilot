@@ -3,7 +3,7 @@
     <string name="app_name">NetPilot</string>
     <string name="shortcut_profiles">Profiles</string>
     <string name="shortcut_activity">Activity</string>
-    <string name="shortcut_access">Access</string>
+    <string name="shortcut_access">Smart routing</string>
     <string name="shortcut_toggle_vpn">Toggle VPN</string>
     <string name="qr_scan_title">Scan QR</string>
     <string name="qr_scan_close">Close scanner</string>

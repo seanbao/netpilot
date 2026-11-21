@@ -37,7 +37,7 @@
 - 主机门禁最高只能证明其定义的 L0–L2 范围。
 - APK SHA-256 不同就是不同 artifact，即使源码相同也不能转移设备结论。
 - 真机结果必须绑定 source、AAR、App APK、Test APK、fixture、serial 和 boot ID。
-- 一台 Xiaomi/API 29 的结果不能代表其他 API、OEM、蜂窝、Doze、IPv6 或正式签名矩阵。
+- 单次真机结果只适用于受测设备、Android API 和该次网络条件。其他设备、蜂窝、Doze、IPv6 与正式签名需要各自的证据。
 - Git metadata 不可用时使用内容寻址 snapshot，并明确报告 provenance 缺失。
 
 ## 文档生命周期

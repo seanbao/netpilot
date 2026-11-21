@@ -252,8 +252,8 @@ class AppStrings {
       ? '区分策略参数、规则和增强授权'
       : 'Distinguish strategy parameters, rules, and enhancement permissions';
   String get helpStrategies => isZh
-      ? '原配置默认决定选路。策略只在明确获准的范围内调整偏好和失败回退，不会因选择预设就获得增强权限。在“配置 → 智能选路”管理换线授权、安全边界和授权范围内的排序偏好。“覆盖规则”管理先于 YAML 匹配的静态规则、持久修复和规则草稿。高级参数单独修改后保存为自定义策略。TCP 只在发送业务数据前有限尝试备用路径；UDP 只选一条路径建立会话，不复制或重放报文。'
-      : 'The original profile controls routing by default. Strategies adjust preferences and fallback only within explicitly permitted scope; choosing a preset does not grant enhancement permission. Manage rerouting scopes, boundaries and ranking preferences in Setup → Smart routing. Rule overrides manages static rules matched before YAML, persistent repairs and rule drafts. Editing advanced parameters saves a custom strategy. TCP may try a backup only before application data is sent. UDP selects one path and does not duplicate or replay datagrams.';
+      ? '原配置默认决定选路。策略只在明确获准的范围内调整偏好和失败回退，不会因选择预设就获得增强权限。在“配置 → 智能选路”管理换线授权、安全边界和授权范围内的排序偏好。“覆盖规则”管理先于 YAML 匹配的静态规则、持久修复和规则草稿。高级参数单独修改后保存为自定义策略。TCP 只在发送业务数据前尝试有限的备用路径，可在 TLS 握手开始时比较候选路径。普通 UDP 会话沿用一条路径。只有 QUIC 初始握手可在关闭原套接字后依次重试，遇到 0-RTT 即停止重试。'
+      : 'The original profile controls routing by default. Strategies adjust preferences and fallback only within explicitly permitted scope; choosing a preset does not grant enhancement permission. Manage rerouting scopes, boundaries and ranking preferences in Setup → Smart routing. Use Rule overrides to manage static rules, saved repairs, and drafts. Editing advanced parameters saves a custom strategy. TCP can try alternatives before sending application data, including during the initial TLS handshake. Ordinary UDP keeps one association. A QUIC Initial can retry after the old socket closes. Seeing 0-RTT disables the retry.';
   String get helpFixedRule => isZh
       ? '固定规则命中后只允许指定路径，适合必须直连或必须走某个出口的目标。该路径不可用时不会自动越界。'
       : 'A fixed rule allows only one specified path. Use it when a target must be direct or use a particular outbound; failure does not permit an out-of-scope path.';
@@ -638,10 +638,9 @@ class AppStrings {
   String policyModelPreview(int source, int target) =>
       isZh ? '等待确认 v$source → v$target' : 'Review required v$source → v$target';
   String get adaptiveScope => isZh ? '自适应范围' : 'Adaptive scope';
-  String get fallbackOnlyScope =>
-      isZh ? '仅其余未匹配流量' : 'Remaining unmatched traffic only';
+  String get fallbackOnlyScope => isZh ? '仅其余流量' : 'Remaining traffic only';
   String get selectedRulesScope =>
-      isZh ? '已选规则与其余未匹配流量' : 'Selected rules and remaining traffic';
+      isZh ? '已选规则和其余流量' : 'Selected rules and remaining traffic';
   String get routingExecution => isZh ? '是否实际改路' : 'Routing action';
   String get automaticEnforcement => isZh ? '按方案选择路径' : 'Apply the plan';
   String get observeOnlyEnforcement =>

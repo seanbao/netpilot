@@ -40,8 +40,8 @@ const netPilotBundledLicenseAssets = <BundledLicenseAsset>[
   BundledLicenseAsset(
       'assets/legal/THIRD_PARTY_NOTICES.md',
       <String>['NetPilot third-party notices'],
-      '4231e1e7e59ccdafcdcd6825686fc88c3d890e3c1936da61930209c20cdb0bcb',
-      53764),
+      '27700aa96d7fb8e8461e53599f2adac326e3591d189276f7b7b1079309536bf7',
+      55781),
   BundledLicenseAsset(
       'assets/legal/ANDROID_GO_NOTICES.json',
       <String>['Android Go runtime and linked module notices'],

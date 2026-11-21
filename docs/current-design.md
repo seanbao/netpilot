@@ -14,8 +14,8 @@ Flutter 入口是 `ui/flutter/lib/main.dart`，组合根在 `app/netpilot_app.da
 - 访问：最近目标、路径与失败阶段、单目标验证和临时选路；
 - 配置：配置源负责导入、订阅、配置切换与修订，选路和规则子页负责策略、获准线路、应用范围与修复。
 
-配置根页提供“策略参数与应用范围”和“规则与增强授权”任务入口，不使用常驻次级标签。策略页
-只负责预设/参数和应用范围，不重复放置授权创建入口；原规则/组增强从统一的规则页入口进入。
+「配置 → 智能选路」管理授权范围、安全边界和排序偏好。「覆盖规则」管理优先匹配的静态规则、已保存的修复和草稿。
+
 目标详情保留精确目标的上下文授权入口。参数或预设选择不授予改路权限。子页返回沿原导航来源
 回到连接或配置；没有来源记录时回到所属主入口。切换底部主入口结束旧导航链，但不保存、
 丢弃或重新提交配置、草稿及未决操作。导航和页面分工分别见 `app_route.dart`、
@@ -339,16 +339,16 @@ Start/Stop/Reload/Recover 都绑定精确 command、session、artifact 和 owner
 ## 5. 自适应数据面
 
 Mihomo 执行当前原配置的真实规则匹配，再检查硬约束及绑定原配置的有效增强授权。
-当前 scoped TCP 链使用经过独立 Native 来源核验的私有作用域和单一 Rank 决策：
+主规则与子规则合计最多 8,192 条用户规则。原生目录最多 9,216 项，含最多 1,024 项编译条目。当前 scoped TCP 链使用经过独立 Native 来源核验的私有作用域和单一 Rank 决策：
 
 - 未授权的 DIRECT、指定节点、手动 select 和原生自动组保留原行为；`all_rules`、全局候选池和旧确认记录不兼容执行权限；
 - 本版明确确认的规则、目标或组授权只在其实际有效候选内增强，跨组和 DIRECT/代理互切分别许可；
 - 明确固定路径只能使用该路径，候选约束不能扩大授权；唯一有效精确目标作用域失效时不借更宽作用域继续执行；
 - 明确 REJECT、用户锁定和本地访问边界仍作为硬约束；未知解析阶段与未确认目标身份的覆盖须单独验收，不能由参与范围推导完整隔离保证；
-- TCP 在业务数据发送前执行有限竞速或串行 fallback；
+- TCP 在发送业务数据前执行有限竞速或串行回退，包括符合条件的 TLS ClientHello 握手竞速；
 - 任何业务字节发送后都不换路重放；
 - UDP 已有独立的明确授权 association 执行切片：新 association 按实际目标与原规则检查，在任何
-  PacketConn 返回和业务报文发送前最多尝试 3 个合格候选；已有 association 保持原 socket，撤权与
+  PacketConn 返回和业务报文发送前最多尝试 3 个合格候选；普通 UDP 会话保持原 socket。合格的 QUIC Initial 最多暂存 4 个数据报、合计 8 KiB，遇到 0-RTT 即停用，关闭旧套接字后才顺序重试。撤权与
   短期来源到期不关闭、迁移或重放已有 TCP/QUIC。新目标不能借用另一目标的 scoped socket；原生
   source-key 路径上的新 REJECT、本地及不同原出口也独立保护。真实发送与同一远端回复的私有凭据
   只生成 UDP 双向可用证据，不生成 TCP RTT、TLS、HTTP 或下载完成事实。观察队列与既有 TCP
@@ -659,8 +659,7 @@ StateVersion 冲突执行最多 3 次“读取更高版本后重做纯规划”�
 - 诊断中的“配置”显示用户保存的名称，不显示内部 Profile ID；只有绑定当前 Profile、Tunnel Session
   与 applied artifact 的双向连接记录才能把数据面从“未观察到”提升为“至少承载过一条连接”，该结论
   仍不能扩张为所有目标可达。
-- 策略快捷项将备用路径尝试限定为业务发送前的连接/association 创建；UDP 仅在合格授权范围内有界尝试，已返回会话后不复制
-  或重放报文。规则编辑器按 DOMAIN/KEYWORD/CIDR 显示输入示例，并对 MATCH 单独说明覆盖范围。
+- 策略说明区分 TCP 业务发送前的备选握手、普通 UDP 的单一关联与 QUIC Initial 的有限顺序重试。规则编辑器按 DOMAIN/KEYWORD/CIDR 显示输入示例，并对 MATCH 单独说明覆盖范围。
 - 修改已绑定 Profile 时，保存动作先执行纯 OP126：Flutter 展示该次 Core 产物、RoutingPolicyImpact、
   当前 Tunnel Authority 和源文件边界；若 Core 要求内置策略重解析或自定义策略待检查确认，用户选择会
   作为 `RoutingPolicyReconcileDecision` 随同一 SaveProfile mutation 提交，过期 policy fence 失败关闭。
@@ -703,7 +702,8 @@ generated androidTest assets。未设置变量时目录为空，生产 App APK �
 - Android 9 及以下无法启用应用归属规则。`PROCESS-PATH` 系列、关闭归属查询的应用规则和内容不可审计的外部经典规则集仍在启动前被拒绝。预览会注明限制及规则位置。新链路需要物理设备上的应用归属和流量验证。
 - 学习和运行记录有界，不提供跨设备同步或长期趋势。
 - Android 10 及以上的始终开启 VPN 只接受经验证的系统服务启动。Host 在确认没有运行资源所有者或待处理操作后检查 Core 的当前配置，再提交现有的持久 Start。断网保护使用 Android 系统设置。系统重启和断网期间的流量验证仍待真机验收。
-- 订阅变化的自动应用、桌面产品仍待实现。应用进入 VPN 的范围选择具有独立合同。
+- Android 可对公网 HTTPS 订阅开启周期检查，可信局域网订阅仅手动检查，均需预览后确认应用。按应用纳入/绕过 VPN 独立于按归属匹配出口。
+- Ubuntu Linux amd64 和 Windows x64 的桌面 Preview 均有本地代理、系统代理和托盘。Ubuntu `.deb` 支持按用户授权的 TUN，Windows 便携 ZIP 和 Program Files 安装程序分别支持本地代理及受保护安装后的提权 Wintun。原生安装和实际流量须单独验收。macOS 暂无客户端。
 - API/OEM/网络/Doze/重启/升级/IPv6/Private DNS/QUIC/长期性能测试不全面。
 - GPL-3.0-only 和 App 法律材料已建立；正式签名、可重复构建、完整 SBOM，以及适用于 GitHub Releases 的正式隐私与支持资料未完成。
 

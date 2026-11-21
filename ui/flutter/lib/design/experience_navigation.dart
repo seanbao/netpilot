@@ -206,9 +206,7 @@ class _TaskDestination extends StatelessWidget {
           ),
     );
     final rawGlyph = Icon(
-      selected && target == HomeRoute.activity
-          ? Icons.analytics_rounded
-          : icon,
+      selected && target == HomeRoute.activity ? Icons.analytics_rounded : icon,
       color: foreground,
       size: 19,
     );

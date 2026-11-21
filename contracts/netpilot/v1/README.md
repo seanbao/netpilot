@@ -2,7 +2,7 @@
 
 ## Current enhancement grant journey (OP157–161)
 
-OP157 reads bounded (1–128) group/rule display choices from a trusted in-process
+OP157 reads bounded (1–128) group, rule or observed target choices from a trusted in-process
 native catalog. Expected profile, committed state, configuration, artifact and
 owner references fence that source; they do not supply native facts. An already
 valid retained catalog is reused so pagination does not retire installed scoped
@@ -11,11 +11,7 @@ source. Group choices read current child metadata without refreshing it; an
 expired child needs a new explicit Preview or committed-collection maintenance,
 not automatic renewal by a metadata read.
 
-OP158 reviews exactly one group name or actual native output occurrence ordinal
-(including explicit zero). Every independent permission boolean has required
-presence; explicit false is preserved. The empty other-group list means no
-cross-group request. Native graph/capture/adapter facts never enter this request.
-TARGET and all-rules Preview/Confirm are unsupported.
+OP158 reviews one group name, a native rule occurrence ordinal (including zero), or an exact target identity with its native `observation_ref` from OP157. The target and observation must match the current trusted source. A typed address alone cannot grant permission. Each independent permission boolean must be present, including explicit false. An empty other-group list requests no cross-group permission. Preview and Confirm do not accept `all_rules`.
 
 OP159 confirms only the private review ID/hash and exact slot/collection CAS via
 the durable `MutationRef`. OP160 revokes the exact record ID/revision/hash with
@@ -65,7 +61,7 @@ Disabled settings and enabled sources that have not been checked report zero
 time and `SUBSCRIPTION_CHECK_STATUS_UNSPECIFIED`. Check outcomes contain a
 timestamp and an enum; URL credentials and downloaded YAML are excluded.
 
-## Selector group overrides (OP166)
+## Live selector groups and saved overrides (OP166/OP167)
 
 OP130 exposes declared group members and the source default. OP110 returns
 profile-local overrides in group-name order. An absent snapshot represents
@@ -76,10 +72,7 @@ and a durable `MutationRef`. An exact execute replay returns the original
 selector revision and intent flags. Query and list use the durable receipt,
 and OP110 reads the current overrides independently.
 
-The flags describe future connection handling. Wave V2-1 stages a route-plan
-refresh after commit, with live selection and connection closure scheduled
-for Wave V2-2. The overlay is stored in Core SQLite. Tunnel compilation uses
-the saved profile and forces `profile.store-selected: false`.
+OP166 saves or resets a profile’s selection in Core SQLite. A running host applies the committed selection to the live native selector when the profile and session match. Closing existing connections is a separate explicit request. A durable receipt establishes the saved revision. OP167 (`READ_LIVE_SELECTOR_GROUPS`) reads current groups, members and selections from the running session. Compilation sets `profile.store-selected: false` so Core owns saved selections.
 
 ## Contract invariants
 
@@ -124,12 +117,12 @@ the saved profile and forces `profile.store-selected: false`.
 - `READ_RUNTIME_ENHANCEMENT_TARGET_CACHE` uses exactly one `first` or opaque
   `page_token` selector. Retired offset/revision request fields are reserved,
   not a compatibility paging path. Core captures the original scoped read
-  once; list pages contain at most8 rows, exact-target pages at most2, and
-  replies remain within60KiB. Continuations preserve snapshot ID/time,
+  once; list pages contain at most 8 rows, exact-target pages at most 2, and
+  replies remain within 60 KiB. Continuations preserve snapshot ID/time,
   Profile/target, source version, raw cache revision, read revision and saved
   scope even when current records are cleared or their evidence expires.
-  The shared process-local store remains32 snapshots/32MiB/4096rows/2minutes,
-  with an additional2MiB scoped-snapshot ceiling. Expired, evicted or foreign
+  The shared process-local store remains 32 snapshots, 32 MiB and 4,096 rows with a two-minute lifetime,
+  with an additional 2 MiB scoped-snapshot ceiling. Expired, evicted or foreign
   cursors fail; consumers must not silently reopen a First query.
   Optional `Current` facets describe the snapshot capture time, not live
   execution authority. Only Native budget observation may differ by at most
@@ -257,7 +250,7 @@ and archive checksum in `pubspec.lock`. No generator is selected implicitly
 from a developer's global plugin directory. Dart generation is normalized by
 the formatter in the pinned Flutter SDK; its exact Dart SDK version is also in
 `toolchain.json`. `protoc_plugin` 22.1.0 is the pinned line that supports the
-application's declared Dart 3.3 language floor.
+application's declared Dart 3.4 language floor.
 
 Android uses protoc's Java `lite` output and the pinned
 `protobuf-javalite` runtime. This keeps the full Java descriptor/reflection
@@ -273,10 +266,12 @@ semantics. Production and tests consume the same committed bindings.
 
 ## Binary exchange host
 
-The production component uses one raw binary request/reply channel named
+The Android production bridge uses one raw binary request/reply channel named
 `netpilot/control.v1`. Each message is exactly one serialized `RequestEnvelope`;
 each reply is exactly one serialized `ResponseEnvelope`. There is no JSON,
 method-name side channel, or additional framing layer.
+
+Desktop hosts carry the same protobuf envelopes over local daemon IPC. Linux verifies the peer on a Unix-domain socket. Windows uses authenticated loopback TCP. After the control mode byte (`C`), each request and reply has a four-byte big-endian length followed by the serialized envelope. Events use a separate connection.
 
 The Android registrar copies requests from a serial Flutter background task
 queue into a bounded asynchronous host coordinator. Provider execution,
@@ -352,7 +347,7 @@ runtime-config lookup; it never re-saves YAML during restoration.
 
 ## Fixtures
 
-`testdata` contains 137 canonical ProtoJSON envelopes, including OP218 and
+`testdata` contains 223 canonical ProtoJSON fixtures (109 requests and 114 responses), including OP218 and
 OP219 coverage. File names ending in
 `.request.json` decode as `RequestEnvelope`; `.response.json` decode as
 `ResponseEnvelope`. Fixtures exercise negotiation, cancellation, structured

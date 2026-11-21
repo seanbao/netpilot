@@ -234,7 +234,8 @@ class _SwitchCircuitGridPainter extends CustomPainter {
       ..strokeWidth = 1.1
       ..strokeCap = StrokeCap.round
       ..color = NetPilotTheme.brand.withValues(alpha: .10);
-    final nodePaint = Paint()..color = NetPilotTheme.cyan.withValues(alpha: .35);
+    final nodePaint = Paint()
+      ..color = NetPilotTheme.cyan.withValues(alpha: .35);
     final right = size.width;
     for (var i = 0; i < 3; i++) {
       final y = 18.0 + i * 16.0;
@@ -297,68 +298,69 @@ class FirstProfileSources extends StatelessWidget {
               onTap: enabled ? onTap : null,
               hoverColor: const Color(0xfff5f9ff),
               child: ConstrainedBox(
-              constraints: const BoxConstraints(
-                minHeight: NetPilotLayout.minimumTouchTarget,
-              ),
-              child: Padding(
-                padding: EdgeInsets.symmetric(
-                  horizontal: 12,
-                  vertical: primary ? 11 : 9,
+                constraints: const BoxConstraints(
+                  minHeight: NetPilotLayout.minimumTouchTarget,
                 ),
-                child: Row(
-                  children: [
-                    ExperienceIconTile(
-                      icon,
-                      tone: primary
-                          ? ExperienceTone.action
-                          : (enabled
-                              ? ExperienceTone.action
-                              : ExperienceTone.neutral),
-                      size: primary ? 36 : 30,
-                    ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Text(
-                            title,
-                            style: (primary
-                                    ? theme.textTheme.titleMedium
-                                    : theme.textTheme.titleSmall)
-                                ?.copyWith(
-                              color: enabled
-                                  ? colors.onSurface
-                                  : colors.onSurfaceVariant,
-                            ),
-                          ),
-                          const SizedBox(height: 1),
-                          Text(
-                            caption,
-                            maxLines: 2,
-                            overflow: TextOverflow.ellipsis,
-                            style: theme.textTheme.bodySmall?.copyWith(
-                              color: colors.onSurfaceVariant,
-                            ),
-                          ),
-                        ],
+                child: Padding(
+                  padding: EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: primary ? 11 : 9,
+                  ),
+                  child: Row(
+                    children: [
+                      ExperienceIconTile(
+                        icon,
+                        tone: primary
+                            ? ExperienceTone.action
+                            : (enabled
+                                ? ExperienceTone.action
+                                : ExperienceTone.neutral),
+                        size: primary ? 36 : 30,
                       ),
-                    ),
-                    const SizedBox(width: 6),
-                    Icon(
-                      primary
-                          ? Icons.arrow_forward_rounded
-                          : Icons.chevron_right_rounded,
-                      size: 18,
-                      color: enabled ? colors.primary : colors.onSurfaceVariant,
-                    ),
-                  ],
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(
+                              title,
+                              style: (primary
+                                      ? theme.textTheme.titleMedium
+                                      : theme.textTheme.titleSmall)
+                                  ?.copyWith(
+                                color: enabled
+                                    ? colors.onSurface
+                                    : colors.onSurfaceVariant,
+                              ),
+                            ),
+                            const SizedBox(height: 1),
+                            Text(
+                              caption,
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              style: theme.textTheme.bodySmall?.copyWith(
+                                color: colors.onSurfaceVariant,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const SizedBox(width: 6),
+                      Icon(
+                        primary
+                            ? Icons.arrow_forward_rounded
+                            : Icons.chevron_right_rounded,
+                        size: 18,
+                        color:
+                            enabled ? colors.primary : colors.onSurfaceVariant,
+                      ),
+                    ],
+                  ),
                 ),
               ),
             ),
           ),
-        ),
         ),
       );
     }

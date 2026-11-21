@@ -7,14 +7,14 @@ class NativeNotificationTextTest {
     @Test
     fun nativeNotificationTextDefaultsToChinese() {
         assertEquals("启动中", nativeNotificationText(null, NativeNotificationText.STARTING_TITLE))
-        assertEquals("停止", nativeNotificationText("zh", NativeNotificationText.STOP_ACTION))
+        assertEquals("断开连接", nativeNotificationText("zh", NativeNotificationText.STOP_ACTION))
         assertEquals("NetPilot 已更新路由", nativeNotificationText("ZH", NativeNotificationText.ROUTING_UPDATED_BODY))
     }
 
     @Test
     fun nativeNotificationTextUsesEnglishWhenRequested() {
         assertEquals("Starting", nativeNotificationText("en", NativeNotificationText.STARTING_TITLE))
-        assertEquals("Stop", nativeNotificationText("en", NativeNotificationText.STOP_ACTION))
+        assertEquals("Disconnect", nativeNotificationText("en", NativeNotificationText.STOP_ACTION))
         assertEquals("NetPilot updated routing", nativeNotificationText("en", NativeNotificationText.ROUTING_UPDATED_BODY))
     }
 

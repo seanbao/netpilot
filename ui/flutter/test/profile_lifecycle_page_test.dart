@@ -149,7 +149,8 @@ void main() {
             'netpilot/android-subscription-privacy', StandardMessageCodec());
         final messenger = tester.binding.defaultBinaryMessenger;
         messenger.setMockDecodedMessageHandler(privacy, (_) async => false);
-        addTearDown(() => messenger.setMockDecodedMessageHandler(privacy, null));
+        addTearDown(
+            () => messenger.setMockDecodedMessageHandler(privacy, null));
         _mockClipboard(() async => null, onWrite: writes.add);
         final h = _Harness(language: language);
         await h.mount(tester,
@@ -373,7 +374,8 @@ void main() {
 
   for (final language in AppLanguage.values) {
     for (final scale in [1.2, 1.3]) {
-      testWidgets('clipboard suggestion stays private and tappable at $scale $language',
+      testWidgets(
+          'clipboard suggestion stays private and tappable at $scale $language',
           (tester) async {
         tester.view.devicePixelRatio = 1;
         tester.view.physicalSize = const Size(320, 640);
@@ -394,8 +396,8 @@ void main() {
             find.descendant(
                 of: chip,
                 matching: find.text(language == AppLanguage.zh
-                    ? '粘贴剪贴板订阅链接'
-                    : 'Paste copied subscription link')),
+                    ? '使用复制的订阅链接'
+                    : 'Use copied link')),
             findsOneWidget);
         expect(find.textContaining('private-token'), findsNothing);
         expect(find.textContaining('private-feed'), findsNothing);
@@ -579,12 +581,12 @@ void main() {
       'netpilot://install-config?url=https://one.example&url=https://two.example'
     ),
   ]) {
-    testWidgets('import ignores $label on the clipboard',
-        (tester) async {
+    testWidgets('import ignores $label on the clipboard', (tester) async {
       _mockClipboard(() async => {'text': copied});
       final h = _Harness();
       await h.mount(tester, creationSource: ProfileCreationSource.subscription);
-      expect(find.byKey(const Key('subscription-import-clipboard')), findsNothing);
+      expect(
+          find.byKey(const Key('subscription-import-clipboard')), findsNothing);
       expect(h.client.downloads, isEmpty);
     });
   }
@@ -746,7 +748,8 @@ void main() {
       final url = 'https://example.invalid/$scheme';
       await launch('$scheme://install-config?url=$url&name=Travel');
       await tester.pumpAndSettle();
-      expect(find.byKey(const Key('subscription-import-url')), findsOneWidget, reason: scheme);
+      expect(find.byKey(const Key('subscription-import-url')), findsOneWidget,
+          reason: scheme);
       expect(
           tester
               .widget<TextField>(
@@ -926,7 +929,8 @@ void main() {
       (tester) async {
     MockBridge.reset();
     final client = _Client();
-    final bridge = testNetPilotBridge(controlV1Client: _MaintenanceHost(client));
+    final bridge =
+        testNetPilotBridge(controlV1Client: _MaintenanceHost(client));
     const link = 'https://example.com/sub?token=fixture-token';
     final send = _mockAndroidLaunches(
         cold: {'kind': 'subscription', 'url': link, 'name': 'Travel'});
@@ -965,15 +969,20 @@ void main() {
     await tester.pumpWidget(NetPilotApp(
         bridge: bridge, androidLaunchHandoffs: androidLaunchHandoffs()));
     await _frame(tester);
-    const event = {'kind': 'yaml', 'name': 'shared.yml', 'content': sampleConfig};
+    const event = {
+      'kind': 'yaml',
+      'name': 'shared.yml',
+      'content': sampleConfig
+    };
     final preview = find.byType(ImportProfilePreviewDialog);
     await send(event);
     await tester.pumpAndSettle();
-    expect(tester.widget<ImportProfilePreviewDialog>(preview).profile.sourceName,
+    expect(
+        tester.widget<ImportProfilePreviewDialog>(preview).profile.sourceName,
         'shared.yml');
     expect((await bridge.listProfiles()).profiles, isEmpty);
-    await tester.tap(find.bySemanticsIdentifier(
-        importProfilePreviewCancelSemanticsIdentifier));
+    await tester.tap(find
+        .bySemanticsIdentifier(importProfilePreviewCancelSemanticsIdentifier));
     await tester.pumpAndSettle();
     expect(preview, findsNothing);
     expect((await bridge.listProfiles()).profiles, isEmpty);
@@ -981,8 +990,8 @@ void main() {
     await send(event);
     await tester.pumpAndSettle();
     expect(preview, findsOneWidget);
-    final confirm = find.bySemanticsIdentifier(
-        importProfilePreviewConfirmSemanticsIdentifier);
+    final confirm = find
+        .bySemanticsIdentifier(importProfilePreviewConfirmSemanticsIdentifier);
     await tester.ensureVisible(confirm);
     await tester.tap(confirm);
     await tester.pumpAndSettle();
@@ -1073,7 +1082,8 @@ void main() {
     await tester.pumpAndSettle();
 
     final preview = find.byType(ImportProfilePreviewDialog);
-    expect(tester.widget<ImportProfilePreviewDialog>(preview).profile.sourceName,
+    expect(
+        tester.widget<ImportProfilePreviewDialog>(preview).profile.sourceName,
         'warm.yml');
     expect(host.stageCalls, 2);
     expect(receipts, [2]);
@@ -1085,8 +1095,10 @@ void main() {
       (tester) async {
     MockBridge.reset();
     final client = _Client();
-    final bridge = testNetPilotBridge(controlV1Client: _MaintenanceHost(client));
-    final saved = await bridge.saveProfile(sampleConfig, sourceName: 'active.yaml');
+    final bridge =
+        testNetPilotBridge(controlV1Client: _MaintenanceHost(client));
+    final saved =
+        await bridge.saveProfile(sampleConfig, sourceName: 'active.yaml');
     MockBridge.startTunnelSnapshot(saved.profileId);
     _mockAndroidLaunches(cold: {
       'kind': 'subscription',
@@ -1097,8 +1109,8 @@ void main() {
         bridge: bridge, androidLaunchHandoffs: androidLaunchHandoffs()));
     await _frame(tester);
 
-    final url = tester.widget<TextField>(
-        find.byKey(const Key('subscription-import-url')));
+    final url = tester
+        .widget<TextField>(find.byKey(const Key('subscription-import-url')));
     final download = tester.widget<FilledButton>(
         find.byKey(const Key('subscription-import-download')));
     expect(url.controller!.text, 'https://example.com/feed');

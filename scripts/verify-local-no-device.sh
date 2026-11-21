@@ -128,7 +128,12 @@ fi
 export ANDROID_SDK_ROOT="$ANDROID_HOME"
 export ANDROID_NDK_HOME="$NETPILOT_TOOLCHAINS/android-sdk/ndk/29.0.14206865"
 export FLUTTER_HOME="$NETPILOT_TOOLCHAINS/flutter"
-export FLUTTER_STORAGE_BASE_URL="https://storage.flutter-io.cn"
+flutter_storage_args=()
+if [[ -n "${FLUTTER_STORAGE_BASE_URL:-}" ]]; then
+    flutter_storage_args=(--setenv FLUTTER_STORAGE_BASE_URL "$FLUTTER_STORAGE_BASE_URL")
+elif [[ "${NETPILOT_USE_CN_MIRROR:-}" == 1 ]]; then
+    flutter_storage_args=(--setenv NETPILOT_USE_CN_MIRROR 1)
+fi
 export JAVA_HOME="$NETPILOT_TOOLCHAINS/jdk-17"
 base_build_path="/usr/bin:/bin"
 
@@ -661,7 +666,7 @@ set +e
     --setenv ANDROID_SDK_ROOT "$ANDROID_SDK_ROOT" \
     --setenv ANDROID_NDK_HOME "$ANDROID_NDK_HOME" \
     --setenv FLUTTER_HOME "$FLUTTER_HOME" \
-    --setenv FLUTTER_STORAGE_BASE_URL "$FLUTTER_STORAGE_BASE_URL" \
+    "${flutter_storage_args[@]}" \
     --setenv JAVA_HOME "${JAVA_HOME:-}" \
     --setenv NETPILOT_VERIFY_LOCAL_NO_DEVICE_ACTIVE 1 \
     --setenv NETPILOT_VERIFY_LOCAL_NO_DEVICE_DEPTH 1 \

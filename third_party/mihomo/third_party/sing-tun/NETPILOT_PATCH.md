@@ -15,7 +15,7 @@ gitignore, and independent project Makefile are excluded, matching the enclosing
 embedded fork's repository boundary. All Go sources, existing tests, assembly,
 runtime assets, module files, README and notices are retained.
 
-The only upstream production change is in `System.acceptLoop`: an accepted
+On 2026-11-25 NetPilot changed `System.acceptLoop`. An accepted
 connection whose source port has no TCP NAT session is closed before the loop
 continues. The accept loop owns this rejected connection and has not handed it to
 the handler. Successful session handoff, handler errors, existing close ordering,
@@ -25,3 +25,10 @@ half-close semantics and splice behavior are unchanged.
 continued rejection after a close error, and successful handoff ownership through
 handler completion. These host checks do not attribute or resolve the observed
 Android pipe FD budget failure.
+
+NetPilot changes recorded through 2026-12-07:
+
+- Linux opens `/dev/net/tun` with `O_CLOEXEC` so a child cannot inherit the TUN descriptor. The `resolved` package shares D-Bus service names, link types and the non-activating `NameHasOwner` check with the desktop host.
+- Linux bounds its D-Bus calls and checks authorization without an interactive prompt where older systemd versions require it. It sets link DNS with `SetLinkDNS`, the route-only root domain `~.` with `SetLinkDomains`, and the default route with `SetLinkDefaultRoute`. It reports configuration errors and calls `RevertLink` during link cleanup. Android supplies a stub because `VpnService` owns its DNS settings. The fork adds `github.com/godbus/dbus/v5` for these calls.
+- Windows probes the embedded Wintun entry points for readiness without creating an adapter. StrictRoute’s Windows Filtering Platform DNS permits apply to the daemon process. The `internal/wintun/prebuilt-binaries-license.txt` notice accompanies the tracked 0.14.1 DLLs.
+- Regression tests run the Linux link operations against a private D-Bus service, exercise rejection, partial failure and cleanup, and check the descriptor’s close-on-exec flag. The Windows regression checks the process and DNS conditions of the StrictRoute permits.

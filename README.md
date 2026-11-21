@@ -13,8 +13,8 @@ NetPilot 结合目标、当前网络、路径健康与实际访问结果，为�
 
 | 痛点例子 | NetPilot 的处理方式 |
 | --- | --- |
-| 企业配置同时包含直连、总部网关和两个分支网关；换到另一条 Wi-Fi 后，用户仍要反复测速并手工切换策略组 | 根据当前网络、近期连接和路径健康，为需要自适应的新连接生成 RoutePlan，以原规则为首选，在获准路径中调整选择 |
-| 主网关临时连接失败，应用需要等待超时，再由用户手动换节点或重启 VPN | 在业务数据发送前有界尝试备用路径；路径排序变化不重建 TUN，也不因每次变化完整 Reload Mihomo |
+| 企业配置包含直连、总部网关和两个分支网关。换到另一条 Wi-Fi 后，还要反复测速、手动切换策略组 | 新连接优先使用原配置指定的路径。允许自动换线后，NetPilot 会参考当前网络上近期的连接结果，从获准的备选路径中选择 |
+| 主网关临时连接失败，应用需要等待超时，再由用户手动换节点或重启 VPN | 对已授权的 TCP 连接，NetPilot 可在发送业务数据前尝试有限的备用路径。调整顺序时，TUN 会继续运行 |
 | Android 显示 VPN 正在运行，但企业域名仍打不开，用户无法判断是 TUN、DNS、Mihomo、路径还是远端服务的问题 | 分开展示 VPN/TUN/Mihomo、候选探测和真实连接证据，并给出下一步诊断建议 |
 | YAML 或订阅规则已覆盖目标，但指定出口对这个目标不可用 | 未授权时保留原出口并提供诊断；具体规则或最终兜底明确授权后，才在真实组约束和独立越界许可内改善，拒绝、锁定与本地边界始终优先 |
 
@@ -28,27 +28,33 @@ Clash/mihomo YAML，保留节点、策略组和静态规则，并在明确的规
 NetPilot 不提供节点、订阅市场或代理服务，也不替代 Mihomo。Mihomo 负责数据面执行；NetPilot
 负责产品交互、策略表达、路径健康、Android 生命周期、运行反馈和诊断。
 
+## 支持平台
+
+| 平台 | 可用功能 |
+| --- | --- |
+| Android | 主要 VPN 客户端，使用 `VpnService` 和外部 TUN。可指定哪些应用进入 VPN。Android 10 及以上还可用 YAML 的 `UID` 和 `PROCESS-NAME` 规则为归属可核实的连接选择出口。已接入系统「始终开启 VPN」和由 Android 管理的断网保护，重启恢复和断网保护仍需真机验收。 |
+| Ubuntu Linux amd64 · 桌面 Preview | 本地 HTTP/SOCKS5 代理、GNOME/KDE 系统代理、托盘和关闭到托盘。安装 `.deb` 后可通过 Polkit 为当前用户授权使用 `netpilot-tun-launch`。TUN 模式显示 `systemd-resolved` 的实时 DNS 状态。 |
+| Windows x64 · 桌面 Preview | 便携 ZIP 提供本地 HTTP/SOCKS5 代理、系统代理和 Win32 托盘。Inno Setup 安装程序将应用装到 Program Files，供需要 Wintun TUN 模式的用户提权运行。应用支持注册 `clash://` 和 `netpilot://` 协议链接。 |
+| macOS | 暂未提供客户端。 |
+
+主机测试验证代码行为，打包检查核对实际文件。安装、系统代理、权限提示和真实流量需要用同一安装包在目标系统上验收。
+
 ## 首次连接
 
 1. 在「配置 → 添加配置」选择 Clash/mihomo YAML 文件、HTTPS 订阅或 NetPilot 配置备份。核对预览，确认后保存。
 2. 导入并保存新 YAML 后，首页会引导你连接这份配置。点「连接」，Android 弹出 VPN 授权请求时确认。
 3. 连接后，可以直接从引导选择哪些连接允许自动换路。核对所选规则和允许使用的出口后确认，再返回线路图。也可以选择「稍后设置」，继续使用当前设置。刚导入时按 YAML 连接，自动换路只用于你确认过的范围。打开一个常用的网站或 App，线路图就会显示这次实际连接。从图中的单条线路可进入该目标的授权审阅。线路多时可点线路组或双指放大。
-4. 如果访问失败，可在「访问」粘贴完整域名、IP 或网址，在当前配置的保留记录中按地址查找。打开记录后点「检查访问」。也可以用「检查这个地址」直接带入主机和端口。核对目标后点「开始检查」，再根据结果回原应用重试。
+4. 如果访问失败，可在「访问」粘贴完整域名、IP 或网址，在当前配置的保留记录中按地址查找。打开记录后点「检查访问」。没有匹配记录时，点「检查这个地址」带入主机和端口。首次使用也可以从「检查地址」进入。核对目标后点「开始检查」，再根据结果回原应用重试。
 
 ## 核心优势
 
 ### 保留原配置语义
 
-未明确授权时，DIRECT、指定节点、手动 select 和原生自动组保持原行为；不能借失败、速度差或
-全局候选池推定改路权限。已授权范围由 NetPilot 单一决策者选路、Mihomo 执行，候选仍须符合
-实际 provider、过滤、嵌套与协议约束。源 YAML 不自动改写，用户明确锁定、拒绝和本地边界优先。
-当前源码以原配置为默认基线；授权增强、显式迁移及新版本效果仍须通过同源真机验收。
-旧版默认 `all_rules`、预设和候选列表不构成新授权；旧 APK 或实验不能作为新语义的通过证据。
+新配置沿用原有规则。固定出口、手选节点和自动策略组按配置工作。希望 NetPilot 尝试其他出口时，可审阅具体规则、目标或策略组，再确认允许使用的路径。拒绝规则、内网边界和手动锁定优先。切换预设或导入旧配置都不会增加授权。
 
-### 简单与高级共用一套真相
+### 连接、访问和配置使用同一份设置
 
-连接、访问、配置分别承载连接控制、真实访问记录与配置维护。策略、规则和诊断从相关任务展开，
-共用同一 Profile、Core policy 和 Tunnel Authority。选择策略只调整已授权范围内的偏好，不授予改路权限。
+在「连接」控制当前会话，在「访问」查看某次访问的结果，在「配置」维护配置文件。在任一页面确认的设置都会反映到其他页面。
 
 ### 选路可解释
 
@@ -57,17 +63,16 @@ RoutePlan 包含主路径、备用路径、选择原因、证据、网络上下�
 
 ### 路径更新不打断 VPN
 
-路径健康和排序变化通过轻量 RoutePlanSnapshot 发布，不因每次样本重建 TUN，也不完整 Reload
+路径健康和排序变化通过新的选路方案生效，不因每次样本重建 TUN，也不完整 Reload
 Mihomo。健康样本只在当前策略的有效期内参与选路；失败冷却按实际失败时间结束，重复查看不会延长。
 过期证据需要重新观察，候选范围仍受原有规则约束。
 
-关闭“允许 NetPilot 参与选路”后，App 会清除已安装的 RoutePlanSnapshot；后续连接只按导入 YAML
+关闭“允许 NetPilot 参与选路”后，App 会清除当前选路方案；后续连接只按导入 YAML
 执行。高级策略页会展示 YAML、显式规则、RoutePlan 和生效时机之间的关系。
 
 ### 失败切换有边界
 
-TCP 只允许在业务数据发送前尝试有限候选；发送后不换路重放。UDP 保持单 association，不复制
-流量。
+TCP 只在发送业务数据前尝试有限的备用路径。符合条件的 TLS ClientHello 可以并行握手，随后仅由胜出的路径承载业务数据。普通 UDP 会话始终沿用同一条路径。只有符合条件的 QUIC 初始握手可以依次重试，最多暂存 4 个 Initial 数据报、合计 8 KiB，先关闭原套接字再重试。遇到 0-RTT 即停用该重试。
 
 ### 诊断以证据为中心
 
@@ -104,18 +109,14 @@ overlay 存在，不需要反复改写整份 YAML。
 
 | 领域 | 当前能力 |
 | --- | --- |
-| Profile | 系统文件选择、纯预览、命名、重复内容复用、保存、切换、重命名、删除 |
-| 配置 | 保留 Mihomo 主语义；单配置备份/恢复、最近版本、订阅手动更新与确认预览 |
-| 策略 | 版本化内置策略、高级自定义策略、Profile 兼容性检查和明确应用状态 |
-| 规则 | 固定/候选路径、持久草稿、配置差异重审、来源解释和回退入口 |
-| 增强授权 | 原规则、精确目标与组的统一审阅；跨组、代理转直连和直连转代理分别授权 |
-| 选路 | CanonicalPolicySpec、RuleConstraint、PathHealth、RoutePlanSnapshot、有界 TCP fallback |
-| 访问 | 目标记录、显式检查、结果依据、临时选路与保存修复；检查和写入分别确认 |
-| Android | `VpnService`、外部 TUN、前台服务、通知 Stop、Quick Settings、持久恢复、按 App 纳入/绕过 VPN |
-| 诊断 | 运行总览、候选探测、近实时连接、问题筛选、规则建议、摘要/完整导出 |
-| 产品体验 | 单一品牌主题、语义状态反馈、设置内语言切换、紧凑屏与放大字体适配 |
-| 隐私 | App 私有存储、敏感输出保护、私有真机 YAML 外置、生产 APK fixture 禁入 |
-| 国际化 | 中文和英文界面 |
+| 配置文件 | 导入 YAML 或备份，保存前核对内容，切换配置、查看修改并导出原始 YAML。YAML 和备份都可能包含凭据。 |
+| 订阅 | 通过 `clash://` 或 `netpilot://` 导入，在空表单中选用复制的链接，也可分享订阅二维码。二维码含完整地址，可能带访问令牌。Android 还可用相机或相册扫码，或从其他应用分享文件和文本。 |
+| 局域网共享 | 在可信局域网开启 HTTP/SOCKS5 共享。其他设备可从连接二维码读取本地代理地址和端口。 |
+| 智能选路 | 「配置 → 智能选路」管理自动换线授权、安全边界和排序偏好。可逐项确认允许使用备选路径的规则、策略组和精确目标。 |
+| 覆盖规则 | 创建固定或候选出口规则，管理已保存的修复并继续编辑草稿。显式覆盖规则可先于原 YAML 匹配。 |
+| 出口与访问 | 搜索策略组成员，批量探测或只看可达节点。可查看近期访问、手动检查地址，也可查看当前会话中实际采用的换线记录。 |
+| Android VPN | 前台服务、通知栏断开、快捷设置磁贴、恢复和按应用选择 VPN 范围。公网 HTTPS 订阅可按需开启周期检查，可信局域网订阅手动检查，更新均需预览并确认。 |
+| 诊断与偏好 | 查看连接和探测记录、导出诊断摘要，在设置中切换中文或英文。 |
 
 完整状态见[产品能力](docs/product-capabilities.md)和[当前能力审计](docs/current-capability-audit.md)。
 
@@ -144,16 +145,16 @@ overlay 存在，不需要反复改写整份 YAML。
 
 ### 配置
 
-- 配置源：Profile、原始 YAML、导入、订阅和版本维护；
-- 策略参数与应用范围：内置/自定义策略、候选偏好和按 App 纳入/绕过 VPN；
-- 规则与增强授权：原规则、目标和组授权、固定/候选规则、修复及草稿。
+- 管理已保存配置、原始 YAML、订阅、备份和历史版本。
+- 「智能选路」管理换线授权、排序偏好与安全边界。Android 的应用 VPN 范围决定哪些应用进入隧道。
+- 「覆盖规则」管理静态规则、保存的访问修复和规则草稿。
 
 子页沿来源返回；切换主入口只改变导航。连接控制独立于编辑、加载和审阅，活动连接的取消、断开
 或恢复保持可达。已保存、已应用和实际访问结果分别表达。
 
 连接中可在「配置 → 已保存配置」选择另一份配置并确认切换。NetPilot 先校验目标配置，再停止当前连接并重连。切换遇到更新的连接操作或结果不明确时，可以从当前状态继续处理。
 
-暂时不应用的规则编辑可以保存为草稿。在「配置 → 本机草稿」可查看、复制或丢弃。要继续编辑，回到原配置的「规则与增强授权」恢复草稿，核对配置变化和可用出口，确认提交后规则才生效。
+暂时不应用的规则编辑可以保存为草稿。在「配置 → 本机草稿」可查看、复制或丢弃。要继续编辑，回到原配置的「覆盖规则」恢复草稿，核对配置变化和可用出口，确认提交后规则才生效。
 
 新订阅确认后，配置和来源一起保存。在「更新、备份与历史版本」可为公网 HTTPS 订阅开启后台检查。局域网来源需要对该地址勾选「此地址位于可信局域网」，连接可信 Wi-Fi 或以太网后手动检查。服务器需直接返回配置，并提供 Android 信任的证书。发现变化后，可下载、预览并确认应用。这里也可导出或恢复备份、查看最近最多五个版本。更新保留用户策略与规则。按 App 纳入或绕过 VPN 位于选路设置中，应用范围变化会重新建立 VPN。备份是未加密文件，包含 YAML 凭据、策略、规则和应用范围；不包含订阅 URL、界面偏好、运行记录或其他配置。
 
@@ -174,7 +175,6 @@ Android 10 及以上的源码已接入系统「始终开启 VPN」。Android 发
 - 节点、订阅市场、代理服务或云账号；
 - 订阅变化的自动应用；
 - 跨设备同步和长期云端记录；
-- macOS、Linux 或 Windows 产品；
 - 第二 Android 数据面引擎。
 
 Android 生产数据面只使用 Mihomo。
@@ -190,11 +190,12 @@ NetPilot 已建立主机质量门、静态契约、Go/Flutter/Android 单元与�
 | 单元/组件测试 | 模块语义和错误边界 | Android 系统和真实网络 |
 | 主机集成测试 | Go、Flutter、Android JVM 与契约闭环 | 真机 TUN、DNS 和业务流量 |
 | APK/AAR 检查 | 签名类型、ABI、manifest、资源和 hash | 安装后的实际功能 |
+| 桌面打包检查 | Ubuntu 软件包或 Windows 归档与安装程序的内容 | 安装、系统代理、提权、DNS 和真实流量 |
 | 单设备测试 | 该 source、artifact、设备和运行窗口 | 其他 API、OEM、网络和正式 Release |
 
 仍需扩大验证的范围包括：
 
-- 当前候选的同工件 L4a 数据面与 L4b 用户旅程；
+- 用同一候选 APK 验证真实流量（L4a）和完整用户操作流程（L4b）；
 - Android API、不同 OEM、蜂窝网络、网络切换、Doze、重启和升级；
 - IPv6、Private DNS、QUIC、复杂 provider 和大型真实 Profile；
 - 长时间稳定性、内存、FD、线程、CPU、电量和热状态；
@@ -205,23 +206,9 @@ NetPilot 已建立主机质量门、静态契约、Go/Flutter/Android 单元与�
 
 ## 架构
 
-```text
-Flutter UI
-  用户意图、草稿与渐进式呈现
-        |
-        | typed control.v1
-        v
-Go Core
-  Profile、Policy、RuleConstraint、PathHealth、RoutePlan、编译与持久化
-        |
-        v
-Android Host
-  权限、VpnService、TUN、底层网络、通知与恢复
-        |
-        v
-Mihomo
-  规则匹配、连接建立、流量执行与运行观察
-```
+Flutter 通过 `control.v1` 发送有类型的请求。Android Host 管理 `VpnService`、TUN、通知和恢复，通过移动桥接层调用 Go。Linux 和 Windows 的原生窗口启动 `cmd/netpilot-desktopd/`，由 `internal/desktophost/` 协调本地代理、系统集成、共享 Go Core 和 Mihomo 数据面。
+
+Core 编译 `CanonicalPolicySpec` 和 `RuleConstraint`，结合 `PathHealth` 与获准出口生成 `RoutePlanSnapshot`。Mihomo 匹配导入规则、建立连接并上报观察结果。
 
 职责详情见[架构](docs/architecture.md)和[当前实现](docs/current-design.md)。
 
@@ -232,31 +219,29 @@ Mihomo
 | `cmd/netpilot/` | 开发与回归用 CLI |
 | `internal/` | Go Core、导入、编译、策略、路由和持久化 |
 | `mobile/` | Go Mobile control.v1 与 Mihomo 窄适配层 |
-| `ui/flutter/` | Flutter UI、Android Host 和 APK 工程 |
+| `cmd/netpilot-desktopd/`、`internal/desktophost/` | 桌面守护进程、本机通信、代理、TUN 与系统集成 |
+| `ui/flutter/` | 共享 Flutter 界面、Android Host 和 APK 工程 |
+| `ui/flutter/linux/`、`ui/flutter/windows/` | 桌面原生窗口、托盘和启动集成 |
 | `contracts/` | protobuf 契约与跨语言 fixture |
 | `fixtures/` | 可公开的脱敏测试输入 |
 | `scripts/` | 构建、验证、设备 Gate 和仓库卫生检查 |
 | `docs/` | 当前产品、架构、验证和发布文档 |
-| `third_party/mihomo/` | 固定版本并带 NetPilot 必需补丁的嵌入式 Mihomo fork；直接进入 AAR/APK |
+| `third_party/mihomo/` | 固定版本并带 NetPilot 必需补丁的嵌入式 Mihomo fork；编译进 Android AAR/APK 和桌面守护进程 |
 
 ## 开发环境
 
-主要工具链：
+| 组件 | 固定版本 |
+| --- | --- |
+| 主机 Go | 1.25.5 |
+| Android AAR 专用 Go | 1.26.8，通过 `make android-go-toolchain` 单独安装 |
+| Flutter / Dart | 3.44.4 / 3.12.2 |
+| JDK | 17 |
+| Android SDK 平台 / build-tools / NDK | API 36 / 36.0.0 / 29.0.14206865 |
+| protoc | 3.20.1 |
 
-- Linux；
-- Go 1.25（主机）；Android AAR 固定使用专用 Go 1.26.8；
-- Flutter 3.44；
-- JDK 17；
-- Android SDK、NDK 和 Gradle Wrapper；
-- protobuf compiler 3.20。
+在 Linux 上用 `source scripts/env.sh` 加载工具链。Flutter 默认使用官方服务，可通过 `FLUTTER_STORAGE_BASE_URL` 指定镜像，或用 `NETPILOT_USE_CN_MIRROR=1` 选用国内镜像。
 
-仓库的 `scripts/env.sh` 用于加载本地固定工具链。不同环境应先检查工具版本和 Android SDK 路径。
-
-首次构建 Android 前运行 `make android-go-toolchain`。该命令按
-`scripts/toolchains/android-go.json` 中的官方 SHA256 安装到 NetPilot 专用工具链目录，
-不会替换系统 Go。后续 AAR 构建只读取本地安装，并检查产物内嵌的 Go 版本；
-专用版本包含 [Go cgo 回调帧对齐修复](https://github.com/golang/go/issues/46893)，
-用于避免 ARM64 JNI 返回字符串时触发 `bulkBarrierPreWrite: unaligned arguments`。
+运行 `make verify-local` 需要支持 bubblewrap 命名空间的 Linux 主机、GNU Make、Clang 和 D-Bus（`dbus-daemon`）。将 Flutter、JDK 17、Android SDK（含 platform-tools、emulator、命令行工具和 NDK）分别安装在 `~/.local/share/netpilot-toolchains/{flutter,jdk-17,android-sdk}`，并先安装 Android 专用 Go。主机 Go 和 protoc 位于 `/usr/local` 或 `/usr`，固定版本的 `gomobile` 和 `gobind` 放在 `~/go/bin`。在 `ui/flutter/android/local.properties` 将 `sdk.dir`、`flutter.sdk` 写为对应的规范绝对路径。先准备 Go、pub、Flutter、Gradle 和固定版本的 geodata 缓存，再运行离线验证。
 
 ## 常用命令
 
@@ -267,6 +252,10 @@ make verify-local
 ```
 
 该命令运行严格无设备 L0–L2 门禁，不会验证真机数据面。
+
+### 桌面 Preview 构建
+
+在 Ubuntu amd64 上，`make desktop-linux` 构建桌面应用，`make desktop-deb-linux` 构建并检查 `.deb`。在装有 Flutter 和 Visual Studio 的原生 Windows x64 环境运行 `.\scripts\package_desktop_windows.ps1 -BuildInstaller`，生成便携 ZIP 和 Program Files 安装程序。`make desktop-check-windows` 在 Linux 上交叉编译 Go 守护进程和主机测试。Windows 原生构建与安装需单独验证。
 
 ### ARM64 Debug Preview APK
 
@@ -313,8 +302,9 @@ python3 scripts/check_repository_hygiene.py
 真实 YAML 不属于源码。真机 Gate 必须显式提供一个绝对路径：
 
 ```bash
+: "${ANDROID_SERIAL:?Set the disposable test device serial}"
 NETPILOT_PRIVATE_YAML=/absolute/path/profile.yaml \
-ANDROID_SERIAL=<serial> \
+ANDROID_SERIAL="$ANDROID_SERIAL" \
 make android-live-yaml-smoke-arm64 ANDROID_LIVE_YAML_ARM64_ALLOW_APP_DATA_RESET=1
 ```
 
@@ -328,7 +318,7 @@ make android-live-yaml-smoke-arm64 ANDROID_LIVE_YAML_ARM64_ALLOW_APP_DATA_RESET=
 `app.netpilot.android.test` 的全部数据，包括配置、设置与历史记录；并安装 APK、force-stop 和修改
 通知/VPN 权限。每次调用必须显式传 `--allow-app-data-reset`；Make 入口必须在命令行传
 `ANDROID_LIVE_YAML_ARM64_ALLOW_APP_DATA_RESET=1`，环境变量或递归 Make 继承的确认均不算本次确认。Make 入口通过 Linux `/proc`
-核对当前 Make 进程的实际命令参数；无法核对时拒绝运行。其他平台可直接调用脚本并显式传参。
+核对当前 Make 进程的实际命令参数；无法核对时拒绝运行。Make 与直接脚本均需 Linux 主机、GNU `timeout` 及 util-linux 的 `setsid --fork --wait`。
 `--skip-build` 与 `--already-reinstalled` 仍会清空两包数据，不能用于保留现有配置/历史的工作流。
 
 统一真机套件同样先拒绝未确认的调用；直接脚本需要 `--allow-app-data-reset`，Make 入口需要命令行
@@ -338,7 +328,7 @@ live YAML 子门禁传递该参数。仅允许 Stop 不代表允许重置；保�
 
 ## 数据与隐私
 
-- Profile、策略、规则和运行记录默认写入 App 私有存储；
+- Profile、策略、规则和运行记录默认写入 Android 应用私有存储或桌面用户目录；
 - 普通界面不展示节点密钥或订阅凭据；
 - 实际流量、DNS、provider 下载和路径探测会访问配置或用户选择的远程端点；
 - 用户主动导出的诊断文件可能离开设备；
@@ -353,7 +343,7 @@ live YAML 子门禁传递该参数。仅允许 Stop 不代表允许重置；保�
 
 ```bash
 make release-signing-env
-make release-apk
+make release-apk-arm64
 ```
 
 NetPilot 自有代码和文档采用 `GPL-3.0-only`，第三方内容继续遵守各自许可证。完整条款和交付说明见：

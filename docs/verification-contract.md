@@ -106,6 +106,8 @@ unknown false、nil/panic、错误 occurrence、墙钟别名、陈旧或矛盾�
 
 ### 默认下载策略的隔离主机实验
 
+在具备 `go`、`unshare`、`ip` 及用户和网络命名空间的 Linux 主机上，可从仓库根目录单独运行 `bash scripts/verify_e4e_independent_native.sh`。默认在 `tmp/` 下创建本次实验的证据目录。需要指定输出位置时，设置 `NETPILOT_E4E_OUTPUT` 指向本次运行专用的目录。
+
 `make test-transfer-native` 是显式执行的 Linux 主机实验，需要 `unshare`、`ip` 及用户/网络 namespace。
 它在隔离网络内使用文档地址、真实 Mihomo DIRECT/HTTP 代理、TCP 入口、TLS 验证和完整内容校验。
 限速由受控源站按实际连接来源设置，网络条件固定；不会修改主机路由或访问公网。无法建立隔离环境时

@@ -103,8 +103,12 @@ void main() {
   test('transport and fallback copy does not imply TCP behavior for UDP', () {
     expect(zh.directThenProxy, contains('TCP 建连失败尝试代理'));
     expect(zh.proxyThenDirect, contains('TCP 建连失败尝试直连'));
-    expect(zh.helpStrategies, contains('UDP 只选一条路径'));
-    expect(zh.helpStrategies, contains('不复制或重放报文'));
+    expect(zh.helpStrategies, contains('普通 UDP 会话沿用一条路径'));
+    expect(zh.helpStrategies, contains('关闭原套接字后依次重试'));
+    expect(zh.helpStrategies, contains('遇到 0-RTT 即停止重试'));
+    expect(en.helpStrategies, contains('Ordinary UDP keeps one association'));
+    expect(en.helpStrategies, contains('after the old socket closes'));
+    expect(en.helpStrategies, contains('0-RTT disables the retry'));
   });
 
   test('privacy copy names each surface instead of hiding visible evidence',

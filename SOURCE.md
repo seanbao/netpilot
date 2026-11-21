@@ -2,12 +2,11 @@
 
 > Status: Preview source-distribution contract; no formal Release is currently declared.
 
-NetPilot is licensed under `GPL-3.0-only`. A distributor of a NetPilot APK/AAB must provide the
-machine-readable corresponding source for that exact object-code release in a GPL-compliant way.
+NetPilot-owned code uses `GPL-3.0-only`. Distributors of an Android APK/AAB or desktop binary must provide corresponding source for the exact NetPilot object code they distribute. Separately licensed binaries also have their own distribution terms.
 
 ## Required release identity
 
-Each release must bind at least:
+Record the entries that apply to each candidate and platform:
 
 - NetPilot source revision or content-addressed source manifest;
 - Go Mobile AAR ABI, variant, size, and SHA-256;
@@ -16,11 +15,13 @@ Each release must bind at least:
 - Flutter, Go, JDK, Android SDK/NDK, Gradle, and protoc versions;
 - Mihomo upstream version/commit/module sum and NetPilot patch contract;
 - geodata revision, sizes, hashes, and license;
+- desktop OS, architecture, daemon and Flutter bundle file hashes, package or installer SHA-256, packaging tool versions and linked or copied runtime libraries;
+
 - build command, timestamps, and exit status.
 
 ## Corresponding-source contents
 
-The source package for an Android release must include:
+Include the inputs used to build and install the candidate:
 
 - `cmd/`, `internal/`, `mobile/`, and `ui/flutter/` source;
 - `contracts/`, generated bindings, and public fixtures;
@@ -30,27 +31,29 @@ The source package for an Android release must include:
 - `LICENSE`, `LEGAL.md`, this file, and `THIRD_PARTY_NOTICES.md`;
 - license/source metadata for bundled geodata and other distributed assets.
 
+For Ubuntu, include `cmd/netpilot-desktopd/`, `internal/desktophost/`, the Flutter Linux runner, the TUN launcher, Polkit helper and policy, and the `.deb` packaging and maintainer hooks. For Windows, include the Flutter Windows runner, daemon, portable ZIP packager and Inno Setup installer script. Identify the Flutter engine, Wintun prebuilt DLL and MSVC runtime files by version, origin, license and hash. Inventory system-supplied dependencies separately from files copied into a bundle.
+
 Do not include private YAML, user profiles, signing keys, passwords, diagnostic exports, test
 databases, local build caches, or device evidence containing user data.
 
 ## Preferred distribution method
 
-Publish an immutable source archive or source tag beside each APK/AAB and provide a prominent link
+Publish an immutable source archive or source tag beside each APK/AAB, desktop archive or installer and provide a prominent link
 from the download page and the App legal screen. The source location must remain available for the
 period required by the applicable GPL distribution method.
 
-The current checkout has readable Git branch, commit, and diff metadata, but its uncommitted working
-tree means the base commit or a tag alone cannot identify the candidate. Formal distribution remains
-blocked until the exact release is frozen in a reviewed clean revision/tag or an independently
-verifiable content-addressed source manifest binds every source and artifact input.
+Bind each candidate’s artifact hashes to the exact reviewed revision that produced it. If the build includes working-tree changes, publish a content-addressed source manifest and matching source archive that include those changes. Record the dependency and toolchain inputs alongside the artifacts.
 
 ## Build entry points
 
 ```bash
 make verify-local
 make release-signing-env
-make release-apk
+make release-apk-arm64
+make desktop-deb-linux
 ```
+
+On native Windows x64, `.\scripts\package_desktop_windows.ps1 -BuildInstaller` builds the portable ZIP and an installer from that archive. Desktop signing, installation, upgrades and TUN behavior require separate acceptance for each candidate.
 
 `make verify-local` is a host L0-L2 gate and does not establish physical-device or formal-release
 acceptance. Release signing credentials are external secrets and must never be included in the

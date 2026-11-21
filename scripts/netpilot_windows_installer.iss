@@ -1,4 +1,4 @@
-; Build with package_desktop_windows.ps1 -BuildInstaller (Inno Setup 6.3+).
+﻿; Build with package_desktop_windows.ps1 -BuildInstaller (Inno Setup 6.3+).
 #ifndef BundleDir
   #error BundleDir must point to the verified extracted release archive
 #endif
@@ -30,12 +30,19 @@ Source: "{#BundleDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs 
 Name: "{group}\NetPilot"; Filename: "{app}\netpilot.exe"; WorkingDir: "{app}"
 Name: "{group}\{cm:UninstallProgram,NetPilot}"; Filename: "{uninstallexe}"
 
+[CustomMessages]
+ProtectedInstall=NetPilot must be installed in the protected NetPilot folder under Program Files.
+ProtectedInstallZh=NetPilot 必须安装在 Program Files 下受保护的 NetPilot 文件夹中。
+
 [Code]
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 begin
   Result := '';
   if CompareText(ExpandConstant('{app}'), ExpandConstant('{autopf}\NetPilot')) <> 0 then
-    Result := 'Install NetPilot in its protected Program Files directory.';
+    if (GetUILanguage and $3FF) = $04 then
+      Result := ExpandConstant('{cm:ProtectedInstallZh}')
+    else
+      Result := ExpandConstant('{cm:ProtectedInstall}');
 end;
 
 function CommandTargetsNetPilot(const Command: String): Boolean;

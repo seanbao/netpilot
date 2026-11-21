@@ -289,7 +289,7 @@ internal fun nativeNotificationText(language: String?, key: NativeNotificationTe
         NativeNotificationText.RUNNING_TITLE -> if (zh) "运行中" else "Running"
         NativeNotificationText.RUNNING_BODY -> if (zh) "NetPilot VPN 已运行" else "NetPilot VPN is active"
         NativeNotificationText.ROUTING_UPDATED_BODY -> if (zh) "NetPilot 已更新路由" else "NetPilot updated routing"
-        NativeNotificationText.STOP_ACTION -> if (zh) "停止" else "Stop"
+        NativeNotificationText.STOP_ACTION -> if (zh) "断开连接" else "Disconnect"
     }
 }
 

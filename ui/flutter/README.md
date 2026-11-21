@@ -1,13 +1,12 @@
-# NetPilot Flutter / Android App
+# NetPilot Flutter app
 
 > **Preview release**: test coverage is incomplete. The app is not intended for critical
 > production networks.
 
-This directory contains the Flutter product UI and Android Host for NetPilot. Its product advantage
-is progressive disclosure over one canonical behavior model. Connection, Access and Configuration
-organize connection control, observed targets and profile maintenance. Policy parameters, grants,
-rules and diagnostics open from the relevant task without creating another configuration authority.
-The imported configuration controls routing by default; choosing a preset never grants rerouting.
+This directory contains the shared Flutter UI, the Android VPN host and the Ubuntu amd64 and Windows x64 Desktop Preview runners.
+Use Connection to start a session, Access to inspect a destination, and Setup to manage profiles.
+Under **Setup → Smart routing**, choose where NetPilot may try another path. **Rule overrides** holds static rules, saved repairs and drafts.
+An imported profile follows its original rules until the user grants permission to reroute.
 
 The app uses one NetPilot brand theme with shared spacing, radius, touch-target, and semantic-state
 tokens. It intentionally has no day/night, follow-system, dynamic-color, or manual theme switch.
@@ -25,6 +24,7 @@ launch window shows the same N-shaped route on dark blue before Flutter renders 
 - Go Core owns Profile, canonical policy, validation, persistence, compilation, and RoutePlan.
 - Android Host owns VPN permission, `VpnService`, TUN, underlying network, durable recovery,
   notifications, and Quick Settings.
+- `ui/flutter/linux/` and `ui/flutter/windows/` own native windows, tray and startup integration. The `cmd/netpilot-desktopd/` daemon and `internal/desktophost/` coordinate local IPC, the proxy and optional TUN. macOS has no runner.
 - Mihomo is the only Android production data-plane engine.
 - A sample Profile is test-only and must be enabled explicitly through
   `enableDevelopmentSampleProfile`; production `main.dart` leaves it disabled.
@@ -38,8 +38,9 @@ Real YAML is not source code and is never included by default. A physical-device
 one ignored external file explicitly:
 
 ```bash
+: "${ANDROID_SERIAL:?Set the disposable test device serial}"
 NETPILOT_PRIVATE_YAML=/absolute/path/profile.yaml \
-ANDROID_SERIAL=<serial> \
+ANDROID_SERIAL="$ANDROID_SERIAL" \
 make android-live-yaml-smoke-arm64 ANDROID_LIVE_YAML_ARM64_ALLOW_APP_DATA_RESET=1
 ```
 
@@ -49,7 +50,7 @@ reinstalls APKs, force-stops apps, and changes notification/VPN permissions. Eve
 requires `--allow-app-data-reset`; Make requires the command-line argument
 `ANDROID_LIVE_YAML_ARM64_ALLOW_APP_DATA_RESET=1`. Inherited environment values and recursive Make acknowledgements do not count. Make verifies the exact
 assignment in its current process argv through Linux `/proc` and refuses if it cannot prove it;
-on other platforms, invoke the direct script with its explicit flag.
+the direct script also requires Linux, GNU `timeout` and util-linux `setsid --fork --wait`.
 `--skip-build` and `--already-reinstalled` still clear both apps. Stop permission alone does not
 authorize this gate; the workflow preserving saved configuration/history remains separate.
 
@@ -75,6 +76,8 @@ make apk
 
 `make apk` produces an ARM64 Debug Preview APK. Formal Release signing and distribution remain
 separate blocked gates; see the repository README and `docs/verification-contract.md`.
+
+From the repository root, `make desktop-linux` builds the Ubuntu bundle and `make desktop-deb-linux` packages it. `make desktop-check-windows` cross-compiles the Go daemon and tests. Build the actual Windows x64 bundle and installer on Windows with `.\scripts\package_desktop_windows.ps1 -BuildInstaller`. `make release-apk-arm64` requires external signing inputs. Native installation, privilege prompts and physical Android traffic need separate acceptance.
 
 ## License and legal assets
 

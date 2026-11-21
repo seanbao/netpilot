@@ -703,3 +703,22 @@ to compare them with the pinned source archives and repository replacements.
 Flutter packages ship their notices in `assets/flutter_assets/NOTICES.Z`. The Flutter SDK
 notice covers `flutter_localizations`. The engine contributes its individual component notices
 from `sky_engine/LICENSE` to that same archive.
+
+## Desktop Preview distributions
+
+The Ubuntu amd64 package and Windows x64 archive/installer include the NetPilot desktop daemon linked with the modified Mihomo and sing-tun sources, together with a Flutter runner, engine and assets. Ubuntu also includes NetPilot’s Polkit helper, per-user TUN launcher and package hooks. Bind their sources and the actual bundled libraries to each package inventory.
+
+### Wintun 0.14.1 signed prebuilt binaries
+
+The embedded sing-tun tree carries four upstream `wintun.dll` files under `third_party/mihomo/third_party/sing-tun/internal/wintun/`. The Windows x64 Go wrapper embeds the amd64 file into the daemon. WireGuard LLC’s **Prebuilt Binaries License** covers the exact signed DLLs. The Windows package carries the upstream terms in `licenses/wintun-0.14.1.txt`. The vendored copy is `internal/wintun/prebuilt-binaries-license.txt` in the sing-tun tree. Upstream ZIP SHA-256 is `07c256185d6ee3652e09fa55c0b673e2624b565e02c4b9091c79ca7d2f24ef51`. [Wintun distribution](https://www.wintun.net/) · [Prebuilt Binaries License](https://git.zx2c4.com/wintun/tree/prebuilt-binaries-license.txt)
+
+| DLL directory | SHA-256 of the tracked DLL |
+| --- | --- |
+| `amd64` | `e5da8447dc2c320edc0fc52fa01885c103de8c118481f683643cacc3220dafce` |
+| `x86` | `d694fa46ab4cfebcb2632d094c7aa97278eef2f8052438621766d863ae98a931` |
+| `arm64` | `f7ba89005544be9d85231a9e0d5f23b2d15b3311667e2dad0debd344918a3f80` |
+| `arm` | `daad267411ecdc70a0535e274d2c3e9da3d0084bdac7662cb8424dd4a031b4d9` |
+
+### Microsoft Visual C++ runtime
+
+The Windows packager copies x64 CRT DLLs from the build toolchain’s redistributable directory. It requires `msvcp140.dll`, `vcruntime140.dll` and `vcruntime140_1.dll` and may copy additional DLLs from that CRT directory. Record every shipped file’s version and hash and check the applicable Visual Studio license and REDIST list for the candidate. [Microsoft redistribution guidance](https://learn.microsoft.com/en-us/cpp/windows/redistributing-visual-cpp-files)

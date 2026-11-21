@@ -1,7 +1,7 @@
 # Contributing to NetPilot
 
 NetPilot is currently a Preview project. Contributions must preserve its Android-first product
-scope, explicit evidence boundaries, and `GPL-3.0-only` licensing.
+scope, Ubuntu amd64 and Windows x64 Desktop Previews, explicit evidence boundaries, and `GPL-3.0-only` licensing.
 
 ## Licensing
 
@@ -26,6 +26,8 @@ separate contributor agreement and is not implied by this document.
 - Add focused tests and run `make verify-local` after the final source change.
 - Update current product, architecture, verification, privacy, and third-party documentation when
   their contracts change.
+
+For `make verify-local`, prepare the Linux toolchain layout and offline caches described in the [development environment](README_EN.md#development-environment). For desktop changes, exercise the daemon, the Flutter bundle and the platform runner. Build the Ubuntu `.deb` with `make desktop-deb-linux` and review the Polkit helper, TUN launcher and install/remove hooks. On native Windows x64, `.\scripts\package_desktop_windows.ps1 -BuildInstaller` builds the ZIP and Program Files installer. Record the Wintun and bundled MSVC runtime versions and hashes. Report host tests, package checks and native installation or networking tests separately. Formal signing and release acceptance remain open.
 
 ## Repository hygiene
 

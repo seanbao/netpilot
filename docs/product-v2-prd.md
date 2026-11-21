@@ -1,14 +1,14 @@
 # NetPilot Product PRD
 
 > 版本：Preview  
-> 更新日期：2026-11-19
-> 当前平台：Android  
+> 更新日期：2026-12-07
+> 当前平台：Android 主客户端，Ubuntu Linux amd64 与 Windows x64 桌面 Preview。macOS 暂无客户端。
 > 测试状态：覆盖不全面，不构成生产可用承诺。
 
 ## 1. 产品定位
 
 NetPilot 面向已经拥有合法 Clash/mihomo 配置的用户，提供本地 Profile 管理、可解释选路、Android
-VPN 执行、运行反馈和诊断。它不销售节点、不管理账号订阅，也不替代 Mihomo。
+VPN、桌面本地代理、运行反馈和诊断。它不销售节点、不管理账号订阅，也不替代 Mihomo。
 
 一句话价值：
 
@@ -18,6 +18,10 @@ VPN 执行、运行反馈和诊断。它不销售节点、不管理账号订阅�
 “最合适”同时考虑访问成功、延迟、稳定性和传输表现，不用单次测速或一个切换动作代替完整体验。
 原配置权威、明确授权和业务发送前的有界回退是实现这一目标的规则；产品任务仍以连接、访问和
 配置组织。目标不等于预览版已经对所有流量证明最优，实际改善按完整同源对照验收。
+
+Android 用 `VpnService` 管理外部 TUN。应用名单决定哪些应用进入 VPN，Android 10+ 的 `UID` 和 `PROCESS-NAME` 规则可为归属可核实的连接选出口。已接入系统 Always-on VPN 和由 Android 管理的断网保护，重启和断网行为需真机验收。Ubuntu `.deb` 提供按用户授权的 TUN 与实时 DNS 状态。Windows 提供便携 ZIP，受保护的 Program Files 安装支持提权运行 Wintun。桌面原生安装、提权和实际流量单独验收。
+
+主规则与子规则共享 8,192 条用户规则。原生目录最多 9,216 项，其中最多 1,024 项来自编译。TCP 仅在业务发送前尝试有限备选，可在 TLS ClientHello 阶段竞速。普通 UDP 使用一个关联。仅合格的 QUIC Initial 可在关闭原套接字后顺序重试，遇到 0-RTT 即停用。
 
 ### 普通流量自动选路
 
@@ -153,11 +157,10 @@ VPN 执行、运行反馈和诊断。它不销售节点、不管理账号订阅�
   备份文件未加密，界面须说明 YAML 可能含凭据。
 - 每个配置最多保留五版；全库历史有 32 MiB 上限，旧版本会被淘汰。恢复上一版本也是一次新提交，
   先预览、再确认；失败不损坏当前配置。每次只恢复一个配置文件；当前不提供多配置批量恢复。
-- 订阅支持公网 HTTPS。检查发现变化后，用户可下载暂存的新 YAML，查看更新影响并确认应用。
+- Android 的公网 HTTPS 订阅支持手动或自行开启的周期检查。可信局域网 HTTPS 来源经直连网络手动检查。发现变化后，用户可下载暂存的新 YAML，查看更新影响并确认应用。
   下载失败、解析失败或确认期间配置改变都保留旧配置。用户策略、规则和应用范围不会被订阅内容清空。
-- 地址的查询参数可能含凭据。普通显示使用省略路径和查询参数的地址，错误不得泄漏完整 URL；完整
-  地址只由用户的本地设置和 Host 下载边界使用。新配置恢复不自动补回备份排除的订阅地址。
-- 便携传输最多 4 MiB，YAML 最多 1 MiB。下载总等待 20 秒、最多三次重定向。用户可为已保存的来源开启后台检查，
+- 订阅地址的路径或查询参数可能含凭据。常规页面和错误提示隐藏这些细节。用户主动复制链接或展示订阅二维码时，会分享完整地址。恢复备份后，需要重新填写订阅地址。
+- 便携传输最多 4 MiB，YAML 最多 1 MiB。下载总等待 20 秒、最多三次重定向。用户可为已保存的公网 HTTPS 来源开启后台检查，
   系统安排检查时间。应用变化仍需预览确认。检查结果只覆盖此次配置下载与预览。
 
 **English:** Users can back up a profile, inspect a restore and recover a retained version. The
@@ -165,7 +168,7 @@ unencrypted portable document contains YAML (which may include credentials), pol
 explicit application scope; it omits runtime data, VPN sessions, UI preferences, other profiles and subscription URLs.
 Up to five versions per profile share a 32 MiB history
 budget. Users can check public HTTPS subscriptions manually or enable background checks for a saved
-source. Applying changes requires a separate preview and confirmation. Errors and stale confirmations
+public source. Trusted LAN subscriptions are checked manually. Copying the subscription link or showing its QR code shares the full URL, which may contain credentials. Applying changes requires a separate preview and confirmation. Errors and stale confirmations
 preserve the current configuration and user overrides. Backup transfer is limited to 4 MiB and YAML to
 1 MiB. Each restore handles one profile.
 
@@ -233,7 +236,7 @@ preserve the current configuration and user overrides. Backup transfer is limite
 
 ## 7. 数据与隐私要求
 
-- 配置、策略和运行记录默认写入 App 私有存储；
+- 配置、策略和运行记录默认写入 Android 应用私有存储或桌面用户目录；
 - 普通页面不显示 secret；
 - 明确区分原始 YAML、高级诊断页面、摘要导出和完整诊断导出的可见数据；完整诊断导出前说明其可能
   包含逐条域名、目标地址与路由上下文；
@@ -245,9 +248,9 @@ preserve the current configuration and user overrides. Backup transfer is limite
 - 节点或订阅市场；
 - 云端账号和跨设备同步；
 - 未经授权的网络访问场景；
-- 当前版本的订阅自动更新；
+- 未经用户确认自动应用订阅变更；
 - 双数据面引擎；
-- 当前版本的桌面产品、Always-on、kill switch 或按 App 独立出口规则。
+- macOS 客户端或独立于 Android 系统的断网保护。
 
 当前阶段不为补齐功能列表加入云账号、第二引擎、重复授权入口、主题切换或独立的“高级首页”。
 功能保留以是否服务上述任务为准；诊断和证据能力仍从相应任务进入。

@@ -35,7 +35,8 @@ Future<void> copyTargetEndpoint(BuildContext context, TargetIdentityView target,
 String formatHostPort(String host, int port) =>
     '${host.contains(':') ? '[$host]' : host}:$port';
 
-String targetAddressFamily(BuildContext context, String family) => switch (family) {
+String targetAddressFamily(BuildContext context, String family) =>
+    switch (family) {
       'any' => targetText(context, '任意地址族', 'Any IP family'),
       'ipv4' => 'IPv4',
       'ipv6' => 'IPv6',

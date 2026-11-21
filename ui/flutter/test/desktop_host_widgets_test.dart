@@ -1233,7 +1233,7 @@ void main() {
         }
 
         await open();
-        final label = lang == AppLanguage.zh ? '开机自启' : 'Launch at login';
+        final label = lang == AppLanguage.zh ? '登录时启动' : 'Launch at login';
         final toggle = find.widgetWithText(SwitchListTile, label);
         bool selected() => tester.widget<SwitchListTile>(toggle).value;
         expect(selected(), false);
@@ -1384,15 +1384,15 @@ void main() {
 
   for (final language in AppLanguage.values) {
     testWidgets(
-        'Linux packaged TUN grant and command fallback in ${language.name}',
+        'Linux TUN grant requires the installed package and helper in ${language.name}',
         (tester) async {
       const packaged = '/opt/netpilot/netpilot-desktopd';
       const channel = MethodChannel('test/linux-tun');
       final messenger =
           TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
-      final grant = find.text(
-          language == AppLanguage.zh ? '一键授权 TUN 权限' : 'Grant TUN permission');
-      final copy = find.byKey(const Key('desktop-tun-copy-command'));
+      final grant = find.text(language == AppLanguage.zh
+          ? '为当前用户启用 TUN'
+          : 'Allow TUN for this user');
       final calls = <String>[];
       bool available = true;
       bool consent = false;
@@ -1416,16 +1416,22 @@ void main() {
             TargetPlatform.linux,
             language: language));
         await tester.pumpAndSettle();
+        expect(find.textContaining('setcap', findRichText: true), findsNothing);
+        expect(find.textContaining('pkexec', findRichText: true), findsNothing);
+        expect(find.byKey(const Key('desktop-tun-copy-command')), findsNothing);
       }
 
-      await show(_Proxy(verifiedDaemonPath: '/tmp/dev/netpilot-desktopd'));
-      expect(grant, findsNothing);
-      expect(copy, findsOneWidget);
-      expect(calls, isEmpty);
+      for (final path in [null, '/tmp/dev/netpilot-desktopd']) {
+        await show(_Proxy(verifiedDaemonPath: path));
+        expect(grant, findsNothing);
+        expect(find.textContaining('Ubuntu .deb'), findsOneWidget);
+        expect(find.text('127.0.0.1:4781'), findsOneWidget);
+        expect(calls, isEmpty);
+      }
       available = false;
       await show(_Proxy(verifiedDaemonPath: packaged));
       expect(grant, findsNothing);
-      expect(copy, findsOneWidget);
+      expect(find.textContaining('Polkit'), findsOneWidget);
       expect(calls, ['canGrantTunPermission']);
       available = true;
       await show(_Proxy(
@@ -1433,10 +1439,8 @@ void main() {
           tunAvailable: true,
           tunReason: 'ready'));
       expect(grant, findsNothing);
-      expect(copy, findsNothing);
       await show(_Proxy(verifiedDaemonPath: packaged));
       expect(grant, findsOneWidget);
-      expect(tester.getCenter(grant).dy, lessThan(tester.getCenter(copy).dy));
       await tester.tap(grant);
       await tester.pumpAndSettle();
       expect(
@@ -1567,42 +1571,10 @@ void main() {
             } else {
               expect(restart, findsNothing);
             }
-            final copy = find.byKey(const Key('desktop-tun-copy-command'));
-            expect(
-                copy,
-                platform == TargetPlatform.linux
-                    ? findsOneWidget
-                    : findsNothing);
-            if (platform == TargetPlatform.linux) {
-              String? copied;
-              final messenger = TestDefaultBinaryMessengerBinding
-                  .instance.defaultBinaryMessenger;
-              messenger.setMockMethodCallHandler(SystemChannels.platform,
-                  (call) async {
-                if (call.method == 'Clipboard.setData') {
-                  copied = (call.arguments as Map)['text'] as String?;
-                }
-                return null;
-              });
-              await tester.tap(copy);
-              await tester.pump();
-              final command = customPath == null
-                  ? '/usr/bin/pkexec /opt/netpilot/netpilot-grant-tun'
-                  : r"sudo setcap cap_net_admin=ep '/tmp/owner'\''s bundle/netpilot-desktopd'";
-              expect(copied, command);
-              expect(find.textContaining(command), findsOneWidget);
-              expect(
-                  find.textContaining(language == AppLanguage.zh
-                      ? '重启 NetPilot'
-                      : 'restart NetPilot'),
-                  findsOneWidget);
-              expect(find.byType(SnackBar), findsOneWidget);
-              messenger.setMockMethodCallHandler(SystemChannels.platform, null);
-            }
+            expect(find.byKey(const Key('desktop-tun-copy-command')),
+                findsNothing);
             final hint = platform == TargetPlatform.linux
-                ? (customPath == null
-                    ? 'netpilot-grant-tun'
-                    : 'setcap cap_net_admin=ep')
+                ? 'Ubuntu .deb'
                 : language == AppLanguage.zh
                     ? 'Program Files'
                     : 'Run as Administrator';

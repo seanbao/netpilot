@@ -4,8 +4,7 @@
 
 ## 1. 当前产品目标
 
-让所有网络请求走最合适的路径，获得最好的网络体验。当前工作把 Android 产品主链收敛成可重复验证、可升级、可分发的成熟软件。短期不扩张到第二
-数据面引擎、节点服务、云账号或桌面产品。
+让所有网络请求走最合适的路径，获得最好的网络体验。当前工作把 Android 产品主链收敛成可重复验证、可升级、可分发的成熟软件。Ubuntu Linux amd64 与 Windows x64 已提供桌面 Preview，下一步验证候选包的原生安装、提权和网络恢复。macOS 尚未提供客户端。
 
 ## 2. 当前技术基线
 
@@ -14,7 +13,8 @@
 - 连接、访问、配置为唯一主导航；预设调整、增强授权和主动检查各自表达意图，不互相授予权限；
 - CanonicalPolicySpec、RuleConstraint、PathHealth 和 RoutePlanSnapshot 形成统一选路模型；
 - 路径学习退出 YAML/DecisionCache 可执行规则栈；
-- TCP 有界 fallback 进入连接建立阶段；
+- 主规则与子规则共享 8,192 条用户规则。原生目录最多 9,216 项，其中最多 1,024 项来自编译；
+- TCP 在业务数据发送前尝试有限备选，包括 TLS ClientHello 竞速。普通 UDP 保持单一关联，合格的 QUIC Initial 可在关闭旧套接字后顺序重试，遇到 0-RTT 即停用；
 - 私有 YAML 只能作为忽略目录中的显式真机输入；
 - UI 固定为单一 NetPilot 品牌主题，语言入口集中在设置，不规划白天/黑夜或跟随系统切换；
 - Preview 标识、文档索引和仓库卫生门禁属于交付要求。
@@ -47,7 +47,8 @@
 - API 24、参考 API 29、当前主流 API；
 - 至少两类 OEM；
 - Wi-Fi、蜂窝、切换、断网恢复；
-- Doze、后台限制、重启和首次解锁；
+- Doze、后台限制、重启、首次解锁，以及系统 Always-on VPN 和由 Android 管理的断网保护；
+- Ubuntu `.deb` 的按用户 Polkit 授权、DNS 与托盘，Windows ZIP 和 Program Files 安装后的 Wintun 提权与代理恢复；
 - IPv4 基线以及 IPv6/Private DNS/QUIC 明确结论。
 
 ### P1：长期质量
@@ -78,12 +79,12 @@
 
 只有 Preview/Beta 发布基础稳定后再评估：
 
-- 扩大订阅后台检查在不同 Android 系统调度条件下的验证；
+- 扩大公网 HTTPS 订阅按需开启的周期检查在不同 Android 系统调度条件下的验证；可信局域网来源只做手动检查，应用变化均需确认；
 - 更广的低打扰健康检查；
 - 长期趋势与可选跨设备能力；
-- macOS、Linux 和 Windows 产品；
+- macOS 客户端的可行性；
 - 其他数据面需求。
 
 功能优先级不能绕过[验证契约](verification-contract.md)和[第三方发布门禁](third-party-release-gate.md)。
 
-日常使用能力的范围与完成标准见[验收合同](product-daily-use-implementation.md)。按 App 功能仅为纳入/绕过整个 VPN，独立出口仍不在当前能力中。
+日常使用能力的范围与完成标准见[验收合同](product-daily-use-implementation.md)。应用名单决定哪些应用进入 VPN。Android 10+ 还支持用 `UID` 或 `PROCESS-NAME` 按可核实的归属选出口，此项与系统断网保护的实际行为均需真机验证。

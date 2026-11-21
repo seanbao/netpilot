@@ -183,6 +183,23 @@ class VerifyLocalNoDeviceContractTest(unittest.TestCase):
         self.assertIn("dart pub get --enforce-lockfile", bridge_targets)
         self.assertNotIn("flutter pub get", bridge_targets)
 
+    def test_flutter_storage_mirror_is_opt_in(self) -> None:
+        environment = os.environ.copy()
+        environment.pop("FLUTTER_STORAGE_BASE_URL", None)
+        environment.pop("NETPILOT_USE_CN_MIRROR", None)
+        custom_mirror = "https://mirror.example.invalid/flutter"
+        for settings, expected in [
+            ({}, ""),
+            ({"NETPILOT_USE_CN_MIRROR": "1"}, "https://storage.flutter-io.cn"),
+            ({"FLUTTER_STORAGE_BASE_URL": custom_mirror, "NETPILOT_USE_CN_MIRROR": "1"}, custom_mirror),
+        ]:
+            with self.subTest(settings=settings):
+                value = subprocess.check_output(
+                    ["bash", "-c", 'source "$1" && printf %s "${FLUTTER_STORAGE_BASE_URL:-}"', "bash", str(ENV_SCRIPT)],
+                    env=environment | settings, text=True,
+                )
+                self.assertEqual(value, expected)
+
     def test_environment_keeps_blockers_ahead_of_sdk_paths(self) -> None:
         source = ENV_SCRIPT.read_text(encoding="utf-8")
 
@@ -302,6 +319,7 @@ class VerifyLocalNoDeviceContractTest(unittest.TestCase):
                     "NETPILOT_VERIFY_LOCAL_BWRAP_BIN": str(fake_bwrap),
                     "NETPILOT_VERIFY_LOCAL_TEST_HARNESS": "1",
                     "NETPILOT_BWRAP_ARGUMENT_LOG": str(argument_log),
+                    "FLUTTER_STORAGE_BASE_URL": "https://mirror.example.invalid/flutter",
                     "GRADLE_OPTS": "-Xmx8G -Dorg.gradle.workers.max=99",
                     "JAVA_TOOL_OPTIONS": "-javaagent:/must/not/load.jar",
                     "JDK_JAVA_OPTIONS": "-XX:ActiveProcessorCount=99",
@@ -327,6 +345,7 @@ class VerifyLocalNoDeviceContractTest(unittest.TestCase):
                 for index, value in enumerate(arguments[:-2])
                 if value == "--setenv"
             }
+            self.assertEqual(environment["FLUTTER_STORAGE_BASE_URL"], setenv_values["FLUTTER_STORAGE_BASE_URL"])
             gradle_home = setenv_values["GRADLE_USER_HOME"]
             read_only_cache = setenv_values["GRADLE_RO_DEP_CACHE"]
             project_cache = setenv_values[

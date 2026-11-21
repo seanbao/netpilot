@@ -2,7 +2,7 @@
 
 `third_party/mihomo` 是 Android 生产数据面的源码依赖，不是示例、构建产物或可选开发工具。
 根模块通过 `replace github.com/metacubex/mihomo => ./third_party/mihomo` 使用它，Go Mobile AAR
-直接编译 `mobile/mihomo` 与该模块。
+直接编译 `mobile/mihomo` 与该模块。桌面守护进程也链接此 fork。
 
 ## Upstream identity
 
@@ -18,7 +18,9 @@
 
 `constant/metadata.go`、`tunnel/tunnel.go`、`tunnel/route_resolution.go` 和
 `tunnel/route_dial.go` 在 Mihomo 完成真实规则匹配后、发送业务数据前消费 NetPilot
-RoutePlanSnapshot。它们只允许有界 TCP 竞速/回退，不复制 UDP，也不在发送业务数据后换路重放。
+RoutePlanSnapshot。TCP 只在发送业务数据前尝试有限的获准候选。普通 UDP 沿用一个关联。
+
+截至 2026-12-07，`route_scoped_tls_hello.go` 和 `route_scoped_tls_race.go` 可在严格校验首个 TLS ClientHello 后，在业务数据前进行有界竞速，只向胜出路径交付后续数据。`route_scoped_packet_fallback.go` 针对获准的 QUIC Initial 顺序重试，最多暂存 4 个 Initial 数据报、合计 8 KiB。遇到 0-RTT（包括与 Initial 合并发送的报文）立即停用重试。重试前先关闭旧套接字，再通过替代路径发送暂存的 Initial。
 
 ### Provider lifecycle and atomic apply
 
@@ -26,10 +28,14 @@ RoutePlanSnapshot。它们只允许有界 TCP 竞速/回退，不复制 UDP，�
 `hub/route/configs.go` 在发布新 engine/controller 状态前完成 provider 初始化，并在退休时等待
 fetch 与 health-check producer 结束。
 
+截至 2026-12-07，provider 和资源更新先写入候选文件，在发布前校验地理数据、MMDB 和编译规则提供者，失败时保留已发布资源。原生规则与组检查提供实际匹配位置、成员及作用范围，供固定路径、临时选路和持久修复使用。主规则与子规则合计最多 **8,192 条用户规则**。原生目录最多 **9,216 项**，含最多 **1,024 项编译生成条目**。
+
 ### Android DNS publication
 
 `dns/patch_android.go` 与 `dns/system_resolver_store.go` 使用带锁不可变快照同步 Android system DNS，
 避免网络回调与解析线程并发访问可变切片。
+
+截至 2026-12-07，Android 在 UDP 入口保存连接归属，并以网络或会话代次隔离旧回调和 NAT 关联。网络变化时分离旧 DNS 传输，发布新 resolver 状态并记录 DNS 观察与恢复。fake-IP 映射按实际目标固定，嗅探得到的域名不能替换原始 NAT 身份。`WithAllowIPv6Literal` 允许调用方显式启用 IPv6 字面地址拨号。桌面 DNS 报告记录系统提供的解析信息。
 
 ### Runtime observation
 
@@ -51,6 +57,12 @@ Core 仍须独立接纳对应的终态事件并校验目标、实际出口、网
 不改变检查顺序、连接预算、出口和释放行为。未采样的时钟保留为未知；mobile 的采集器只为精确
 事件、原生来源、owner、规则及 TCP 端口匹配的记录保留这类事实，仍受 60 秒、128 行和 64 KiB 上限约束。
 缺失、丢弃或未知记录不能证明某个阶段没有发生，准备成功也不表示连接、完整下载或学习已经成功。
+
+截至 2026-12-07 的运行控制和观察修改：
+
+- `TrustTunnel` 的 `PoolClient.ResetConnections` 重置池内连接。网络或会话切换时退役旧活动跟踪器。关闭一条或全部连接须匹配会话，WebSocket 观察结束时释放相关资源。
+- 连接监控提供增量和每节点累计流量。传输窗口与速度证据绑定实际节点、目标和产生样本的网络，供下一次合格连接比较。嗅探结果和 UDP 的 NAT 身份参与归属核对。
+- 活动 selector 暴露当前组和成员选择，独立延迟探测与用户选择分开。受限的 LAN mixed listener 只在显式开启共享并通过接口与客户端检查时接受 HTTP/SOCKS5 连接。
 
 ### Scoped validation occurrence budget
 
@@ -116,6 +128,8 @@ Core 在目标计划中下发已观测链的限制；native 可以撤销旧比�
 保留 Go module、协议实现、运行时资源、测试、上游 README 和许可证。上游项目自身的 GitHub
 workflow、issue template、Docker/Nix 打包、独立 CLI 构建脚本、图片和配置示例不进入 NetPilot
 仓库，因为它们不参与 AAR/APK、测试或对应源码构建。
+
+2026-12-07 移除了上游 README 中指向未随本仓库分发的 `Meta.png` 的图片标签，并更正了 Configuration example 标题拼写。上游署名和链接保留。
 
 升级 Mihomo 时必须重新核对上游 version/commit/sum、逐项验证以上扩展、运行完整主机与真机门禁，
 并同步更新第三方许可证和对应源码制品。

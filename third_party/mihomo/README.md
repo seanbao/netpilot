@@ -1,5 +1,4 @@
 <h1 align="center">
-  <img src="Meta.png" alt="Meta Kennel" width="200">
   <br>Meta Kernel<br>
 </h1>
 
@@ -34,7 +33,7 @@
 
 A web dashboard with first-class support for this project has been created; it can be checked out at [metacubexd](https://github.com/MetaCubeX/metacubexd).
 
-## Configration example
+## Configuration example
 
 Configuration example is located at [/docs/config.yaml](https://github.com/MetaCubeX/mihomo/blob/Alpha/docs/config.yaml).
 

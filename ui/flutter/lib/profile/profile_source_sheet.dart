@@ -124,8 +124,8 @@ Future<void> showProfileSourceSheet(
                     icon: Icons.file_open_outlined,
                     label: t.chooseProfileFile,
                     description: t.isZh
-                        ? '读取本地 Clash / Mihomo YAML，透视校验后保存'
-                        : 'Inspect local Clash / Mihomo YAML before saving',
+                        ? '预览并保存 YAML 配置'
+                        : 'Review the YAML file before saving',
                     select: onPickFile,
                     highlighted: true,
                   ),

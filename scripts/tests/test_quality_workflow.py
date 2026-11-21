@@ -219,12 +219,29 @@ class QualityWorkflowContractTest(unittest.TestCase):
             "GO_RESULT": "success",
             "SCRIPTS_RESULT": "success",
             "FLUTTER_RESULT": "success",
+            "DESKTOP_RESULT": "success",
             "ANDROID_RESULT": "success",
         }
 
         self.assertIn("      - fuzz", quality_gate)
         self.assertIn("FUZZ_RESULT: ${{ needs.fuzz.result }}", quality_gate)
         self.assertIn("EVENT_NAME: ${{ github.event_name }}", quality_gate)
+        desktop = workflow_job(workflow, "desktop", "android")
+        self.assertIn("os: [ubuntu-24.04, windows-2022]", desktop)
+        self.assertIn("make desktop-deb-linux", desktop)
+        self.assertIn("package_desktop_windows.ps1 -BuildInstaller", desktop)
+        self.assertIn("TestDaemonDNSPermit", desktop)
+        self.assertIn("-DBUILD_TESTING=ON", desktop)
+        self.assertIn("--no-tests=error", desktop)
+        self.assertIn("DESKTOP_RESULT: ${{ needs.desktop.result }}", quality_gate)
+        self.assertIn("      - desktop\n", quality_gate)
+        for status in ("failure", "cancelled", "skipped", ""):
+            with self.subTest(desktop=status):
+                env = {**base_environment, "DESKTOP_RESULT": status, "EVENT_NAME": "push",
+                       "FUZZ_RESULT": "skipped", "ANDROID_DEVICE_RESULT": "skipped"}
+                result = subprocess.run(["bash", "-c", shell], env=env, capture_output=True)
+                self.assertNotEqual(result.returncode, 0)
+
         for event_name, fuzz_result in (
             ("push", "skipped"),
             ("pull_request", "skipped"),

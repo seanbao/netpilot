@@ -1643,7 +1643,7 @@ class _ProfileLifecyclePageState extends State<ProfileLifecyclePage>
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(_t('粘贴剪贴板订阅链接', 'Paste copied subscription link')),
+                  Text(_t('使用复制的订阅链接', 'Use copied link')),
                   Text(
                     Uri.parse(suggestion.url).host,
                     maxLines: 1,
@@ -2127,7 +2127,7 @@ class _SubscriptionUrlDialogState extends State<_SubscriptionUrlDialog> {
 
     return AlertDialog(
       scrollable: true,
-      title: Text(text('配置订阅地址', 'Configuration subscription URL')),
+      title: Text(text('此配置的订阅地址', 'Profile subscription URL')),
       content: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,

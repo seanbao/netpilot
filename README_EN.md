@@ -14,8 +14,8 @@ See the [Product PRD](docs/product-v2-prd.md) and [current capability audit](doc
 
 | Example pain point | How NetPilot responds |
 | --- | --- |
-| An enterprise profile contains direct access, a headquarters gateway, and two branch gateways. After switching Wi-Fi, the user still has to benchmark and change the proxy group manually. | NetPilot combines current network context, recent connections, and path health to build a RoutePlan for eligible new connections, starting with the original rule's preference and adapting within authorized paths. |
-| The primary gateway temporarily fails. Applications wait for a timeout until the user changes a node or restarts the VPN. | NetPilot performs bounded fallback before application bytes are sent. Ranking changes do not rebuild the TUN or fully reload Mihomo. |
+| An enterprise profile contains direct access, a headquarters gateway, and two branch gateways. After switching Wi-Fi, the user still has to benchmark and change the proxy group manually. | For new connections, NetPilot starts with the profile’s preferred path and uses recent results on the current network to choose among the alternatives you allowed. |
+| The primary gateway temporarily fails. Applications wait for a timeout until the user changes a node or restarts the VPN. | For an authorized TCP connection, NetPilot can try a limited number of alternatives before sending application data. Changing the order keeps the TUN running. |
 | Android reports that the VPN is running, but an enterprise domain is unreachable and the user cannot tell whether TUN, DNS, Mihomo, the path, or the remote service is responsible. | NetPilot separates VPN/TUN/Mihomo state, candidate probes, and real connection evidence, then presents a next diagnostic action. |
 | A YAML or subscription rule covers a destination, but its selected outbound cannot serve it. | Without permission, preserve the original outbound and offer diagnostics. Explicitly granted concrete rules or final fallback may improve within actual group constraints and separate cross-boundary permissions; rejection, locks and local boundaries remain enforced. |
 
@@ -31,31 +31,33 @@ NetPilot does not provide nodes, a subscription marketplace, or a proxy service,
 replace Mihomo. Mihomo executes traffic; NetPilot supplies the product UI, policy model, path
 health, Android lifecycle, runtime feedback, and diagnostics.
 
+## Platforms
+
+| Platform | What you can use |
+| --- | --- |
+| Android | Primary VPN client with `VpnService` and an external TUN. Choose which apps enter the VPN. On Android 10+, YAML `UID` and `PROCESS-NAME` rules can select an exit when Android can verify the connection owner. System Always-on VPN and Android-managed lockdown are integrated. Reboot and lockdown still need physical-device acceptance. |
+| Ubuntu Linux amd64 · Desktop Preview | Local HTTP/SOCKS5 proxy, GNOME/KDE system proxy, tray and close-to-tray. The `.deb` provides the optional per-user Polkit grant for `netpilot-tun-launch`. TUN mode reports live `systemd-resolved` DNS status. |
+| Windows x64 · Desktop Preview | Local HTTP/SOCKS5 proxy, system proxy and Win32 tray in a portable ZIP. The Inno Setup installer places the bundle in Program Files for elevated Wintun TUN mode. The app can register `clash://` and `netpilot://` links. |
+| macOS | No client is currently available. |
+
+Host tests exercise the code. Package checks inspect the built files. Native installation, OS integration, privilege prompts and real traffic need acceptance on the target OS with that exact package.
+
 ## Your first connection
 
 1. Open **Setup → Add profile** and choose a Clash/mihomo YAML file, an HTTPS subscription, or a NetPilot profile backup. Review the preview and confirm to save.
 2. After you save a newly imported YAML file, the home screen guides you to connect with that profile. Tap **Connect**, then approve Android's VPN request if it appears.
-3. Once you're connected, the guide offers a choice of connections that can use another path. Review the selected rules and allowed exits, then confirm and return to the map. Choose **Set up later** to continue with your current settings. A newly imported profile follows its YAML rules until you authorize a scope. Open a site or app to see its recent connection on the map, or search for the destination in **Access**.
+3. Once you're connected, the guide offers a choice of connections that can use another path. Review the selected rules and allowed exits, then confirm and return to the map. Choose **Set up later** to continue with your current settings. A newly imported profile follows its YAML rules until you authorize a scope. Open a site or app to see its connection on the map. Tap a line to review that destination’s routing permission. Tap a group or pinch to zoom when several lines overlap.
 4. If the task fails, search **Access** for the domain, IP address, or port, or paste the web URL. Open a matching record and choose **Check access**. If there is no match, choose **Check this address** to carry the host and port into the form. The first-use screen offers **Check an address**. Review the destination, tap **Start check**, and retry in the original app after reading the result.
 
 ## Core advantages
 
 ### Preserve the original profile semantics
 
-Without explicit permission, DIRECT, explicit nodes, manual select and native automatic groups retain their
-original behavior. Failure, speed or a global candidate pool does not grant rerouting. Within a valid scope,
-NetPilot is the single decision owner and Mihomo executes candidates respecting actual providers, filters,
-nesting and protocol constraints. Source YAML is not automatically rewritten; explicit locks, rejection and
-local boundaries take precedence. Current source uses the original configuration as its default baseline;
-grants, explicit migration and new-version effects still require same-source device acceptance.
-Legacy `all_rules`, presets and candidate lists are not new grants; old APKs and experiments do not prove the new semantics.
+A new profile follows its original rules. Fixed exits, manual selections and automatic groups keep working as configured. To let NetPilot try another exit, review the rule, destination or group and confirm the allowed paths. Rejection rules, local-network boundaries and your locks take precedence. Choosing a preset or importing an older profile never grants new permissions.
 
-### One source of truth for simple and advanced use
+### Connect, Access and Setup share the same settings
 
-Connect, Access and Setup organize connection controls, real access records and profile
-maintenance. Policy, rule and diagnostic details open from the relevant task. All use the same Profile,
-Core policy and Tunnel Authority. Choosing a policy changes preferences within granted scopes;
-it does not grant rerouting permission.
+Use Connect to manage the connection, Access to review a visit and Setup to maintain the profile. Changes you confirm in one view are visible in the others.
 
 ### Explainable route selection
 
@@ -64,19 +66,18 @@ The UI distinguishes desired policy, applied state, and actual connection result
 
 ### Update paths without interrupting the VPN
 
-Path-health and ranking changes publish a lightweight RoutePlanSnapshot. They do not rebuild the
+Path-health and ranking changes publish a new route plan. They do not rebuild the
 TUN or fully reload Mihomo for every sample. Health evidence influences routing only within the
 current policy TTL. Failure cooldowns end relative to the actual failure time; refreshing does not
 extend them. Expired evidence needs new observation, and selection stays within authorized paths.
 
-Turning off “Allow NetPilot routing” clears the installed RoutePlanSnapshot, so subsequent
+Turning off “Allow NetPilot routing” clears the active route plan, so subsequent
 connections follow imported YAML only. Advanced policy details show how YAML, explicit rules,
 RoutePlan, and apply timing relate.
 
 ### Bounded fallback
 
-TCP may try a bounded set of alternatives only before application bytes are sent. It never switches
-paths and replays bytes after transmission. UDP retains one association and is not duplicated.
+TCP tries a bounded set of alternatives before sending application bytes. Eligible TLS ClientHello handshakes can race, and only the winning path carries application data. Ordinary UDP keeps one association. For an eligible QUIC Initial, NetPilot may buffer up to four Initial datagrams (8 KiB total) and retry sequentially after closing the previous socket. Seeing 0-RTT disables that retry.
 
 ### Evidence-oriented diagnostics
 
@@ -118,18 +119,14 @@ lawful authorization for the profile and target network.
 
 | Area | Current capability |
 | --- | --- |
-| Profiles | System picker, pure preview, naming, duplicate reuse, save, switch, rename, and delete |
-| Configuration | Preserve Mihomo semantics; portable profile backups, recent versions, and reviewed manual subscription updates |
-| Policies | Versioned built-ins, advanced custom policies, Profile compatibility, and explicit apply state |
-| Rules | Fixed/candidate paths, durable drafts, configuration rereview, explanations, and rollback actions |
-| Enhancement grants | Unified review for original rules, exact targets and groups; separate cross-group, proxy-to-DIRECT and DIRECT-to-proxy permissions |
-| Routing | CanonicalPolicySpec, RuleConstraint, PathHealth, RoutePlanSnapshot, and bounded TCP fallback |
-| Access | Target records, explicit checks, evidence, temporary routes and saved repairs; checks and mutations require separate confirmation |
-| Android | `VpnService`, external TUN, foreground service, notification Stop, Quick Settings, recovery, and app VPN inclusion/exclusion |
-| Diagnostics | Runtime overview, probes, near-real-time connections, filtering, suggestions, and exports |
-| Product experience | One brand theme, semantic status feedback, language in Settings, compact-screen and large-text support |
-| Privacy | App-private storage, sensitive-output protection, external private test input, and APK checks |
-| Localization | Chinese and English UI |
+| Profiles | Import YAML or a backup, review before saving, switch profiles, review changes to a profile and export its raw YAML. YAML and backups can contain credentials. |
+| Subscriptions | Open `clash://` or `netpilot://` subscription links, use the copied-link suggestion in an empty form, or share a subscription QR. The QR contains the full URL and may expose an access token. Android also supports camera/gallery scanning and file or text shares. |
+| LAN sharing | Enable HTTP/SOCKS5 sharing on a trusted LAN. Other devices can scan the connection QR for the local proxy address and port. |
+| Smart routing | **Setup → Smart routing** manages rerouting permissions, safety boundaries and preferences. Confirm the rules, groups or exact destinations that may use alternatives. |
+| Rule overrides | Create fixed or candidate rules, review saved repairs and resume drafts. Explicit overrides can match before the original YAML. |
+| Paths and access | Search selector members, probe a batch and filter to reachable results. Review a recent visit or start an address check. Session routing wins show observed path choices for the current session. |
+| Android VPN | Foreground service, notification Disconnect, Quick Settings, recovery and per-app VPN scope. Public HTTPS subscriptions support opt-in periodic checks. Trusted LAN sources require a manual check. Review changes before applying them. |
+| Diagnostics and preferences | Inspect connection records and probes, export a diagnostic summary, and choose English or Chinese in Settings. |
 
 See [Product capabilities](docs/product-capabilities.md) and the
 [current capability audit](docs/current-capability-audit.md) for the detailed status.
@@ -166,9 +163,9 @@ an in-place retry if loading fails. Confirming a strategy remains bound to the r
 
 ### Setup
 
-- profile sources: Profiles, raw YAML, import, subscriptions and version maintenance;
-- policy parameters and app scope: built-in/custom preferences and app VPN inclusion/exclusion;
-- rules and enhancement grants: original-rule, target and group grants, fixed/candidate rules, repairs and drafts.
+- Manage saved profiles, raw YAML, subscriptions, backups and versions.
+- Open **Smart routing** to review grants, routing preferences and safety boundaries. On Android, app VPN scope controls which apps enter the tunnel.
+- Open **Rule overrides** for static rules, saved repairs and rule drafts.
 
 Secondary pages return to their source; choosing a primary destination only changes navigation.
 Connection controls remain independent of editing, loading and review, keeping Cancel, Disconnect
@@ -176,7 +173,7 @@ or Recover reachable. Saved settings, applied state and actual access results re
 
 To switch saved profiles while connected, select another entry under **Setup → Saved profiles** and confirm. NetPilot checks the destination profile before stopping the current VPN and connecting again. If a newer connection action intervenes or the outcome is uncertain, check the displayed connection status before retrying.
 
-Save an unfinished rule edit as a draft. Open **Setup → Local drafts** to read, copy, or discard it. To resume editing, return to **Rules and enhancement** in the original profile, restore the draft, review changes and available exits, and submit to apply the rule.
+Save an unfinished rule edit as a draft. Open **Setup → Local drafts** to read, copy, or discard it. To resume editing, return to **Rule overrides** in the original profile, restore the draft, review changes and available exits, and submit to apply the rule.
 
 Confirming a new subscription saves its profile and source together. Open **Updates, backups and history** to enable background checks for the current public HTTPS source. For a LAN subscription, select **This URL is on a trusted local network**, then check manually while connected to trusted Wi-Fi or Ethernet. The server must return the profile directly and present an HTTPS certificate Android trusts. The same screen provides backup, restore, and up to five recent versions.
 App VPN inclusion/exclusion is in routing settings. Restore and updates require a preview
@@ -201,7 +198,6 @@ The Android 10+ source integrates with system Always-on VPN. A system start chec
 - nodes, a subscription marketplace, a proxy service, or a cloud account;
 - automatic application of subscription changes;
 - cross-device synchronization or long-term cloud history;
-- macOS, Linux, or Windows products;
 - a second Android data-plane engine.
 
 The Android production data plane uses Mihomo only.
@@ -218,11 +214,12 @@ profile.
 | Unit/component tests | Module semantics and error boundaries | Android system and real networks |
 | Host integration | Go, Flutter, Android JVM, and contract integration | Physical TUN, DNS, and traffic |
 | APK/AAR checks | Signature type, ABI, manifest, resources, and hashes | Installed behavior |
+| Desktop packages | Contents of the Ubuntu package or Windows archive/installer | Native installation, system proxy, elevation, DNS and traffic |
 | One-device evidence | One source, artifact, device, and run window | Other APIs, OEMs, networks, or Release |
 
 Coverage still needs to expand across:
 
-- same-artifact L4a data-plane and L4b user journeys for the current candidate;
+- real traffic through the candidate APK (L4a) and the complete user journey on that same APK (L4b);
 - Android APIs, OEMs, cellular, network switching, Doze, reboot, and upgrades;
 - IPv6, Private DNS, QUIC, complex providers, and large real profiles;
 - long-running stability, memory, file descriptors, threads, CPU, battery, and thermal behavior;
@@ -234,23 +231,9 @@ different evidence levels. None alone means “formally released” or “produc
 
 ## Architecture
 
-```text
-Flutter UI
-  user intent, drafts, and progressive presentation
-        |
-        | typed control.v1
-        v
-Go Core
-  Profile, Policy, RuleConstraint, PathHealth, RoutePlan, compilation, persistence
-        |
-        v
-Android Host
-  permission, VpnService, TUN, underlay, notifications, recovery
-        |
-        v
-Mihomo
-  rule matching, connection establishment, traffic execution, observation
-```
+The Flutter UI sends typed `control.v1` requests. On Android the host owns `VpnService`, TUN, notifications and recovery and calls Go through the mobile bridge. On Linux and Windows the native runners start `cmd/netpilot-desktopd/`. Its `internal/desktophost/` coordinator runs the local proxy, manages system integration and hosts the same Go Core and Mihomo data plane.
+
+Core compiles `CanonicalPolicySpec` and `RuleConstraint`, combines recent `PathHealth` with authorized exits, and publishes a `RoutePlanSnapshot`. Mihomo matches the imported rules, opens the selected path and reports connection observations.
 
 See [Architecture](docs/architecture.md) and [Current implementation](docs/current-design.md).
 
@@ -261,26 +244,29 @@ See [Architecture](docs/architecture.md) and [Current implementation](docs/curre
 | `cmd/netpilot/` | Development and regression CLI |
 | `internal/` | Go Core, import, compilation, policy, routing, and persistence |
 | `mobile/` | Go Mobile control.v1 and narrow Mihomo adapters |
-| `ui/flutter/` | Flutter UI, Android Host, and APK project |
+| `cmd/netpilot-desktopd/`, `internal/desktophost/` | Desktop daemon, local IPC, proxy, TUN and OS integration |
+| `ui/flutter/` | Shared Flutter UI, Android host and APK project |
+| `ui/flutter/linux/`, `ui/flutter/windows/` | Native desktop runners, window, tray and launcher integration |
 | `contracts/` | Protobuf contracts and cross-language fixtures |
 | `fixtures/` | Public sanitized test inputs |
 | `scripts/` | Build, verification, device gates, and repository hygiene |
 | `docs/` | Current product, architecture, verification, and release documents |
-| `third_party/mihomo/` | Version-pinned embedded Mihomo fork with required NetPilot patches; compiled into the AAR/APK |
+| `third_party/mihomo/` | Version-pinned embedded Mihomo fork with required NetPilot patches; compiled into the Android AAR/APK and desktop daemon |
 
 ## Development environment
 
-Primary toolchain:
+| Component | Pinned version |
+| --- | --- |
+| Host Go | 1.25.5 |
+| Android AAR Go | 1.26.8, installed separately by `make android-go-toolchain` |
+| Flutter / Dart | 3.44.4 / 3.12.2 |
+| JDK | 17 |
+| Android SDK platform / build-tools / NDK | API 36 / 36.0.0 / 29.0.14206865 |
+| protoc | 3.20.1 |
 
-- Linux;
-- Go 1.25;
-- Flutter 3.44;
-- JDK 17;
-- Android SDK, NDK, and the Gradle Wrapper;
-- protobuf compiler 3.20.
+On Linux, `source scripts/env.sh` loads the project tools. Flutter uses its normal download service by default. Set `FLUTTER_STORAGE_BASE_URL` for your own mirror or opt in with `NETPILOT_USE_CN_MIRROR=1`.
 
-`scripts/env.sh` loads the pinned local toolchain. Verify tool versions and Android SDK paths on a
-different machine before building.
+For `make verify-local` use a Linux host with working bubblewrap namespaces, GNU Make, Clang and D-Bus (`dbus-daemon`). Install Flutter, JDK 17 and the Android SDK (including platform-tools, emulator, command-line tools and NDK) under `~/.local/share/netpilot-toolchains/{flutter,jdk-17,android-sdk}`. Bootstrap the separate Android Go compiler first. Supply host Go and protoc under `/usr/local` or `/usr` and the pinned `gomobile`/`gobind` tools in `~/go/bin`. Set `sdk.dir` and `flutter.sdk` to the canonical absolute paths in `ui/flutter/android/local.properties`. Prepare Go, pub, Flutter, Gradle and pinned geodata caches before entering the offline gate.
 
 ## Common commands
 
@@ -291,6 +277,10 @@ make verify-local
 ```
 
 This is a strict no-device L0–L2 gate. It does not validate a physical Android data plane.
+
+### Desktop Preview builds
+
+On Ubuntu amd64, `make desktop-linux` builds the bundle and `make desktop-deb-linux` builds and inspects the `.deb`. On a native Windows x64 Flutter/Visual Studio host, run `.\scripts\package_desktop_windows.ps1 -BuildInstaller` to create the portable ZIP and Program Files installer. `make desktop-check-windows` cross-compiles the Go daemon and host tests on Linux. Native Windows build and installation are separate checks.
 
 ### ARM64 Debug Preview APK
 
@@ -340,8 +330,9 @@ directory boundaries.
 Real YAML is not source code. A physical-device gate must receive one absolute path explicitly:
 
 ```bash
+: "${ANDROID_SERIAL:?Set the disposable test device serial}"
 NETPILOT_PRIVATE_YAML=/absolute/path/profile.yaml \
-ANDROID_SERIAL=<serial> \
+ANDROID_SERIAL="$ANDROID_SERIAL" \
 make android-live-yaml-smoke-arm64 ANDROID_LIVE_YAML_ARM64_ALLOW_APP_DATA_RESET=1
 ```
 
@@ -357,7 +348,7 @@ reinstalls APKs, force-stops apps, and changes notification/VPN permissions. Eve
 requires `--allow-app-data-reset`; Make requires the command-line argument
 `ANDROID_LIVE_YAML_ARM64_ALLOW_APP_DATA_RESET=1`. Inherited environment values and recursive Make acknowledgements do not count. Make verifies the exact
 assignment in its current process argv through Linux `/proc` and refuses if it cannot prove it;
-on other platforms, invoke the direct script with its explicit flag.
+both Make and the direct script require a Linux host with GNU `timeout` and util-linux `setsid --fork --wait`.
 `--skip-build` and `--already-reinstalled` still clear both apps. Stop permission alone does not
 authorize this gate; the workflow preserving saved configuration/history remains separate.
 
@@ -368,7 +359,7 @@ Read the target script help and select the device explicitly before running.
 
 ## Data and privacy
 
-- Profiles, policies, rules, and runtime records are stored in App-private storage by default.
+- Profiles, policies, rules, and runtime records are stored in Android app-private storage or the desktop user’s account.
 - Ordinary screens omit node secrets and subscription credentials.
 - Traffic, DNS, provider downloads, and path probes reach endpoints selected by the profile or user.
 - User-exported diagnostic files may leave the device.
@@ -383,7 +374,7 @@ A formal Release requires external signing material:
 
 ```bash
 make release-signing-env
-make release-apk
+make release-apk-arm64
 ```
 
 NetPilot-owned code and documentation use `GPL-3.0-only`; third-party material remains under its

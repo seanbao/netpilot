@@ -30,10 +30,11 @@ Go Core
         |
         | artifact + policy/state identity
         v
-Android Host
-  permission / VpnService / TUN / network / durable recovery
+Android Host or desktop daemon
+  Android: VpnService, external TUN, network and recovery
+  Ubuntu / Windows: local proxy, OS proxy, tray integration and optional TUN
         |
-        | borrowed external TUN + RoutePlanSnapshot
+        | platform ingress + RoutePlanSnapshot
         v
 Mihomo
   imported rule match / path connect / traffic execution / observation
@@ -68,6 +69,10 @@ RuleConstraint、RoutePlan、持久化、校验和确定性编译。它不请求
 负责 VPN 权限、前台服务、`VpnService`、TUN、底层网络、通知、Quick Settings、SQLite 平台状态、
 durable command/effect 和进程恢复。它通过 control.v1 OP219 `GET_HOST_SNAPSHOT` 提供一致的平台只读
 快照；它消费 Core 结果，不复制 Core 的选路逻辑。
+
+### 桌面 Host
+
+Ubuntu Linux amd64 和 Windows x64 的 Flutter runner 负责窗口、托盘及启动。`cmd/netpilot-desktopd/` 通过本机 IPC 接收控制请求，由 `internal/desktophost/` 管理 Mihomo、本地 HTTP/SOCKS5 代理、系统代理和可选 TUN。Ubuntu `.deb` 安装受保护的按用户授权启动器，并读取 systemd-resolved 的链路 DNS 状态。Windows 便携包支持本地代理，Program Files 安装支持提权运行 Wintun。桌面安装与实际网络行为需在目标系统验收。macOS 暂无 runner。
 
 ### Mihomo
 
@@ -113,17 +118,16 @@ lineage，排除 telemetry 与缓存，因此预览后修改策略、规则、�
 Host 会话；恢复到现有 Profile 保留其本地订阅元数据。
 
 订阅地址由 Core OP138 持久化。Android OP224 使用物理非 VPN `Network` 解析和下载，不改变进程
-网络绑定或应用自身 UID 的 TUN 捕获约束。每次重定向重新验证 HTTPS 和公网地址；连接固定到已校验
+网络绑定或应用自身 UID 的 TUN 捕获约束。默认按公网 HTTPS 校验各跳。显式受信的局域网地址仅可经直连 Wi-Fi 或以太网手动检查。连接固定到已校验
 IP，同时使用原域名的 HTTP Host、SNI 和默认 TLS hostname verifier。下载最多三次重定向、20 秒总等待
 和 1 MiB，不自动应用。成功结果仅为暂存 lease；失败、过期 owner 或用户取消保留当前配置。
 下载和清理采用固定 worker 与有界槽；无法中断的 OS/Core 调用会占用已有资源，不能通过无界新线程
-绕过它，也不宣称此预算能中断系统调用。后台定时更新仍未启用。
+绕过它，也不宣称此预算能中断系统调用。公网 HTTPS 来源可逐个开启 Android 周期检查，发现变更后由用户预览并确认应用。
 
 **English:** Configuration lifecycle mutations share Core's existing journal and atomic per-profile
 transaction. A configuration digest fences YAML, policy, rules, application scope and subscription
 metadata without depending on telemetry generation. Backups and five-version history use bounded
-content-addressed blobs. Android alone fetches subscriptions on a non-VPN physical Network, with
-public-address checks, address pinning and original-host TLS verification. Fetching produces an
+content-addressed blobs. Android binds subscription fetches to a physical network and verifies the original TLS hostname. Public HTTPS sources support periodic checks by opt-in. Trusted LAN sources use manual checks on a directly connected network. Fetching produces an
 attachment; preview and explicit application remain separate. A timeout bounds the caller's wait,
 not the completion of an uninterruptible system call. Batch restoration is not a global transaction.
 
@@ -167,7 +171,8 @@ compiled rule match (explicit NetPilot overlays, then imported YAML)
   真实覆盖与效果仍须同源验证。
 - fixed rule 缺少可解析路径时失败关闭，不退回全局智能选择。
 - PathHealth 和学习结果只更新 RoutePlanSnapshot，不编译成 DecisionCache YAML 规则。
-- TCP fallback 仅在发送业务字节前发生；UDP 保持单 association。
+- TCP 仅在发送业务字节前尝试有限候选，合格的 TLS ClientHello 可在此阶段竞速。
+- 普通 UDP 保持单一关联。合格的 QUIC Initial 最多暂存 4 个初始数据报、合计 8 KiB，旧套接字关闭后才依次重试。遇到 0-RTT 即禁用重试。
 - Host 另以当前 artifact 的 `smart_routing` 控制执行总开关；开启本身不构成范围授权。关闭时清除
   RoutePlanSnapshot，禁止旧快照或后续 telemetry 重新介入数据面。
 
@@ -209,9 +214,9 @@ compiled rule match (explicit NetPilot overlays, then imported YAML)
 
 ## 6. 数据与安全边界
 
-- YAML 输入有大小、深度、节点数、alias、集合和 scalar 预算。
+- YAML 输入有大小、深度、节点数、alias、集合和 scalar 预算。主规则和子规则合计最多 8,192 条用户规则。原生目录最多 9,216 项，含最多 1,024 条编译生成的规则。
 - 编译结果可能包含凭据；CLI 默认拒绝写到 stdout，文件使用私有权限。
-- Android owner resolver 当前不可用时，PROCESS/UID 等危险规则在连接前失败关闭。
+- Android 可按应用名单纳入或绕过 VPN。Android 10+ 可用 `UID` / `PROCESS-NAME` 按已核实的连接归属选择出口，无法确认归属时拒绝依赖它的连接。系统 Always-on VPN 可启动已保存配置，断网保护由 Android 管理，重启和断网行为须真机验收。
 - controller 只允许 loopback；外部明文 HTTP 由 Android 网络安全配置拒绝。
 - 诊断分摘要和完整证据；脱敏降低暴露，不等于匿名化。
 - 私有真机 YAML 是外部输入，只能显式进入 androidTest，生产 APK 必须保持 absent。
@@ -220,6 +225,8 @@ compiled rule match (explicit NetPilot overlays, then imported YAML)
 
 ```text
 cmd/netpilot/                 development CLI
+cmd/netpilot-desktopd/        desktop daemon entry point
+internal/desktophost/         desktop IPC, proxy, TUN and OS integration
 internal/appservice/          Core use cases and persistence
 internal/compiler/mihomo/     the only production config compiler
 internal/importer/clash/      bounded Clash/mihomo import
@@ -231,6 +238,8 @@ mobile/mihomo/                narrow Mihomo runtime bridge
 third_party/mihomo/           pinned embedded data-plane fork and patch contract
 ui/flutter/lib/               Flutter product UI
 ui/flutter/android/app/src/   Android Host and tests
+ui/flutter/linux/             Linux runner and per-user TUN launcher
+ui/flutter/windows/           Windows runner, tray and elevation
 contracts/                    protobuf schemas and fixtures
 scripts/                      build, evidence and hygiene gates
 ```
@@ -239,7 +248,7 @@ scripts/                      build, evidence and hygiene gates
 
 - 兼容性和长期稳定性证据不足；
 - IPv6、Private DNS、QUIC 和复杂 provider 行为仍需扩大验证；
-- 订阅后台定时更新与桌面产品未实现；手动检查、预览及确认应用已有独立边界；
+- Android 后台检查的系统调度、桌面权限提示及安装升级仍需扩大原生验证；
 - 正式签名、可重复构建、升级和合规未闭合；
 - 当前工作树可能包含未提交改动；最终候选必须用 canonical source manifest 绑定 source 与工件。
 

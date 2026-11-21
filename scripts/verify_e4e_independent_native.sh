@@ -42,8 +42,13 @@ if [[ -n "$e4e_negative" ]]; then
     export NETPILOT_E4E_CONTRACT="$e4e_root/scripts/e4e_independent_native_negative_contract.json"
     e4e_test='^TestE4EIndependentNegativeNativeArms$'
 fi
-export NETPILOT_E4E_OUTPUT="${NETPILOT_E4E_OUTPUT:-$(mktemp -d "$e4e_root/tmp/e4e-independent.XXXXXX")}"
-mkdir -p "$NETPILOT_E4E_OUTPUT"
+if [[ -z "${NETPILOT_E4E_OUTPUT:-}" ]]; then
+    mkdir -p -- "$e4e_root/tmp"
+    NETPILOT_E4E_OUTPUT="$(mktemp -d "$e4e_root/tmp/e4e-independent.XXXXXX")"
+else
+    mkdir -p -- "$NETPILOT_E4E_OUTPUT"
+fi
+export NETPILOT_E4E_OUTPUT
 # The Go test refuses an existing manifest. Each child owns one separate user/network
 # namespace; no host route, device, private profile, public service or VPN is touched.
 CGO_ENABLED=1 go test -race -tags netpilot_transfer_lab ./mobile/mihomo \
