@@ -87,6 +87,48 @@ void main() {
     });
   }
 
+  test('connection details show only the current fixed startup stage', () {
+    String evidence(String detail, int timestamp) {
+      final status = TunnelStatusView(
+        lifecycle: const TunnelLifecycleView(
+          state: TunnelLifecycleStateView.starting,
+          session: TunnelSessionIdentityView.absent(),
+          artifactApply: TunnelArtifactApplyView.notRequired(),
+        ),
+        runtime: TunnelRuntimeView.withEvents(
+          transition: const TunnelTransitionView(
+              phase: TunnelTransitionPhaseView.startingRuntime),
+          observedAt: 1000,
+          events: [
+            TunnelRuntimeEventView(
+              kind: TunnelRuntimeEventKindView.lifecycleChanged,
+              lifecycleState: TunnelLifecycleStateView.starting,
+              detail: detail,
+              observedAt: timestamp,
+            )
+          ],
+        ),
+      );
+      return homeStatusExplanation(
+        t: const AppStrings(AppLanguage.en),
+        profile: _profile,
+        profileAuthorityUnavailable: false,
+        runtimeConfig: _runtime,
+        tunnelStatus: status,
+        smartRouting: true,
+      ).evidence;
+    }
+
+    expect(evidence('vpn_start_stage=validating_config', 1000),
+        contains('physical network'));
+    expect(evidence('vpn_start_stage=awaiting_monitor', 1000),
+        contains('connection monitor'));
+    expect(evidence('vpn_start_stage=awaiting_monitor', 999),
+        isNot(contains('connection monitor')));
+    expect(evidence('unexpected diagnostic detail', 1000),
+        isNot(contains('unexpected')));
+  });
+
   HomeStatusExplanation explain(
           {bool preparing = false,
           bool running = false,

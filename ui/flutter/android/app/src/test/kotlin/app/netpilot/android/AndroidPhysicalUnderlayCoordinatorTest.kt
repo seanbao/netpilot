@@ -478,9 +478,15 @@ class AndroidPhysicalUnderlayCoordinatorTest {
         val fixture = Fixture()
         fixture.coordinator.start()
 
-        assertThrows(TimeoutException::class.java) {
+        val absent = assertThrows(TimeoutException::class.java) {
             fixture.coordinator.awaitBootstrapCandidate(timeoutMs = 0L)
         }
+        assertTrue(absent.message.orEmpty().contains("AWAITING_NETWORK"))
+        fixture.invalidated(1L, 101L, AndroidPhysicalNetworkInvalidationReason.DNS_MISSING)
+        val missingDns = assertThrows(TimeoutException::class.java) {
+            fixture.coordinator.awaitBootstrapCandidate(timeoutMs = 0L)
+        }
+        assertTrue(missingDns.message.orEmpty().contains("DNS_MISSING"))
         assertEquals(AndroidPhysicalUnderlayCoordinatorPhase.BOOTSTRAP, fixture.coordinator.snapshot().phase)
     }
 

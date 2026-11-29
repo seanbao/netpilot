@@ -178,6 +178,9 @@ class AndroidTunnelArtifactPreparerTest {
                         ExecuteResponse.newBuilder()
                             .setPrepareTunnelArtifact(
                                 preparedArtifact(source, config)
+                                    .setAppScope(app.netpilot.contract.v1.AppVpnScope.newBuilder()
+                                        .setMode(app.netpilot.contract.v1.AppVpnScopeMode.APP_VPN_SCOPE_MODE_INCLUDE)
+                                        .addPackageNames("org.example.browser"))
                                     .setRoutingPolicyEvidence(
                                         RoutingPolicyEvidence.newBuilder()
                                             .setPolicySha256(policyHash)
@@ -219,6 +222,7 @@ class AndroidTunnelArtifactPreparerTest {
             ),
             operations,
         )
+        assertEquals(AndroidAppVpnScope(includedPackages = listOf("org.example.browser")), prepared.appScope)
         assertEquals(POLICY_SHA256, prepared.routingPolicySHA256)
         assertEquals(true, prepared.effectiveSmartRouting)
 

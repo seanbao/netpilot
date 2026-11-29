@@ -73,6 +73,18 @@ func CaptureUnderlayRecoverySession() *UnderlayRecoverySession {
 	return &UnderlayRecoverySession{state.underlay}
 }
 
+// RefreshIdlePools refreshes DNS and reusable transports for this exact TUN.
+// Healthy streams and dials in progress retain their underlay generation.
+func (owner *UnderlayRecoverySession) RefreshIdlePools() error {
+	operations.Lock()
+	defer operations.Unlock()
+	if owner == nil || !owner.session.current() {
+		return errUnderlayRetired
+	}
+	flushWakeTransportPools()
+	return nil
+}
+
 // PrepareWakeRecoveryCutoff also handles a route restored with unchanged DNS.
 func PrepareWakeRecoveryCutoff() *UnderlayConnectionCutoff {
 	return CaptureUnderlayRecoverySession().PrepareWakeRecoveryCutoff()

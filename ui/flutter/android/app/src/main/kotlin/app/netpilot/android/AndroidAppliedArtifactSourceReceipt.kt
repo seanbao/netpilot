@@ -13,6 +13,7 @@ internal class AndroidAppliedArtifactSourceReceipt private constructor(
     val sourceStateVersion: AndroidCoreStateVersion,
     val artifactSHA256: String,
     val effectiveSmartRouting: Boolean,
+    val appScope: AndroidAppVpnScope?,
 ) {
     private val self: AndroidAppliedArtifactSourceReceipt = this
 
@@ -48,7 +49,7 @@ internal class AndroidAppliedArtifactSourceReceipt private constructor(
             }
             return AndroidAppliedArtifactSourceReceipt(candidate.profileID, candidate.profileContentSHA256,
                 candidate.configurationRevision, candidate.sourceStateVersion,
-                "sha256:${candidate.configHash}", candidate.effectiveSmartRouting)
+                "sha256:${candidate.configHash}", candidate.effectiveSmartRouting, candidate.appScope)
         }
     }
 }

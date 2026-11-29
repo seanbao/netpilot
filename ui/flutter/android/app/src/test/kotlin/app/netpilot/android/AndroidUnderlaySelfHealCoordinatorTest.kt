@@ -30,6 +30,63 @@ class AndroidUnderlaySelfHealCoordinatorTest {
     }
 
     @Test
+    fun sameHandleRenumberingRetiresFlowsOnlyWhenAnOldAddressOrPrefixDisappears() {
+        fun addresses(vararg values: String) = values.map { cidr ->
+            requireNotNull(routingAddressIdentity(
+                java.net.InetAddress.getByName(cidr.substringBefore('/')), cidr.substringAfter('/').toInt(),
+            ))
+        }.toSet()
+        for ((old, replacement) in listOf(
+            "192.0.2.10/24" to "192.0.2.11/24",
+            "2001:db8:1::1/64" to "2001:db8:2::1/64",
+        )) {
+            val f = Fixture()
+            fun commit(vararg cidrs: String) {
+                f.coordinator.beforeRouteCommit(101, Transport.WIFI, "wlan0", addresses(*cidrs))
+                f.coordinator.onRouteCommitted()
+            }
+            commit(old)
+            commit(old, replacement)
+            f.scheduler.advanceBy(300)
+            assertTrue(f.closed.isEmpty())
+            commit(replacement)
+            f.scheduler.advanceBy(300)
+            assertEquals(listOf(1), f.closed)
+        }
+        val f = Fixture()
+        for (temporary in listOf("2001:db8:1::a/64", "2001:db8:1::b/64")) {
+            f.coordinator.beforeRouteCommit(101, Transport.WIFI, "wlan0", addresses("2001:db8:1::1/64", temporary))
+            f.coordinator.onRouteCommitted()
+        }
+        f.scheduler.advanceBy(300)
+        assertTrue(f.closed.isEmpty())
+    }
+
+    @Test
+    fun wakeOnChangedPathRetiresOldFlowsAndPreservesPostHandoffFlows() {
+        val f = Fixture()
+        val flows = mutableMapOf("ssh" to 0)
+        f.closeAction = {
+            val count = flows.size
+            flows.entries.removeAll { it.value < f.checkpoints }
+            count - flows.size
+        }
+        var refreshed = 0
+        val wake = AndroidPowerWakeSelfHealCoordinator(
+            { f.scheduler.now }, { f.scheduler.now }, { true }, f.scheduler,
+            captureIdleRefresh = { { refreshed++ } }, isSessionLive = { true }, recordEvent = {},
+        )
+        f.commit(101, Transport.WIFI)
+        f.commit(202, Transport.CELLULAR)
+        flows["new download"] = f.checkpoints
+        wake.onDeviceIdleModeChanged(false)
+        f.scheduler.advanceBy(300)
+        assertEquals(1, refreshed)
+        assertEquals(listOf(1), f.closed)
+        assertEquals(setOf("new download"), flows.keys)
+    }
+
+    @Test
     fun initialUnderlayAndSameHandleCapabilityChangesNeverScheduleAFlush() {
         val fixture = Fixture()
         fixture.coordinator.onRouteInvalidated(Invalidation.CALLBACK_UNAVAILABLE)

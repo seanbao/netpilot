@@ -4,6 +4,7 @@ import io.nekohasekai.mihomo.Mihomo
 
 /** One exact embedded-engine instance owned by a VpnService generation. */
 internal interface AndroidEngineRuntimeHandle {
+    val startStage: AndroidMihomoNativeStartStage? get() = null
     val selectorControlState: AndroidSelectorControlState get() = AndroidSelectorControlState()
     val selectorControlRevision: Long get() = selectorControlState.revision
     val lanProxySessionID: Long get() = 0L
@@ -11,37 +12,45 @@ internal interface AndroidEngineRuntimeHandle {
     fun start(config: String)
     fun startWithObservation(config: String, context: AndroidPrestackObservationContext?, profileID: String? = null) = start(config)
     fun reload(config: String, profileID: String? = null)
+    fun cancelStart() {}
     fun close()
 }
 
 /** Last entered cache-safe stage of one embedded Mihomo Start. */
 internal enum class AndroidMihomoNativeStartStage(val wireValue: String) {
+    WaitingForUnderlay("waiting_for_underlay"),
     ValidatingConfig("validating_config"),
     EstablishingTun("establishing_tun"),
     ApplyingConfig("applying_config"),
     StartingTun("starting_tun"),
+    AwaitingMonitor("awaiting_monitor"),
     Completed("completed"),
     Failed("failed"),
 }
 
-/**
- * Thin Android adapter around the process-wide Mihomo wrapper.
- *
- * Start order is deliberate: validate without applying, establish and physically route the Android
- * TUN, attach the exact socket route, then apply the native configuration and lend the descriptor to
- * Mihomo. Applying configuration may initialize providers or controllers and therefore must not run
- * before protect + physical-Network binding is available. Reload never recreates the TUN. The
- * wrapper duplicates the descriptor, so [AndroidVpnTunDevice] remains the sole owner of the original
- * PFD.
- */
+/** Exact native candidate. Cancellation is registered before the blocking prepare call. */
+internal class AndroidMihomoConfigPreparation(
+    val prepareCandidateConfig: (String) -> Unit,
+    val loadConfig: (String) -> Unit,
+    val cancelConfigPreparation: () -> Unit,
+) {
+    companion object {
+        fun begin(): AndroidMihomoConfigPreparation {
+            val native = Mihomo.newConfigPreparation()
+            return AndroidMihomoConfigPreparation(native::prepareCandidateConfig, native::loadConfig, native::cancelConfigPreparation)
+        }
+    }
+}
+
+/** Prepare over the physical network, then lend the established descriptor to the warmed engine. */
 internal class AndroidMihomoEngineRuntimeHandle(
     private val platformOwner: Any,
+    private val withBootstrapPlatform: (owner: Any, checkActive: () -> Unit, prepare: () -> Unit) -> Unit,
     private val attachPlatform: (Any) -> Unit,
     private val detachPlatform: (Any) -> Unit,
-    private val validateConfig: (String) -> Unit = Mihomo::validateConfig,
-    private val loadConfig: (String) -> Unit = Mihomo::loadConfig,
+    private val beginPreparation: () -> AndroidMihomoConfigPreparation = AndroidMihomoConfigPreparation.Companion::begin,
     private val reloadConfig: (String) -> Unit = Mihomo::reloadConfig,
-    private val openTun: () -> Int,
+    private val openTun: (checkActive: () -> Unit) -> Int,
     private val startTun: (Int) -> Unit,
     private val releaseTunAfterFailedStart: () -> Unit,
     private val stopTun: () -> Unit = Mihomo::stopTun,
@@ -52,8 +61,15 @@ internal class AndroidMihomoEngineRuntimeHandle(
     private val readLanProxySessionID: () -> Long = { 0L },
 ) : AndroidEngineRuntimeHandle {
     private val lock = Any()
+    private val preparationLock = Any()
+    @Volatile
+    private var closeRequested = false
+    private var preparation: AndroidMihomoConfigPreparation? = null
     private var started = false
     private var closed = false
+    @Volatile
+    override var startStage: AndroidMihomoNativeStartStage? = null
+        private set
     override var selectorControlState = AndroidSelectorControlState()
         private set
     @Volatile
@@ -70,16 +86,28 @@ internal class AndroidMihomoEngineRuntimeHandle(
             var platformAttachAttempted = false
             var nativeApplyAttempted = false
             try {
-                reportStage(AndroidMihomoNativeStartStage.ValidatingConfig)
-                validateConfig(config)
+                reportStage(AndroidMihomoNativeStartStage.WaitingForUnderlay)
+                withBootstrapPlatform(platformOwner, ::checkStartActive) {
+                    reportStage(AndroidMihomoNativeStartStage.ValidatingConfig)
+                    val candidate = synchronized(preparationLock) {
+                        checkStartActive()
+                        // A handoff may retry after DNS cleanup or preparation failed.
+                        preparation?.cancelConfigPreparation()
+                        beginPreparation().also { preparation = it }
+                    }
+                    candidate.prepareCandidateConfig(config)
+                }
+                checkStartActive()
+                val candidate = checkNotNull(preparation)
                 reportStage(AndroidMihomoNativeStartStage.EstablishingTun)
-                val fd = openTun()
+                val fd = openTun(::checkStartActive)
                 tunOpened = true
+                checkStartActive()
                 platformAttachAttempted = true
                 attachPlatform(platformOwner)
                 nativeApplyAttempted = true
                 reportStage(AndroidMihomoNativeStartStage.ApplyingConfig)
-                loadConfig(config)
+                candidate.loadConfig(config)
                 if (profileID != null) selectorControlState = selectorControl.replay(profileID)
                 reportStage(AndroidMihomoNativeStartStage.StartingTun)
                 if (context == null) startTun(fd) else requireNotNull(startTunWithObservation) {
@@ -107,24 +135,44 @@ internal class AndroidMihomoEngineRuntimeHandle(
                         .onFailure(failure::addSuppressed)
                 }
                 throw failure
+            } finally {
+                releasePreparation()
             }
         }
     }
 
+    private fun checkStartActive() {
+        check(!closeRequested) { "Mihomo runtime start was cancelled" }
+    }
+
+    private fun releasePreparation() = synchronized(preparationLock) {
+        val finished = preparation
+        preparation = null
+        finished?.cancelConfigPreparation()
+    }
+
+    override fun cancelStart() {
+        synchronized(preparationLock) {
+            closeRequested = true
+            preparation?.cancelConfigPreparation()
+        }
+    }
+
     private fun reportStage(stage: AndroidMihomoNativeStartStage) {
+        startStage = stage
         runCatching { reportStartStage(stage) }
     }
 
     override fun reload(config: String, profileID: String?) {
         synchronized(lock) {
             check(started && !closed) { "Mihomo runtime is inactive" }
-            validateConfig(config)
             reloadConfig(config)
             if (profileID != null) selectorControlState = selectorControl.replay(profileID)
         }
     }
 
     override fun close() {
+        cancelStart()
         synchronized(lock) {
             if (closed) return
             closed = true

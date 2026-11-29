@@ -11,6 +11,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.HandlerThread
 import android.os.Looper
+import android.system.OsConstants
 import java.net.InetAddress
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -452,7 +453,9 @@ private fun LinkProperties.toPhysicalNetworkLinkProperties(
     networkHandle: Long,
     sdkInt: Int,
 ): AndroidPhysicalNetworkLinkProperties {
-    val addresses = linkAddresses.map { it.address }
+    val unusable = OsConstants.IFA_F_DEPRECATED or OsConstants.IFA_F_TENTATIVE or OsConstants.IFA_F_DADFAILED
+    val usable = linkAddresses.filter { it.flags and unusable == 0 }
+    val addresses = usable.map { it.address }
     return AndroidPhysicalNetworkLinkProperties(
         interfaceName = interfaceName?.trim().orEmpty(),
         // Interface lookup is deliberately absent here: callback conversion must remain local to
@@ -464,6 +467,7 @@ private fun LinkProperties.toPhysicalNetworkLinkProperties(
             .distinct(),
         ipv4Available = addresses.hasUsableLinkAddress<Inet4Address>(),
         ipv6Available = addresses.hasUsableLinkAddress<Inet6Address>(),
+        routingAddresses = usable.mapNotNull { routingAddressIdentity(it.address, it.prefixLength) }.toSet(),
         stableUnderlaySHA256 = stableUnderlayProof(bootIdentity, networkHandle, sdkInt),
     )
 }

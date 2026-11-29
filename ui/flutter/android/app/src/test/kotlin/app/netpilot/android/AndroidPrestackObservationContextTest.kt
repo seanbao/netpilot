@@ -76,7 +76,7 @@ class AndroidPrestackObservationContextTest {
         val coordinator = AndroidCommandServerCoordinator({}, {}, {}, { handle })
         assertSame(handle, coordinator.start(config, context))
         assertSame(context, actual)
-        assertEquals(listOf("validate", "open", "attach", "load", "source-start"), calls)
+        assertEquals(listOf("bootstrap", "prepare", "open", "attach", "load", "source-start"), calls)
         assertTrue(AndroidRuntimeMonitorRequest("profile", 39100, owner.sessionCursor.ref, owner, context.source, context.ownerEpoch).valid)
         assertFalse(AndroidRuntimeMonitorRequest("profile", 39100, owner.sessionCursor.ref, owner, context.source, "rm1:bad:1").valid)
         coordinator.stopIfCurrent(handle)
@@ -97,7 +97,7 @@ class AndroidPrestackObservationContextTest {
         val calls = mutableListOf<String>()
         val handle = engine(calls) { _, _ -> error("unknown source used new JNI") }
         handle.start(config)
-        assertEquals(listOf("validate", "open", "attach", "load", "old-start"), calls)
+        assertEquals(listOf("bootstrap", "prepare", "open", "attach", "load", "old-start"), calls)
         handle.reload(config)
         assertEquals(1, calls.count { it == "open" })
         assertEquals(1, calls.count { it == "old-start" })
@@ -107,7 +107,9 @@ class AndroidPrestackObservationContextTest {
 
     private fun engine(calls: MutableList<String>, sourceStart: (Int, AndroidPrestackObservationContext) -> Unit) = AndroidMihomoEngineRuntimeHandle(
         platformOwner = Any(), attachPlatform = { calls += "attach" }, detachPlatform = { calls += "detach" },
-        validateConfig = { calls += "validate" }, loadConfig = { calls += "load" }, reloadConfig = { calls += "reload" },
+        withBootstrapPlatform = { _, _, prepare -> calls += "bootstrap"; prepare() },
+        beginPreparation = { AndroidMihomoConfigPreparation({ calls += "prepare" }, { calls += "load" }, {}) },
+        reloadConfig = { calls += "reload" },
         openTun = { calls += "open"; 42 }, startTun = { calls += "old-start" }, startTunWithObservation = sourceStart,
         releaseTunAfterFailedStart = { calls += "release" }, stopTun = { calls += "stop" }, shutdown = { calls += "shutdown" },
     )

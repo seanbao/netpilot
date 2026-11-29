@@ -91,6 +91,7 @@ internal class AndroidVpnPhysicalUnderlayRuntime<NetworkValue : Any>(
         Any,
     ) -> (Int) -> Boolean,
     private val createSelfHeal: () -> AndroidUnderlaySelfHealCoordinator? = { null },
+    private val monotonicNanos: () -> Long = System::nanoTime,
 ) {
     private data class Active<NetworkValue : Any>(
         val physicalEpoch: AndroidVpnPhysicalEpoch,
@@ -102,10 +103,17 @@ internal class AndroidVpnPhysicalUnderlayRuntime<NetworkValue : Any>(
         val socketRouteTelemetry: AndroidExactSocketRouteTelemetrySource?,
         val powerWake: AndroidPowerWakeSelfHealCoordinator?,
         var tunOpenPhase: TunOpenPhase = TunOpenPhase.RESERVED,
+        var preparedBootstrap: PreparedBootstrap<NetworkValue>? = null,
+    )
+
+    private data class PreparedBootstrap<NetworkValue : Any>(
+        val lease: AndroidPhysicalUnderlayBootstrapLease<NetworkValue>,
+        val deadlineNanos: Long,
     )
 
     private enum class TunOpenPhase {
         RESERVED,
+        PREPARING,
         OPENING,
         COMMITTED,
         RETIRED,
@@ -202,6 +210,7 @@ internal class AndroidVpnPhysicalUnderlayRuntime<NetworkValue : Any>(
                 retryScheduler = retryScheduler,
                 routingContextSink = routingContextSink,
                 selfHeal = selfHeal,
+                monotonicNanos = monotonicNanos,
             )
             Active(
                 physicalEpoch = epoch,
@@ -228,11 +237,62 @@ internal class AndroidVpnPhysicalUnderlayRuntime<NetworkValue : Any>(
         }
     }
 
+    /** Only socket binding holds the bootstrap gate. Downloads must allow callbacks and Stop through. */
+    fun withBootstrapRoute(
+        checkActive: () -> Unit,
+        bindSocket: (NetworkValue, Int) -> Boolean,
+        prepare: (List<String>, (Int) -> Boolean) -> Unit,
+    ) {
+        val lease = synchronized(lifecycleLock) {
+            checkNotNull(active).also {
+                check(it.tunOpenPhase == TunOpenPhase.RESERVED && it.preparedBootstrap == null) {
+                    "physical underlay bootstrap was already claimed"
+                }
+                it.tunOpenPhase = TunOpenPhase.PREPARING
+            }
+        }
+        val coordinator = lease.coordinator
+        val deadline = coordinator.bootstrapDeadlineNanos()
+        try {
+            while (true) {
+                val bootstrap = coordinator.awaitBootstrapUntil(deadline, checkActive)
+                try {
+                    prepare(bootstrap.candidate.dnsServers) { fd ->
+                        val bound = coordinator.useBootstrapLease(bootstrap) { candidate ->
+                            fd >= 0 && runCatching { bindSocket(candidate.network, fd) }.getOrDefault(false)
+                        }
+                        bound is AndroidPhysicalUnderlayBootstrapUse.Accepted && bound.value
+                    }
+                } catch (failure: Exception) {
+                    checkActive()
+                    // Only a superseded physical path can retry a failed download.
+                    if (coordinator.useBootstrapLease(bootstrap) {} != AndroidPhysicalUnderlayBootstrapUse.Rejected) {
+                        throw failure
+                    }
+                    continue
+                }
+                synchronized(lifecycleLock) {
+                    check(active === lease && lease.tunOpenPhase == TunOpenPhase.PREPARING) {
+                        "physical underlay retired during bootstrap"
+                    }
+                    lease.preparedBootstrap = PreparedBootstrap(bootstrap, deadline)
+                }
+                return
+            }
+        } finally {
+            synchronized(lifecycleLock) {
+                if (lease.tunOpenPhase == TunOpenPhase.PREPARING) lease.tunOpenPhase = TunOpenPhase.RESERVED
+            }
+        }
+    }
+
     /**
      * Waits for one exact bootstrap candidate, establishes the reserved TUN against that candidate,
      * and synchronously commits the same tuple before returning its descriptor.
      */
-    fun openTunAndCommit(): Int {
+    fun openTunAndCommit(): Int = openTunAndCommit {}
+
+    fun openTunAndCommit(checkActive: () -> Unit): Int {
         /*
          * Claim the only open attempt before entering the failure-owning region. A duplicate is a
          * caller protocol error, not a failure of the already committed (or currently opening)
@@ -243,17 +303,23 @@ internal class AndroidVpnPhysicalUnderlayRuntime<NetworkValue : Any>(
         var establishReturned = false
         var establishedTun: EstablishedTunProof? = null
         try {
-            val bootstrap = lease.coordinator.awaitBootstrapCandidate()
-            val opened = lease.coordinator.useBootstrapLease(bootstrap) { candidate ->
-                establishInvoked = true
-                establishTun(lease.reservation, candidate.network).also {
-                    establishReturned = true
+            val coordinator = lease.coordinator
+            val prepared = lease.preparedBootstrap
+            lease.preparedBootstrap = null
+            val deadline = prepared?.deadlineNanos ?: coordinator.bootstrapDeadlineNanos()
+            var bootstrap = prepared?.lease ?: coordinator.awaitBootstrapUntil(deadline, checkActive)
+            var fd: Int
+            while (true) {
+                val opened = coordinator.useBootstrapLease(bootstrap) { candidate ->
+                    checkActive()
+                    establishInvoked = true
+                    establishTun(lease.reservation, candidate.network).also { establishReturned = true }
                 }
-            }
-            val fd = when (opened) {
-                AndroidPhysicalUnderlayBootstrapUse.Rejected ->
-                    error("physical underlay bootstrap lease became stale before TUN establish")
-                is AndroidPhysicalUnderlayBootstrapUse.Accepted -> opened.value
+                if (opened is AndroidPhysicalUnderlayBootstrapUse.Accepted) {
+                    fd = opened.value
+                    break
+                }
+                bootstrap = coordinator.awaitBootstrapUntil(deadline, checkActive)
             }
             val tun = tunSnapshot()
             check(
@@ -450,7 +516,7 @@ internal class AndroidVpnPhysicalUnderlayRuntime<NetworkValue : Any>(
                 Retirement(
                     lease = lease,
                     reservationCleanup = when (previousPhase) {
-                        TunOpenPhase.RESERVED -> ReservationCleanup.MUST_CANCEL
+                        TunOpenPhase.RESERVED, TunOpenPhase.PREPARING -> ReservationCleanup.MUST_CANCEL
                         TunOpenPhase.OPENING ->
                             ReservationCleanup.CANCEL_OR_PROVE_CONSUMED
                         TunOpenPhase.COMMITTED,
@@ -812,6 +878,8 @@ internal class AndroidVpnPhysicalUnderlayRuntime<NetworkValue : Any>(
         val lease = checkNotNull(active) { "physical underlay runtime is inactive" }
         when (lease.tunOpenPhase) {
             TunOpenPhase.RESERVED -> lease.tunOpenPhase = TunOpenPhase.OPENING
+            TunOpenPhase.PREPARING ->
+                error("physical underlay bootstrap is still preparing")
             TunOpenPhase.OPENING ->
                 error("physical underlay TUN open is already in progress")
             TunOpenPhase.COMMITTED ->

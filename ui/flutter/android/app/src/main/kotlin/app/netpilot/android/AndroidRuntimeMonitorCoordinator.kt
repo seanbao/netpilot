@@ -89,6 +89,7 @@ internal class AndroidRuntimeMonitorCoordinator(
     private val onConnectionFailed: (AndroidRuntimeMonitorFailure) -> Unit = {},
     private val logError: (String, Throwable) -> Unit = { _, _ -> },
     private val connectionStartTimeoutMs: Long = DEFAULT_CONNECTION_START_TIMEOUT_MS,
+    private val monotonicMs: () -> Long = { java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime()) },
 ) {
     init {
         require(connectionStartTimeoutMs > 0L) {
@@ -259,6 +260,7 @@ internal class AndroidRuntimeMonitorCoordinator(
                 return@synchronized null
             }
 
+            val admissionStart = monotonicMs()
             val lease = nextLease(request.sessionRef)
             val callbacks = AndroidRuntimeMonitorCallbacks(
                 onConnectionFailed = { message -> publishFailureIfCurrent(lease, message) },
@@ -271,7 +273,9 @@ internal class AndroidRuntimeMonitorCoordinator(
 
             val startFailure = runCatching {
                 monitor.start()
-                val connected = monitor.awaitConnected(connectionStartTimeoutMs)
+                val remaining = connectionStartTimeoutMs - (monotonicMs() - admissionStart)
+                val connected = remaining > 0 && monitor.awaitConnected(remaining) &&
+                    monotonicMs() - admissionStart <= connectionStartTimeoutMs
                 val failureAlreadyPublished = synchronized(stateLock) {
                     current === entry && entry.failurePending
                 }

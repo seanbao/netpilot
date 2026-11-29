@@ -99,16 +99,18 @@ HomeStatusExplanation homeStatusExplanation({
           VpnReadinessState.error => t.simpleHealthError,
           _ => outcome,
         };
-  final evidence = tunnelAction.isPreparingStart
-      ? t.statusEvidencePreparing
-      : stopAwaitingConfirmation
-          ? t.connectionStopAwaitingConfirmationBody
-          : _statusEvidence(
-              t,
-              readiness.state,
-              profileAuthorityUnavailable: profileAuthorityUnavailable,
-              observedAt: tunnelStatus.runtime.observedAt,
-            );
+  final stage = _currentStartStage(t, tunnelStatus);
+  final evidence = stage ??
+      (tunnelAction.isPreparingStart
+          ? t.statusEvidencePreparing
+          : stopAwaitingConfirmation
+              ? t.connectionStopAwaitingConfirmationBody
+              : _statusEvidence(
+                  t,
+                  readiness.state,
+                  profileAuthorityUnavailable: profileAuthorityUnavailable,
+                  observedAt: tunnelStatus.runtime.observedAt,
+                ));
   final routingScope = _routingScope(
     t,
     runtimeConfig: runtimeConfig,
@@ -152,6 +154,34 @@ HomeStatusExplanation homeStatusExplanation({
     primaryAction: action,
     primaryActionLabel: _primaryActionLabel(t, action, readiness.state),
   );
+}
+
+// The host appends one fixed stage to the current snapshot. Historical events and
+// arbitrary native details never become connection-detail text.
+String? _currentStartStage(AppStrings t, TunnelStatusView status) {
+  if (status.lifecycle.state != TunnelLifecycleStateView.starting) return null;
+  final runtime = status.runtime;
+  final event = runtime.events.lastOrNull;
+  if (event == null ||
+      event.observedAt != runtime.observedAt ||
+      event.kind != TunnelRuntimeEventKindView.lifecycleChanged ||
+      event.lifecycleState != TunnelLifecycleStateView.starting) return null;
+  return switch (event.detail) {
+    'vpn_start_stage=waiting_for_underlay' =>
+      t.isZh ? '正在等待可用的物理网络' : 'Waiting for a physical network',
+    'vpn_start_stage=validating_config' => t.isZh
+        ? '正在通过当前物理网络准备配置资源'
+        : 'Preparing configuration resources on the physical network',
+    'vpn_start_stage=establishing_tun' =>
+      t.isZh ? '正在建立 VPN 接口' : 'Establishing the VPN interface',
+    'vpn_start_stage=applying_config' =>
+      t.isZh ? '正在应用已准备的配置' : 'Applying the prepared configuration',
+    'vpn_start_stage=starting_tun' =>
+      t.isZh ? '正在启动 VPN 流量处理' : 'Starting VPN traffic handling',
+    'vpn_start_stage=awaiting_monitor' =>
+      t.isZh ? '正在等待连接监控就绪' : 'Waiting for the connection monitor',
+    _ => null,
+  };
 }
 
 String _statusEvidence(

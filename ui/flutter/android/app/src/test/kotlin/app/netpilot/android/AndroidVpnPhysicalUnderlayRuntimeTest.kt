@@ -46,6 +46,45 @@ class AndroidVpnPhysicalUnderlayRuntimeTest {
     }
 
     @Test
+    fun physicalHandoffAfterPreparationReacquiresBeforeEstablish() {
+        var now = 0L
+        val fixture = Fixture(monotonicNanos = { now })
+        fixture.runtime.start()
+        fixture.ready(1, 101, "wifi")
+        lateinit var oldProtector: (Int) -> Boolean
+        val bound = mutableListOf<String>()
+        fixture.runtime.withBootstrapRoute({}, { network, fd -> bound.add("$fd:$network") }) { dns, protect ->
+            oldProtector = protect
+            assertEquals(listOf("192.0.2.53"), dns)
+            assertTrue(protect(7))
+            assertThrows(IllegalStateException::class.java) { fixture.runtime.openTunAndCommit() }
+            assertTrue(fixture.tun.establishEvents.isEmpty())
+        }
+        now += java.util.concurrent.TimeUnit.SECONDS.toNanos(39)
+        fixture.ready(2, 202, "cellular")
+        assertFalse(oldProtector(8))
+        assertEquals(42, fixture.runtime.openTunAndCommit())
+        assertEquals(listOf("7:wifi"), bound)
+        assertEquals(listOf("41:cellular"), fixture.tun.establishEvents)
+        assertEquals(202L, fixture.runtime.snapshot().networkHandle)
+        assertFalse(oldProtector(9))
+    }
+
+    @Test
+    fun supersededBootstrapCannotRenewItsDeadlineOrConsumeTheReservation() {
+        var now = 0L
+        val fixture = Fixture(monotonicNanos = { now })
+        fixture.runtime.start()
+        fixture.ready(1, 101, "wifi")
+        fixture.runtime.withBootstrapRoute({}, { _, _ -> true }) { _, _ -> }
+        now += java.util.concurrent.TimeUnit.SECONDS.toNanos(41)
+        fixture.ready(2, 202, "cellular")
+        assertThrows(java.util.concurrent.TimeoutException::class.java) { fixture.runtime.openTunAndCommit() }
+        assertTrue(fixture.tun.establishEvents.isEmpty())
+        assertTrue(fixture.tun.snapshot.isFullyReleased())
+    }
+
+    @Test
     fun socketRouteTelemetryIsScopedToOnePhysicalRuntimeAndGate() {
         val fixture = Fixture()
         fixture.runtime.start()
@@ -739,6 +778,7 @@ class AndroidVpnPhysicalUnderlayRuntimeTest {
     }
 
     private class Fixture(
+        val monotonicNanos: () -> Long = System::nanoTime,
         serviceGeneration: Long = 3L,
         val tun: FakeTun = FakeTun(),
         allocateMonitorGeneration: () -> Long = AndroidPhysicalNetworkGenerationAllocator()::next,
@@ -769,6 +809,7 @@ class AndroidVpnPhysicalUnderlayRuntimeTest {
             },
             routingContextSink = routingContextSink,
             allocateMonitorGeneration = allocateMonitorGeneration,
+            monotonicNanos = monotonicNanos,
             createSocketProtector = { gate, owner ->
                 socketProtectorFailure?.let { throw it }
                 AndroidExactSocketRouteBinder(

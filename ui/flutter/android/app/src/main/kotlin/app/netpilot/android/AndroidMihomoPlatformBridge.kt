@@ -40,15 +40,37 @@ internal object AndroidMihomoPlatformBridge : Platform {
     private val stateLock = Any()
     private var state = State(active = null, lastGeneration = 0)
     private val generation = AtomicLong()
-    private val attemptCount = AtomicLong()
-    private val successCount = AtomicLong()
-    private val failureCount = AtomicLong()
-    private val withoutOwnerCount = AtomicLong()
     /*
      * Protection counters are process-cumulative instead of Owner-local. A callback may retain an
      * old Owner across detach and a later attach; its terminal result must remain observable
      * without being able to replace or invoke the new active Owner.
      */
+    private val attemptCount = AtomicLong()
+    private val successCount = AtomicLong()
+    private val failureCount = AtomicLong()
+    private val withoutOwnerCount = AtomicLong()
+
+    /** Publish only the physical route and DNS while the candidate owns bootstrap sockets. */
+    fun withBootstrap(
+        token: Any,
+        protect: (Int) -> Boolean,
+        dnsServers: List<String>,
+        publishDNS: (String) -> Unit,
+        prepare: () -> Unit,
+    ) {
+        attach(token, protect)
+        try {
+            publishDNS(dnsServers.joinToString(","))
+            prepare()
+        } finally {
+            try {
+                publishDNS("")
+            } finally {
+                detach(token)
+            }
+        }
+    }
+
     fun attach(token: Any, protect: (Int) -> Boolean) = attach(token, protect, null)
 
     fun attach(

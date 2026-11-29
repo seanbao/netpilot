@@ -7,6 +7,7 @@ internal data class AndroidVpnServiceRuntimeSnapshot(
     val runtimeMonitorActive: Boolean,
     val selfExcludedFromVpn: Boolean,
     val activeTunnelSnapshotSaved: Boolean,
+    val startStage: AndroidMihomoNativeStartStage? = null,
 )
 
 /** Converts independently owned runtime observations into one immutable typed snapshot. */
@@ -23,7 +24,13 @@ internal object AndroidVpnStatusSnapshotBuilder {
         controlHost = tracker.controlPort?.let { LOOPBACK_HOST },
         controlPort = tracker.controlPort,
         monitor = runtimeMonitorStatus ?: startingMonitorOrNull(runtime.runtimeMonitorActive),
-        events = tracker.events,
+        events = runtime.startStage?.let { stage ->
+            // A current-snapshot observation, never retained in the historical event ring.
+            tracker.events + AndroidVpnRuntimeEvent(
+                AndroidVpnRuntimeEventKind.LifecycleChanged, tracker.observedUnixMs,
+                AndroidVpnLifecycleStatus.Starting, "vpn_start_stage=${stage.wireValue}",
+            )
+        } ?: tracker.events,
         observedUnixMs = tracker.observedUnixMs,
         activeSinceUnixMs = tracker.activeSinceUnixMs,
         activeElapsedMs = tracker.activeElapsedMs,

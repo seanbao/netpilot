@@ -230,6 +230,7 @@ class AndroidAppliedArtifactSourceReceiptTest {
             }
         })
         val controller = AndroidPlatformVpnServiceResourceController(
+            readArtifactAppScope = { AndroidAppVpnScope() },
             startCommandServer = { _, _ ->
                 events += "apply:start"
                 check(!failApply) { "controlled actual apply failure" }

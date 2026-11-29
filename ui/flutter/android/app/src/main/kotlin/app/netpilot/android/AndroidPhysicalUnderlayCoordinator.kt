@@ -281,6 +281,7 @@ internal class AndroidPhysicalUnderlayCoordinator<Owner : Any, NetworkValue : An
     private var lastSourceRevision = -1L
     private var latestCandidate: AndroidUnderlayCandidate<NetworkValue>? = null
     private var bootstrapLease: AndroidPhysicalUnderlayBootstrapLease<NetworkValue>? = null
+    private var missingBootstrapReason = AndroidPhysicalNetworkInvalidationReason.AWAITING_NETWORK
     private var bootstrapPermanentlyClosed = false
     private var attachedOwner: Owner? = null
     private var transaction: AndroidUnderlayTransaction<Owner, NetworkValue>? = null
@@ -395,6 +396,21 @@ internal class AndroidPhysicalUnderlayCoordinator<Owner : Any, NetworkValue : An
         )
     }
 
+    fun bootstrapDeadlineNanos(): Long = monotonicNanos() + TimeUnit.MILLISECONDS.toNanos(maxBootstrapWaitMs)
+
+    fun awaitBootstrapUntil(
+        deadlineNanos: Long,
+        checkActive: () -> Unit,
+    ): AndroidPhysicalUnderlayBootstrapLease<NetworkValue> {
+        checkActive()
+        val remaining = deadlineNanos - monotonicNanos()
+        val detail = "physical underlay bootstrap deadline expired during network handoff"
+        if (remaining <= 0) throw TimeoutException(detail)
+        val candidate = awaitBootstrapCandidateNanos(remaining, checkActive)
+        if (deadlineNanos - monotonicNanos() <= 0) throw TimeoutException(detail)
+        return candidate
+    }
+
     /**
      * Waits no longer than [timeoutMs] for a currently valid, complete pre-TUN candidate.
      *
@@ -408,12 +424,19 @@ internal class AndroidPhysicalUnderlayCoordinator<Owner : Any, NetworkValue : An
         require(timeoutMs in 0L..maxBootstrapWaitMs) {
             "physical underlay bootstrap timeout exceeds its configured bound"
         }
-        val timeoutNanos = TimeUnit.MILLISECONDS.toNanos(timeoutMs)
+        return awaitBootstrapCandidateNanos(TimeUnit.MILLISECONDS.toNanos(timeoutMs), null)
+    }
+
+    private fun awaitBootstrapCandidateNanos(
+        timeoutNanos: Long,
+        checkActive: (() -> Unit)?,
+    ): AndroidPhysicalUnderlayBootstrapLease<NetworkValue> {
         val startedAt = monotonicNanos()
         var conditionRemainingNanos = timeoutNanos
 
         return stateLock.withLock {
             while (true) {
+                checkActive?.invoke()
                 bootstrapLease?.let { return@withLock it }
                 when (phase) {
                     AndroidPhysicalUnderlayCoordinatorPhase.CREATED ->
@@ -448,11 +471,14 @@ internal class AndroidPhysicalUnderlayCoordinator<Owner : Any, NetworkValue : An
                 val remaining = minOf(clockRemaining, conditionRemainingNanos)
                 if (remaining <= 0L) {
                     throw TimeoutException(
-                        "no complete physical underlay became ready within $timeoutMs ms",
+                        "no complete physical underlay became ready within " +
+                            "${TimeUnit.NANOSECONDS.toMillis(timeoutNanos)} ms (${missingBootstrapReason.name})",
                     )
                 }
                 try {
-                    conditionRemainingNanos = stateChanged.awaitNanos(remaining)
+                    val slice = if (checkActive == null) remaining else
+                        minOf(remaining, TimeUnit.MILLISECONDS.toNanos(ATTACHED_ROUTE_RECHECK_MS))
+                    conditionRemainingNanos = remaining - slice + stateChanged.awaitNanos(slice)
                 } catch (interrupted: InterruptedException) {
                     Thread.currentThread().interrupt()
                     throw AndroidPhysicalUnderlayCoordinatorException(
@@ -952,6 +978,8 @@ internal class AndroidPhysicalUnderlayCoordinator<Owner : Any, NetworkValue : An
                     network = update.network,
                     dnsServers = update.dnsServers,
                     transport = update.transport,
+                    interfaceName = update.interfaceName,
+                    routingAddresses = update.routingAddresses,
                 )
                 acceptReadyOnLane(candidate)
             }
@@ -999,6 +1027,7 @@ internal class AndroidPhysicalUnderlayCoordinator<Owner : Any, NetworkValue : An
         stateLock.withLock {
             latestCandidate = null
             bootstrapLease = null
+            missingBootstrapReason = update.reason
             stateChanged.signalAll()
         }
 

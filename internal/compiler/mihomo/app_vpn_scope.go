@@ -10,11 +10,15 @@ import (
 // AppVpnScopeFromConfig reads only the exact supplied artifact. It never reads
 // current Core state, so restart and rollback preserve the admitted scope.
 func AppVpnScopeFromConfig(config string) (model.AppVpnScope, error) {
-	var root map[string]any
-	if len(config) > 8*1024*1024 || yaml.Unmarshal([]byte(config), &root) != nil {
+	// Older persisted artifacts have no compilation receipt. Decode only their
+	// TUN projection; unrelated rules and providers need no Go representation.
+	var document struct {
+		Tun map[string]any `yaml:"tun"`
+	}
+	if len(config) > 8*1024*1024 || yaml.Unmarshal([]byte(config), &document) != nil {
 		return model.AppVpnScope{}, errors.New("app VPN scope config is invalid")
 	}
-	return appVpnScopeFromDocument(root)
+	return appVpnScopeFromTun(document.Tun)
 }
 
 func appVpnScopeFromDocument(root map[string]any) (model.AppVpnScope, error) {
@@ -22,6 +26,10 @@ func appVpnScopeFromDocument(root map[string]any) (model.AppVpnScope, error) {
 	if err != nil {
 		return model.AppVpnScope{}, err
 	}
+	return appVpnScopeFromTun(tun)
+}
+
+func appVpnScopeFromTun(tun map[string]any) (model.AppVpnScope, error) {
 	scope := model.AppVpnScope{Mode: model.AppVpnScopeAll, PackageNames: []string{}}
 	for _, field := range []struct {
 		key  string

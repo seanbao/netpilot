@@ -1,5 +1,6 @@
 package app.netpilot.android
 
+import java.net.Inet4Address
 import java.net.InetAddress
 
 internal fun isUsableUnicastLinkAddress(address: InetAddress): Boolean =
@@ -8,6 +9,19 @@ internal fun isUsableUnicastLinkAddress(address: InetAddress): Boolean =
 
 internal inline fun <reified T : InetAddress> List<InetAddress>.hasUsableLinkAddress(): Boolean =
     any { it is T && isUsableUnicastLinkAddress(it) }
+
+/** IPv4 sockets bind an individual address. IPv6 temporary addresses share a routed prefix. */
+internal fun routingAddressIdentity(address: InetAddress, prefixLength: Int): String? {
+    if (!isUsableUnicastLinkAddress(address)) return null
+    val bytes = address.address
+    require(prefixLength in 0..bytes.size * 8)
+    if (address is Inet4Address) return "${address.hostAddress}/$prefixLength"
+    for (i in bytes.indices) {
+        val prefixBits = (prefixLength - 8 * i).coerceIn(0, 8)
+        bytes[i] = (bytes[i].toInt() and (0xff shl (8 - prefixBits))).toByte()
+    }
+    return "${InetAddress.getByAddress(bytes).hostAddress}/$prefixLength"
+}
 
 internal enum class AndroidPhysicalNetworkEvidence {
     LIFECYCLE,
@@ -51,6 +65,7 @@ internal data class AndroidPhysicalNetworkLinkProperties(
     val ipv4Available: Boolean = true,
     val ipv6Available: Boolean = false,
     val stableUnderlaySHA256: String = "",
+    val routingAddresses: Set<String> = emptySet(),
 )
 
 internal sealed interface AndroidPhysicalNetworkUpdate<out NetworkValue : Any> {
@@ -74,6 +89,7 @@ internal data class AndroidPhysicalNetworkReady<NetworkValue : Any>(
     val ipv4Available: Boolean = true,
     val ipv6Available: Boolean = false,
     val stableUnderlaySHA256: String = "",
+    val routingAddresses: Set<String> = emptySet(),
 ) : AndroidPhysicalNetworkUpdate<NetworkValue> {
     init {
         require(ownerGeneration > 0L) { "physical network owner generation must be positive" }
@@ -360,6 +376,7 @@ internal class AndroidPhysicalNetworkReducer<NetworkValue : Any>(
             transport = capabilities.transport,
             ipv4Available = linkProperties.ipv4Available,
             ipv6Available = linkProperties.ipv6Available,
+            routingAddresses = linkProperties.routingAddresses,
             stableUnderlaySHA256 = AndroidStableUnderlayProof.bindCapabilities(
                 linkProof = linkProperties.stableUnderlaySHA256,
                 transport = capabilities.transport.name,

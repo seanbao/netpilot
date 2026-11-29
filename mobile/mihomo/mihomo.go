@@ -218,7 +218,7 @@ func LoadConfig(yaml string) error {
 	defer finish()
 	operations.Lock()
 	defer operations.Unlock()
-	return applyConfig(ctx, yaml, false)
+	return applyConfig(ctx, yaml, false, nil)
 }
 
 // ReloadConfig atomically applies a replacement native Mihomo configuration to
@@ -228,14 +228,14 @@ func ReloadConfig(yaml string) error {
 	defer finish()
 	operations.Lock()
 	defer operations.Unlock()
-	if err := applyConfig(ctx, yaml, true); err != nil {
+	if err := applyConfig(ctx, yaml, true, nil); err != nil {
 		return err
 	}
 	reclaimStartupMemory()
 	return nil
 }
 
-func applyConfig(ctx context.Context, yaml string, requireExisting bool) error {
+func applyConfig(ctx context.Context, yaml string, requireExisting bool, owner *ConfigPreparation) error {
 	state.mu.RLock()
 	initialized := state.initialized
 	configLoaded := state.configLoaded
@@ -247,7 +247,7 @@ func applyConfig(ctx context.Context, yaml string, requireExisting bool) error {
 		return errors.New("mihomo configuration is not loaded")
 	}
 
-	cfg, err := candidateForApply(ctx, yaml)
+	cfg, err := candidateForApply(ctx, yaml, owner)
 	if err != nil {
 		return err
 	}

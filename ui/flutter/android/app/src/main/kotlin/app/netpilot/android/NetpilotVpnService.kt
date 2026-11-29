@@ -884,9 +884,12 @@ internal fun abandonDurablePhysicalOwnerWithRestartFence(
  */
 internal class AndroidVpnServiceExactCancellationGenerationOwner(
     private val nativeWorker: AndroidTunnelNativeDispatcher,
+    private val cancelPreparingStart: () -> Unit = {},
 ) {
     private val lock = Any()
-    private var generation: Long? = null
+    @Volatile private var generation: Long? = null
+
+    val established: Boolean get() = generation != null
 
     fun establish(reason: String): Long = synchronized(lock) {
         generation ?: nativeWorker.cancelOutstandingOperations(reason).also { established ->
@@ -894,6 +897,7 @@ internal class AndroidVpnServiceExactCancellationGenerationOwner(
                 "durable Service cancellation generation was not established"
             }
             generation = established
+            cancelPreparingStart()
         }
     }
 }
@@ -1451,7 +1455,9 @@ class NetpilotVpnService : VpnService() {
         )
     private val durableWitnessSequence = AtomicLong()
     private val durableCancellationOwner =
-        AndroidVpnServiceExactCancellationGenerationOwner(AndroidNetpilotTunnelNativeWorker)
+        AndroidVpnServiceExactCancellationGenerationOwner(AndroidNetpilotTunnelNativeWorker) {
+            commandServerCoordinator.currentHandle()?.cancelStart()
+        }
     private val durableReplacementRetirementRequired = AtomicBoolean()
     private val durableTunOperationOwner = AtomicReference<AndroidTunnelSessionRef?>(null)
     private val revokedStopConvergenceTarget = AtomicReference<String?>(null)
@@ -1521,7 +1527,7 @@ class NetpilotVpnService : VpnService() {
                     scheduler = AndroidUnderlaySelfHealWorker,
                     nowMs = SystemClock::elapsedRealtime,
                     captureConnectionClose = {
-                        Mihomo.prepareWakeRecoveryCutoff()?.let { it::closeStaleConnections }
+                        Mihomo.captureUnderlayConnectionCutoff()?.let { it::flushPoolsAndCloseStale }
                     },
                     isSessionLive = ::isUnderlaySessionLive,
                     recordEvent = ::recordEvent,
@@ -1530,8 +1536,8 @@ class NetpilotVpnService : VpnService() {
                         uptimeMs = SystemClock::uptimeMillis,
                         isDeviceIdle = { Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && power.isDeviceIdleMode },
                         scheduler = AndroidUnderlaySelfHealWorker,
-                        captureWakeRecovery = {
-                            Mihomo.captureUnderlayConnectionCutoff()?.let { it::flushPoolsAndCloseStale }
+                        captureIdleRefresh = {
+                            Mihomo.captureUnderlayRecoverySession()?.let { it::refreshIdlePools }
                         },
                         isSessionLive = ::isUnderlaySessionLive,
                         recordEvent = ::recordEvent,
@@ -1544,16 +1550,14 @@ class NetpilotVpnService : VpnService() {
         get() = physicalUnderlayRuntimeOwner.value
     private val durableResourceControllerOwner: Lazy<AndroidPlatformVpnServiceResourceController> = lazy {
         AndroidPlatformVpnServiceResourceController(
-            startCommandServer = { config, profileID ->
-                tunDevice.prepareAppScope(AndroidAppVpnScope.fromProto(
+            readArtifactAppScope = { config ->
+                AndroidAppVpnScope.fromProto(
                     app.netpilot.contract.v1.AppVpnScope.parseFrom(Netpilot.extractArtifactAppVpnScope(config)),
-                ))
-                commandServerCoordinator.start(config, profileID = profileID)
+                )
             },
+            prepareAppScope = tunDevice::prepareAppScope,
+            startCommandServer = { config, profileID -> commandServerCoordinator.start(config, profileID = profileID) },
             startCommandServerWithObservation = { config, context, profileID ->
-                tunDevice.prepareAppScope(AndroidAppVpnScope.fromProto(
-                    app.netpilot.contract.v1.AppVpnScope.parseFrom(Netpilot.extractArtifactAppVpnScope(config)),
-                ))
                 commandServerCoordinator.start(config, context, profileID)
             },
             reloadCommandServer = commandServerCoordinator::reload,
@@ -1572,11 +1576,7 @@ class NetpilotVpnService : VpnService() {
             abandonAll = ::abandonDurablePhysicalResources,
             beginTunOperation = durableTunOperationOwner::set,
             endTunOperation = { ref -> durableTunOperationOwner.compareAndSet(ref, null) },
-            requiresTunRestart = { config ->
-                tunDevice.appScope != AndroidAppVpnScope.fromProto(
-                    app.netpilot.contract.v1.AppVpnScope.parseFrom(Netpilot.extractArtifactAppVpnScope(config)),
-                )
-            },
+            requiresTunRestart = { scope -> tunDevice.appScope != scope },
         )
     }
     private val durableResourceController: AndroidPlatformVpnServiceResourceController
@@ -1788,7 +1788,7 @@ class NetpilotVpnService : VpnService() {
     private fun resolveConnectionOwner(query: AndroidConnectionOwnerQuery): AndroidConnectionOwnerResolution =
         AndroidConnectionOwnerResolver.resolve(query, Build.VERSION.SDK_INT, provider = ownerProvider)
 
-    private val commandServerCoordinator = AndroidCommandServerCoordinator(
+    private val commandServerCoordinator: AndroidCommandServerCoordinator = AndroidCommandServerCoordinator(
         setupRuntime = { NetpilotRuntime.setup(applicationContext) },
         // Keep the lazy receiver behind invocation. A bound member reference would evaluate
         // physicalUnderlayRuntime while Android is still constructing this unattached Service.
@@ -1796,7 +1796,17 @@ class NetpilotVpnService : VpnService() {
         stopNetworkMonitor = { physicalUnderlayRuntime.stop() },
         createServer = {
             AndroidMihomoEngineRuntimeHandle(
-                platformOwner = this,
+                platformOwner = Any(),
+                withBootstrapPlatform = { token, checkActive, prepare ->
+                    // A cancellation can win before the coordinator publishes its handle.
+                    check(!durableCancellationOwner.established) { "VpnService startup has been cancelled" }
+                    physicalUnderlayRuntime.withBootstrapRoute(checkActive, { network, fd ->
+                        android.os.ParcelFileDescriptor.fromFd(fd).use { network.bindSocket(it.fileDescriptor) }
+                        true
+                    }) { dns, protect ->
+                        AndroidMihomoPlatformBridge.withBootstrap(token, protect, dns, Mihomo::updateSystemDNS, prepare)
+                    }
+                },
                 attachPlatform = { token ->
                     ownerProvider.clearPackageCache()
                     AndroidMihomoPlatformBridge.attach(
@@ -1810,7 +1820,7 @@ class NetpilotVpnService : VpnService() {
                     ownerProvider.clearPackageCache()
                     Mihomo.stopTun()
                 },
-                openTun = { physicalUnderlayRuntime.openTunAndCommit() },
+                openTun = { checkActive -> physicalUnderlayRuntime.openTunAndCommit(checkActive) },
                 startTun = { fd ->
                     val tun = AndroidMihomoTunSpec.parameters()
                     Mihomo.startTun(
@@ -1867,6 +1877,7 @@ class NetpilotVpnService : VpnService() {
         logError = { message, error -> NetpilotLog.e(TAG, message, error) },
     )
     private val runtimeMonitorCoordinator = AndroidRuntimeMonitorCoordinator(
+        monotonicMs = SystemClock::elapsedRealtime,
         createMonitor = { request, callbacks ->
             RuntimeConnectionMonitor(
                 profileID = request.profileID,
@@ -4898,16 +4909,26 @@ class NetpilotVpnService : VpnService() {
     internal fun volatileProcessRuntimeStatus(): AndroidVpnProcessRuntimeStatus {
         val durableOwnerConfirmed = durableNativeRuntimeOwner.isInitialized() &&
             runCatching { durableNativeRuntime.snapshotOwner() != null }.getOrDefault(false)
+        val monitorActive = runtimeMonitorCoordinator.active
+        val handle = commandServerCoordinator.currentHandle()
+        val stage = when (val native = handle?.startStage) {
+            AndroidMihomoNativeStartStage.Completed -> AndroidMihomoNativeStartStage.AwaitingMonitor.takeIf {
+                !monitorActive && durableResourceControllerOwner.isInitialized() && durableResourceController.awaitingMonitor(handle)
+            }
+            AndroidMihomoNativeStartStage.Failed -> null
+            else -> native
+        }
         return AndroidVpnProcessRuntimeStatus(
             service = AndroidVpnServiceRuntimeSnapshot(
                 serviceActive = true,
                 tunActive = tunDevice.isOpen,
                 commandServerActive = commandServerCoordinator.active,
-                runtimeMonitorActive = runtimeMonitorCoordinator.active,
+                runtimeMonitorActive = monitorActive,
+                startStage = stage,
                 selfExcludedFromVpn = tunDevice.selfExcluded,
                 activeTunnelSnapshotSaved = durableOwnerConfirmed,
             ),
-            runtimeMonitor = runtimeMonitorCoordinator.statusSnapshot(),
+            runtimeMonitor = if (stage == null) runtimeMonitorCoordinator.statusSnapshot() else null,
         )
     }
 

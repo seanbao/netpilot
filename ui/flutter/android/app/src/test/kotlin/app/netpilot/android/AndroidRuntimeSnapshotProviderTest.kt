@@ -87,7 +87,9 @@ class AndroidRuntimeSnapshotProviderTest {
         )
         val handle = AndroidMihomoEngineRuntimeHandle(
             platformOwner = Any(), attachPlatform = {}, detachPlatform = {},
-            validateConfig = {}, loadConfig = { events += "load" }, reloadConfig = { events += "reload" },
+            withBootstrapPlatform = { _, _, prepare -> prepare() },
+            beginPreparation = { AndroidMihomoConfigPreparation({}, { events += "load" }, {}) },
+            reloadConfig = { events += "reload" },
             openTun = { 3 }, startTun = { events += "start-tun" }, releaseTunAfterFailedStart = {},
             stopTun = {}, shutdown = {},
             selectorControl = AndroidMihomoSelectorControl(runtimeSnapshots = provider, applyInitial = { json ->

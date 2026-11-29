@@ -192,6 +192,31 @@ class AndroidRuntimeMonitorCoordinatorTest {
     }
 
     @Test
+    fun creationLaunchAndAcknowledgementShareOneElapsedBudget() {
+        for (ackCost in listOf(3L, 4L)) {
+            var now = 45L
+            var stopped = false
+            val coordinator = AndroidRuntimeMonitorCoordinator(
+                connectionStartTimeoutMs = 10, monotonicMs = { now },
+                createMonitor = { _, _ ->
+                    now += 2
+                    object : AndroidRuntimeMonitorHandle {
+                        override fun start() { now += 5 }
+                        override fun awaitConnected(timeoutMs: Long): Boolean {
+                            assertEquals(3, timeoutMs)
+                            now += ackCost
+                            return true
+                        }
+                        override fun stop() { stopped = true }
+                    }
+                },
+            )
+            assertEquals(ackCost == 3L, coordinator.startOrReplace(request()) != null)
+            assertEquals(ackCost > 3L, stopped)
+        }
+    }
+
+    @Test
     fun missingConnectedAcknowledgementFailsClosedAndStopsCandidate() {
         val events = mutableListOf<String>()
         val coordinator = AndroidRuntimeMonitorCoordinator(
@@ -215,6 +240,7 @@ class AndroidRuntimeMonitorCoordinatorTest {
                 }
             },
             connectionStartTimeoutMs = 7L,
+            monotonicMs = { 100L },
         )
 
         assertNull(coordinator.startOrReplace(request()))

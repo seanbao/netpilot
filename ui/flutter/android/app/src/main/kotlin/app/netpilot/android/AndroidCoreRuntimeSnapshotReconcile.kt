@@ -302,6 +302,7 @@ internal data class AndroidCoreExecutableArtifactSnapshot(
     val profileContentSHA256: String = "",
     val configurationRevision: String = "",
     val routingPolicySHA256: String? = null,
+    val appScope: AndroidAppVpnScope? = null,
 ) {
     init {
         require(
@@ -381,6 +382,7 @@ internal class AndroidPreparedCoreExecutableArtifactSnapshotPort(
             profileContentSHA256 = prepared.profileContentSHA256,
             configurationRevision = prepared.configurationRevision,
             routingPolicySHA256 = prepared.routingPolicySHA256,
+            appScope = prepared.appScope,
         )
     }
 }

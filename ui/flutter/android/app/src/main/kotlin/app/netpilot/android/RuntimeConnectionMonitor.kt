@@ -111,7 +111,10 @@ internal class RuntimeConnectionMonitor(
 
     private val lifecycleLock = Any()
     private val connectionReady = CountDownLatch(1)
+    @Volatile
     private var connectionState = ConnectionState.New
+    @Volatile
+    private var bindingInitialSources = false
     private var client: RuntimeCommandClientConnection? = null
     private var connectionTicket: AndroidRuntimeMonitorConnectionTicket? = null
     private var telemetryLease: AndroidRuntimeMonitorTelemetryLease? = null
@@ -220,9 +223,8 @@ internal class RuntimeConnectionMonitor(
     )
 
     override val active: Boolean
-        get() = synchronized(lifecycleLock) {
-            connectionState == ConnectionState.Connected
-        }
+        // Reading the subscription acknowledgement must not wait for optional evidence I/O.
+        get() = connectionState == ConnectionState.Connected
 
     override fun awaitConnected(timeoutMs: Long): Boolean {
         require(timeoutMs > 0L) { "runtime monitor connection start timeout must be positive" }
@@ -267,24 +269,6 @@ internal class RuntimeConnectionMonitor(
                 kind = AndroidRuntimeMonitorTelemetryKind.Event,
                 detail = "telemetry attachment rejected: ${telemetryAttachment.detail}",
             )
-        }
-        // The engine already runs: accept only subsequent Go rows, never
-        // retro-label initial traffic. This optional source failure does not
-        // prevent the command connection or enable policy/grants/probes.
-        synchronized(lifecycleLock) {
-            if (!stopped && routeNetworkSubscription == null && (ordinaryObservations != null || routePlanControlEnabled())) {
-                routeNetworkSubscription = routePlanNetworkChanges.subscribe(::refreshRouteSnapshotAfterNetworkChange)
-            }
-            // Register before reading: a loss between the first bind and subscription would
-            // otherwise leave the old network's ordinary capture installed.
-            prepareOrdinaryObservationSource()
-            // Selector control needs the exact native owner even when ordinary
-            // evidence or scoped RoutePlan publication is unavailable.
-            val artifactSHA256 = artifactOwner?.artifact?.routeAuthorityHash
-            if (!stopped && !ordinaryNetworkObserved && artifactSHA256 != null) {
-                runCatching { routeCatalogOwner?.bind("$connectionProducerID:1", artifactSHA256) }
-                    .onFailure { logWarning("native selector owner unavailable") }
-            }
         }
         val admission = connectionOwner.launch(
             acceptTicket = { ticket ->
@@ -756,11 +740,31 @@ internal class RuntimeConnectionMonitor(
         return result
     }
 
+    /** Runs on the command connection worker, after its exact subscription acknowledgement. */
+    private fun bindObservationSources() {
+        synchronized(lifecycleLock) {
+            if (!stopped && routeNetworkSubscription == null && (ordinaryObservations != null || routePlanControlEnabled())) {
+                routeNetworkSubscription = routePlanNetworkChanges.subscribe(::refreshRouteSnapshotAfterNetworkChange)
+            }
+            // Register before reading: a loss between the first bind and subscription would
+            // otherwise leave the old network's ordinary capture installed.
+            prepareOrdinaryObservationSource()
+            // Selector control needs the exact native owner even when ordinary
+            // evidence or scoped RoutePlan publication is unavailable.
+            val artifactSHA256 = artifactOwner?.artifact?.routeAuthorityHash
+            if (!stopped && !ordinaryNetworkObserved && artifactSHA256 != null) {
+                runCatching { routeCatalogOwner?.bind("$connectionProducerID:1", artifactSHA256) }
+                    .onFailure { logWarning("native selector owner unavailable") }
+            }
+        }
+    }
+
     override fun connected() {
         val accepted = synchronized(lifecycleLock) {
             if (connectionState != ConnectionState.Starting) {
                 false
             } else {
+                bindingInitialSources = true
                 connectionState = ConnectionState.Connected
                 true
             }
@@ -768,6 +772,11 @@ internal class RuntimeConnectionMonitor(
         connectionReady.countDown()
         if (accepted) {
             NetpilotLog.d(TAG, "connection monitor connected")
+            try {
+                runCatching { bindObservationSources() }.onFailure { logWarning("monitor evidence setup unavailable") }
+            } finally {
+                bindingInitialSources = false
+            }
             runCatching {
                 if (routePlanControlEnabled()) {
                     synchronized(lifecycleLock) {
@@ -2226,21 +2235,24 @@ internal class RuntimeConnectionMonitor(
     }
 
     override fun statusSnapshot(): AndroidRuntimeMonitorSnapshot {
-        val networkBefore=routePlanNetworkContextProvider()
-        val sourceBefore=if(active && artifactOwner!=null) runCatching { routeCatalogOwner?.read() }.getOrNull()?.takeIf {
-            it.ownerEpoch=="$connectionProducerID:1" && it.artifactSHA256==artifactOwner.artifact.routeAuthorityHash
+        val state = connectionState
+        // A status poll during initial binding can already report the acknowledged subscription.
+        val includeSources = !bindingInitialSources
+        val networkBefore = if (includeSources) routePlanNetworkContextProvider() else null
+        val sourceBefore = if (state == ConnectionState.Connected && includeSources && artifactOwner != null) {
+            runCatching { routeCatalogOwner?.read() }.getOrNull()?.takeIf {
+                it.ownerEpoch == "$connectionProducerID:1" && it.artifactSHA256 == artifactOwner.artifact.routeAuthorityHash
+            }
         } else null
         val scoped=sourceBefore?.let { runCatching { scopedEnhancementStatus?.read() }.getOrNull() }
-        val routePlan = routePlanSnapshotInstaller?.let { installer ->
-            runCatching(installer::status).getOrNull()
-        }
+        val routePlan = if (includeSources) runCatching { routePlanSnapshotInstaller?.status() }.getOrNull() else null
         val outcome = lastRoutePlanOutcome.get().takeIf { value ->
             routePlan?.installed == true && value?.generation == routePlan.generation
         }
         val sourceAfter=sourceBefore?.let { runCatching { routeCatalogOwner?.read() }.getOrNull() }
         val sourceCurrent=sourceBefore!=null && sourceBefore==sourceAfter && active && networkBefore!=null && networkBefore==routePlanNetworkContextProvider()
         return AndroidRuntimeMonitorSnapshot(
-            connectionState = synchronized(lifecycleLock) { connectionState.toSnapshotState() },
+            connectionState = connectionState.toSnapshotState(),
             eventCount = eventCount.get(),
             observationReports = observationReportCount.get(),
             observationsReported = observationReportedCount.get(),
@@ -2258,7 +2270,7 @@ internal class RuntimeConnectionMonitor(
             adaptiveRoutePlan = routePlan,
             adaptiveRoutePlanOutcome = outcome,
             adaptiveRoutePlanRefreshState = routePlanRefreshState.get(),
-            targetEvidence = targetEvidenceStatus(),
+            targetEvidence = if (includeSources) targetEvidenceStatus() else null,
             sessionNodeTraffic = sessionNodeTraffic.get().takeIf { active },
             routeAuthoritySource = sourceBefore.takeIf { sourceCurrent }?.copy(profileID=profileID),
             scopedEnhancement = scoped?.takeIf { sourceCurrent && (!it.installed || it.ownerEpoch==sourceBefore!!.ownerEpoch && it.loadedArtifactSHA256==sourceBefore.artifactSHA256) }

@@ -84,59 +84,119 @@ func TestPreparedConfigExactBytesAndExpiry(t *testing.T) {
 	}
 }
 
+type preparationPlatform struct {
+	testPlatform
+	protected atomic.Int32
+}
+
+func (p *preparationPlatform) ProtectSocket(fd int32) bool {
+	p.protected.Add(1)
+	return fd >= 0
+}
+
 func TestCancelConfigPreparationAbortsProviderAndGeoHTTP(t *testing.T) {
-	preparationFixture(t)
+	home, previous := C.Path.HomeDir(), inner.GetTunnel()
+	platform := new(preparationPlatform)
+	if err := Init(t.TempDir(), t.TempDir(), platform); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = Shutdown(); inner.New(previous); C.SetHomeDir(home) })
 	live := new(preparationLiveTunnel)
 	inner.New(live)
 	for _, kind := range []string{"provider", "geodata"} {
 		t.Run(kind, func(t *testing.T) {
-			requested, disconnected := make(chan struct{}), make(chan struct{})
-			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				close(requested)
-				<-r.Context().Done()
-				close(disconnected)
-			}))
-			defer server.Close()
-			yaml := testConfigWithController("127.0.0.1:19090", "info")
-			if kind == "provider" {
-				yaml += fmt.Sprintf("rule-providers:\n  slow: {type: http, behavior: domain, format: text, url: %q, path: ./rules/slow}\n", server.URL)
-			} else {
-				yaml = fmt.Sprintf("external-controller: 127.0.0.1:19090\ngeodata-mode: true\ngeox-url: {asn: %q}\nrules: ['IP-ASN,64512,DIRECT,no-resolve']\n", server.URL)
-			}
-			done := make(chan error, 1)
-			go func() { done <- PrepareCandidateConfig(yaml) }()
-			select {
-			case <-requested:
-			case err := <-done:
-				t.Fatal("download never started", err)
-			case <-time.After(4 * time.Second):
-				CancelConfigPreparation()
-				t.Fatal("download never started")
-			}
-			start := time.Now()
-			CancelConfigPreparation()
-			deadline := time.After(500 * time.Millisecond)
-			select {
-			case err := <-done:
-				if !errors.Is(err, context.Canceled) {
-					t.Fatalf("prepare returned %v", err)
-				}
-			case <-deadline:
-				t.Fatal("prepare ignored cancellation")
-			}
-			select {
-			case <-disconnected:
-			case <-deadline:
-				t.Fatal("HTTP connection remained open")
-			}
-			if elapsed := time.Since(start); elapsed >= 500*time.Millisecond {
-				t.Fatalf("cancellation took %v", elapsed)
-			} else {
-				t.Log("cancellation and disconnect", elapsed)
-			}
-			if live.calls.Load() != 0 {
-				t.Fatal("candidate download entered the installed tunnel")
-			}
+			checkCancelledPreparationHTTP(t, kind, platform, live, PrepareCandidateConfig, CancelConfigPreparation)
 		})
+		t.Run("scoped/"+kind, func(t *testing.T) {
+			p := NewConfigPreparation()
+			defer p.CancelConfigPreparation()
+			checkCancelledPreparationHTTP(t, kind, platform, live, p.PrepareCandidateConfig, p.CancelConfigPreparation)
+		})
+	}
+}
+
+func checkCancelledPreparationHTTP(t *testing.T, kind string, platform *preparationPlatform, live *preparationLiveTunnel, prepare func(string) error, cancel func()) {
+	t.Helper()
+	before := platform.protected.Load()
+	requested, disconnected := make(chan struct{}), make(chan struct{})
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		close(requested)
+		<-r.Context().Done()
+		close(disconnected)
+	}))
+	defer server.Close()
+	yaml := testConfigWithController("127.0.0.1:19090", "info")
+	if kind == "provider" {
+		yaml += fmt.Sprintf("rule-providers:\n  slow: {type: http, behavior: domain, format: text, url: %q, path: ./rules/slow}\n", server.URL)
+	} else {
+		yaml = fmt.Sprintf("external-controller: 127.0.0.1:19090\ngeodata-mode: true\ngeox-url: {asn: %q}\nrules: ['IP-ASN,64512,DIRECT,no-resolve']\n", server.URL)
+	}
+	done := make(chan error, 1)
+	go func() { done <- prepare(yaml) }()
+	select {
+	case <-requested:
+	case err := <-done:
+		t.Fatal("download never started", err)
+	case <-time.After(4 * time.Second):
+		cancel()
+		t.Fatal("download never started")
+	}
+	start := time.Now()
+	cancel()
+	deadline := time.After(500 * time.Millisecond)
+	select {
+	case err := <-done:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("prepare returned %v", err)
+		}
+	case <-deadline:
+		t.Fatal("prepare ignored cancellation")
+	}
+	select {
+	case <-disconnected:
+	case <-deadline:
+		t.Fatal("HTTP connection remained open")
+	}
+	if elapsed := time.Since(start); elapsed >= 500*time.Millisecond {
+		t.Fatalf("cancellation took %v", elapsed)
+	} else {
+		t.Log("cancellation and disconnect", elapsed)
+	}
+	if platform.protected.Load() == before {
+		t.Fatal("candidate HTTP never protected its physical socket")
+	}
+	if live.calls.Load() != 0 {
+		t.Fatal("candidate download entered the installed tunnel")
+	}
+}
+
+func TestConfigPreparationOwnerFencesCancelAndConsumption(t *testing.T) {
+	preparationFixture(t)
+	yaml := testConfigWithController("127.0.0.1:19091", "info")
+	retired := NewConfigPreparation()
+	retired.CancelConfigPreparation()
+	if err := retired.PrepareCandidateConfig(yaml); !errors.Is(err, context.Canceled) {
+		t.Fatalf("cancel before native prepare returned %v", err)
+	}
+	current := NewConfigPreparation()
+	defer current.CancelConfigPreparation()
+	if err := current.PrepareCandidateConfig(yaml); err != nil {
+		t.Fatal(err)
+	}
+	retired.CancelConfigPreparation()
+	preparations.Lock()
+	ready := preparations.ready
+	preparations.Unlock()
+	if ready == nil || ready.owner != current {
+		t.Fatal("stale cancellation discarded the new preparation")
+	}
+	oldParse := parseEmbeddedYAML
+	defer func() { parseEmbeddedYAML = oldParse }()
+	parseEmbeddedYAML = func(context.Context, []byte) (*config.Config, error) {
+		t.Fatal("scoped load attempted cold preparation after takeover")
+		return nil, nil
+	}
+	if err := current.LoadConfig(yaml + "\n"); err == nil {
+		t.Fatal("scoped load applied a different artifact")
 	}
 }

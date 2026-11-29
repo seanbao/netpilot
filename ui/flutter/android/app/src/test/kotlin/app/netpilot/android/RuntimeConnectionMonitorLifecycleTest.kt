@@ -14,6 +14,54 @@ import java.util.concurrent.atomic.AtomicInteger
 
 class RuntimeConnectionMonitorLifecycleTest {
     @Test
+    fun blockedOptionalCatalogBindingCannotDelaySubscriptionAdmission() {
+        val owner = exactRuntimeTestOwner(AndroidTunnelSessionRef("1".repeat(64), 1))
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val catalog = object : AndroidRuntimeRouteCatalogOwnerPort {
+            override fun bind(ownerEpoch: String, artifactSHA256: String) {
+                entered.countDown()
+                check(release.await(5, TimeUnit.SECONDS))
+            }
+            override fun read(): AndroidRouteAuthoritySource? = null
+            override fun clear(ownerEpoch: String) {}
+        }
+        val coordinator = AndroidRuntimeMonitorCoordinator(
+            connectionStartTimeoutMs = 500,
+            createMonitor = { request, callbacks ->
+                RuntimeConnectionMonitor(
+                    request.profileID, sessionRef = owner.sessionCursor.ref, artifactOwner = owner,
+                    onConnectionFailed = callbacks.onConnectionFailed,
+                    connectionOwner = AndroidRuntimeMonitorConnectionOwner(poisonProcess = { error(it) }),
+                    commandClientFactory = RuntimeCommandClientFactory { handler ->
+                        object : RuntimeCommandClientConnection {
+                            override fun connect() = handler.connected()
+                            override fun disconnect() {}
+                        }
+                    },
+                    routeCatalogOwner = catalog, scopedEnhancementStatus = null,
+                    runtimeSnapshotProvider = AndroidRuntimeSnapshotProvider { testMonitorRuntimeSnapshot() },
+                    logWarning = {}, logError = { _, _ -> },
+                )
+            },
+        )
+        val request = AndroidRuntimeMonitorRequest("profile-1", 39100, owner.sessionCursor.ref, owner)
+        val admitted = java.util.concurrent.FutureTask { coordinator.startOrReplace(request) }
+        Thread(admitted).start()
+        try {
+            assertTrue(entered.await(2, TimeUnit.SECONDS))
+            val lease = requireNotNull(admitted.get(1, TimeUnit.SECONDS))
+            assertTrue(coordinator.isCurrentActive(lease))
+            val status = java.util.concurrent.FutureTask { coordinator.statusSnapshot() }
+            Thread(status).start()
+            assertEquals(AndroidRuntimeMonitorConnectionState.Connected, status.get(1, TimeUnit.SECONDS)?.connectionState)
+        } finally {
+            release.countDown()
+            coordinator.stop()
+        }
+    }
+
+    @Test
     fun successfulConnectPublishesConnectedUntilStop() {
         val connectionOwner = CapturingRuntimeMonitorConnectionOwner()
         val client = FakeRuntimeCommandClientConnection()

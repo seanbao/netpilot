@@ -34,6 +34,7 @@ internal data class AndroidPreparedTunnelArtifact(
     val routingPolicySHA256: String? = null,
     val profileContentSHA256: String = "",
     val configurationRevision: String = "",
+    val appScope: AndroidAppVpnScope? = null,
 ) {
     init {
         require(validUntilUnixSeconds >= 0) {
@@ -338,6 +339,7 @@ internal class AndroidTunnelArtifactPreparer(
             profileContentSHA256 = response.profileContentSha256,
             configurationRevision = response.configurationRevision,
             config = response.configYaml,
+            appScope = if (response.hasAppScope()) AndroidAppVpnScope.fromProto(response.appScope) else null,
             configHash = response.configHash,
             validUntilUnixSeconds = response.validUntilUnixSeconds,
             effectiveSmartRouting = effectiveSmartRouting,

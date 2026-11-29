@@ -32,7 +32,9 @@ internal class AndroidPlatformVpnServiceResourceController(
     private val abandonAll: () -> Unit,
     private val beginTunOperation: (AndroidTunnelSessionRef) -> Unit = {},
     private val endTunOperation: (AndroidTunnelSessionRef) -> Unit = {},
-    private val requiresTunRestart: (String) -> Boolean = { false },
+    private val readArtifactAppScope: (String) -> AndroidAppVpnScope,
+    private val prepareAppScope: (AndroidAppVpnScope) -> Unit = {},
+    private val requiresTunRestart: (AndroidAppVpnScope) -> Boolean = { false },
     private val startCommandServerWithObservation: ((String, AndroidPrestackObservationContext?, String) -> AndroidEngineRuntimeHandle)? = null,
 ) : AndroidPlatformVpnServiceExactOwnerResources {
     private val mutationStateLock = Any()
@@ -58,6 +60,11 @@ internal class AndroidPlatformVpnServiceResourceController(
 
     @Volatile
     private var commandHandle: AndroidEngineRuntimeHandle? = null
+
+    @Volatile
+    private var admittingMonitorFor: AndroidEngineRuntimeHandle? = null
+
+    fun awaitingMonitor(handle: AndroidEngineRuntimeHandle): Boolean = admittingMonitorFor === handle
 
     @Volatile
     private var monitorLease: AndroidRuntimeMonitorLease? = null
@@ -153,6 +160,7 @@ internal class AndroidPlatformVpnServiceResourceController(
         ) {
             val context = if (startCommandServerWithObservation != null) AndroidPrestackObservationContext.create(
                 command.profileID, command.desiredOwner, command.appliedSourceReceipt) else null
+            prepareAppScope(appScope(command.profileID, command.desiredOwner, command.appliedSourceReceipt, config))
             val handle = startCommandServerWithObservation?.invoke(config, context, command.profileID)
                 ?: startCommandServer(config, command.profileID)
             commandHandle = handle
@@ -161,7 +169,8 @@ internal class AndroidPlatformVpnServiceResourceController(
                     "native start lost its command-server handle"
                 }
                 claimTunOwner(command.desiredOwner.sessionCursor.ref)
-                val monitor = startRuntimeMonitor(
+                val monitor = admitMonitor(
+                    handle,
                     AndroidRuntimeMonitorRequest(
                         profileID = command.profileID,
                         clashPort = command.clashPort,
@@ -303,6 +312,16 @@ internal class AndroidPlatformVpnServiceResourceController(
         }
     }
 
+    private fun appScope(
+        profileID: String,
+        owner: AndroidTunnelArtifactOwner,
+        receipt: AndroidAppliedArtifactSourceReceipt?,
+        config: String,
+    ): AndroidAppVpnScope {
+        require(receipt == null || receipt.matches(profileID, owner.artifact)) { "application scope artifact owner changed" }
+        return receipt?.appScope ?: readArtifactAppScope(config)
+    }
+
     private fun replace(
         expected: AndroidTunnelArtifactOwner,
         desired: AndroidTunnelArtifactOwner,
@@ -338,7 +357,8 @@ internal class AndroidPlatformVpnServiceResourceController(
                 }
                 monitorLease = null
                 var context: AndroidPrestackObservationContext? = null
-                val replacementHandle = if (requiresTunRestart(config)) {
+                val scope = appScope(profileID, desired, appliedSourceReceipt, config)
+                val replacementHandle = if (requiresTunRestart(scope)) {
                     // Android applies application lists only at establish(). Release the exact
                     // old runtime before admitting a new TUN under the desired artifact owner.
                     check(stopCommandServer(handle)) { "application selection could not stop its old runtime" }
@@ -350,6 +370,7 @@ internal class AndroidPlatformVpnServiceResourceController(
                         "application selection retained old physical resources"
                     }
                     declaredOwner = desired
+                    prepareAppScope(scope)
                     context = if (startCommandServerWithObservation != null) AndroidPrestackObservationContext.create(
                         profileID, desired, appliedSourceReceipt) else null
                     (startCommandServerWithObservation?.invoke(config, context, profileID)
@@ -366,7 +387,8 @@ internal class AndroidPlatformVpnServiceResourceController(
                     "native replacement lost its command-server handle"
                 }
                 claimTunOwner(desired.sessionCursor.ref)
-                val monitor = startRuntimeMonitor(
+                val monitor = admitMonitor(
+                    replacementHandle,
                     AndroidRuntimeMonitorRequest(
                         profileID = profileID,
                         clashPort = clashPort,
@@ -405,6 +427,18 @@ internal class AndroidPlatformVpnServiceResourceController(
             } finally {
                 endOperation()
             }
+        }
+    }
+
+    private fun admitMonitor(
+        handle: AndroidEngineRuntimeHandle,
+        request: AndroidRuntimeMonitorRequest,
+    ): AndroidRuntimeMonitorLease? {
+        admittingMonitorFor = handle
+        return try {
+            startRuntimeMonitor(request)
+        } finally {
+            admittingMonitorFor = null
         }
     }
 

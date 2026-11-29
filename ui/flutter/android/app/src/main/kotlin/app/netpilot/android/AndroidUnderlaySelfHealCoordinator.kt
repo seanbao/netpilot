@@ -13,7 +13,12 @@ internal class AndroidUnderlaySelfHealCoordinator(
     private val recordEvent: (String) -> Unit,
     val powerWake: AndroidPowerWakeSelfHealCoordinator? = null,
 ) {
-    private data class Underlay(val handle: Long, val transport: AndroidRoutingNetworkTransport)
+    private data class Underlay(
+        val handle: Long,
+        val transport: AndroidRoutingNetworkTransport,
+        val interfaceName: String,
+        val routingAddresses: Set<String>,
+    )
 
     private class Recovery(
         val from: AndroidRoutingNetworkTransport,
@@ -66,14 +71,22 @@ internal class AndroidUnderlaySelfHealCoordinator(
     }
 
     /** Called after route and DNS effects succeed, while new outbound socket binds are gated. */
-    fun beforeRouteCommit(handle: Long, transport: AndroidRoutingNetworkTransport): Unit = synchronized(lock) {
+    fun beforeRouteCommit(
+        handle: Long,
+        transport: AndroidRoutingNetworkTransport,
+        interfaceName: String = "",
+        routingAddresses: Set<String> = emptySet(),
+    ): Unit = synchronized(lock) {
         if (retired) return
         finishSuspension()
         val previous = established
         val recovered = afterPhysicalLoss
-        established = Underlay(handle, transport)
+        established = Underlay(handle, transport, interfaceName, routingAddresses)
         afterPhysicalLoss = false
-        if (previous == null || (previous.handle == handle && !recovered)) return
+        if (previous == null) return
+        if (!recovered && previous.handle == handle && previous.transport == transport &&
+            previous.interfaceName == interfaceName && routingAddresses.containsAll(previous.routingAddresses)
+        ) return
         if (!isSessionLive()) return
 
         routeReady = false

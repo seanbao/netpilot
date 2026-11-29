@@ -457,3 +457,42 @@ func TestUnderlayTunnelDialFinishingAcrossCutover(t *testing.T) {
 		t.Fatal("fresh flow did not finish")
 	}
 }
+
+func TestUnderlayIdleWakePreservesActiveTransportAndGeneration(t *testing.T) {
+	setUnderlayTestTun(t, 1)
+	owner := CaptureUnderlayRecoverySession()
+	manager := statistic.DefaultManager
+	conn, peer := net.Pipe()
+	defer peer.Close()
+	tracker := trackUnderlayTestTCP(t, manager, conn)
+	pool := &wakeHTTPPool{}
+	previous := http.DefaultTransport
+	http.DefaultTransport = pool
+	defer func() { http.DefaultTransport = previous }()
+	generation := statistic.UnderlayGeneration()
+	if err := owner.RefreshIdlePools(); err != nil {
+		t.Fatal(err)
+	}
+	if pool.closed != 1 || manager.Get(tracker.ID()) != tracker || statistic.UnderlayGeneration() != generation {
+		t.Fatal("idle wake changed an established transport or its generation")
+	}
+	_ = conn.SetDeadline(time.Now().Add(time.Second))
+	_ = peer.SetDeadline(time.Now().Add(time.Second))
+	go func() { _, _ = peer.Write([]byte("ssh")) }()
+	var buf [3]byte
+	if _, err := io.ReadFull(conn, buf[:]); err != nil || string(buf[:]) != "ssh" {
+		t.Fatalf("established stream did not carry data after wake: %q %v", buf, err)
+	}
+	// A subsequent real cutover retires only the previous generation.
+	cutoff := CaptureUnderlayConnectionCutoff()
+	newConn, newPeer := net.Pipe()
+	defer newPeer.Close()
+	fresh := trackUnderlayTestTCP(t, manager, newConn)
+	if n, err := cutoff.FlushPoolsAndCloseStale(); n != 1 || err != nil || manager.Get(fresh.ID()) != fresh {
+		t.Fatalf("real underlay change: closed=%d err=%v", n, err)
+	}
+	setUnderlayTestTun(t, 2)
+	if err := owner.RefreshIdlePools(); !errors.Is(err, errUnderlayRetired) || pool.closed != 2 {
+		t.Fatalf("retired wake refreshed replacement pools: closes=%d err=%v", pool.closed, err)
+	}
+}

@@ -14,6 +14,7 @@ import (
 const candidateLifetime = time.Minute
 
 type preparedCandidate struct {
+	owner   *ConfigPreparation
 	key     [sha256.Size]byte
 	cfg     *config.Config
 	expires time.Time
@@ -102,8 +103,50 @@ func prepareEmbeddedCandidate(ctx context.Context, yaml string) (*config.Config,
 func PrepareCandidateConfig(yaml string) error {
 	ctx, finish := beginConfigPreparation()
 	defer finish()
+	return prepareCandidateConfig(ctx, yaml, nil)
+}
+
+// ConfigPreparation reserves cancellation before a Host crosses JNI. A late Stop
+// can only interrupt this start and cannot discard a successor's warmed artifact.
+type ConfigPreparation struct {
+	ctx    context.Context
+	finish func()
+}
+
+func NewConfigPreparation() *ConfigPreparation {
+	ctx, finish := beginConfigPreparation()
+	return &ConfigPreparation{ctx: ctx, finish: finish}
+}
+
+func (p *ConfigPreparation) CancelConfigPreparation() {
+	p.finish()
+	preparations.Lock()
+	var old *preparedCandidate
+	if preparations.ready != nil && preparations.ready.owner == p {
+		old = takeCandidateLocked()
+	}
+	preparations.Unlock()
+	discardCandidate(old)
+}
+
+func (p *ConfigPreparation) PrepareCandidateConfig(yaml string) error {
+	return prepareCandidateConfig(p.ctx, yaml, p)
+}
+
+// LoadConfig consumes only this owner's exact candidate. An expired or revoked
+// preparation must never fall back to a cold download after Android takes the route.
+func (p *ConfigPreparation) LoadConfig(yaml string) error {
 	operations.Lock()
 	defer operations.Unlock()
+	return applyConfig(p.ctx, yaml, false, p)
+}
+
+func prepareCandidateConfig(ctx context.Context, yaml string, owner *ConfigPreparation) error {
+	operations.Lock()
+	defer operations.Unlock()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	if err := requireInitialized(); err != nil {
 		return err
 	}
@@ -121,7 +164,7 @@ func PrepareCandidateConfig(yaml string) error {
 		preparations.Unlock()
 		return errors.Join(err, executor.DiscardConfig(cfg))
 	}
-	c := &preparedCandidate{cfg: cfg, key: key, expires: time.Now().Add(candidateLifetime)}
+	c := &preparedCandidate{owner: owner, cfg: cfg, key: key, expires: time.Now().Add(candidateLifetime)}
 	preparations.ready = c
 	c.timer = time.AfterFunc(candidateLifetime, func() {
 		preparations.Lock()
@@ -138,17 +181,24 @@ func PrepareCandidateConfig(yaml string) error {
 	return nil
 }
 
-func candidateForApply(ctx context.Context, yaml string) (*config.Config, error) {
+func candidateForApply(ctx context.Context, yaml string, owner *ConfigPreparation) (*config.Config, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
 	key := sha256.Sum256([]byte(yaml))
 	preparations.Lock()
+	if owner != nil && (preparations.ready == nil || preparations.ready.owner != owner) {
+		preparations.Unlock()
+		return nil, errors.New("prepared configuration is no longer available")
+	}
 	c := takeCandidateLocked()
 	preparations.Unlock()
 	if c != nil && c.key == key && time.Now().Before(c.expires) {
 		return c.cfg, nil
 	}
 	discardCandidate(c)
+	if owner != nil {
+		return nil, errors.New("prepared configuration expired or differs from the supplied artifact")
+	}
 	return prepareEmbeddedCandidate(ctx, yaml)
 }

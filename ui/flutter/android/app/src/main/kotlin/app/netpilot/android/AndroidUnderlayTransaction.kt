@@ -34,6 +34,8 @@ internal data class AndroidUnderlayCandidate<NetworkValue : Any>(
     val network: NetworkValue,
     val dnsServers: List<String>,
     val transport: AndroidRoutingNetworkTransport = AndroidRoutingNetworkTransport.OTHER,
+    val interfaceName: String = "",
+    val routingAddresses: Set<String> = emptySet(),
 )
 
 internal data class AndroidCommittedUnderlay<NetworkValue : Any>(
@@ -537,7 +539,9 @@ internal class AndroidUnderlayTransaction<Owner : Any, NetworkValue : Any>(
                         commitRevision = commitRevision,
                     )
                 }
-                selfHeal?.beforeRouteCommit(candidate.key.networkHandle, candidate.transport)
+                selfHeal?.beforeRouteCommit(
+                    candidate.key.networkHandle, candidate.transport, candidate.interfaceName, candidate.routingAddresses,
+                )
                 val committedLease = leaseGate.publishCommitted(owner, committed)
                 synchronized(stateLock) {
                     activeCommitted = committed

@@ -8,13 +8,13 @@ internal class AndroidPowerWakeSelfHealCoordinator(
     private val uptimeMs: () -> Long,
     private val isDeviceIdle: () -> Boolean,
     private val scheduler: AndroidUnderlayRetryScheduler,
-    private val captureWakeRecovery: () -> (() -> Int)?,
+    private val captureIdleRefresh: () -> (() -> Unit)?,
     private val isSessionLive: () -> Boolean,
     private val recordEvent: (String) -> Unit,
 ) {
     private data class ScreenOff(val elapsed: Long, val uptime: Long)
     private class Recovery(
-        val reason: String, val sleepMs: Long, val suspendGapMs: Long, val flushAndClose: () -> Int,
+        val reason: String, val sleepMs: Long, val suspendGapMs: Long, val refreshIdlePools: () -> Unit,
     ) {
         var attempts = 0
     }
@@ -51,11 +51,11 @@ internal class AndroidPowerWakeSelfHealCoordinator(
         val gap = off?.let { (sleep - (uptime - it.uptime)).coerceAtLeast(0L) } ?: 0L
         if (!dozeExit && gap < 60_000L) return
         if (lastRecoveryMs?.let { now - it < COOLDOWN_MS } == true || !isSessionLive()) return
-        // Pin the generation before a post-wake dial or a delayed worker can overtake us.
-        val flushAndClose = captureWakeRecovery() ?: return
-        // A retry timer can itself sleep overnight. Its old cutoff cannot cover later flows.
+        // Route commits own destructive cutoffs. A power event alone only refreshes this TUN’s pools.
+        val refresh = captureIdleRefresh() ?: return
+        // A retry timer may itself have slept through this wake.
         ticket?.cancel()
-        val work = Recovery(if (dozeExit) "doze_exit" else "screen_wake", sleep, gap, flushAndClose)
+        val work = Recovery(if (dozeExit) "doze_exit" else "screen_wake", sleep, gap, refresh)
         pending = work
         lastRecoveryMs = now
         schedule(work, 0L)
@@ -81,17 +81,16 @@ internal class AndroidPowerWakeSelfHealCoordinator(
             }
             work.attempts++
         }
-        val result = runCatching(work.flushAndClose)
+        val result = runCatching(work.refreshIdlePools)
         synchronized(this) {
             if (pending !== work) return
-            val count = result.getOrNull()
-            val incomplete = count == -1 || result.exceptionOrNull() is SocketTimeoutException
+            val incomplete = result.exceptionOrNull() is SocketTimeoutException
             val retry = incomplete && work.attempts < AndroidUnderlaySelfHealCoordinator.MAX_ATTEMPTS
             val outcome = when {
                 retry -> "pending attempt=${work.attempts}"
                 incomplete -> "retry_exhausted"
                 result.isFailure -> "failed"
-                else -> "ok closed=$count"
+                else -> "ok refreshed_idle_pools"
             }
             if (isSessionLive()) {
                 recordEvent("underlay_wake_self_heal_triggered reason=${work.reason} sleep_ms=${work.sleepMs} suspend_gap_ms=${work.suspendGapMs} result=$outcome")

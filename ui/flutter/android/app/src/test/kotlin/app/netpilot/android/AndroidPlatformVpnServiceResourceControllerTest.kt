@@ -18,11 +18,14 @@ class AndroidPlatformVpnServiceResourceControllerTest {
     fun `resource start allocates source context before engine and forwards same epoch to monitor`() {
         val command = startCommand()
         val material = AndroidPlatformTunnelSessionMaterialization(OWNER_A.sessionCursor, OWNER_A.artifact, CONFIG_A, command.profileID, command.clashPort)
+        val scope = AndroidAppVpnScope(includedPackages = listOf("org.example.browser"))
         val source = requireNotNull(AndroidAppliedArtifactSourceReceipt.fromCompilation(AndroidCoreExecutableArtifactSnapshot(
             command.profileID, OWNER_A.artifact.sourceStateVersion, OWNER_A.artifact.sha256, OWNER_A.artifact.smartRouting,
-            "sha256:" + "a".repeat(64), "sha256:" + "b".repeat(64)), material))
+            "sha256:" + "a".repeat(64), "sha256:" + "b".repeat(64), appScope = scope), material))
         val fixture = Fixture(sourceAwareStart = true)
         fixture.controller.start(command.copy(appliedSourceReceipt = source), CONFIG_A)
+        assertTrue(fixture.decodedScopes.isEmpty())
+        assertEquals(listOf(scope), fixture.preparedScopes)
         val context = requireNotNull(fixture.startedContext)
         val monitor = fixture.monitorRequests.single()
         assertTrue(AndroidPrestackObservationContext.validEpoch(context.ownerEpoch))
@@ -39,6 +42,7 @@ class AndroidPlatformVpnServiceResourceControllerTest {
         fixture.controller.start(startCommand(), CONFIG_A)
         fixture.events.clear()
         fixture.controller.reload(reloadCommand(), CONFIG_B)
+        assertEquals(listOf(CONFIG_A, CONFIG_B), fixture.decodedScopes)
         assertEquals(OWNER_B, fixture.controller.snapshot().requireCompleteOwner())
         assertEquals(listOf(
             "monitor:stop", "command:stop", "tun:close", "command:start:$CONFIG_B",
@@ -781,6 +785,8 @@ class AndroidPlatformVpnServiceResourceControllerTest {
         private val sourceAwareStart: Boolean = false,
     ) {
         val events = mutableListOf<String>()
+        val decodedScopes = mutableListOf<String>()
+        val preparedScopes = mutableListOf<AndroidAppVpnScope>()
         var startedContext: AndroidPrestackObservationContext? = null
         val monitorRequests = mutableListOf<AndroidRuntimeMonitorRequest>()
         var abandons = 0
@@ -822,6 +828,8 @@ class AndroidPlatformVpnServiceResourceControllerTest {
         var duringTunOperation: (() -> Unit)? = null
 
         val controller = AndroidPlatformVpnServiceResourceController(
+            readArtifactAppScope = { config -> decodedScopes += config; AndroidAppVpnScope() },
+            prepareAppScope = preparedScopes::add,
             requiresTunRestart = { restartForApplicationSelection },
             startCommandServer = { config, _ ->
                 events += "command:start:$config"
@@ -1020,6 +1028,7 @@ class AndroidPlatformVpnServiceResourceControllerTest {
                 },
             )
             controller = AndroidPlatformVpnServiceResourceController(
+                readArtifactAppScope = { AndroidAppVpnScope() },
                 startCommandServer = { config, _ ->
                     events += "command:start:$config"
                     currentHandle = handle

@@ -378,8 +378,8 @@ class AndroidCommandServerCoordinatorTest {
             platformOwner = owner,
             attachPlatform = { events += "attach" },
             detachPlatform = { events += "detach" },
-            validateConfig = { events += "validate" },
-            loadConfig = { events += "load" },
+            withBootstrapPlatform = { _, _, prepare -> prepare() },
+            beginPreparation = { AndroidMihomoConfigPreparation({ events += "prepare" }, { events += "load" }, {}) },
             reloadConfig = {},
             openTun = { events += "open-tun"; 42 },
             startTun = {
@@ -449,8 +449,8 @@ class AndroidMihomoEngineRuntimeHandleTest {
             platformOwner = Any(),
             attachPlatform = {},
             detachPlatform = {},
-            validateConfig = {},
-            loadConfig = {},
+            withBootstrapPlatform = { _, _, prepare -> prepare() },
+            beginPreparation = { AndroidMihomoConfigPreparation({}, {}, {}) },
             reloadConfig = {},
             openTun = { 42 },
             startTun = {},
@@ -462,6 +462,7 @@ class AndroidMihomoEngineRuntimeHandleTest {
 
         assertEquals(
             listOf(
+                AndroidMihomoNativeStartStage.WaitingForUnderlay,
                 AndroidMihomoNativeStartStage.ValidatingConfig,
                 AndroidMihomoNativeStartStage.EstablishingTun,
                 AndroidMihomoNativeStartStage.ApplyingConfig,
@@ -481,13 +482,13 @@ class AndroidMihomoEngineRuntimeHandleTest {
         runtime.start("yaml")
 
         assertEquals(
-            listOf("validate:yaml", "open-tun", "attach", "load:yaml", "start-tun:42"),
+            listOf("dns:192.0.2.53", "prepare:yaml", "dns:", "open-tun", "attach", "load:yaml", "start-tun:42"),
             events,
         )
     }
 
     @Test
-    fun `reload validates and reloads without rebuilding TUN`() {
+    fun `reload lets Mihomo validate once without rebuilding TUN`() {
         val events = mutableListOf<String>()
         val runtime = runtime(Any(), events)
         runtime.start("first")
@@ -495,7 +496,7 @@ class AndroidMihomoEngineRuntimeHandleTest {
 
         runtime.reload("second")
 
-        assertEquals(listOf("validate:second", "reload:second"), events)
+        assertEquals(listOf("reload:second"), events)
     }
 
     @Test
@@ -505,8 +506,8 @@ class AndroidMihomoEngineRuntimeHandleTest {
         val runtime = runtime(
             owner = Any(),
             events = events,
-            validate = { config ->
-                events += "validate:$config"
+            prepare = { config ->
+                events += "prepare:$config"
                 throw IllegalArgumentException("Mihomo requires YAML")
             },
             reportStartStage = stages::add,
@@ -517,11 +518,12 @@ class AndroidMihomoEngineRuntimeHandleTest {
         }
 
         assertEquals(
-            listOf("validate:{\"inbounds\":[]}"),
+            listOf("dns:192.0.2.53", "prepare:{\"inbounds\":[]}", "dns:"),
             events,
         )
         assertEquals(
             listOf(
+                AndroidMihomoNativeStartStage.WaitingForUnderlay,
                 AndroidMihomoNativeStartStage.ValidatingConfig,
                 AndroidMihomoNativeStartStage.Failed,
             ),
@@ -552,7 +554,7 @@ class AndroidMihomoEngineRuntimeHandleTest {
 
         assertEquals(
             listOf(
-                "validate:yaml",
+                "dns:192.0.2.53", "prepare:yaml", "dns:",
                 "open-tun",
                 "attach",
                 "load:yaml",
@@ -712,10 +714,44 @@ class AndroidMihomoEngineRuntimeHandleTest {
         assertEquals(listOf("stop-tun", "shutdown", "detach"), events)
     }
 
+    @Test
+    fun `close cancels a blocked physically protected preparation before the startup lock`() {
+        val preparing = CountDownLatch(1)
+        val cancelled = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val events = CopyOnWriteArrayList<String>()
+        val runtime = runtime(Any(), events, prepare = {
+            assertTrue(AndroidMihomoPlatformBridge.protectSocket(7))
+            preparing.countDown()
+            check(release.await(5, TimeUnit.SECONDS))
+            // The HTTP response raced Stop and even returned success.
+        }, cancel = { cancelled.countDown() })
+        val result = AtomicReference<Throwable?>()
+        val start = Thread { result.set(runCatching { runtime.start("cold providers + ASN") }.exceptionOrNull()) }
+        start.start()
+        assertTrue(preparing.await(2, TimeUnit.SECONDS))
+        val stop = Thread { runtime.close() }.apply { start() }
+        try {
+            assertTrue("cancel waited for startup", cancelled.await(500, TimeUnit.MILLISECONDS))
+        } finally {
+            release.countDown()
+            start.join(2000)
+            stop.join(2000)
+        }
+        assertFalse(start.isAlive || stop.isAlive)
+        assertTrue(result.get() is IllegalStateException)
+        assertFalse(AndroidMihomoPlatformBridge.hasOwnerForTests())
+        assertEquals(listOf("dns:192.0.2.53", "dns:"), events)
+    }
+
     private fun runtime(
         owner: Any,
         events: MutableList<String>,
-        validate: (String) -> Unit = { events += "validate:$it" },
+        prepare: (String) -> Unit = {
+            assertTrue(AndroidMihomoPlatformBridge.protectSocket(7))
+            events += "prepare:$it"
+        },
+        cancel: () -> Unit = {},
         startTun: (Int) -> Unit = { events += "start-tun:$it" },
         stopTun: () -> Unit = { events += "stop-tun" },
         shutdown: () -> Unit = { events += "shutdown" },
@@ -724,8 +760,12 @@ class AndroidMihomoEngineRuntimeHandleTest {
         platformOwner = owner,
         attachPlatform = { assertSame(owner, it); events += "attach" },
         detachPlatform = { assertSame(owner, it); events += "detach" },
-        validateConfig = validate,
-        loadConfig = { events += "load:$it" },
+        withBootstrapPlatform = { token, _, action ->
+            AndroidMihomoPlatformBridge.withBootstrap(token, { fd -> fd == 7 }, listOf("192.0.2.53"), { dns ->
+                events += "dns:$dns"
+            }, action)
+        },
+        beginPreparation = { AndroidMihomoConfigPreparation(prepare, { events += "load:$it" }, cancel) },
         reloadConfig = { events += "reload:$it" },
         openTun = { events += "open-tun"; 42 },
         startTun = startTun,

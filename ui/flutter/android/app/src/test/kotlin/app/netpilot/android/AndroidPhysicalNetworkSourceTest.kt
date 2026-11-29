@@ -12,6 +12,29 @@ import org.junit.Test
 
 class AndroidPhysicalNetworkSourceTest {
     @Test
+    fun reducerPublishesActualRenumberingAndCoalescesIpv6PrivacyRotation() {
+        val source = reducer()
+        source.onAvailable("wifi", 101)
+        source.onCapabilitiesChanged(101, usable())
+        fun publish(v4: String, vararg v6: String): AndroidPhysicalNetworkUpdate<String>? {
+            val ipv4 = requireNotNull(routingAddressIdentity(InetAddress.getByName(v4), 24))
+            val prefixes = v6.map { requireNotNull(routingAddressIdentity(InetAddress.getByName(it), 64)) }
+            return source.onLinkPropertiesChanged(101, link(listOf("192.0.2.53")).copy(
+                ipv6Available = true, routingAddresses = prefixes.toSet() + ipv4,
+            ))
+        }
+        val initial = publish("192.0.2.1", "2001:db8::1") as AndroidPhysicalNetworkReady
+        assertNull(publish("192.0.2.1", "2001:db8::1", "2001:db8::a"))
+        assertNull(publish("192.0.2.1", "2001:db8::b", "2001:db8::1"))
+        val v4 = publish("192.0.2.2", "2001:db8::1") as AndroidPhysicalNetworkReady
+        val v6 = publish("192.0.2.2", "2001:db8:1::1") as AndroidPhysicalNetworkReady
+        assertTrue(v4.revision > initial.revision && v6.revision > v4.revision)
+        assertEquals(initial.networkHandle, v6.networkHandle)
+        assertFalse(v4.routingAddresses.containsAll(initial.routingAddresses))
+        assertFalse(v6.routingAddresses.containsAll(v4.routingAddresses))
+    }
+
+    @Test
     fun onlyUsableUnicastAddressesMakeAPhysicalNetworkReady() {
         val reducer = reducer()
         reducer.onAvailable("wifi", 101L)
