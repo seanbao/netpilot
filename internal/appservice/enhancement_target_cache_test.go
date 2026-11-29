@@ -3,6 +3,7 @@ package appservice
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"path/filepath"
 	"reflect"
 	"testing"
@@ -397,5 +398,44 @@ func TestEnhancementTargetCacheInstalledUncertainIngestCannotKeepOldAuthenticate
 	enhancementLearningIngest(t, learner, lease, query, clock, "native:new-after-repair", query.Candidates[1].Identity, "two_way", "")
 	if _, ok := learner.Read(lease, query, clock.Load()); !ok {
 		t.Fatal("fresh actual current native outcome could not establish new custody after repair")
+	}
+}
+
+func TestTargetClearBarrierCompactionAfter257DistinctClears(t *testing.T) {
+	svc, l, lease, q, _, clock := enhancementLearningFixture(t)
+	flow := scopedTransferOpened(t, l, lease, q, clock, "before-clear", q.Candidates[0].Identity, nil)
+	at := clock.Add(10)
+	req := RuntimeEnhancementTargetCacheRequest{ProfileID: lease.Binding().ProfileID, Target: &q.Target.Identity, NowUnixMS: at}
+	if _, err := svc.ClearRuntimeEnhancementTargetCache(t.Context(), req); err != nil {
+		t.Fatal(err)
+	}
+	for i := 1; i <= 256; i++ {
+		target := q.Target.Identity
+		target.Value = fmt.Sprintf("target-%d.example", i)
+		req.Target = &target
+		if _, err := svc.ClearRuntimeEnhancementTargetCache(t.Context(), req); err != nil {
+			t.Fatalf("clear %d: %v", i+1, err)
+		}
+	}
+	now := clock.Add(1)
+	w := &enhancementLearningTestWitness{lease: lease, current: true, facts: RuntimeEnhancementTargetOutcome{Query: q, CandidateIdentity: q.Candidates[1].Identity, AttemptID: "native:late", Kind: "transport_closed", StartedAtUnixMS: at - 1, ObservedAtUnixMS: now, UploadBytes: 7, DownloadBytes: 11}}
+	if got, err := l.Ingest(t.Context(), []RuntimeEnhancementTargetOutcomeWitness{w}); err != nil || got.Ignored != 1 || got.Accepted != 0 {
+		t.Fatal(got, err)
+	}
+	req.NowUnixMS = clock.Add(maxEnhancementCaptureLifetimeMS + 1)
+	if _, err := svc.ClearRuntimeEnhancementTargetCache(t.Context(), req); err != nil {
+		t.Fatal(err)
+	}
+	barriers := svc.stateStore().state.RuntimeScopedTargetCache.Barriers
+	if len(barriers) != 2 || !barriers[0].blocks(flow.private.key, flow.private.facts.StartedAtUnixMS) || flow.Current() {
+		t.Fatalf("established flow lost its cutoff after the capture window: %+v", barriers)
+	}
+	req.NowUnixMS = flow.private.positiveUntil + 1
+	clock.Store(req.NowUnixMS)
+	if _, err := svc.ClearRuntimeEnhancementTargetCache(t.Context(), req); err != nil {
+		t.Fatal(err)
+	}
+	if n := len(svc.stateStore().state.RuntimeScopedTargetCache.Barriers); n != 1 {
+		t.Fatalf("%d barriers after the original flow expired", n)
 	}
 }

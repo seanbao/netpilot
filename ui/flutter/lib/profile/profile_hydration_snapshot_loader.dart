@@ -85,6 +85,19 @@ final class ProfileHydrationSnapshotLoader {
   final ProfileHydrationContentLoader _loadProfileContent;
   final ProfileHydrationRuntimeConfigLoader _loadRuntimeConfig;
 
+  Future<ProfileView> loadSavedProfile(String id) async {
+    final catalog = await _listProfiles();
+    final summary = _singleSummary(catalog, id);
+    final detail = await _loadProfileDetail(id,
+        expectedContentSha256: summary.contentSha256,
+        minimumStateVersion: catalog.stateVersion);
+    if (!detail.stateVersion.covers(catalog.stateVersion)) {
+      throw StateError('Profile detail precedes the catalog.');
+    }
+    _requireDetailMatchesSummary(detail, summary);
+    return detail.profile;
+  }
+
   Future<ProfileHydrationSnapshot> loadActive({
     required ProfileListView initialCatalog,
     required ProfileSummaryView expectedSummary,

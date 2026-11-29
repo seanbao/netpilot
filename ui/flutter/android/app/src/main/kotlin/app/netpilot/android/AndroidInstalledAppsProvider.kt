@@ -136,10 +136,11 @@ internal class AndroidInstalledAppsProvider(
         val apps = query().asSequence()
             .filter { it.packageName != ownPackageName && validPackageName(it.packageName) }
             .distinctBy { it.packageName }
+            .sortedBy { it.packageName }
+            .take(MAX_APPS)
             .map { app -> AndroidInstalledApp(app.packageName, app.label(), app.isSystem) }
             .sortedWith(compareBy<AndroidInstalledApp> { it.label.lowercase(Locale.ROOT) }.thenBy { it.packageName })
             .toList()
-        check(apps.size <= MAX_APPS) { "installed application inventory exceeds the supported limit" }
         snapshot = Snapshot(language, nowMs(), apps)
         return apps
     }

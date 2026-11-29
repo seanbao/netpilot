@@ -179,6 +179,7 @@ python3 "$SCRIPT_DIR/assert_android_release.py" \
     --expected-abi "$AAR_ABI" \
     "${VERIFY_EXTRA_ARGS[@]}" \
     >"$OUT_DIR/release-verification.txt"
+python3 "$SCRIPT_DIR/verify_apk_elf_alignment.py" "$APK_PATH" >"$OUT_DIR/elf-alignment.txt"
 cp -p "$APK_PATH" "$CONTRACT_APK_PATH"
 
 if (

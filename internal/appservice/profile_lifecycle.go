@@ -436,48 +436,98 @@ func (s *Service) GetProfileLifecycle(ctx context.Context, profileID string) (*m
 	return result, nil
 }
 
-func (s *Service) GetProfileRevision(ctx context.Context, request model.GetProfileRevisionRequest) (*model.ProfileRevisionChunk, error) {
-	if err := ctx.Err(); err != nil {
-		return nil, err
+type profileBackupExport struct {
+	profileID, configuration string
+	version                  model.StateVersion
+	body                     string
+	descriptor               model.ProfileContentDescriptor
+	expiry                   *time.Timer
+	validUntil               time.Time
+}
+
+func (store *stateStore) clearProfileExportLocked() {
+	if cached := store.profileExport; cached != nil {
+		cached.expiry.Stop()
+		store.profileExport = nil
 	}
+}
+
+func (s *Service) GetProfileRevision(ctx context.Context, request model.GetProfileRevisionRequest) (*model.ProfileRevisionChunk, error) {
+	return s.stateStore().getProfileRevision(ctx, request, encodePortableProfileBackup)
+}
+
+func (store *stateStore) getProfileRevision(ctx context.Context, request model.GetProfileRevisionRequest, encode func(portableProfileBackup) ([]byte, error)) (*model.ProfileRevisionChunk, error) {
 	if !validConfigurationRevision(request.ExpectedConfigurationRevision) || request.MaxChunkBytes == 0 || request.MaxChunkBytes > MaxProfileContentChunkBytes {
 		return nil, errors.New("profile revision read fence or chunk size is invalid")
 	}
-	store := s.stateStore()
+	store.profileExportMu.Lock()
+	defer store.profileExportMu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	store.mu.Lock()
-	defer store.mu.Unlock()
+	version := store.versionLocked()
+	if cached := store.profileExport; request.RevisionID == "" && cached != nil && cached.version == version && cached.profileID == request.ProfileID && cached.configuration == request.ExpectedConfigurationRevision && time.Now().Before(cached.validUntil) {
+		store.mu.Unlock()
+		return profileBackupChunk(request, cached.body, cached.descriptor)
+	}
 	if !configurationRevisionMatches(store, request.ProfileID, request.ExpectedConfigurationRevision) {
+		store.mu.Unlock()
 		return nil, ErrProfileConfigurationChanged
 	}
-	var body []byte
-	if request.RevisionID == "" {
-		backup, err := backupForProfile(store.state, request.ProfileID)
-		if err != nil {
-			return nil, err
-		}
-		body, err = encodePortableProfileBackup(backup)
-		if err != nil {
-			return nil, err
-		}
-	} else {
+	if request.RevisionID != "" {
 		for _, revision := range store.state.Profiles[request.ProfileID].History {
 			if revision.Summary.RevisionID == request.RevisionID {
-				body = []byte(revision.BackupContent)
-				break
+				store.mu.Unlock()
+				return profileBackupChunk(request, revision.BackupContent, revision.BackupRef)
 			}
 		}
-		if len(body) == 0 {
-			return nil, errors.New("profile revision is no longer retained")
-		}
+		store.mu.Unlock()
+		return nil, errors.New("profile revision is no longer retained")
 	}
+	store.clearProfileExportLocked()
+	backup, err := backupForProfile(store.state, request.ProfileID)
+	store.mu.Unlock()
+	if err != nil {
+		return nil, err
+	}
+	encoded, err := encode(backup)
+	if err != nil {
+		return nil, err
+	}
+	body := string(encoded)
+	descriptor := profileContentDescriptor(body)
+	store.mu.Lock()
+	defer store.mu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if store.versionLocked() != version {
+		return nil, ErrProfileConfigurationChanged
+	}
+	if store.lifecycle == stateLifecycleClosed {
+		return profileBackupChunk(request, body, descriptor)
+	}
+	const lifetime = 2 * time.Minute
+	cached := &profileBackupExport{profileID: request.ProfileID, configuration: request.ExpectedConfigurationRevision,
+		version: version, body: body, descriptor: descriptor, validUntil: time.Now().Add(lifetime)}
+	store.profileExport = cached
+	cached.expiry = time.AfterFunc(lifetime, func() {
+		store.mu.Lock()
+		defer store.mu.Unlock()
+		if store.profileExport == cached {
+			store.profileExport = nil
+		}
+	})
+	return profileBackupChunk(request, body, descriptor)
+}
+
+func profileBackupChunk(request model.GetProfileRevisionRequest, body string, descriptor model.ProfileContentDescriptor) (*model.ProfileRevisionChunk, error) {
 	if request.OffsetBytes >= uint64(len(body)) {
 		return nil, errors.New("profile revision read offset is out of bounds")
 	}
-	end := request.OffsetBytes + uint64(request.MaxChunkBytes)
-	if end > uint64(len(body)) {
-		end = uint64(len(body))
-	}
-	return &model.ProfileRevisionChunk{BackupDescriptor: profileContentDescriptor(string(body)), OffsetBytes: request.OffsetBytes, Chunk: append([]byte(nil), body[request.OffsetBytes:end]...), Complete: end == uint64(len(body))}, nil
+	end := min(request.OffsetBytes+uint64(request.MaxChunkBytes), uint64(len(body)))
+	return &model.ProfileRevisionChunk{BackupDescriptor: descriptor, OffsetBytes: request.OffsetBytes, Chunk: []byte(body[request.OffsetBytes:end]), Complete: end == uint64(len(body))}, nil
 }
 
 // Validation never reports the supplied URL: query strings can contain

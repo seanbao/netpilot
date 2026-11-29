@@ -9,10 +9,32 @@ import org.junit.Test
 import java.util.concurrent.TimeUnit
 
 class AndroidProfileSubscriptionChecksTest {
-    @Test fun `update notification uses the NetPilot icon and the Profiles launch handoff`() {
+    @Test fun notificationReviewIsBoundToTheExactProfileAndSource() {
         assertEquals(R.drawable.ic_quick_settings_netpilot, AndroidSubscriptionUpdateNotifications.smallIcon)
-        assertEquals(AndroidLaunchHandoff.Shortcut.PROFILES,
-            AndroidLaunchHandoff.Shortcut.fromAction(AndroidSubscriptionUpdateNotifications.launchAction))
+        val review = AndroidLaunchHandoff.SubscriptionReview("profile", digest('a'), digest('b'))
+        val key = review.intentKey
+        assertEquals(review.eventPayload(), AndroidLaunchHandoffParser.subscriptionReview(
+            "profile", digest('a'), digest('b'), key)?.eventPayload())
+        for (other in listOf(AndroidLaunchHandoff.SubscriptionReview("other", digest('a'), digest('b')),
+            AndroidLaunchHandoff.SubscriptionReview("profile", digest('c'), digest('b')))) {
+            assertFalse(other.intentKey == key)
+            assertEquals(null, AndroidLaunchHandoffParser.subscriptionReview(other.profileId, other.sourceId, other.urlSha256, key))
+        }
+        assertEquals(null, AndroidLaunchHandoffParser.subscriptionReview("profile", "bad", digest('b'), key))
+    }
+
+    @Test fun eightFailingLookupsDoNotStarveTheNinthSubscription() {
+        val f = Fixture()
+        f.records = (1..8).map { AndroidSubscriptionCheckRecord("failed$it", digest('a'), "auth$it") } +
+            AndroidSubscriptionCheckRecord("profile", digest('a'), "healthy")
+        f.lookupFailures = (1..8).map { "failed$it" }.toSet()
+        f.run()
+        assertEquals(0, f.downloads)
+        // Simulate the next periodic run, when the failed attempts are due again.
+        f.now += TimeUnit.HOURS.toMillis(6)
+        f.run()
+        assertEquals(1, f.downloads)
+        assertTrue(f.records.filter { it.profileId in f.lookupFailures }.all { it.lastCheckedUnixMs == 0L })
     }
 
     @Test
@@ -105,6 +127,7 @@ class AndroidProfileSubscriptionChecksTest {
         var now = 1000L
         var records = emptyList<AndroidSubscriptionCheckRecord>()
         var currentOwner = owner()
+        var lookupFailures = emptySet<String>()
         var downloads = 0
         var schedules = 0
         var notifications = 0
@@ -119,7 +142,10 @@ class AndroidProfileSubscriptionChecksTest {
                 }
             },
             object : AndroidSubscriptionCheckBackend {
-                override fun owner(profileId: String) = currentOwner.takeIf { it.profileId == profileId }
+                override fun owner(profileId: String): AndroidSubscriptionCheckOwner? {
+                    if (profileId in lookupFailures) error("lookup failed")
+                    return currentOwner.takeIf { it.profileId == profileId }
+                }
                 override fun check(owner: AndroidSubscriptionCheckOwner, isCurrent: () -> Boolean): String {
                     assertTrue(isCurrent())
                     downloads++

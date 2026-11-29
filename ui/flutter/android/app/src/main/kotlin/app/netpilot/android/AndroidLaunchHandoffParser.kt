@@ -36,6 +36,12 @@ internal sealed interface AndroidLaunchHandoff {
 
     class Subscription(val url: String, val name: String?) : AndroidLaunchHandoff, AndroidQrScanResult
 
+    class SubscriptionReview(val profileId: String, val sourceId: String, val urlSha256: String) : AndroidLaunchHandoff {
+        // Intent extras alone do not contribute to Android PendingIntent identity.
+        val intentKey get() = "netpilot-review:" + subscriptionSHA256(
+            "$profileId\u0000$sourceId\u0000$urlSha256".toByteArray(Charsets.UTF_8))
+    }
+
     class YamlFile(val name: String, val content: String) : AndroidLaunchHandoff
 
     enum class Error(val code: String) : AndroidLaunchHandoff {
@@ -48,6 +54,8 @@ internal sealed interface AndroidLaunchHandoff {
 
     fun eventPayload(): Map<String, String?> = when (this) {
         is Shortcut -> event()
+        is SubscriptionReview -> mapOf("kind" to "subscriptionReview", "profileId" to profileId,
+            "sourceId" to sourceId, "urlSha256" to urlSha256)
         is Subscription -> mapOf("kind" to "subscription", "url" to url, "name" to name)
         is YamlFile -> mapOf("kind" to "yaml", "name" to name, "content" to content)
         is Error -> mapOf("kind" to "error", "code" to code)
@@ -55,6 +63,15 @@ internal sealed interface AndroidLaunchHandoff {
 }
 
 internal object AndroidLaunchHandoffParser {
+    const val SUBSCRIPTION_REVIEW = "app.netpilot.android.REVIEW_SUBSCRIPTION"
+    private val digest = Regex("sha256:[0-9a-f]{64}")
+
+    fun subscriptionReview(profile: String?, source: String?, urlHash: String?, key: String?): AndroidLaunchHandoff.SubscriptionReview? {
+        if (profile == null || !validProfileId(profile) || source == null || !digest.matches(source) ||
+            urlHash == null || !digest.matches(urlHash)) return null
+        return AndroidLaunchHandoff.SubscriptionReview(profile, source, urlHash).takeIf { it.intentKey == key }
+    }
+
     const val MAX_CONTENT_URI_LENGTH = 4096
     // The system picker also supports larger backups; these handoffs are YAML only.
     const val MAX_YAML_BYTES = 1024 * 1024

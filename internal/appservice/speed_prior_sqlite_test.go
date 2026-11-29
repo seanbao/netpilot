@@ -1,6 +1,7 @@
 package appservice
 
 import (
+	"errors"
 	"fmt"
 	"testing"
 	"testing/synctest"
@@ -36,23 +37,23 @@ func TestSQLiteSpeedPriorCoalescesTouchesAndFlushesOnClose(t *testing.T) {
 			}
 		}
 		keys := []speedPriorKey{row.speedPriorKey}
-		core.usedSpeedPriors(keys, 1010)
+		core.usedSpeedPriors(core.priors.view.Load(), keys, 1010)
 		time.Sleep(14 * time.Second)
 		synctest.Wait()
 		checkUsed(1000)
-		core.usedSpeedPriors(keys, 1020)
-		core.usedSpeedPriors(keys, 1015)
+		core.usedSpeedPriors(core.priors.view.Load(), keys, 1020)
+		core.usedSpeedPriors(core.priors.view.Load(), keys, 1015)
 		time.Sleep(time.Second)
 		synctest.Wait()
 		checkUsed(1020)
 
-		core.usedSpeedPriors(keys, 1030)
+		core.usedSpeedPriors(core.priors.view.Load(), keys, 1030)
 		if err := core.flushSpeedPriorUse(); err != nil {
 			t.Fatal(err)
 		}
 		checkUsed(1030)
-		core.usedSpeedPriors(keys, 1040)
-		core.usedSpeedPriors(keys, 1035)
+		core.usedSpeedPriors(core.priors.view.Load(), keys, 1040)
+		core.usedSpeedPriors(core.priors.view.Load(), keys, 1035)
 		checkUsed(1030)
 		if err := service.Close(); err != nil {
 			t.Fatal(err)
@@ -107,7 +108,7 @@ func TestSQLiteSpeedPriorAtomicReplayTTLAndUse(t *testing.T) {
 	if len(view.rows[a.speedPriorLookup]) != 2 {
 		t.Fatal(view)
 	}
-	core.usedSpeedPriors([]speedPriorKey{a.speedPriorKey, b.speedPriorKey}, now+55)
+	core.usedSpeedPriors(core.priors.view.Load(), []speedPriorKey{a.speedPriorKey, b.speedPriorKey}, now+55)
 	if err := core.flushSpeedPriorUse(); err != nil {
 		t.Fatal(err)
 	}
@@ -153,7 +154,7 @@ func TestSQLiteSpeedPriorPerProfileAndGlobalLRU(t *testing.T) {
 	if err := core.writeSpeedPriors(rows, 500, nil); err != nil {
 		t.Fatal(err)
 	}
-	core.usedSpeedPriors([]speedPriorKey{first.speedPriorKey}, 510)
+	core.usedSpeedPriors(core.priors.view.Load(), []speedPriorKey{first.speedPriorKey}, 510)
 	rows = []speedPriorRow{sqlitePriorTestRow("p0", 512, 520), sqlitePriorTestRow("p8", 0, 520)}
 	if err := core.writeSpeedPriors(rows, 520, nil); err != nil {
 		t.Fatal(err)
@@ -195,5 +196,127 @@ func TestSQLiteSpeedPriorConstraints(t *testing.T) {
 				t.Fatal("accepted invalid evidence")
 			}
 		})
+	}
+}
+
+func TestSQLiteSpeedPriorClockRollbackKeepsPastAndLearnsInNewEpoch(t *testing.T) {
+	directory := t.TempDir()
+	service, err := Open(directory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer service.Close()
+	core := service.stateStore().coreState
+	past := sqlitePriorTestRow("p", 1, 100)
+	future := sqlitePriorTestRow("p", 2, 300)
+	if err := core.writeSpeedPriors([]speedPriorRow{past, future}, 300, nil); err != nil {
+		t.Fatal(err)
+	}
+	old := core.priors.view.Load()
+	core.usedSpeedPriors(core.priors.view.Load(), []speedPriorKey{past.speedPriorKey}, 310)
+	now := int64(150)
+	got := core.speedPriorsAt(now)
+	if got == old || len(got.rows[past.speedPriorLookup]) != 1 || got.rows[past.speedPriorLookup][0].cohort != past.cohort {
+		t.Fatal("rollback lost past evidence or retained future evidence")
+	}
+	if err := core.flushSpeedPriorUse(); err != nil {
+		t.Fatal(err)
+	}
+	core.usedSpeedPriors(got, []speedPriorKey{past.speedPriorKey}, 153)
+	core.usedSpeedPriors(old, []speedPriorKey{past.speedPriorKey}, 311)
+	if err := core.flushSpeedPriorUse(); err != nil {
+		t.Fatal(err)
+	}
+	fresh := sqlitePriorTestRow("p", 3, 155)
+	if err := core.writeSpeedPriors([]speedPriorRow{fresh}, 155, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := service.Close(); err != nil {
+		t.Fatal(err)
+	}
+	reopened, err := Open(directory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reopened.Close()
+	view := reopened.stateStore().coreState.speedPriorsAt(320)
+	rows := view.rows[past.speedPriorLookup]
+	if len(rows) != 2 {
+		t.Fatal(rows)
+	}
+	for _, r := range rows {
+		if r.cohort != past.cohort && r.cohort != fresh.cohort || r.used > 155 || r.cohort == past.cohort && r.used != 153 {
+			t.Fatal("old epoch resurrected or fresh use lost", r)
+		}
+	}
+}
+
+func TestSQLiteSpeedPriorRollbackDuringWriteRejectsOldBatch(t *testing.T) {
+	service, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer service.Close()
+	core := service.stateStore().coreState
+	old := sqlitePriorTestRow("p", 1, 300)
+	err = core.writeSpeedPriors([]speedPriorRow{old}, 300, func() bool {
+		core.speedPriorsAt(150)
+		return true
+	})
+	if !errors.Is(err, ErrRuntimeEnhancementTargetLearning) {
+		t.Fatal("write crossed the rollback boundary", err)
+	}
+	fresh := sqlitePriorTestRow("p", 2, 151)
+	if err := core.writeSpeedPriors([]speedPriorRow{fresh}, 151, nil); err != nil {
+		t.Fatal(err)
+	}
+	if rows := core.speedPriorsAt(301).rows[fresh.speedPriorLookup]; len(rows) != 1 || rows[0].cohort != fresh.cohort {
+		t.Fatal("stale write survived rollback", rows)
+	}
+}
+
+func TestSQLiteSpeedPriorEvictsWholeCohortsAtBothBudgets(t *testing.T) {
+	service, err := Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer service.Close()
+	core := service.stateStore().coreState
+	var rows []speedPriorRow
+	for p := 0; p < 8; p++ {
+		for i := 0; i < speedPriorProfileLimit/2; i++ {
+			a := sqlitePriorTestRow(fmt.Sprintf("p%d", p), i, 100)
+			b := a
+			b.path = speedPriorHash("other branch")
+			b.won = true
+			rows = append(rows, a, b)
+		}
+	}
+	if err := core.writeSpeedPriors(rows, 100, nil); err != nil {
+		t.Fatal(err)
+	}
+	// Force an odd overage first per profile and then globally. Both sides of
+	// every original comparison must still have the same eviction outcome.
+	overflow := []speedPriorRow{sqlitePriorTestRow("p0", 1000, 120), sqlitePriorTestRow("p8", 1001, 120), sqlitePriorTestRow("p8", 1002, 120)}
+	if err := core.writeSpeedPriors(overflow, 120, nil); err != nil {
+		t.Fatal(err)
+	}
+	counts := map[[2]string]int{}
+	total := 0
+	for _, group := range core.priors.view.Load().rows {
+		for _, r := range group {
+			total++
+			if r.observed == 100 {
+				counts[[2]string{r.profile, r.cohort}]++
+			}
+		}
+	}
+	for id, n := range counts {
+		if n != 2 {
+			t.Fatal("orphaned comparison", id, n)
+		}
+	}
+	if total != speedPriorGlobalLimit-1 || core.priors.view.Load().profiles["p0"] > speedPriorProfileLimit {
+		t.Fatal(total)
 	}
 }

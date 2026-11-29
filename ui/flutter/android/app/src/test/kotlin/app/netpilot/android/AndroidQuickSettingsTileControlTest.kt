@@ -20,6 +20,43 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class AndroidQuickSettingsTileControlTest {
+    @Test fun earlyClickConsumesTheFirstPresentedOwnerOnceAndRevalidatesAfterUnlock() {
+        val a = onSnapshot(stopTarget(4))
+        val b = onSnapshot(stopTarget(5))
+        var locked = true
+        var unlock: (() -> Unit)? = null
+        val received = mutableListOf<AndroidQuickSettingsTileActionSnapshot>()
+        val tap = AndroidQuickSettingsTileTap({ locked }, { unlock = it }, { received.add(it) })
+        tap.click(null)
+        tap.click(null)
+        tap.presented(a)
+        tap.presented(b)
+        assertTrue(received.isEmpty())
+        locked = false
+        requireNotNull(unlock).invoke()
+        assertEquals(listOf(a), received)
+        val coordinator = toggleCoordinator(snapshot = b, stop = { error("replacement owner stopped") })
+        assertEquals(AndroidQuickSettingsTileToggleResult.NoChange(b.phase), coordinator.toggle(received.single()))
+
+        tap.click(null)
+        tap.stopListening()
+        tap.presented(b)
+        assertEquals(listOf(a), received)
+        tap.click(null)
+        tap.presented(b)
+        tap.presented(b)
+        assertEquals(listOf(a, b), received)
+
+        locked = true
+        tap.click(a)
+        val cancelled = requireNotNull(unlock)
+        tap.click(b)
+        locked = false
+        cancelled()
+        requireNotNull(unlock).invoke()
+        assertEquals(listOf(a, b, b), received)
+    }
+
     @Test fun `tile delayed refreshes coalesce and terminal publications cancel them`() {
         val queued = mutableListOf<Runnable>()
         val wakeups = AndroidTileWakeups({ task, _ -> queued += task }, { task -> queued.removeAll { it === task } })
@@ -43,8 +80,8 @@ class AndroidQuickSettingsTileControlTest {
     }
 
     @Test
-    fun `tile is unavailable until a fenced read supplies the displayed phase`() {
-        assertEquals(Tile.STATE_UNAVAILABLE, null.systemTileState())
+    fun `tile can receive the first click while displaying the working status`() {
+        assertEquals(Tile.STATE_INACTIVE, null.systemTileState())
         assertEquals(Tile.STATE_ACTIVE, AndroidQuickSettingsTilePhase.On.systemTileState())
         assertEquals(Tile.STATE_INACTIVE, AndroidQuickSettingsTilePhase.Off.systemTileState())
     }

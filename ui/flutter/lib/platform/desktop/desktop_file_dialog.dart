@@ -8,6 +8,7 @@ import '../../bridge/control_v1_profile_file_adapter.dart';
 import '../../bridge/control_v1_transport.dart'
     show DesktopWindowTransport, DesktopFileSelection;
 import 'desktop_document_save.dart';
+import 'desktop_handoff_file.dart';
 
 typedef DesktopDocument = ({String name, String content});
 
@@ -253,7 +254,10 @@ Future<DesktopDocument> _readDocument(File file, bool zh) async {
       throw FormatException(
           zh ? '文件须在 4 MiB 以内且有内容。' : 'Choose a nonempty file of up to 4 MiB.');
     }
-    return (name: file.uri.pathSegments.last, content: utf8.decode(bytes));
+    return (
+      name: file.uri.pathSegments.last,
+      content: decodeDesktopDocument(bytes)
+    );
   } finally {
     await input.close();
   }

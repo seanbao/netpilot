@@ -102,6 +102,9 @@ class ProfileWorkflowCoordinator {
   final ProfileSaveStagedProfile? _saveStagedProfile;
   final ProfileListLoader _listProfiles;
   final ProfileHydrationSnapshotLoader _hydrationLoader;
+
+  Future<ProfileView> loadSavedProfile(String id) =>
+      _hydrationLoader.loadSavedProfile(id);
   final ProfileMutationRecoveryCoordinator _mutationRecovery;
 
   ProfileMutationRecoveryState? get pendingMutationRecovery =>

@@ -504,7 +504,7 @@ func (s *Service) prepareRuntimeEnhancementExecutionCollection(ctx context.Conte
 	}
 	if capture.SchemaVersion != 1 || !capture.Complete || capture.CatalogCaptureID != accepted.CaptureID || capture.Publication != accepted.Publication ||
 		!runtimeCatalogBoundedText(capture.CaptureID, 256) || capture.IssuedAtUnixMS <= 0 || capture.ValidUntilUnixMS <= capture.IssuedAtUnixMS ||
-		capture.ValidUntilUnixMS-capture.IssuedAtUnixMS > 30_000 || capturedAt.Before(now) || capturedAt.UnixMilli() < capturedFloor ||
+		capture.ValidUntilUnixMS-capture.IssuedAtUnixMS > maxEnhancementCaptureLifetimeMS || capturedAt.Before(now) || capturedAt.UnixMilli() < capturedFloor ||
 		capturedAt.UnixMilli() < capture.IssuedAtUnixMS || capturedAt.UnixMilli() >= capture.ValidUntilUnixMS {
 		return nil, ErrRuntimeEnhancementExecution
 	}

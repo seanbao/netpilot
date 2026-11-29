@@ -282,7 +282,8 @@ class AndroidQrScanActivity : Activity(), TextureView.SurfaceTextureListener {
     }
 
     private fun finishWith(subscription: AndroidLaunchHandoff.Subscription) {
-        setResult(RESULT_OK, Intent().putExtra(URL, subscription.url).putExtra(NAME, subscription.name))
+        setResult(RESULT_OK, Intent().putExtra(URL, subscription.url).putExtra(NAME, subscription.name)
+            .putExtra(AndroidQrScanHandoff.REQUEST, intent.getStringExtra(AndroidQrScanHandoff.REQUEST)))
         finish()
     }
 

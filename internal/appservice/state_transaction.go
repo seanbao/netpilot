@@ -159,7 +159,7 @@ func (s *stateStore) mutateAndSaveRuntimeLocked(mutate func()) error {
 		invalidateRuntimeEnhancementTargetDeletedProfiles(&s.state)
 		authorityMutation := beginRuntimeEnhancementAuthorityCandidateMutationLocked(s)
 		defer endRuntimeEnhancementAuthorityMutationLocked(s, authorityMutation)
-		s.version = nextVersion
+		s.setVersionLocked(nextVersion)
 		publishRuntimeEnhancementAuthorityLocked(s)
 		return nil
 	}

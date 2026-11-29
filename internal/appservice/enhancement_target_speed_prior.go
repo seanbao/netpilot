@@ -217,8 +217,8 @@ func (p *runtimeEnhancementTargetLearner) lookupSpeedPriors(lease *RuntimeEnhanc
 	if p.core == nil {
 		return speedPriorMatch{}
 	}
-	view := p.core.priors.view.Load()
-	if view == nil || len(view.rows) == 0 || !p.core.priors.clockCurrent(now) || !scopedTransferControlEnabled(p.collection.private.store, k.Scope.ProfileID, k.Target) {
+	view := p.core.speedPriorsAt(now)
+	if view == nil || len(view.rows) == 0 || !scopedTransferControlEnabled(p.collection.private.store, k.Scope.ProfileID, k.Target) {
 		return speedPriorMatch{}
 	}
 	scope, ok := speedScope(k)
@@ -478,7 +478,7 @@ func (p *runtimeEnhancementTargetLearner) persistConfirmedSpeedPriors(ctx contex
 		return false, context.DeadlineExceeded
 	}
 	defer store.mu.Unlock()
-	if ctx.Err() != nil || store.lifecycle != stateLifecycleOpen || store.durabilityUncertain || store.coreState != p.core || store.state.EnhancementGrants == nil || !p.core.priors.clockCurrent(now) {
+	if ctx.Err() != nil || store.lifecycle != stateLifecycleOpen || store.durabilityUncertain || store.coreState != p.core || store.state.EnhancementGrants == nil {
 		return false, ErrRuntimeEnhancementTargetLearning
 	}
 	// A control mutation can win the gap between receipt validation and this
@@ -508,7 +508,7 @@ func (p *runtimeEnhancementTargetLearner) persistConfirmedSpeedPriors(ctx contex
 	}
 	current := func() bool {
 		at := p.clock().UnixMilli()
-		if ctx.Err() != nil || at < now || !p.core.priors.clockCurrent(at) {
+		if ctx.Err() != nil || at < now {
 			return false
 		}
 		for key, lease := range leases {

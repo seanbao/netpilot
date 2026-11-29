@@ -95,6 +95,9 @@ func newSpeedTestFixture(t *testing.T, dir string) selectionFixture {
 func TestSpeedPriorAuthenticatedComparisonHierarchyRestartAndClear(t *testing.T) {
 	dir := t.TempDir()
 	f := newSpeedTestFixture(t, dir)
+	// Training with a freshly admitted source must work before wall time
+	// catches up with an earlier speed-prior clock observation.
+	f.svc.stateStore().coreState.speedPriorsAt(f.clock.Load() + 120_000)
 	trainSpeedTestPair(t, &f, 64<<10, 512<<10)
 	result, ticket := f.prepare(t)
 	if result.Plan.ReasonCode != routing.RoutePlanReasonTargetTransfer || !ticket.StrongL1() {
@@ -125,6 +128,7 @@ func TestSpeedPriorAuthenticatedComparisonHierarchyRestartAndClear(t *testing.T)
 	f.query.DNSContextID = "new-process verified DNS occurrence"
 	proof := speedPriorHash("same boot, network, and DNS")
 	speedTestCollection(t, &f, proof)
+	reopened.coreState.speedPriorsAt(f.clock.Load() + 120_000)
 	baseQuery := f.query
 	for _, tc := range []struct {
 		name, host, alias, ip string
@@ -293,9 +297,9 @@ func TestSpeedPriorAdmissionUnknownAndDenied(t *testing.T) {
 	if speedBranches(f.query, model.EnhancementGrantPermissions{}) {
 		t.Fatal("within-group permission invented")
 	}
-	core.priors.clockCurrent(f.clock.Load() + 1)
-	if core.priors.clockCurrent(f.clock.Load()) {
-		t.Fatal("clock rollback admitted")
+	core.speedPriorsAt(f.clock.Load() + 1)
+	if core.speedPriorsAt(f.clock.Load()) == nil {
+		t.Fatal("unavailable after clock rollback")
 	}
 	ipv6 := key
 	ipv6.Target.Family = routing.TargetFamilyIPv6

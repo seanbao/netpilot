@@ -14,6 +14,8 @@ import java.util.concurrent.TimeUnit
 
 private const val LAUNCH_HANDOFF_KEY = "netpilot.launchHandoffInbox"
 
+private class RetainedHandoffs(val inbox: AndroidLaunchHandoffInbox, val qr: AndroidQrScanHandoff)
+
 internal inline fun configureAndroidLightBars(
     sdk: Int, disableNavigationContrast: () -> Unit, setStatusLight: () -> Unit, setNavigationLight: () -> Unit,
 ) {
@@ -29,11 +31,14 @@ class MainActivity : FlutterActivity() {
     private val firstFlutterUi = CountDownLatch(1)
     private var vpnPermissionGeneration: Long? = null
     private var activityRequestLifecycle: AndroidActivityRequestLifecycleAdapter? = null
+    private lateinit var qrHandoff: AndroidQrScanHandoff
     private var qrScanner: AndroidQrScanChannel? = null
     private var subscriptionPrivacy: AndroidSubscriptionPrivacyChannel? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
-        val inbox = lastNonConfigurationInstance as? AndroidLaunchHandoffInbox
+        val retained = lastNonConfigurationInstance as? RetainedHandoffs
+        qrHandoff = retained?.qr ?: AndroidQrScanHandoff(savedInstanceState?.getString(AndroidQrScanHandoff.REQUEST))
+        val inbox = retained?.inbox
             ?: AndroidLaunchHandoffInbox.restore(savedInstanceState?.getString(LAUNCH_HANDOFF_KEY))
             ?: AndroidLaunchHandoffInbox()
         launchHandoffs = AndroidLaunchHandoffChannel(inbox)
@@ -148,7 +153,7 @@ class MainActivity : FlutterActivity() {
         )
         launchHandoffs.register(flutterEngine.dartExecutor.binaryMessenger)
         qrScanner?.close()
-        qrScanner = AndroidQrScanChannel(this, flutterEngine.dartExecutor.binaryMessenger)
+        qrScanner = AndroidQrScanChannel(this, flutterEngine.dartExecutor.binaryMessenger, qrHandoff)
         subscriptionPrivacy?.close()
         subscriptionPrivacy = AndroidSubscriptionPrivacyChannel(this, flutterEngine.dartExecutor.binaryMessenger)
     }
@@ -164,10 +169,11 @@ class MainActivity : FlutterActivity() {
         firstFlutterUi.await(timeoutMs, TimeUnit.MILLISECONDS)
 
     @Deprecated("Used to retain unconsumed launch handoffs across Activity recreation.")
-    override fun onRetainNonConfigurationInstance(): Any = launchHandoffs.inbox
+    override fun onRetainNonConfigurationInstance(): Any = RetainedHandoffs(launchHandoffs.inbox, qrHandoff)
 
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
+        outState.putString(AndroidQrScanHandoff.REQUEST, qrHandoff.token)
         outState.putString(LAUNCH_HANDOFF_KEY, launchHandoffs.inbox.restorationKey)
     }
 
@@ -217,7 +223,10 @@ class MainActivity : FlutterActivity() {
         }
         super.onActivityResult(requestCode, resultCode, data)
         if (requestCode == AndroidQrScanChannel.REQUEST_CODE) {
-            qrScanner?.receive(resultCode, data)
+            qrHandoff.receive(resultCode, data) { subscription ->
+                val inbox = launchHandoffs.inbox
+                inbox.complete(inbox.begin(), subscription)
+            }
             return
         }
         if (requestCode == AndroidActivityRequestFrameworkLauncher.DIAGNOSTICS_EXPORT_REQUEST_CODE) {

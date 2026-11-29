@@ -101,6 +101,7 @@ internal data class AndroidSubscriptionCheckRecord(
     val configurationRevision: String = "",
     val status: SubscriptionCheckStatus = SubscriptionCheckStatus.SUBSCRIPTION_CHECK_STATUS_UNSPECIFIED,
     val notifiedDigest: String = "",
+    val lastAttemptUnixMs: Long = 0,
 )
 
 internal interface AndroidSubscriptionCheckStore {
@@ -133,11 +134,11 @@ internal class AndroidFileSubscriptionCheckStore(context: Context) : AndroidSubs
             val status = requireNotNull(SubscriptionCheckStatus.forNumber(entry.getInt("status")))
             AndroidSubscriptionCheckRecord(entry.getString("profile"), entry.getString("source"),
                 entry.getString("authorization"), entry.getLong("checked"), entry.getString("revision"),
-                status, entry.getString("notified"))
+                status, entry.getString("notified"), entry.optLong("attempt", 0))
         }
         check(records.all { validProfileId(it.profileId) && subscriptionDigest.matches(it.sourceId) &&
             runCatching { UUID.fromString(it.authorization).toString() == it.authorization }.getOrDefault(false) &&
-            it.lastCheckedUnixMs >= 0 && (it.configurationRevision.isEmpty() || subscriptionDigest.matches(it.configurationRevision)) &&
+            it.lastAttemptUnixMs >= 0 && it.lastCheckedUnixMs >= 0 && (it.configurationRevision.isEmpty() || subscriptionDigest.matches(it.configurationRevision)) &&
             (it.notifiedDigest.isEmpty() || subscriptionDigest.matches(it.notifiedDigest)) } &&
             records.map { it.profileId }.distinct().size == records.size)
         return records
@@ -147,7 +148,7 @@ internal class AndroidFileSubscriptionCheckStore(context: Context) : AndroidSubs
         check(records.size <= MAX_RECORDS)
         val bytes = JSONArray(records.map { entry -> JSONObject().put("profile", entry.profileId)
             .put("source", entry.sourceId).put("authorization", entry.authorization)
-            .put("checked", entry.lastCheckedUnixMs).put("revision", entry.configurationRevision)
+            .put("attempt", entry.lastAttemptUnixMs).put("checked", entry.lastCheckedUnixMs).put("revision", entry.configurationRevision)
             .put("status", entry.status.number).put("notified", entry.notifiedDigest) })
             .toString().toByteArray(Charsets.UTF_8)
         check(bytes.size <= MAX_BYTES)
@@ -160,7 +161,7 @@ internal class AndroidFileSubscriptionCheckStore(context: Context) : AndroidSubs
     }
 }
 
-private fun validProfileId(id: String) = id.isNotBlank() && id.length <= 256 &&
+internal fun validProfileId(id: String) = id.isNotBlank() && id.length <= 256 &&
     id == id.trim() && id.none(Char::isISOControl)
 
 /** Serializes opt-in writes and lets the worker commit only against its original authorization. */
@@ -168,7 +169,7 @@ internal class AndroidProfileSubscriptionChecks(
     private val store: AndroidSubscriptionCheckStore,
     private val backend: AndroidSubscriptionCheckBackend,
     private val schedule: () -> Unit,
-    private val notifyUpdate: (String) -> Boolean,
+    private val notifyUpdate: (AndroidSubscriptionCheckOwner) -> Boolean,
     private val cancelNotification: (String) -> Unit,
     private val nowMs: () -> Long = System::currentTimeMillis,
 ) {
@@ -217,13 +218,19 @@ internal class AndroidProfileSubscriptionChecks(
     fun runDueChecks(isStopped: () -> Boolean) {
         val now = nowMs()
         if (now <= 0) return
+        fun age(timestamp: Long) = if (timestamp in 1..now) now - timestamp else Long.MAX_VALUE
         val due = synchronized(lock) { store.load() }.filter {
             val interval = if (it.status == SubscriptionCheckStatus.SUBSCRIPTION_CHECK_STATUS_CHECK_FAILED) RETRY_AFTER_MS else CHECK_AFTER_MS
-            it.lastCheckedUnixMs == 0L || it.lastCheckedUnixMs > now || now - it.lastCheckedUnixMs >= interval
-        }.sortedBy { it.lastCheckedUnixMs }.take(MAX_CHECKS_PER_RUN)
+            age(it.lastCheckedUnixMs) >= interval && age(it.lastAttemptUnixMs) >= RETRY_AFTER_MS
+        }.sortedByDescending { minOf(age(it.lastCheckedUnixMs), age(it.lastAttemptUnixMs)) }.take(MAX_CHECKS_PER_RUN)
         for (record in due) {
             if (isStopped()) return
-            checkOne(record, isStopped)
+            val claimed = synchronized(lock) {
+                val records = store.load()
+                if (record !in records) return@synchronized null
+                record.copy(lastAttemptUnixMs = now).also { store.save(records - record + it) }
+            } ?: continue
+            checkOne(claimed, isStopped)
         }
     }
 
@@ -259,7 +266,7 @@ internal class AndroidProfileSubscriptionChecks(
                 notifiedDigest = if (outcome.isSuccess && digest == null) "" else record.notifiedDigest)
             store.save(records - record + updated)
             if (digest == null && outcome.isSuccess) cancelNotification(record.profileId)
-            if (digest != null && digest != record.notifiedDigest && notifyUpdate(record.profileId)) {
+            if (digest != null && digest != record.notifiedDigest && notifyUpdate(owner)) {
                 store.save(records - record + updated.copy(notifiedDigest = digest))
             }
         }

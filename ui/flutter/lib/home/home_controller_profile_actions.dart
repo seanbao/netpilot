@@ -5,6 +5,16 @@ extension HomeProfileActions on HomeController {
   bool get androidConnectionOwnerRulesAvailable =>
       _bridge.androidConnectionOwnerRulesAvailable;
 
+  Future<ProfileView?> subscriptionReviewProfile(
+      ProfileSubscriptionSource source) async {
+    final lifecycle = await dailyUseClient?.profileLifecycle(source.profileId);
+    if (lifecycle?.httpsSubscriptionSource != source ||
+        lifecycle?.subscription?.trustedLanHttps != false) {
+      return null;
+    }
+    return _profileWorkflow.loadSavedProfile(source.profileId);
+  }
+
   Future<PickedProfileView?> pickProfileBackupFile() =>
       _bridge.pickProfileFile();
 

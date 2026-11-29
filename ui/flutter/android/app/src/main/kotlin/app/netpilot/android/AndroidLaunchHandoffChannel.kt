@@ -45,9 +45,16 @@ internal class AndroidLaunchHandoffChannel(
 
     fun handles(intent: Intent): Boolean =
         intent.action == Intent.ACTION_VIEW || intent.action == Intent.ACTION_SEND ||
-            AndroidLaunchHandoff.Shortcut.fromAction(intent.action) != null
+            intent.action == AndroidLaunchHandoffParser.SUBSCRIPTION_REVIEW || AndroidLaunchHandoff.Shortcut.fromAction(intent.action) != null
 
     fun receive(intent: Intent, resolver: ContentResolver) {
+        if (intent.action == AndroidLaunchHandoffParser.SUBSCRIPTION_REVIEW) {
+            val review = runCatching { AndroidLaunchHandoffParser.subscriptionReview(
+                intent.getStringExtra("profileId"), intent.getStringExtra("sourceId"),
+                intent.getStringExtra("urlSha256"), intent.dataString) }.getOrNull() ?: return
+            inbox.complete(inbox.begin(), review)
+            return
+        }
         val request = inbox.begin()
         val shortcut = AndroidLaunchHandoff.Shortcut.fromAction(intent.action)
         if (shortcut != null) {

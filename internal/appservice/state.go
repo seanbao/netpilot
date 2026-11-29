@@ -128,6 +128,8 @@ type stateStore struct {
 	// profileContentBlobs owns immutable raw profile bodies. stateFile persists
 	// only ContentRef; Content is hydrated into the in-memory snapshot.
 	profileContentBlobs profileContentBlobStore
+	profileExportMu     sync.Mutex           // Serializes export encodes outside the state lock.
+	profileExport       *profileBackupExport // Protected by mu.
 	// liveObservations is process-local connection state: active Mihomo
 	// connections plus a short, bounded recent-closed window. It is deliberately
 	// kept outside stateFile. Only a separately committed native target admission

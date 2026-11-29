@@ -38,12 +38,14 @@ class _Client implements DailyUseClientPort {
   Object? scopeReadError;
   Object? appListReadError;
   Completer<void>? readGate;
+  Completer<void>? scopeGate;
   List<InstalledAppView> apps = const [
     InstalledAppView(packageName: 'org.browser.app', label: 'Browser'),
   ];
   final calls = <(AppVpnScopeView, NetPilotMutationHandle?)>[];
   @override
   Future<AppVpnScopeView> appVpnScope(String profileId) async {
+    if (scopeGate case final gate?) await gate.future;
     if (scopeReadError case final error?) throw error;
     return scope;
   }
@@ -214,7 +216,7 @@ void main() {
         'application inventory $fast respects the 150ms loading threshold',
         (tester) async {
       final gate = Completer<void>();
-      final client = _Client()..readGate = gate;
+      final client = _Client()..scopeGate = gate;
       await tester.pumpWidget(_app(client));
       final skeleton = find.byKey(const Key('experience-load-skeleton'));
       await tester.pump(const Duration(milliseconds: 149));
@@ -365,7 +367,7 @@ void main() {
       if (opening == 0) {
         expect(clears, isEmpty);
         client.appListReadError = null;
-        final reload = find.text('Reload configuration');
+        final reload = find.text('Retry device apps');
         await _reveal(tester, reload);
         await tester.tap(reload);
         await tester.pumpAndSettle();
@@ -505,7 +507,8 @@ void main() {
       await _reveal(tester, clear);
       await tester.tap(clear);
       await tester.pumpAndSettle();
-      expect(find.text('0 selected / 3 apps'), findsOneWidget);
+      // The saved package stays available to reselect until the draft is saved.
+      expect(find.text('0 selected / 4 apps'), findsOneWidget);
       expect(tester.widget<CheckboxListTile>(browser).value, isFalse);
       expect(clear, findsNothing);
       final save =
@@ -650,7 +653,7 @@ void main() {
         findsOneWidget);
     client.scopeReadError = null;
     final reload = Completer<void>();
-    client.readGate = reload;
+    client.scopeGate = reload;
     await tester.tap(find.text('Reload configuration'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 150));
@@ -802,35 +805,72 @@ void main() {
     });
   }
 
-  for (final failure in ['scope', 'app list']) {
-    testWidgets('$failure read failure offers truthful recovery',
+  testWidgets('scope read failure offers truthful recovery', (tester) async {
+    final client = _Client()..scopeReadError = StateError('scope unavailable');
+    await tester.pumpWidget(_app(client));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('could not be loaded'), findsOneWidget);
+    expect(find.textContaining('Saved settings are unchanged'), findsOneWidget);
+    expect(find.textContaining('Could not confirm completion'), findsNothing);
+    expect(find.byKey(const Key('app-scope-save')), findsNothing);
+    expect(client.calls, isEmpty);
+    client.scopeReadError = null;
+    client.appListReadError = null;
+    await tester.tap(find.text('Reload configuration'));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('app-scope-error')), findsNothing);
+    expect(
+        tester
+            .widget<FilledButton>(find.byKey(const Key('app-scope-save')))
+            .onPressed,
+        isNull);
+    expect(client.calls, isEmpty);
+    expect(tester.takeException(), isNull);
+  });
+
+  for (final failed in [false, true]) {
+    testWidgets(
+        'saved packages remain editable during inventory read and after completion (failed=$failed)',
         (tester) async {
-      final client = _Client();
-      if (failure == 'scope') {
-        client.scopeReadError = StateError('scope unavailable');
-      } else {
-        client.appListReadError = StateError('application list unavailable');
-      }
+      final gate = Completer<void>();
+      final client = _Client()
+        ..readGate = gate
+        ..failUpdate = false;
+      client.scope = AppVpnScopeView(
+          mode: 'exclude',
+          packages: ['org.missing.app', 'org.second.app'],
+          configurationRevision: 'revision-a');
+      client.apps = List.generate(
+          512,
+          (i) => InstalledAppView(
+              packageName: 'org.inventory.app$i', label: 'App $i'));
+      if (failed) client.appListReadError = StateError('inventory unavailable');
       await tester.pumpWidget(_app(client));
       await tester.pumpAndSettle();
-      expect(find.textContaining('could not be loaded'), findsOneWidget);
-      expect(
-          find.textContaining('Saved settings are unchanged'), findsOneWidget);
-      expect(find.textContaining('Could not confirm completion'), findsNothing);
-      expect(find.byKey(const Key('app-scope-save')), findsNothing);
-      expect(client.calls, isEmpty);
-      client.scopeReadError = null;
-      client.appListReadError = null;
-      await tester.tap(find.text('Reload configuration'));
+      final row = find.byKey(const ValueKey('app-scope-org.missing.app'));
+      await _reveal(tester, row);
+      await tester.tap(row);
       await tester.pumpAndSettle();
-      expect(find.byKey(const Key('app-scope-error')), findsNothing);
-      expect(
-          tester
-              .widget<FilledButton>(find.byKey(const Key('app-scope-save')))
-              .onPressed,
-          isNull);
-      expect(client.calls, isEmpty);
-      expect(tester.takeException(), isNull);
+      expect(tester.widget<CheckboxListTile>(row).value, isFalse);
+      await tester.tap(row);
+      await tester.pumpAndSettle();
+      expect(tester.widget<CheckboxListTile>(row).value, isTrue);
+      await tester.tap(row);
+      await tester.pumpAndSettle();
+      gate.complete();
+      await tester.pumpAndSettle();
+      final status = find.textContaining(
+          failed ? 'Could not refresh device apps' : 'Showing up to 512');
+      await _reveal(tester, status);
+      expect(status, findsOneWidget);
+      final save = find.byKey(const Key('app-scope-save'));
+      expect(tester.widget<FilledButton>(save).onPressed, isNotNull);
+      await tester.tap(save);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('app-scope-confirm')));
+      await tester.pumpAndSettle();
+      expect(client.submitted!.packages, ['org.second.app']);
+      expect(client.submitted!.configurationRevision, 'revision-a');
     });
   }
 

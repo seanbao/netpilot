@@ -72,6 +72,9 @@ class _AppVpnScopePageState extends State<AppVpnScopePage>
   bool _saving = false;
   bool _failed = false;
   bool _loadFailed = false;
+  bool _inventoryFailed = false;
+  bool _inventoryLoading = true;
+  int _inventoryGeneration = 0;
   bool _profileUnavailable = false;
   bool _saved = false;
   bool _leaveApproved = false;
@@ -150,24 +153,41 @@ class _AppVpnScopePageState extends State<AppVpnScopePage>
       _loadFailed = false;
       _profileUnavailable = false;
     });
-    Future<List<InstalledAppView>> readApps() async {
-      if (refreshApps) {
-        AppLauncherIcon.clearCache();
-        final clear = widget.clearInstalledAppCaches;
-        if (clear != null) await clear(includeInventory: true);
-        if (!mounted || generation != _readGeneration) return const [];
-      }
-      return widget.client.installedApps();
-    }
-
+    unawaited(_loadInventory(refreshApps));
     try {
-      final results = await Future.wait<Object>([
-        widget.client.appVpnScope(widget.profileId),
-        readApps(),
-      ]);
+      final scope = await widget.client.appVpnScope(widget.profileId);
       if (!mounted || generation != _readGeneration) return;
-      final scope = results[0] as AppVpnScopeView;
-      final apps = results[1] as List<InstalledAppView>;
+      setState(() {
+        _baseline = scope;
+        _selectedRevision++;
+        _mode = scope.mode;
+        _selected
+          ..clear()
+          ..addAll(scope.packages);
+        _loading = false;
+      });
+    } catch (_) {
+      if (mounted && generation == _readGeneration) {
+        setState(() {
+          _loading = false;
+          _failed = true;
+          _loadFailed = true;
+        });
+      }
+    }
+  }
+
+  Future<void> _loadInventory(bool refresh) async {
+    final generation = ++_inventoryGeneration;
+    setState(() => _inventoryLoading = true);
+    try {
+      if (refresh) {
+        AppLauncherIcon.clearCache();
+        await widget.clearInstalledAppCaches?.call(includeInventory: true);
+        if (!mounted || generation != _inventoryGeneration) return;
+      }
+      final apps = await widget.client.installedApps();
+      if (!mounted || generation != _inventoryGeneration) return;
       final labelCounts = <String, int>{};
       final indexed = [
         for (final app in apps)
@@ -182,25 +202,19 @@ class _AppVpnScopePageState extends State<AppVpnScopePage>
             ifAbsent: () => 1);
       }
       setState(() {
-        _baseline = scope;
+        _inventoryFailed = false;
+        _inventoryLoading = false;
         _apps = indexed;
         _installedPackages = {for (final app in apps) app.packageName};
         _labelCounts = labelCounts;
         _hasAppKinds = apps.any((app) => app.isSystem != null);
         if (!_hasAppKinds) _systemApps = null;
-        _selectedRevision++;
-        _mode = scope.mode;
-        _selected
-          ..clear()
-          ..addAll(scope.packages);
-        _loading = false;
       });
     } catch (_) {
-      if (mounted && generation == _readGeneration) {
+      if (mounted && generation == _inventoryGeneration) {
         setState(() {
-          _loading = false;
-          _failed = true;
-          _loadFailed = true;
+          _inventoryFailed = true;
+          _inventoryLoading = false;
         });
       }
     }
@@ -395,28 +409,23 @@ class _AppVpnScopePageState extends State<AppVpnScopePage>
       if (_visibleRevision == _selectedRevision) {
         // Only this row can move. Keep the original catalog order within
         // the selected and unselected groups.
-        if (!_installedPackages.contains(package)) {
-          _visible = List.of(_visible)..remove(app);
-          _totalApps--;
-        } else {
-          if (_visible.length < _totalApps) {
-            if (selected) {
-              _packagesToAdd.remove(package);
-            } else {
-              _packagesToAdd.add(package);
-            }
+        if (_visible.length < _totalApps) {
+          if (selected) {
+            _packagesToAdd.remove(package);
+          } else {
+            _packagesToAdd.add(package);
           }
-          if (_visibleKey?.$5 == true) {
-            final rows = List.of(_visible)..remove(app);
-            final index = rows.indexWhere((other) {
-              final otherSelected = _selected.contains(other.packageName);
-              return selected != otherSelected
-                  ? selected
-                  : _matchOrder[other.packageName]! > _matchOrder[package]!;
-            });
-            rows.insert(index < 0 ? rows.length : index, app);
-            _visible = rows;
-          }
+        }
+        if (_visibleKey?.$5 == true) {
+          final rows = List.of(_visible)..remove(app);
+          final index = rows.indexWhere((other) {
+            final otherSelected = _selected.contains(other.packageName);
+            return selected != otherSelected
+                ? selected
+                : _matchOrder[other.packageName]! > _matchOrder[package]!;
+          });
+          rows.insert(index < 0 ? rows.length : index, app);
+          _visible = rows;
         }
         _visibleRevision++;
       }
@@ -450,8 +459,9 @@ class _AppVpnScopePageState extends State<AppVpnScopePage>
   void _updateVisibleApps(String query, {required bool exactPackage}) {
     final key = (_apps, query, exactPackage, _systemApps, _selectedFirst);
     if (key == _visibleKey && _selectedRevision == _visibleRevision) return;
-    final missing =
-        _selected.where((p) => !_installedPackages.contains(p)).toList();
+    final missing = {...?_baseline?.packages, ..._selected}
+        .where((p) => !_installedPackages.contains(p))
+        .toList();
     final matching = [
       for (final entry in _apps)
         if ((_systemApps == null || entry.app.isSystem == _systemApps) &&
@@ -531,8 +541,8 @@ class _AppVpnScopePageState extends State<AppVpnScopePage>
                           ? text('设置已保存，刷新失败。请重新读取以确认当前状态。',
                               'Settings were saved, but refresh failed. Reload to confirm the current state.')
                           : _loadFailed
-                              ? text('暂时无法读取应用范围或应用名单。已保存的设置不受影响，请重新读取。',
-                                  'The application scope or app list could not be loaded. Saved settings are unchanged. Reload to try again.')
+                              ? text('暂时无法读取应用范围。已保存的设置不受影响，请重新读取。',
+                                  'The application scope could not be loaded. Saved settings are unchanged. Reload to try again.')
                               : text('未能确认操作完成，选择仍保留在此页。重新读取当前配置后核对再试。',
                                   'Could not confirm completion. Your selection is still here. Reload and review the current configuration before trying again.'),
               action: pending != null
@@ -631,6 +641,27 @@ class _AppVpnScopePageState extends State<AppVpnScopePage>
                                               if (showAppList) ...[
                                                 ExperienceSectionHeading(text(
                                                     '应用名单', 'Applications')),
+                                                if (_inventoryLoading)
+                                                  Text(text('正在读取设备应用…',
+                                                      'Loading device apps…'))
+                                                else if (_inventoryFailed)
+                                                  ExperienceMessage(
+                                                    icon: Icons.info_outline,
+                                                    title: text(
+                                                        '无法刷新设备应用名单。仍可编辑已保存的应用。',
+                                                        'Could not refresh device apps. You can still edit saved packages.'),
+                                                    action: TextButton(
+                                                        onPressed: () =>
+                                                            _loadInventory(
+                                                                true),
+                                                        child: Text(text(
+                                                            '重新读取设备应用',
+                                                            'Retry device apps'))),
+                                                  )
+                                                else if (_apps.length >= 512)
+                                                  Text(text(
+                                                      '最多显示 512 个设备应用，已保存的包名也会列出。',
+                                                      'Showing up to 512 device apps plus saved packages.')),
                                                 _appListControls(
                                                   context,
                                                   hasAppKinds: _hasAppKinds,

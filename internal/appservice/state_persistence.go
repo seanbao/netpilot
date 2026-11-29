@@ -872,7 +872,7 @@ func (s *stateStore) hydrateRuntimeHistoryLocked(legacy bool) error {
 	}
 	installRuntimeHistory(&s.state, snapshot)
 	s.runtimeHistoryRef = reference
-	s.version = combinedVersion
+	s.setVersionLocked(combinedVersion)
 	return nil
 }
 

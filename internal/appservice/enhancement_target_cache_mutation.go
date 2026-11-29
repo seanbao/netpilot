@@ -197,24 +197,7 @@ func (s *Service) applyRuntimeEnhancementTargetCacheMutation(ctx context.Context
 				changedTargets[key.Target] = true
 			}
 		}
-		barrier := runtimeEnhancementTargetClearBarrier{ProfileID: req.ProfileID, ClearedAtUnixMS: req.NowUnixMS}
-		if req.Target != nil {
-			barrier.Target = *req.Target
-		}
-		replaced := false
-		for i, old := range next.barriers {
-			if old.ProfileID == barrier.ProfileID && old.Target == barrier.Target {
-				next.barriers[i], replaced = barrier, true
-				break
-			}
-		}
-		if !replaced {
-			if len(next.barriers) >= 256 {
-				cache.mu.Unlock()
-				return reject(errors.New("scoped cache clear barrier capacity"))
-			}
-			next.barriers = append(next.barriers, barrier)
-		}
+		cache.addClearBarrier(next, req)
 		if len(captured.Entries) != 0 {
 			sort.Slice(captured.Entries, func(i, j int) bool {
 				a, _ := json.Marshal(captured.Entries[i].Key)

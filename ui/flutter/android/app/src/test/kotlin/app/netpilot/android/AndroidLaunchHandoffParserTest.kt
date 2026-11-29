@@ -12,6 +12,28 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class AndroidLaunchHandoffParserTest {
+    @Test fun activeQrScanSurvivesRecreationAndConsumesOnlyItsOwnResultOnce() {
+        val original = AndroidQrScanHandoff()
+        val replies = mutableListOf<AndroidLaunchHandoff.Subscription?>()
+        val token = requireNotNull(original.begin { replies.add(it) })
+        val subscription = AndroidLaunchHandoff.Subscription("https://example.org/feed", "Test")
+        original.detach()
+        val replacement = AndroidQrScanHandoff(token)
+        val inbox = AndroidLaunchHandoffInbox()
+        val deliver: (AndroidLaunchHandoff.Subscription) -> Unit = { inbox.complete(inbox.begin(), it) }
+        replacement.finish("unrelated", subscription, deliver)
+        replacement.finish(token, subscription, deliver)
+        replacement.finish(token, subscription, deliver)
+        val events = mutableListOf<Map<String, Any?>>()
+        inbox.listen { events.add(it) }
+        assertEquals(1, events.size)
+        assertEquals(subscription.url, events.single()["url"])
+        assertEquals(true, inbox.acknowledge(events.single()["handoffId"] as Long))
+        inbox.listen { events.add(it) }
+        assertEquals(1, events.size)
+        assertEquals(listOf(null), replies)
+    }
+
     @Test
     fun `unsupported filename, malformed text, excess size and unreadable document have distinct feedback`() {
         val parser = AndroidLaunchHandoffParser

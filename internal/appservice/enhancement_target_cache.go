@@ -150,7 +150,7 @@ func persistRuntimeEnhancementTargetLearningView(ctx context.Context, store *sta
 			store.state = before
 			return err
 		}
-		store.version = version
+		store.setVersionLocked(version)
 		publishRuntimeEnhancementAuthorityLocked(store)
 		return nil
 	}
@@ -177,7 +177,7 @@ func validateRuntimeEnhancementTargetCacheState(state *stateFile) error {
 	if v == nil {
 		return nil
 	}
-	if v.SchemaVersion != 1 || v.ObservedAtUnixMS <= 0 || v.DiscardThroughUnixMS < 0 || v.DiscardThroughUnixMS > v.ObservedAtUnixMS || len(v.Entries) > 256 || len(v.Barriers) > 256 {
+	if v.SchemaVersion != 1 || v.ObservedAtUnixMS <= 0 || v.DiscardThroughUnixMS < 0 || v.DiscardThroughUnixMS > v.ObservedAtUnixMS || len(v.Entries) > 256 {
 		return ErrRuntimeEnhancementTargetLearning
 	}
 	validate := func(entries []runtimeEnhancementTargetCacheStoredEntry) error {
@@ -292,9 +292,58 @@ func invalidateRuntimeEnhancementTargetDeletedProfiles(state *stateFile) {
 	}
 	state.RuntimeScopedTargetCache = &next
 }
+
+// A pre-clear observation can still be delivered by a short-lived source
+// lease, or by an established flow that outlived that lease. Keep exact
+// cutoffs for both. The snapshot byte budget also applies to bursts of clears.
+func (cache *runtimeEnhancementTargetLearningStore) compactClearBarriers(view *runtimeEnhancementTargetLearningView, now int64) {
+	if len(view.barriers) == 0 {
+		return
+	}
+	cache.flowsMu.Lock()
+	defer cache.flowsMu.Unlock()
+	retained := view.barriers[:0]
+	for _, barrier := range view.barriers {
+		keep := now-barrier.ClearedAtUnixMS < maxEnhancementCaptureLifetimeMS
+		if !keep {
+			for flow := range cache.flows {
+				f := flow.private
+				if !f.retired.Load() && now < max(f.positiveUntil, scopedFlowTrialDeadline(flow)) &&
+					barrier.blocks(f.key, f.facts.StartedAtUnixMS) {
+					keep = true
+					break
+				}
+			}
+		}
+		if keep {
+			retained = append(retained, barrier)
+		}
+	}
+	view.barriers = retained
+}
+
+func (cache *runtimeEnhancementTargetLearningStore) addClearBarrier(view *runtimeEnhancementTargetLearningView, req RuntimeEnhancementTargetCacheRequest) {
+	cache.compactClearBarriers(view, req.NowUnixMS)
+	barrier := runtimeEnhancementTargetClearBarrier{ProfileID: req.ProfileID, ClearedAtUnixMS: req.NowUnixMS}
+	if req.Target != nil {
+		barrier.Target = *req.Target
+	}
+	retained := view.barriers[:0]
+	for _, old := range view.barriers {
+		if old.ProfileID != req.ProfileID || req.Target != nil && old.Target != barrier.Target {
+			retained = append(retained, old)
+		}
+	}
+	view.barriers = append(retained, barrier)
+}
+
+func (b runtimeEnhancementTargetClearBarrier) blocks(key runtimeEnhancementLearningKey, started int64) bool {
+	return b.ProfileID == key.Scope.ProfileID && (b.Target == (routing.TargetIdentity{}) || b.Target == key.Target) && started <= b.ClearedAtUnixMS
+}
+
 func runtimeEnhancementTargetCleared(view *runtimeEnhancementTargetLearningView, key runtimeEnhancementLearningKey, started int64) bool {
 	for _, barrier := range view.barriers {
-		if barrier.ProfileID == key.Scope.ProfileID && (barrier.Target == (routing.TargetIdentity{}) || barrier.Target == key.Target) && started <= barrier.ClearedAtUnixMS {
+		if barrier.blocks(key, started) {
 			return true
 		}
 	}
@@ -645,24 +694,7 @@ func (s *Service) ClearRuntimeEnhancementTargetCache(ctx context.Context, req Ru
 			next.entries[key] = entry
 		}
 	}
-	barrier := runtimeEnhancementTargetClearBarrier{ProfileID: req.ProfileID, ClearedAtUnixMS: req.NowUnixMS}
-	if req.Target != nil {
-		barrier.Target = *req.Target
-	}
-	replaced := false
-	for i, old := range next.barriers {
-		if old.ProfileID == barrier.ProfileID && old.Target == barrier.Target {
-			next.barriers[i] = barrier
-			replaced = true
-			break
-		}
-	}
-	if !replaced {
-		if len(next.barriers) >= 256 {
-			return RuntimeEnhancementTargetCacheMutationResult{}, errors.New("scoped cache clear barrier capacity")
-		}
-		next.barriers = append(next.barriers, barrier)
-	}
+	cache.addClearBarrier(next, req)
 	var persistErr error
 	if len(saved.Entries) != 0 {
 		sort.Slice(saved.Entries, func(i, j int) bool {

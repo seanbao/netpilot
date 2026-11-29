@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'control_v1_profile_file_adapter.dart'
     show controlV1ProfileContentMaxBytes;
 import 'subscription_url_prefill.dart';
+import 'daily_use_models.dart' show ProfileSubscriptionSource;
 
 enum AndroidShortcutDestination { profiles, activity, access }
 
@@ -31,6 +32,23 @@ sealed class AndroidLaunchHandoff {
   static AndroidLaunchHandoff? decode(Object? event) {
     if (event is! Map) return null;
     switch (event) {
+      case {
+          'kind': 'subscriptionReview',
+          'profileId': final String profile,
+          'sourceId': final String source,
+          'urlSha256': final String hash
+        }:
+        final digest = RegExp(r'^sha256:[0-9a-f]{64}$');
+        if (profile.isEmpty ||
+            profile.length > 256 ||
+            profile != profile.trim() ||
+            profile.contains(RegExp(r'[\x00-\x1f\x7f-\x9f]')) ||
+            !digest.hasMatch(source) ||
+            !digest.hasMatch(hash)) {
+          return null;
+        }
+        return AndroidSubscriptionReviewHandoff(
+            (profileId: profile, sourceId: source, urlSha256: hash));
       case {'kind': 'shortcut', 'destination': final String destination}:
         final target = switch (destination) {
           'profiles' => AndroidShortcutDestination.profiles,
@@ -80,6 +98,11 @@ final class AndroidShortcutHandoff extends AndroidLaunchHandoff {
   const AndroidShortcutHandoff(this.destination);
 
   final AndroidShortcutDestination destination;
+}
+
+final class AndroidSubscriptionReviewHandoff extends AndroidLaunchHandoff {
+  const AndroidSubscriptionReviewHandoff(this.source);
+  final ProfileSubscriptionSource source;
 }
 
 final class AndroidSubscriptionHandoff extends AndroidLaunchHandoff {

@@ -831,6 +831,44 @@ void main() {
     });
   }
 
+  testWidgets(
+      'notification reviews an inactive profile and rejects a replaced subscription',
+      (tester) async {
+    MockBridge.reset();
+    final client = _BackgroundCheckClient()
+      ..enabled = true
+      ..urlHash = 'sha256:${'a' * 64}';
+    final bridge =
+        testNetPilotBridge(controlV1Client: _MaintenanceHost(client));
+    final target =
+        await bridge.saveProfile(sampleConfig, sourceName: 'first.yaml');
+    final active = await bridge.saveProfile('$sampleConfig\n# second',
+        sourceName: 'second.yaml');
+    client.expectedProfileId = target.profileId;
+    final send = _mockAndroidLaunches();
+    await tester.pumpWidget(NetPilotApp(
+        bridge: bridge, androidLaunchHandoffs: androidLaunchHandoffs()));
+    await _frame(tester);
+    final event = {
+      'kind': 'subscriptionReview',
+      'profileId': target.profileId,
+      'sourceId': client.source,
+      'urlSha256': client.urlHash!
+    };
+    await send({...event, 'sourceId': 'sha256:${'c' * 64}'});
+    await _frame(tester);
+    expect(find.byType(ProfileLifecyclePage), findsNothing);
+    expect(client.downloads, isEmpty);
+    await send(event);
+    await _frame(tester);
+    final page =
+        tester.widget<ProfileLifecyclePage>(find.byType(ProfileLifecyclePage));
+    expect(page.profile?.id, target.profileId);
+    expect(page.reviewSubscriptionUpdate?.source.profileId, target.profileId);
+    expect(client.downloads, hasLength(1));
+    expect((await bridge.listProfiles()).activeProfileId, active.profileId);
+  });
+
   testWidgets('Android shortcuts select the existing cold and warm routes',
       (tester) async {
     MockBridge.reset();
@@ -3710,6 +3748,7 @@ class _BackgroundCheckClient extends _Client
   bool enabled = false;
   String source = 'sha256:${'b' * 64}';
   String expectedProfileId = 'profile-a';
+  String? urlHash;
   String? configurationRevision;
 
   @override
@@ -3725,7 +3764,7 @@ class _BackgroundCheckClient extends _Client
       subscription: ProfileSubscriptionView(
         url: subscription.url,
         displayUrl: subscription.displayUrl,
-        urlSha256: subscription.urlSha256,
+        urlSha256: urlHash ?? subscription.urlSha256,
         lastAppliedAt: subscription.lastAppliedAt,
         sourceId: source,
       ),
@@ -3737,7 +3776,7 @@ class _BackgroundCheckClient extends _Client
       String profileId, String urlSha256, String sourceId,
       {bool? enabled}) async {
     expect(profileId, expectedProfileId);
-    expect(urlSha256, 'url-$expectedProfileId');
+    expect(urlSha256, urlHash ?? 'url-$expectedProfileId');
     expect(sourceId, source);
     if (enabled != null) {
       changes.add(enabled);

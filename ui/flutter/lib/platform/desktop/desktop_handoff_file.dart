@@ -32,14 +32,20 @@ String? _readBounded(File file) {
     }
     // A growing file must not spend even one byte beyond the approved length.
     if (input.lengthSync() != length) return null;
-    final text = utf8.decode(bytes);
-    // Dart strips an initial BOM. Keep the same source text Android previews.
-    final hadBom =
-        length >= 3 && bytes[0] == 0xef && bytes[1] == 0xbb && bytes[2] == 0xbf;
-    return hadBom ? '\ufeff$text' : text;
+    return decodeDesktopDocument(bytes);
   } finally {
     input.closeSync();
   }
+}
+
+/// Preserve the exact source bytes when the staging client re-encodes the text.
+String decodeDesktopDocument(List<int> bytes) {
+  final text = utf8.decode(bytes);
+  final hadBom = bytes.length >= 3 &&
+      bytes[0] == 0xef &&
+      bytes[1] == 0xbb &&
+      bytes[2] == 0xbf;
+  return hadBom ? '\ufeff$text' : text;
 }
 
 String? _readLinux(File file, Arena arena) {

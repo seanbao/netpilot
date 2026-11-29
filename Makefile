@@ -338,6 +338,7 @@ verify-release-apk:
 		--apk "$(ANDROID_RELEASE_APK)" \
 		--expected-abi arm64-v8a \
 		--flutter-split-per-abi
+	python3 scripts/verify_apk_elf_alignment.py "$(ANDROID_RELEASE_APK)"
 
 release-apk-arm64: release-signing-env
 	$(MAKE) android-aar-arm64
@@ -357,6 +358,7 @@ release-apk-full: release-signing-env
 		--apk "$(ANDROID_RELEASE_APK)" \
 		--expected-abi arm64-v8a \
 		--flutter-split-per-abi
+	python3 scripts/verify_apk_elf_alignment.py "$(ANDROID_RELEASE_APK)"
 	$(MAKE) android-aar-full-x64
 	$(ENV) && cd ui/flutter && \
 		NETPILOT_ANDROID_AAR_ABI=x86_64 \
@@ -364,6 +366,7 @@ release-apk-full: release-signing-env
 		flutter build apk --release --target-platform android-x64
 	$(ENV) && python3 scripts/assert_android_release.py \
 		--apk "$(ANDROID_RELEASE_X64_APK)" --expected-abi x86_64
+	python3 scripts/verify_apk_elf_alignment.py "$(ANDROID_RELEASE_X64_APK)"
 
 release-apk-x64: release-signing-env
 	$(MAKE) android-aar-x64
@@ -372,6 +375,7 @@ release-apk-x64: release-signing-env
 		NETPILOT_ANDROID_AAR_VARIANT=standard \
 		flutter build apk --release --target-platform android-x64
 	$(ENV) && python3 scripts/assert_android_release.py --apk "$(ANDROID_RELEASE_X64_APK)" --expected-abi x86_64
+	python3 scripts/verify_apk_elf_alignment.py "$(ANDROID_RELEASE_X64_APK)"
 
 release-contract-test-x64:
 	$(MAKE) android-aar-x64

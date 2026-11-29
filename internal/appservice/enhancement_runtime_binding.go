@@ -15,6 +15,8 @@ import (
 
 var ErrRuntimeEnhancementBinding = errors.New("enhancement binding: committed native provenance is unavailable or changed")
 
+const maxEnhancementCaptureLifetimeMS = 30_000
+
 // One original root, independently named group roots and an independently
 // permitted actual DIRECT root. This is a retained-source bound, not a global
 // candidate pool or permission inferred from a group containing DIRECT.
@@ -251,7 +253,7 @@ func resumeLoadedEnhancementGrantLocked(ctx context.Context, store *stateStore, 
 	}
 	if ctx.Err() != nil || capture.SchemaVersion != 1 || !capture.Complete || capture.CatalogCaptureID != accepted.CaptureID ||
 		capture.Publication != accepted.Publication || capture.IssuedAtUnixMS <= 0 || capture.ValidUntilUnixMS <= capture.IssuedAtUnixMS ||
-		capture.ValidUntilUnixMS-capture.IssuedAtUnixMS > 30_000 || after.UnixMilli() < capture.IssuedAtUnixMS || after.UnixMilli() >= capture.ValidUntilUnixMS {
+		capture.ValidUntilUnixMS-capture.IssuedAtUnixMS > maxEnhancementCaptureLifetimeMS || after.UnixMilli() < capture.IssuedAtUnixMS || after.UnixMilli() >= capture.ValidUntilUnixMS {
 		return ErrRuntimeEnhancementBinding
 	}
 	nativeRule := ""
@@ -611,7 +613,7 @@ func prepareRuntimeEnhancementBindingLocked(ctx context.Context, store *stateSto
 	store.enhancementRuntimeClockUnixMS = after.UnixMilli()
 	syncRuntimeEnhancementAuthorityClockLocked(store)
 	if capture.SchemaVersion != 1 || !capture.Complete || capture.CatalogCaptureID != accepted.CaptureID || capture.Publication != a.Publication ||
-		capture.IssuedAtUnixMS <= 0 || capture.ValidUntilUnixMS <= capture.IssuedAtUnixMS || capture.ValidUntilUnixMS-capture.IssuedAtUnixMS > 30_000 ||
+		capture.IssuedAtUnixMS <= 0 || capture.ValidUntilUnixMS <= capture.IssuedAtUnixMS || capture.ValidUntilUnixMS-capture.IssuedAtUnixMS > maxEnhancementCaptureLifetimeMS ||
 		after.UnixMilli() < capture.IssuedAtUnixMS || after.UnixMilli() >= capture.ValidUntilUnixMS {
 		return zero, ErrRuntimeEnhancementBinding
 	}

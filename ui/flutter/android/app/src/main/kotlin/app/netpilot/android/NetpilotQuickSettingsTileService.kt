@@ -14,6 +14,45 @@ import android.widget.Toast
 import java.util.concurrent.CopyOnWriteArraySet
 import java.util.concurrent.Executors
 
+/** Main-thread, one pending click per listening session. Bind before requesting unlock. */
+internal class AndroidQuickSettingsTileTap(
+    private val locked: () -> Boolean,
+    private val unlock: (() -> Unit) -> Unit,
+    private val submit: (AndroidQuickSettingsTileActionSnapshot) -> Unit,
+) {
+    private var waitingForRead = false
+    private var lockedAtTap = false
+    private var unlockRequest: Any? = null
+
+    fun click(snapshot: AndroidQuickSettingsTileActionSnapshot?) {
+        if (waitingForRead) return
+        // A cancelled system unlock has no completion callback. A later
+        // explicit tap supersedes that request, even if its callback arrives.
+        unlockRequest = null
+        waitingForRead = true
+        lockedAtTap = locked()
+        snapshot?.let(::presented)
+    }
+
+    fun presented(snapshot: AndroidQuickSettingsTileActionSnapshot) {
+        if (!waitingForRead) return
+        waitingForRead = false
+        if (lockedAtTap || locked()) {
+            val request = Any()
+            unlockRequest = request
+            unlock {
+                if (unlockRequest !== request) return@unlock
+                unlockRequest = null
+                if (!locked()) submit(snapshot)
+            }
+        } else {
+            submit(snapshot)
+        }
+    }
+
+    fun stopListening() { waitingForRead = false }
+}
+
 /** Framework adapter for the NetPilot Quick Settings toggle. */
 class NetpilotQuickSettingsTileService : TileService() {
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -28,6 +67,7 @@ class NetpilotQuickSettingsTileService : TileService() {
     private var presentedSnapshot: AndroidQuickSettingsTileActionSnapshot? = null
     private var readFence = Any()
     private var togglePending = false
+    private val tap = AndroidQuickSettingsTileTap({ isLocked }, { unlockAndRun(it) }, ::submitToggle)
 
     private val authorityRefresh: () -> Unit = {
         mainHandler.post {
@@ -59,19 +99,7 @@ class NetpilotQuickSettingsTileService : TileService() {
 
     override fun onClick() {
         super.onClick()
-        val presented = presentedSnapshot
-        if (presented == null) {
-            showMessage(R.string.quick_settings_tile_busy_message)
-            refreshAsync()
-            return
-        }
-        if (isLocked) {
-            // Turning a VPN off changes the device's traffic protection, so a lock-screen click
-            // must never execute until Android has authenticated the device owner.
-            unlockAndRun { submitToggle(presented) }
-        } else {
-            submitToggle(presented)
-        }
+        if (!destroyed && listening && !togglePending) tap.click(presentedSnapshot)
     }
 
     override fun onDestroy() {
@@ -83,6 +111,7 @@ class NetpilotQuickSettingsTileService : TileService() {
     }
 
     private fun invalidatePresentedSnapshot() {
+        tap.stopListening()
         presentedSnapshot = null
         readFence = Any()
     }
@@ -183,7 +212,7 @@ class NetpilotQuickSettingsTileService : TileService() {
         val phase = snapshot?.phase
         val stateText = getString(phase.systemTileStatusResource())
         tile.label = getString(R.string.quick_settings_tile_label)
-        tile.state = phase.systemTileState()
+        tile.state = if (togglePending) Tile.STATE_UNAVAILABLE else phase.systemTileState()
         tile.contentDescription = getString(
             R.string.quick_settings_tile_content_description,
             stateText,
@@ -196,6 +225,7 @@ class NetpilotQuickSettingsTileService : TileService() {
         }
         tile.updateTile()
         presentedSnapshot = snapshot
+        snapshot?.let(tap::presented)
     }
 
     private fun showMessage(resource: Int) {
@@ -265,7 +295,7 @@ internal fun AndroidQuickSettingsTileOpenAppReason.messageResource(): Int = when
 }
 
 internal fun AndroidQuickSettingsTilePhase?.systemTileState(): Int = when (this) {
-    null -> Tile.STATE_UNAVAILABLE
+    null -> Tile.STATE_INACTIVE
     AndroidQuickSettingsTilePhase.On -> Tile.STATE_ACTIVE
     else -> Tile.STATE_INACTIVE
 }

@@ -794,6 +794,7 @@ func (l *RuntimeEnhancementTargetLearner) Ingest(ctx context.Context, witnesses 
 		}
 		next.discardThrough = previous.discardThrough
 		next.barriers = append([]runtimeEnhancementTargetClearBarrier{}, previous.barriers...)
+		p.cache.compactClearBarriers(next, now)
 		for key, entry := range previous.entries {
 			next.entries[key] = entry
 		}

@@ -62,6 +62,7 @@ func (s *Service) Close() error {
 	if err := store.flushLocked(); err != nil {
 		return err
 	}
+	store.clearProfileExportLocked()
 	store.lifecycle = stateLifecycleClosed
 	var closeErr error
 	if store.runtimeHistory != nil {

@@ -792,7 +792,7 @@ func (l *RuntimeEnhancementTargetLearner) AdoptSelection(ctx context.Context, w 
 		return false, ErrRuntimeEnhancementTargetLearning
 	}
 	if len(t.speedKeys) > 0 {
-		p.core.usedSpeedPriors(t.speedKeys, finalNow)
+		p.core.usedSpeedPriors(t.speedView, t.speedKeys, finalNow)
 	}
 	return true, nil
 }

@@ -8,7 +8,6 @@ import java.util.concurrent.atomic.AtomicInteger
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
-import org.junit.Assert.assertThrows
 import org.junit.Test
 
 class AndroidInstalledAppsProviderTest {
@@ -197,11 +196,20 @@ class AndroidInstalledAppsProviderTest {
         assertEquals(3, apps.size)
     }
 
-    @Test fun excessiveInventoryFailsWithoutSilentlyHidingInstalledApps() {
-        val provider = AndroidInstalledAppsProvider("app.netpilot.android") {
-            (0..512).map { AndroidLauncherEntry("org.browser.app$it", "App $it") }
+    @Test fun largeInventoryCapsIdentifiersBeforeLoadingLabels() {
+        var labels = 0
+        val provider = AndroidInstalledAppsProvider("fixture.self") {
+            (520 downTo 0).map {
+                val name = "org.browser.app" + it.toString().padStart(3, '0')
+                AndroidLauncherEntry(name, null) { labels++; name }
+            }
         }
-        assertThrows(IllegalStateException::class.java) { provider.listInstalledApps() }
+        val apps = provider.listInstalledApps().appsList
+        assertEquals(512, labels)
+        assertEquals(512, apps.size)
+        assertEquals("org.browser.app000", apps.first().packageName)
+        assertEquals("org.browser.app511", apps.last().packageName)
+        assertEquals(apps.map { it.packageName }.toSet(), provider.installedAppKinds().keys)
     }
 
     @Test fun appKindsUseTheSameFilteredInventoryAsTheScopeEditor() {

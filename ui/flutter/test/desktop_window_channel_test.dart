@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:crypto/crypto.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -324,6 +325,36 @@ void main() {
     ]) {
       expect(await parseDesktopLaunchHandoff(arg), isNull);
     }
+  });
+
+  testWidgets(
+      'picker and open-file handoff stage identical BOM bytes and SHA-256',
+      (tester) async {
+    final navigator = GlobalKey<NavigatorState>();
+    await tester.pumpWidget(AppStringsScope(
+        language: AppLanguage.en,
+        onLanguageChanged: (_) {},
+        child: MaterialApp(navigatorKey: navigator, home: const SizedBox())));
+    await tester.runAsync(() async {
+      final dir = await Directory.systemTemp.createTemp('netpilot-bom-');
+      try {
+        final file = File.fromUri(dir.uri.resolve('bom.yaml'));
+        final bytes = utf8.encode('\ufeffproxies: []\r\n# 中文\n');
+        await file.writeAsBytes(bytes);
+        final picked = await DesktopFileDialogs(navigator,
+            choosePath: (_) async =>
+                (path: file.path, allowOverwrite: false)).pick();
+        final opened =
+            await parseDesktopLaunchHandoff(file.path) as AndroidYamlHandoff;
+        for (final text in [picked!.content, opened.content]) {
+          final staged = utf8.encode(text);
+          expect(staged, bytes);
+          expect(sha256.convert(staged), sha256.convert(bytes));
+        }
+      } finally {
+        await dir.delete(recursive: true);
+      }
+    });
   });
 
   test('local YAML uses a regular file, strict UTF-8 and the Core byte limit',

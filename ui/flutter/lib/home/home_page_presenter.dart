@@ -151,6 +151,7 @@ class HomePagePresenter {
     BuildContext context, {
     ProfileCreationSource? creationSource,
     ProfileSubscriptionReview? subscriptionUpdate,
+    ProfileView? notificationProfile,
     ({String url, String? name})? initialSubscription,
   }) async {
     final client = controller.dailyUseClient;
@@ -159,11 +160,13 @@ class HomePagePresenter {
     if (client == null ||
         latest.profileEditor.hasUnsavedChanges ||
         (!prefilled &&
+            notificationProfile == null &&
             (latest.operation.busy || latest.tunnelMutationBlocked))) {
       return;
     }
     if (subscriptionUpdate != null &&
-        subscriptionUpdate.source.profileId != latest.workspace.profile?.id) {
+        subscriptionUpdate.source.profileId !=
+            (notificationProfile ?? latest.workspace.profile)?.id) {
       return;
     }
     if (!prefilled && creationSource != null && !controller.canChangeProfiles) {
@@ -201,11 +204,14 @@ class HomePagePresenter {
                 localOperationInProgress: localOperationInProgress,
                 compact: compact);
           },
-          profile: controller.state.workspace.profile,
+          profile: notificationProfile ?? controller.state.workspace.profile,
           pickFile: controller.pickProfileBackupFile,
           releaseContent: controller.releaseProfileBackupContent,
           exportBackup: controller.exportProfileBackup,
-          readSavedYaml: controller.canExportProfileYaml
+          readSavedYaml: controller.canExportProfileYaml &&
+                  (notificationProfile == null ||
+                      notificationProfile.id ==
+                          controller.state.workspace.profile?.id)
               ? controller.readSavedProfileYaml
               : null,
           onSaved: controller.synchronizeProfileMaintenanceCommit,

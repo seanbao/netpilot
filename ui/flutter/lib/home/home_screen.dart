@@ -201,6 +201,27 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     _clearActivitySelection();
     _controller.selectDestination(HomeRoute.advancedProfiles);
     final dialogs = _dialogs(context);
+    if (handoff case AndroidSubscriptionReviewHandoff(:final source)) {
+      try {
+        final profile = await _controller.subscriptionReviewProfile(source);
+        if (!mounted || !_currentLaunch(id)) return;
+        if (profile == null) {
+          _showLaunchMessage(
+              t.isZh ? '此订阅提醒已失效。' : 'This subscription alert is out of date.');
+          return;
+        }
+        unawaited(HomePagePresenter(controller: _controller, dialogs: dialogs)
+            .openProfileMaintenance(context,
+                notificationProfile: profile,
+                subscriptionUpdate: (
+              source: source,
+              requireAvailableUpdate: true
+            )));
+      } catch (_) {
+        if (_currentLaunch(id)) _showLaunchMessage(t.profileCatalogFailed);
+      }
+      return;
+    }
     if (handoff case AndroidSubscriptionHandoff(:final url, :final name)) {
       if (_controller.dailyUseClient == null) {
         _showLaunchMessage(t.profileCatalogFailed);

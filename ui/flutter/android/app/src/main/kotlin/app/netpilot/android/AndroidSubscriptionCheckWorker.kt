@@ -57,7 +57,7 @@ internal fun ensureAndroidSubscriptionCheckSchedule(context: Context) {
 internal class AndroidSubscriptionUpdateNotifications(private val context: Context) {
     private val manager get() = requireNotNull(context.getSystemService(NotificationManager::class.java))
 
-    fun show(profileId: String): Boolean {
+    fun show(owner: AndroidSubscriptionCheckOwner): Boolean {
         if (!manager.areNotificationsEnabled()) return false
         if (Build.VERSION.SDK_INT >= 33 &&
             context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return false
@@ -70,12 +70,16 @@ internal class AndroidSubscriptionUpdateNotifications(private val context: Conte
             @Suppress("DEPRECATION")
             Notification.Builder(context)
         }
-        val open = PendingIntent.getActivity(context, NOTIFICATION_ID,
-            Intent(context, MainActivity::class.java).setAction(launchAction)
+        val review = AndroidLaunchHandoff.SubscriptionReview(owner.profileId, owner.sourceId, owner.urlSha256)
+        val open = PendingIntent.getActivity(context, review.intentKey.hashCode(),
+            Intent(context, MainActivity::class.java).setAction(AndroidLaunchHandoffParser.SUBSCRIPTION_REVIEW)
+                .setData(android.net.Uri.parse(review.intentKey))
+                .putExtra("profileId", review.profileId).putExtra("sourceId", review.sourceId)
+                .putExtra("urlSha256", review.urlSha256)
                 .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         return runCatching {
-            manager.notify(tag(profileId), NOTIFICATION_ID, builder
+            manager.notify(tag(owner.profileId), NOTIFICATION_ID, builder
                 .setSmallIcon(smallIcon)
                 .setContentTitle(context.getString(R.string.subscription_update_title))
                 .setContentText(context.getString(R.string.subscription_update_body))
@@ -93,7 +97,6 @@ internal class AndroidSubscriptionUpdateNotifications(private val context: Conte
     private fun tag(profileId: String) = subscriptionSHA256(profileId.toByteArray(Charsets.UTF_8))
 
     companion object {
-        val launchAction = AndroidLaunchHandoff.Shortcut.PROFILES.action
         val smallIcon = R.drawable.ic_quick_settings_netpilot
         private const val CHANNEL_ID = "netpilot.subscription.updates"
         private const val NOTIFICATION_ID = 228

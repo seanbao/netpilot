@@ -6,6 +6,7 @@ import (
 	"errors"
 	"reflect"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -245,5 +246,88 @@ func TestProfileLifecyclePersistedHistoryRejectsCorruptionAndEnforcesExactBudget
 	after, err := json.Marshal(budget)
 	if err != nil || string(before) != string(after) {
 		t.Fatal("history at the exact byte budget was unnecessarily evicted")
+	}
+}
+
+func TestBackupExportSingleEncodingAndRevisionInvalidation(t *testing.T) {
+	service := New()
+	profile := newLifecycleProfile(t, service, "proxies: []\n# "+strings.Repeat("export", 20000))
+	store := service.stateStore()
+	req := model.GetProfileRevisionRequest{ProfileID: profile.ID, ExpectedConfigurationRevision: lifecycleForTest(t, service, profile.ID).ConfigurationRevision, MaxChunkBytes: 4096}
+	var encodes atomic.Int32
+	encode := func(b portableProfileBackup) ([]byte, error) {
+		encodes.Add(1)
+		return encodePortableProfileBackup(b)
+	}
+	// Concurrent first readers share the same immutable export.
+	errCh := make(chan error, 8)
+	for i := 0; i < cap(errCh); i++ {
+		go func() {
+			chunk, err := store.getProfileRevision(t.Context(), req, encode)
+			if err == nil {
+				chunk.Chunk[0] = '!'
+			}
+			errCh <- err
+		}()
+	}
+	for i := 0; i < cap(errCh); i++ {
+		if err := <-errCh; err != nil {
+			t.Fatal(err)
+		}
+	}
+	var body []byte
+	for {
+		req.OffsetBytes = uint64(len(body))
+		chunk, err := store.getProfileRevision(t.Context(), req, encode)
+		if err != nil {
+			t.Fatal(err)
+		}
+		body = append(body, chunk.Chunk...)
+		if chunk.Complete {
+			if chunk.BackupDescriptor != profileContentDescriptor(string(body)) {
+				t.Fatal("chunk digest changed")
+			}
+			break
+		}
+	}
+	if encodes.Load() != 1 {
+		t.Fatalf("encoded %d times", encodes.Load())
+	}
+	// An unrelated commit leaves the configuration fence equal but changes the export epoch.
+	newLifecycleProfile(t, service, "proxies: []\n# other")
+	if store.profileExport != nil {
+		t.Fatal("committed version retained the old export")
+	}
+	req.OffsetBytes = 0
+	if _, err := store.getProfileRevision(t.Context(), req, encode); err != nil || encodes.Load() != 2 {
+		t.Fatal(encodes.Load(), err)
+	}
+}
+
+func TestBackupExportCommitDuringEncodingRejectsPublication(t *testing.T) {
+	service := New()
+	profile := newLifecycleProfile(t, service, "proxies: []\n")
+	store := service.stateStore()
+	req := model.GetProfileRevisionRequest{ProfileID: profile.ID, ExpectedConfigurationRevision: lifecycleForTest(t, service, profile.ID).ConfigurationRevision, MaxChunkBytes: 32}
+	entered, release := make(chan struct{}), make(chan struct{})
+	result := make(chan error, 1)
+	go func() {
+		_, err := store.getProfileRevision(t.Context(), req, func(b portableProfileBackup) ([]byte, error) {
+			close(entered)
+			<-release
+			return encodePortableProfileBackup(b)
+		})
+		result <- err
+	}()
+	<-entered
+	if !store.mu.TryLock() {
+		close(release)
+		t.Fatal("store locked during export encoding")
+	}
+	store.mu.Unlock()
+	newLifecycleProfile(t, service, "proxies: []\n# different")
+	close(release)
+	if err := <-result; !errors.Is(err, ErrProfileConfigurationChanged) || store.profileExport != nil {
+		t.Fatal(err)
 	}
 }
