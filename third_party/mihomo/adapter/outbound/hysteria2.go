@@ -34,6 +34,9 @@ type Hysteria2 struct {
 
 	option *Hysteria2Option
 	client *hysteria2.Client
+	// The client's session/authentication mutex is shared by TCP and UDP.
+	// Queue outside it so a cancelled allocation can leave immediately.
+	openStream chan struct{}
 }
 
 type Hysteria2Option struct {
@@ -87,6 +90,12 @@ type Hysteria2RealmOption struct {
 }
 
 func (h *Hysteria2) DialContext(ctx context.Context, metadata *C.Metadata) (_ C.Conn, err error) {
+	select {
+	case h.openStream <- struct{}{}:
+		defer func() { <-h.openStream }()
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
 	c, err := h.client.DialConn(ctx, M.ParseSocksaddrHostPort(metadata.String(), metadata.DstPort))
 	if err != nil {
 		return nil, err
@@ -97,6 +106,12 @@ func (h *Hysteria2) DialContext(ctx context.Context, metadata *C.Metadata) (_ C.
 func (h *Hysteria2) ListenPacketContext(ctx context.Context, metadata *C.Metadata) (_ C.PacketConn, err error) {
 	if err = h.ResolveUDP(ctx, metadata); err != nil {
 		return nil, err
+	}
+	select {
+	case h.openStream <- struct{}{}:
+		defer func() { <-h.openStream }()
+	case <-ctx.Done():
+		return nil, ctx.Err()
 	}
 	pc, err := h.client.ListenPacket(ctx)
 	if err != nil {
@@ -126,6 +141,7 @@ func (h *Hysteria2) ProxyInfo() C.ProxyInfo {
 func NewHysteria2(option Hysteria2Option) (*Hysteria2, error) {
 	addr := net.JoinHostPort(option.Server, strconv.Itoa(option.Port))
 	outbound := &Hysteria2{
+		openStream: make(chan struct{}, 1),
 		Base: NewBase(BaseOption{
 			Name:         option.Name,
 			Addr:         addr,

@@ -500,6 +500,9 @@ func TestScopedEvidenceExpiryWaitRechecksWallClockAfterRollback(t *testing.T) {
 }
 
 func testScopedCatalogNaturalTargetExpiry(t *testing.T) {
+	if runScopedFixtureInChild(t, nil) {
+		return
+	}
 	drainScopedTCPQueueForTest()
 	f, socks, planning := scopedSocketFixture(t)
 	old, learner := scopedMigrationInstall(t, f, planning, nil, 47003)
@@ -539,9 +542,8 @@ func testScopedCatalogNaturalTargetExpiry(t *testing.T) {
 	}
 	original := readCache()
 	originalCompleted := completed(original)
-	if len(originalCompleted) != 1 || originalCompleted[0].Summary.State != routing.TargetEvidenceAvailable ||
-		originalCompleted[0].Summary.ValidUntilUnixMS != health.ValidUntilUnixMS {
-		t.Fatal("real bidirectional winner and Rank do not share the original fact deadline", originalCompleted, health)
+	if len(originalCompleted) != 1 || originalCompleted[0].Summary.State != routing.TargetEvidenceAvailable || len(originalCompleted[0].Events) != 1 {
+		t.Fatal("expected the winning flow's single bidirectional success", originalCompleted)
 	}
 	// This fixture uses the real default health/flow policy. EOF may be capped
 	// by its original transport-open window; it cannot gain observed+TTL anew.
@@ -560,16 +562,25 @@ func testScopedCatalogNaturalTargetExpiry(t *testing.T) {
 	if openedAt <= 0 {
 		t.Fatal("original native transport-open custody missing")
 	}
-	for _, event := range originalCompleted[0].Events {
-		until := min(openedAt+ttl, event.ObservedAtUnixMS+ttl)
-		if query.Target.DNSValidUntilUnixMS != 0 {
-			until = min(until, query.Target.DNSValidUntilUnixMS)
-		}
-		if event.Source != routing.TargetEvidencePassive || event.Outcome != routing.TargetEvidenceSuccess || event.ValidUntilUnixMS != until {
-			t.Fatal("completed fact did not retain its original policy/flow/DNS deadline", event, until)
-		}
+	event := originalCompleted[0].Events[0]
+	failed := rows[0].Facts()
+	if failed.Kind != "adapter_error" || failed.ErrorKind != "connection_refused" {
+		t.Fatal("missing the original candidate's refusal", failed.Kind, failed.ErrorKind)
 	}
-	deadline := health.ValidUntilUnixMS
+	winnerUntil := min(openedAt, event.ObservedAtUnixMS) + ttl
+	failureUntil := failed.ObservedAtUnixMS + ttl
+	if dnsUntil := query.Target.DNSValidUntilUnixMS; dnsUntil != 0 {
+		winnerUntil, failureUntil = min(winnerUntil, dnsUntil), min(failureUntil, dnsUntil)
+	}
+	if event.Source != routing.TargetEvidencePassive || event.Outcome != routing.TargetEvidenceSuccess ||
+		event.ValidUntilUnixMS != winnerUntil || originalCompleted[0].Summary.ValidUntilUnixMS != winnerUntil {
+		t.Fatal("completed fact did not retain its original policy/flow/DNS deadline", originalCompleted[0], winnerUntil)
+	}
+	// Rank must refresh when either fact expires. The other fact keeps its own deadline.
+	if len(health.Health) != 2 || health.ValidUntilUnixMS != min(failureUntil, winnerUntil) {
+		t.Fatal("mixed health did not expire at its first evidence transition", health, failureUntil, winnerUntil)
+	}
+	deadline := max(failureUntil, winnerUntil)
 	if query.Target.DNSValidUntilUnixMS != 0 && query.Target.DNSValidUntilUnixMS <= deadline+10_000 {
 		t.Fatal("DNS would expire with the target fact, masking independent target expiry", query.Target)
 	}
@@ -629,7 +640,7 @@ func testScopedCatalogNaturalTargetExpiry(t *testing.T) {
 	}
 	// Keep the full original ~300s policy lifetime. Only near its actual end
 	// acquire a fresh real 30s cohort, so target expiry cannot be lease expiry.
-	waitUntil(deadline - 10_000)
+	waitUntil(health.ValidUntilUnixMS - 10_000)
 	if old.Current() || rows[0].Lease().Current() || !reflect.DeepEqual(old.private.core.Binding(), oldBinding) {
 		t.Fatal("waiting renewed the expired original allocation lease")
 	}
@@ -655,7 +666,7 @@ func testScopedCatalogNaturalTargetExpiry(t *testing.T) {
 			t.Fatal("old dial/allocation witness revived on reissue")
 		}
 	}
-	if fresh, ok := nextLearner.Read(session.lease, query, time.Now().UnixMilli()); !ok || fresh.ValidUntilUnixMS != deadline ||
+	if fresh, ok := nextLearner.Read(session.lease, query, time.Now().UnixMilli()); !ok || fresh.ValidUntilUnixMS != health.ValidUntilUnixMS ||
 		fresh.ObservedAtUnixMS != health.ObservedAtUnixMS || !reflect.DeepEqual(fresh.Health, health.Health) {
 		t.Fatal("same-source renewal changed original sample expiry", fresh, ok)
 	}

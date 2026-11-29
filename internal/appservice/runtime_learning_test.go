@@ -153,8 +153,8 @@ func TestManualOrderSwitchesAfterConfirmedFailures(t *testing.T) {
 		t.Fatal("unknown lazy connection switched manual original")
 	}
 	f.sample(t, 0, "manual-refused-1", "adapter_error", 12)
-	if f.selected(t) != paths[0] {
-		t.Fatal("one failure skipped confirmation threshold")
+	if f.selected(t) != paths[1] {
+		t.Fatal("the first confirmed refusal did not demote the original")
 	}
 	f.sample(t, 0, "manual-refused-2", "adapter_error", 12)
 	if f.selected(t) != paths[1] {
@@ -192,8 +192,8 @@ func TestConfirmedFailureClearsStaleDecisionCache(t *testing.T) {
 	f.adopt(t, r, ticket, 0)
 	original := ticket.private.store.priors[ticket.private.key]
 	f.sample(t, 0, "stale-failure-1", "adapter_error", 12)
-	if f.selected(t) != paths[0] {
-		t.Fatal("unconfirmed failure erased actual prior")
+	if f.selected(t) != paths[1] {
+		t.Fatal("stale adoption displaced the untried alternate after a refusal")
 	}
 	f.sample(t, 0, "stale-failure-2", "adapter_error", 12)
 	next, _ := f.prepare(t)

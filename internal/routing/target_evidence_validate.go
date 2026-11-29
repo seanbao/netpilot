@@ -159,6 +159,9 @@ func validateTargetObservation(snapshot TargetEvidenceSnapshot, event TargetObse
 		}
 	case TargetEvidenceFailure:
 		allowed := validTargetFailureCode(event.Key.Level, event.FailureCode)
+		if event.FailureCode == TargetFailureZeroDownloadStall {
+			allowed = allowed && event.Key.Target.Protocol == TargetTCP && event.Source == TargetEvidencePassive
+		}
 		if event.FailureCode == TargetFailureQUICInitialTimeout {
 			allowed = event.Key.Level == TargetEvidenceDial && event.Key.Target.Protocol == TargetUDP &&
 				event.TargetEpoch == 0 && event.Source == TargetEvidencePassive && event.LatencyMS == 0
@@ -262,6 +265,8 @@ func validTargetFailureCode(level TargetEvidenceLevel, code string) bool {
 		return code == "no_records" || code == "dns_timeout" || code == "dns_error" || code == "mapping_expired" || code == "mapping_conflict"
 	case TargetEvidenceDial:
 		return code == "dial_refused" || code == "dial_timeout" || code == "dial_error" || code == "proxy_connect_rejected"
+	case TargetEvidenceBidirectional:
+		return code == TargetFailureZeroDownloadStall
 	case TargetEvidenceTLS:
 		return code == "tls_handshake" || code == "tls_identity" || code == "tls_timeout"
 	case TargetEvidenceHTTP:
@@ -269,8 +274,6 @@ func validTargetFailureCode(level TargetEvidenceLevel, code string) bool {
 	case TargetEvidenceApplication:
 		return code == "application_failure"
 	default:
-		// Missing downstream bytes, orderly close and cancellation are not
-		// proof of an unavailable target or a failed application request.
 		return false
 	}
 }

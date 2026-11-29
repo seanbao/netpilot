@@ -75,8 +75,8 @@ func TestEnhancementTargetLearningColdFailuresAndHotReuseUseExistingRank(t *test
 		t.Fatal("cold metadata became evidence")
 	}
 	enhancementLearningIngest(t, l, lease, q, clock, "native:1", q.Candidates[0].Identity, "adapter_error", "connection_refused")
-	if _, ok := l.Read(lease, q, clock.Load()); ok {
-		t.Fatal("one failure skipped reducer's two-failure threshold")
+	if one, ok := l.Read(lease, q, clock.Load()); !ok || len(one.Health) != 1 || one.Health[0].Health.State != routing.PathHealthDegraded || one.Health[0].Health.CircuitOpenUntilUnixMS != 0 {
+		t.Fatal("one failure should change preference before the circuit opens", one)
 	}
 	enhancementLearningIngest(t, l, lease, q, clock, "native:2", q.Candidates[0].Identity, "adapter_error", "connection_refused")
 	health, ok := l.Read(lease, q, clock.Load())
@@ -134,6 +134,83 @@ func TestEnhancementTargetLearningDurableFlushDoesNotSilentlyRewriteCallerCatalo
 	request.ExpectedStateVersion = fresh.StateVersion // explicit caller refresh
 	if _, err := svc.AdmitRuntimeRouteCatalog(context.Background(), request, reader); err != nil {
 		t.Fatal("explicit complete current-source revalidation failed after CAS refresh", err)
+	}
+}
+
+func TestEnhancementTargetLearningOneTCPFailureChangesNextSelection(t *testing.T) {
+	for _, tc := range []struct {
+		name, kind, errorKind, code string
+		elapsed                     int64
+		level                       routing.TargetEvidenceLevel
+		confidence                  uint16
+	}{
+		{"refused", "adapter_error", "connection_refused", "dial_refused", 10, routing.TargetEvidenceDial, 10000},
+		{"rejected", "adapter_error", "proxy_connect_rejected", "proxy_connect_rejected", 10, routing.TargetEvidenceDial, 10000},
+		{"timeout", "adapter_error", "dial_timeout", "dial_timeout", 2000, routing.TargetEvidenceDial, 10000},
+		{"hello_stream_failure", "adapter_error", "hello_transport_error", "dial_error", 10, routing.TargetEvidenceDial, 10000},
+		{"terminal_stall", "transport_closed", "", routing.TargetFailureZeroDownloadStall, 5000, routing.TargetEvidenceBidirectional, 8500},
+		{"quick_cancel", "transport_closed", "", "", 250, routing.TargetEvidenceBidirectional, 0},
+		{"below_threshold", "transport_closed", "", "", 4999, routing.TargetEvidenceBidirectional, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, l, lease, q, _, clock := enhancementLearningFixture(t)
+			a, b := q.Candidates[0].Identity, q.Candidates[1].Identity
+			ranker, err := routing.PrepareScopedNativeRank(l.private.profile, l.private.generation, l.private.collection.Planning().Behavior, q.Candidates)
+			if err != nil {
+				t.Fatal(err)
+			}
+			start := clock.Load()
+			input := routing.ScopedNativeRankInput{NowUnixMS: start, ValidUntilUnixMS: lease.Binding().ValidUntilUnixMS, Network: l.private.network,
+				MatchKey: routing.RouteMatchKey{Kind: "MATCH"}, ColdOriginalIdentity: a}
+			cold, err := ranker.Rank(input)
+			if err != nil || cold.OrderedCandidateIdentities[0] != a {
+				t.Fatal("cold original", cold, err)
+			}
+			now := clock.Add(tc.elapsed)
+			facts := RuntimeEnhancementTargetOutcome{Query: q, CandidateIdentity: a, AttemptID: "native:one", Kind: tc.kind, ErrorKind: tc.errorKind,
+				StartedAtUnixMS: start, ObservedAtUnixMS: now, ElapsedMS: tc.elapsed}
+			if tc.kind == "transport_closed" {
+				facts.UploadBytes = 64
+			}
+			r, err := l.Ingest(context.Background(), []RuntimeEnhancementTargetOutcomeWitness{&enhancementLearningTestWitness{lease: lease, current: true, facts: facts}})
+			if err != nil || r.Accepted != 1 {
+				t.Fatal("first attempt", r, err)
+			}
+			wantOutcome := routing.TargetEvidenceFailure
+			if tc.code == "" {
+				wantOutcome = routing.TargetEvidenceUnknown
+			}
+			var rows int
+			for _, e := range l.private.cache.view.Load().entries {
+				for _, record := range e.snapshot.Records {
+					for _, event := range record.Events {
+						rows++
+						if event.Key.Level != tc.level || event.FailureCode != tc.code || event.ConfidenceBPS != tc.confidence || event.Outcome != wantOutcome {
+							t.Fatalf("outcome %+v", event)
+						}
+					}
+				}
+			}
+			health, ok := l.Read(lease, q, now)
+			if rows != 1 || ok != (tc.code != "") {
+				t.Fatal("rank evidence", rows, health, ok)
+			}
+			input.NowUnixMS = now
+			want := a
+			if ok {
+				input.PreviousRoutePlan = &cold.Plan
+				want, input.ColdOriginalIdentity = b, ""
+				input.Health, input.HealthObservedAtUnixMS, input.HealthValidUntilUnixMS = health.Health, health.ObservedAtUnixMS, health.ValidUntilUnixMS
+			}
+			next, err := ranker.Rank(input)
+			if err != nil || len(next.OrderedCandidateIdentities) != 2 || next.OrderedCandidateIdentities[0] != want {
+				t.Fatal("next connection", next, err)
+			}
+			q.Target.Identity.Value = "sibling.example"
+			if _, ok := l.Read(lease, q, now); ok {
+				t.Fatal("sibling inherited target evidence")
+			}
+		})
 	}
 }
 
@@ -212,6 +289,24 @@ func TestEnhancementTargetLearningControlErrorsAndNormalCloseNeverBusinessFailur
 	cancel()
 	if _, err := l.Ingest(ctx, nil); err == nil {
 		t.Fatal("cancelled ingestion accepted")
+	}
+}
+
+func TestInconclusiveCloseCannotRefreshAnOlderSuccessOverFreshTimeout(t *testing.T) {
+	_, l, lease, q, _, clock := enhancementLearningFixture(t)
+	original := q.Candidates[0].Identity
+	enhancementLearningIngest(t, l, lease, q, clock, "old-success", original, "two_way", "")
+	enhancementLearningIngest(t, l, lease, q, clock, "new-failure", original, "adapter_error", "dial_timeout")
+	failedAt := clock.Load()
+	enhancementLearningIngest(t, l, lease, q, clock, "neutral", original, "transport_closed", "")
+	health, ok := l.Read(lease, q, clock.Load())
+	if !ok || len(health.Health) != 1 || health.Health[0].Health.State != routing.PathHealthDegraded || health.Health[0].Health.LastObservedUnixMS != failedAt {
+		t.Fatal("neutral close hid the more recent definite failure", health)
+	}
+	enhancementLearningIngest(t, l, lease, q, clock, "recovery", original, "two_way", "")
+	health, ok = l.Read(lease, q, clock.Load())
+	if !ok || len(health.Health) != 1 || health.Health[0].Health.State != routing.PathHealthHealthy {
+		t.Fatal("fresh recovery did not restore path", health)
 	}
 }
 

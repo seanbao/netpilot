@@ -19,6 +19,7 @@ import (
 	C "github.com/metacubex/mihomo/constant"
 	"github.com/metacubex/mihomo/tunnel"
 	"github.com/seanbao/netpilot/internal/appservice"
+	"github.com/seanbao/netpilot/internal/routing"
 )
 
 func drainScopedTCPQueueForTest() {
@@ -108,8 +109,15 @@ func TestScopedEnhancementRealTCPOutcomesColdFallbackThenHotReuse(t *testing.T) 
 			if err != nil || result.Accepted != 3 || result.Ignored != 0 {
 				t.Fatal("real current native evidence not admitted", err, result)
 			}
-			if health, ok := learner.Read(witnesses[0].Lease(), refused.Query, time.Now().UnixMilli()); !ok || len(health.Health) == 0 || health.Health[0].Identity != returned.CandidateIdentity {
-				t.Fatal("actual scoped health missing", ok, health)
+			health, ok := learner.Read(witnesses[0].Lease(), refused.Query, time.Now().UnixMilli())
+			byCandidate := make(map[string]routing.PathHealth)
+			for _, row := range health.Health {
+				byCandidate[row.Identity] = row.Health
+			}
+			failed, winner := byCandidate[refused.CandidateIdentity], byCandidate[transferred.CandidateIdentity]
+			if !ok || len(health.Health) != 2 || failed.State != routing.PathHealthDegraded || failed.ConsecutiveFailures != 1 ||
+				failed.CircuitOpenUntilUnixMS != 0 || winner.State != routing.PathHealthHealthy || winner.EvidenceCount != 1 {
+				t.Fatal("expected one refusal and one bidirectional success on their respective candidates", health)
 			}
 			body, _, err = scopedTCPExchange(t, "scope.example")
 			if err != nil || sha256.Sum256(body) != sha256.Sum256(socks.body) || socks.tcpConnects.Load() != 2 {
@@ -756,23 +764,9 @@ func TestScopedEnhancementTCPInternalBlackholeBudgetFallsBackBeforeBusiness(t *t
 	}
 	f := newEnhancementGrantNativeFixtureWithYAML(t, strings.Join(lines, "\n"))
 	planning := scopedEnhancementDNSPlanning(t, f)
-	lease := scopedEnhancementIssue(t, f, scopedSocketReview(t, f, false, true), 46703)
-	oldStatus := tunnel.Status()
-	tunnel.OnInnerLoading()
-	tunnel.SetRouteResolutionSelector(selectInstalledRoutePlan)
-	t.Cleanup(func() {
-		tunnel.ClearRouteResolutionSelector()
-		if oldStatus == tunnel.Running {
-			tunnel.OnRunning()
-		} else if oldStatus == tunnel.Inner {
-			tunnel.OnInnerLoading()
-		} else {
-			tunnel.OnSuspend()
-		}
-	})
-	if err := InstallScopedEnhancementExecution(context.Background(), lease, planning); err != nil {
-		t.Fatal(err)
-	}
+	_ = scopedEnhancementIssue(t, f, scopedSocketReview(t, f, false, true), 46703)
+	scopedMigrationIngress(t)
+	_, learner := scopedMigrationRefresh(t, f, planning, nil)
 	started := time.Now()
 	body, _, err := scopedTCPExchange(t, "scope.example")
 	if err != nil || sha256.Sum256(body) != sha256.Sum256(socks.body) || socks.tcpConnects.Load() != 1 || time.Since(started) < tunnel.RouteScopedTCPAttemptBudget || time.Since(started) > tunnel.RouteScopedTCPOverallBudget {
@@ -787,11 +781,24 @@ func TestScopedEnhancementTCPInternalBlackholeBudgetFallsBackBeforeBusiness(t *t
 	if len(events) != 3 {
 		t.Fatal("actual blackhole/return/close facts missing", len(events))
 	}
-	for _, w := range events {
-		f := w.Facts()
-		if f.Kind == "adapter_error" && f.ErrorKind != "dial_error" {
-			t.Fatal("internal wait timeout became hard target negative", f)
-		}
+	failed, winner := events[0].Facts(), events[2].Facts()
+	if failed.Kind != "adapter_error" || failed.ErrorKind != "dial_timeout" || failed.CandidateIdentity != failed.Query.OriginalCandidateIdentity ||
+		failed.UploadBytes != 0 || failed.DownloadBytes != 0 || winner.Kind != "transport_closed" || winner.CandidateIdentity == failed.CandidateIdentity {
+		t.Fatal("expected the original pre-business timeout followed by the alternate's completed flow", failed, winner)
+	}
+	// Withhold the successful flow so only the original timeout can affect the next selection.
+	if result, err := learner.Ingest(t.Context(), events[:1]); err != nil || result.Accepted != 1 {
+		t.Fatal("original timeout was not accepted", result, err)
+	}
+	health, ok := learner.Read(events[0].Lease(), failed.Query, time.Now().UnixMilli())
+	if !ok || len(health.Health) != 1 || health.Health[0].Identity != failed.CandidateIdentity ||
+		health.Health[0].Health.State != routing.PathHealthDegraded || health.Health[0].Health.ConsecutiveFailures != 1 || health.Health[0].Health.CircuitOpenUntilUnixMS != 0 {
+		t.Fatal("single timeout did not demote the original candidate", health)
+	}
+	hot, _ := scopedMigrationBody(t, socks, "scope.example", 80, 2)
+	if hot[0].Facts().CandidateIdentity != winner.CandidateIdentity || hot[0].Facts().Kind != "adapter_return" ||
+		socks.tcpConnects.Load() != 2 || socks.httpRequests.Load() != 2 {
+		t.Fatal("next independent request did not go straight to the alternate")
 	}
 }
 

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"syscall"
 	"testing"
 
@@ -19,40 +20,44 @@ func TestScopedTCPErrorKindRequiresTypedCONNECTAndKeepsCancellationUnknown(t *te
 			if code == 403 || code == 502 || code == 503 || code == 504 {
 				want = "proxy_connect_rejected"
 			}
-			if got := routeScopedTCPErrorKind(typed, false); got != want {
+			if got := routeScopedTCPErrorKind(typed); got != want {
 				t.Fatalf("typed%d got%s want%s", code, got, want)
 			}
-			if got := routeScopedTCPErrorKind(errors.New(typed.Error()), false); got != "dial_error" {
+			if got := routeScopedTCPErrorKind(errors.New(typed.Error())); got != "dial_error" {
 				t.Fatal("display text minted confirmed failure", got)
 			}
-			for _, ctxErr := range []error{context.Canceled, context.DeadlineExceeded} {
-				if got := routeScopedTCPErrorKind(errors.Join(ctxErr, typed), false); got != "dial_error" {
-					t.Fatal("caller control state learned target failure", got)
+			for ctxErr, expected := range map[error]string{context.Canceled: "cancelled", context.DeadlineExceeded: "dial_timeout"} {
+				if got := routeScopedTCPErrorKind(errors.Join(ctxErr, typed)); got != expected {
+					t.Fatal("incorrect control classification", got)
 				}
 			}
 		})
 	}
-	if got := routeScopedTCPErrorKind(errors.Join(context.Canceled, syscall.ECONNREFUSED), false); got != "dial_error" {
+	if got := routeScopedTCPErrorKind(errors.Join(context.Canceled, syscall.ECONNREFUSED)); got != "cancelled" {
 		t.Fatal("cancellation joined with refusal learned failure", got)
 	}
-	if got := routeScopedTCPErrorKind(fmt.Errorf("socket: %w", syscall.ECONNREFUSED), false); got != "connection_refused" {
+	if got := routeScopedTCPErrorKind(fmt.Errorf("socket: %w", syscall.ECONNREFUSED)); got != "connection_refused" {
 		t.Fatal("genuine refusal lost", got)
 	}
-	if got := routeScopedTCPErrorKind(nil, false); got != "" {
+	for _, err := range []error{os.ErrDeadlineExceeded, errRouteScopedTCPAttemptBudget, context.DeadlineExceeded} {
+		if got := routeScopedTCPErrorKind(fmt.Errorf("attempt: %w", err)); got != "dial_timeout" {
+			t.Fatalf("%v classified as %q", err, got)
+		}
+	}
+	if got := routeScopedTCPErrorKind(nil); got != "" {
 		t.Fatal("success invented error", got)
 	}
 }
 
 func TestScopedTCPSocksReplyRequiresAnActualRefusal(t *testing.T) {
 	refused := fmt.Errorf("adapter: %w", socks5.ErrConnectionRefused)
-	if got := routeScopedTCPErrorKind(refused, false); got != "proxy_connect_rejected" {
+	if got := routeScopedTCPErrorKind(refused); got != "proxy_connect_rejected" {
 		t.Fatalf("SOCKS5 refusal reported %q", got)
 	}
 	for _, err := range []error{
 		errors.New(refused.Error()), socks5.ErrConnectionNotAllowed, socks5.ErrAuth,
-		errors.Join(context.Canceled, refused), errors.Join(context.DeadlineExceeded, refused),
 	} {
-		if got := routeScopedTCPErrorKind(err, false); got != "dial_error" {
+		if got := routeScopedTCPErrorKind(err); got != "dial_error" {
 			t.Errorf("%v reported %q", err, got)
 		}
 	}

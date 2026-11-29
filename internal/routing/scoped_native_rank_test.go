@@ -201,6 +201,39 @@ func TestScopedNativeRankRejectsForeignOrAmbiguousProjection(t *testing.T) {
 	}
 }
 
+func TestScopedNativeRankKeepsRecentlyFailedPathAsSerialFallback(t *testing.T) {
+	ranker, input := scopedNativeRankFixture(t)
+	const a, b = "actual-A/duplicate-name-instance-1", "actual-B/duplicate-name-instance-2"
+	input.ColdOriginalIdentity = a
+	first, err := ranker.Rank(input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	input.PreviousRoutePlan, input.ColdOriginalIdentity = &first.Plan, ""
+	input.HealthObservedAtUnixMS, input.HealthValidUntilUnixMS = input.NowUnixMS-1, input.NowUnixMS+200
+	degraded := PathHealth{State: PathHealthDegraded, ConsecutiveFailures: 1, ContextID: input.Network.OpaqueID, LastObservedUnixMS: input.HealthObservedAtUnixMS}
+	healthy := healthyPath(9000, 50, 60, 1000000)
+	healthy.ContextID, healthy.LastObservedUnixMS = input.Network.OpaqueID, input.HealthObservedAtUnixMS
+	for _, other := range []*PathHealth{nil, &healthy} {
+		input.Health = []ScopedNativeRankHealth{{Identity: a, Health: degraded}}
+		if other != nil {
+			input.Health = append(input.Health, ScopedNativeRankHealth{Identity: b, Health: *other})
+		}
+		next, err := ranker.Rank(input)
+		if err != nil || !reflect.DeepEqual(next.OrderedCandidateIdentities, []string{b, a}) || next.Plan.Secondary != nil || next.Plan.ValidUntilUnixMS != input.HealthValidUntilUnixMS {
+			t.Fatal("failed original should remain a bounded serial fallback", next, err)
+		}
+	}
+	input.Health = []ScopedNativeRankHealth{{Identity: a, Health: degraded}, {Identity: b, Health: degraded}}
+	if both, err := ranker.Rank(input); err != nil || len(both.OrderedCandidateIdentities) != 2 {
+		t.Fatal("all degraded", both, err)
+	}
+	input.Health[1].Health.State = PathHealthQuarantined
+	if last, err := ranker.Rank(input); err != nil || !reflect.DeepEqual(last.OrderedCandidateIdentities, []string{a}) {
+		t.Fatal("last permitted path", last, err)
+	}
+}
+
 func TestScopedNativeSpeedPriorHierarchyDecayAndLivePrecedence(t *testing.T) {
 	graph, policy := rankFixture(t, "balanced", 501)
 	const hour = int64(3600_000)

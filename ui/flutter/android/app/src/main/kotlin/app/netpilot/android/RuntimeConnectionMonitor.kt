@@ -1098,20 +1098,12 @@ internal class RuntimeConnectionMonitor(
             val adaptiveEvidence = constraintClass != RuntimeFlowConstraintClass.Fixed
             var confirmedSuspect = false
             if (suspect && adaptiveEvidence && currentCustody && contextID.isNotBlank()) {
-                confirmedSuspect = probeGate.shouldProbeSuspiciousHost(
-                    snapshot.host,
-                    policy,
-                    matchKey,
-                    contextID,
-                )
+                confirmedSuspect = probeGate.shouldProbeSuspiciousHost(snapshot, policy, matchKey, contextID)
                 if (confirmedSuspect) {
                     reactiveProbeTask(snapshot, runtimePlan)?.let(::probeHostSoon)
                 }
-            } else if (
-                adaptiveEvidence && currentCustody && snapshot.closed &&
-                snapshot.host.isNotBlank() && contextID.isNotBlank()
-            ) {
-                probeGate.clearSuspect(matchKey, contextID)
+            } else if (adaptiveEvidence && currentCustody && snapshot.closed) {
+                probeGate.clearSuspect(snapshot, matchKey, contextID)
             }
             val sampleMapping = if (adaptiveEvidence) {
                 RuntimeConnectionEventMapper.metricSamples(

@@ -264,7 +264,7 @@ func TestScopedTransferWindowReplayAndNormalIdleDoNotCreateSampleOrStop(t *testi
 	}
 }
 
-func TestScopedTransferDialBudgetFailureRetiresWithoutTargetFailureAndRetainsBaseline(t *testing.T) {
+func TestScopedTransferDialBudgetFailureRetiresTrialAndRetainsBaseline(t *testing.T) {
 	_, l, lease, q, _, clock := enhancementLearningFixture(t)
 	scopedTransferThree(t, l, lease, q, clock, "dial-baseline", q.Candidates[0].Identity, nil, 64<<10)
 	h, _ := l.Read(lease, q, clock.Load())
@@ -282,9 +282,48 @@ func TestScopedTransferDialBudgetFailureRetiresWithoutTargetFailureAndRetainsBas
 		t.Fatal("ended trial did not retain actual baseline", after)
 	}
 	for _, row := range after.Health {
-		if row.Identity == q.Candidates[1].Identity && row.Health.State == routing.PathHealthUnhealthy {
-			t.Fatal("budget timeout became target-unreachable")
+		if row.Identity == q.Candidates[1].Identity && row.Health.State == routing.PathHealthDegraded && row.Health.ConsecutiveFailures == 1 {
+			return
 		}
+	}
+	t.Fatal("missing single target failure for the timed-out trial", after.Health)
+}
+
+func TestScopedTransferZeroDownloadRequiresTerminalCumulativeWindow(t *testing.T) {
+	for _, elapsed := range []time.Duration{250 * time.Millisecond, 5 * time.Second} {
+		t.Run(elapsed.String(), func(t *testing.T) {
+			_, l, lease, q, _, clock := enhancementLearningFixture(t)
+			f := scopedTransferOpened(t, l, lease, q, clock, "one-way", q.Candidates[0].Identity, nil)
+			scopedTransferWindow(t, l, f, clock, 1, elapsed, 0)
+			if health, ok := l.Read(lease, q, clock.Load()); ok && len(health.Health) > 0 {
+				t.Fatal("ongoing upload was demoted", health)
+			}
+			facts := scopedTransferNextFacts(f, clock, 2, time.Millisecond, 0)
+			facts.Kind = "transport_closed"
+			facts.Windows[0].Terminal = true
+			facts.UploadBytes, facts.DownloadBytes = 999, 999 // only tracked window counters are authoritative
+			r, err := l.Ingest(context.Background(), []RuntimeEnhancementTargetOutcomeWitness{&enhancementLearningTestWitness{lease: lease, current: true, facts: facts}})
+			if err != nil || r.Accepted != 1 {
+				t.Fatal(r, err)
+			}
+			entry := l.private.cache.view.Load().entries[f.private.key]
+			for _, record := range entry.snapshot.Records {
+				for _, event := range record.Events {
+					if event.AttemptID != "one-way:2" {
+						continue
+					}
+					if elapsed >= 5*time.Second {
+						if event.Outcome != routing.TargetEvidenceFailure || event.FailureCode != routing.TargetFailureZeroDownloadStall || event.ConfidenceBPS != 8500 {
+							t.Fatal(event)
+						}
+					} else if event.Outcome != routing.TargetEvidenceUnknown {
+						t.Fatal(event)
+					}
+					return
+				}
+			}
+			t.Fatal("missing terminal window receipt")
+		})
 	}
 }
 

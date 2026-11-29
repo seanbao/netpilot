@@ -1,6 +1,7 @@
 package routing
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"sort"
@@ -60,8 +61,11 @@ type FlowAttempt struct {
 	Phase               FlowAttemptPhase  `json:"phase"`
 	RoutePlanGeneration uint64            `json:"route_plan_generation"`
 	Source              FlowAttemptSource `json:"source"`
-	TerminalUnixMS      int64             `json:"terminal_unix_ms"`
-	ThroughputBPS       uint64            `json:"throughput_bps"`
+	// SourceSequence orders receipts with the same reported time when the
+	// producer supplies an ordered history. Zero means no sequence is known.
+	SourceSequence uint64 `json:"-"`
+	TerminalUnixMS int64  `json:"terminal_unix_ms"`
+	ThroughputBPS  uint64 `json:"throughput_bps"`
 }
 
 type ReducePathHealthInput struct {
@@ -130,10 +134,17 @@ func ReducePathHealth(input ReducePathHealthInput) (PathHealthSnapshot, error) {
 		identity := pathIdentityOf(path)
 		attempts := grouped[identity]
 		sort.Slice(attempts, func(i, j int) bool {
-			if attempts[i].TerminalUnixMS != attempts[j].TerminalUnixMS {
-				return attempts[i].TerminalUnixMS < attempts[j].TerminalUnixMS
+			a, b := attempts[i], attempts[j]
+			// At an indistinguishable instant a successful connection breaks
+			// the streak. Order simultaneous measurements by their values so
+			// truncation, jitter and EWMA are independent of opaque IDs too.
+			if order := cmp.Or(cmp.Compare(a.TerminalUnixMS, b.TerminalUnixMS), cmp.Compare(a.SourceSequence, b.SourceSequence)); order != 0 {
+				return order < 0
 			}
-			return attempts[i].OpaqueFlowID < attempts[j].OpaqueFlowID
+			if (a.Outcome == FlowOutcomeConnected) != (b.Outcome == FlowOutcomeConnected) {
+				return b.Outcome == FlowOutcomeConnected
+			}
+			return cmp.Or(cmp.Compare(a.ConnectLatencyMS, b.ConnectLatencyMS), cmp.Compare(a.ThroughputBPS, b.ThroughputBPS)) < 0
 		})
 		if len(attempts) > MaxFlowAttemptsPerPath {
 			attempts = attempts[len(attempts)-MaxFlowAttemptsPerPath:]

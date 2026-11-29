@@ -105,6 +105,35 @@ func TestScopedPassiveLearningCrossesOldCaptureOnlyWithCurrentNewLease(t *testin
 	}
 }
 
+func TestScopedPassiveLearningSingleFailureExpiresBeforeLaterWinner(t *testing.T) {
+	svc, learner, lease, query, reader, clock := enhancementLearningFixture(t)
+	original, alternate := query.Candidates[0].Identity, query.Candidates[1].Identity
+	query.OriginalCandidateIdentity = original
+	ttl := routing.DefaultTargetEvidenceLimits().TTLMS
+	enhancementLearningIngest(t, learner, lease, query, clock, "refused", original, "adapter_error", "connection_refused")
+	failureUntil := clock.Load() + ttl
+	enhancementLearningIngest(t, learner, lease, query, clock, "completed", alternate, "two_way", "")
+	winnerAt := clock.Load()
+	winnerUntil := winnerAt + ttl
+
+	clock.Store(failureUntil - 1)
+	learner, lease = reissuePassiveLearningCaptureForTest(t, svc, lease.Binding().ProfileID, reader, clock)
+	mixed, ok := learner.Read(lease, query, clock.Load())
+	if !ok || len(mixed.Health) != 2 || mixed.ValidUntilUnixMS != failureUntil {
+		t.Fatal("expected both facts until the original refusal expires", mixed)
+	}
+	clock.Store(failureUntil)
+	winner, ok := learner.Read(lease, query, clock.Load())
+	if !ok || len(winner.Health) != 1 || winner.ValidUntilUnixMS != winnerUntil || winner.Health[0].Identity != alternate ||
+		winner.Health[0].Health.State != routing.PathHealthHealthy || winner.Health[0].Health.LastObservedUnixMS != winnerAt {
+		t.Fatal("expiry of the refusal changed the later winner", winner)
+	}
+	clock.Store(winnerUntil)
+	if got, ok := learner.Read(lease, query, clock.Load()); !lease.Current() || ok {
+		t.Fatal("expected cold health on the current lease at the winner's original deadline", got)
+	}
+}
+
 func TestScopedPassiveLearningKeepsOriginalPolicyDNSAndRawHistoryBounds(t *testing.T) {
 	for _, bound := range []string{"policy", "dns"} {
 		t.Run(bound, func(t *testing.T) {

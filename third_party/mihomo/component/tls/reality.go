@@ -28,6 +28,13 @@ import (
 
 const RealityMaxShortIDLen = 8
 
+type disableRealityFallbackKey struct{}
+
+// WithoutRealityFallback confines a speculative dial to the handshake.
+func WithoutRealityFallback(ctx context.Context) context.Context {
+	return context.WithValue(ctx, disableRealityFallbackKey{}, true)
+}
+
 type RealityConfig struct {
 	PublicKey *ecdh.PublicKey
 	ShortID   [RealityMaxShortIDLen]byte
@@ -123,7 +130,9 @@ func GetRealityConn(ctx context.Context, conn net.Conn, fingerprint UClientHello
 		log.Debugln("REALITY Authentication: %v, AEAD: %T", verifier.verified, aeadCipher)
 
 		if !verifier.verified {
-			go realityClientFallback(uConn, uConfig.ServerName, fingerprint)
+			if ctx.Value(disableRealityFallbackKey{}) != true {
+				go realityClientFallback(uConn, uConfig.ServerName, fingerprint)
+			}
 			return nil, errors.New("REALITY authentication failed")
 		}
 

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -324,9 +325,22 @@ func testScopedActualFirstTerminalRetry(t *testing.T, learner *appservice.Runtim
 	if terminal == nil || terminal.Facts().Flow == nil || len(terminal.Facts().Windows) != 1 || !terminal.Current() {
 		t.Fatal("actual first terminal missing")
 	}
+	var prior appservice.RuntimeEnhancementTargetHealth
 	if committedFailure {
 		if result, err := learner.Ingest(context.Background(), []appservice.RuntimeEnhancementTargetOutcomeWitness{original}); err != nil || result.Accepted != 1 {
 			t.Fatal("original NODE failure before first terminal", result, err)
+		}
+		failed := original.Facts()
+		var usable bool
+		prior, usable = learner.Read(original.Lease(), failed.Query, time.Now().UnixMilli())
+		if !usable || len(prior.Health) != 1 || prior.Health[0].Identity != failed.CandidateIdentity ||
+			failed.CandidateIdentity == terminal.Facts().CandidateIdentity {
+			t.Fatal("expected health only for the candidate with the committed failure", prior)
+		}
+		row := prior.Health[0].Health
+		if row.State != routing.PathHealthDegraded || row.ConsecutiveFailures != 1 || row.CircuitOpenUntilUnixMS != 0 ||
+			row.EvidenceCount != 0 || row.LastObservedUnixMS != failed.ObservedAtUnixMS {
+			t.Fatal("single committed failure did not demote its candidate", row)
 		}
 	}
 	if result, err := learner.Ingest(context.Background(), opened); err != nil || result.Accepted != len(opened) {
@@ -453,8 +467,10 @@ func testScopedActualFirstTerminalRetry(t *testing.T, learner *appservice.Runtim
 			t.Fatal("original ingest return event absent")
 		}
 	}
-	if _, usable := learner.Read(terminal.Lease(), facts.Query, time.Now().UnixMilli()); usable {
-		t.Fatal("unACKed first flow authenticated health")
+	// The first flow contributes no health until its terminal is acknowledged.
+	// A refusal committed before that flow retains its exact demotion and expiry.
+	if got, usable := learner.Read(terminal.Lease(), facts.Query, time.Now().UnixMilli()); usable != committedFailure || !reflect.DeepEqual(got, prior) {
+		t.Fatal("unacknowledged terminal changed previously committed health", got, prior)
 	}
 	var heldProbe []appservice.RuntimeEnhancementTargetOutcomeWitness
 	if committedFailure {
@@ -468,20 +484,25 @@ func testScopedActualFirstTerminalRetry(t *testing.T, learner *appservice.Runtim
 			}
 		})
 		defer restore() // Also release the test observer if the exchange calls t.Fatal.
-		body, _, probeErr := scopedTCPExchange(t, "scope.example")
+		heldProbe, _ = scopedMigrationBody(t, socks, "scope.example", 80, 2)
 		restore()
-		if probeErr != nil || sha256.Sum256(body) != sha256.Sum256(socks.body) || !terminal.Current() {
-			t.Fatal("actual unACKed next request or original500ms fence", probeErr)
+		if !terminal.Current() {
+			t.Fatal("original terminal expired before retry")
 		}
 		select {
 		case row := <-selection:
-			if row.PlanStage != "scoped_learning_read_health_empty" || row.RankBasis != "original_rule_preferred" {
-				t.Fatal("committed NODE-only seal did not reproduce exact health_empty", row)
+			if row.PlanStage != "scoped_learning_read_accepted" || row.RankBasis != string(routing.RoutePlanReasonOnlyEligible) {
+				t.Fatal("next selection did not use the committed demotion", row)
 			}
 		default:
 			t.Fatal("actual original selection diagnostic missing")
 		}
-		heldProbe = DrainScopedEnhancementTCPOutcomes(64)
+		for _, receipt := range heldProbe {
+			probe := receipt.Facts()
+			if probe.CandidateIdentity != facts.CandidateIdentity || probe.AttemptID == facts.AttemptID || probe.Kind == "adapter_error" {
+				t.Fatal("new request did not go straight to the alternate", probe.Kind, probe.CandidateIdentity, probe.AttemptID)
+			}
+		}
 		// Do not ingest the distinct probe before the same original terminal retry:
 		// its success must not supply the health that this assertion is testing.
 	}
@@ -500,8 +521,12 @@ func testScopedActualFirstTerminalRetry(t *testing.T, learner *appservice.Runtim
 	if got := terminal.(interface{ TerminalObservationRetryUntilUnixMS() int64 }).TerminalObservationRetryUntilUnixMS(); got != deadline || !reflect.DeepEqual(binding, terminal.Lease().Binding()) || !reflect.DeepEqual(facts, terminal.Facts()) {
 		t.Fatal("same-carrier retry renewed source/deadline/facts")
 	}
-	if _, usable := learner.Read(terminal.Lease(), facts.Query, time.Now().UnixMilli()); !usable {
-		t.Fatal("successful actual terminal ACK did not restore private health")
+	settled, usable := learner.Read(terminal.Lease(), facts.Query, time.Now().UnixMilli())
+	if !usable || !slices.ContainsFunc(settled.Health, func(row routing.ScopedNativeRankHealth) bool {
+		return row.Identity == facts.CandidateIdentity && row.Health.State == routing.PathHealthHealthy &&
+			row.Health.EvidenceCount == 1 && row.Health.LastObservedUnixMS == facts.ObservedAtUnixMS
+	}) {
+		t.Fatal("original terminal ACK did not publish its candidate's bidirectional success", settled)
 	}
 	if reclaimMap {
 		// Storage-neutral resource-cleanup negative, not a claimed phone GC

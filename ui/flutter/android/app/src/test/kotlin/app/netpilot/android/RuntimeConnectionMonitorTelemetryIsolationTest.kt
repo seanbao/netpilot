@@ -1244,7 +1244,7 @@ class RuntimeConnectionMonitorTelemetryIsolationTest {
     }
 
     private fun suspectClosures() = listOf(
-        suspectClosure("cdn-a.example.com", "connection-a", 1_000L),
+        suspectClosure("cdn-b.example.com", "connection-a", 1_000L),
         suspectClosure("cdn-b.example.com", "connection-b", 2_000L),
     )
 

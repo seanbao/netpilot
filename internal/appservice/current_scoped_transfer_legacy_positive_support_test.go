@@ -263,7 +263,7 @@ func currentScopedLegacyTransferReuseMatrix(t *testing.T) {
 	}{
 		{"idle-replay", TestScopedTransferWindowReplayAndNormalIdleDoNotCreateSampleOrStop},
 		{"incomplete-trial-baseline", TestScopedTransferDNSExpiredTrialStopsOnlyAndDoesNotRenewBaselineOrHealthyFacts},
-		{"own-budget-stop", TestScopedTransferDialBudgetFailureRetiresWithoutTargetFailureAndRetainsBaseline},
+		{"own-budget-stop", TestScopedTransferDialBudgetFailureRetiresTrialAndRetainsBaseline},
 		{"contrary-later-progress", TestScopedTransferLaterNonOverlappingCandidateSegmentWithdrawsOriginalAdvantage},
 		{"atomic-stop-retry", TestScopedTransferActualSQLiteFailedStopKeepsSameNativeWindowRetryableAndOldCreditSuspended},
 		{"restart-inert-original-trial", TestScopedTransferOriginalIssuanceAndStopPersistInertAcrossActualSQLiteRestart},

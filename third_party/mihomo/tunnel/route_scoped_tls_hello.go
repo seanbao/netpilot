@@ -35,6 +35,8 @@ type tlsHelloOffer struct {
 	ciphers, versions, groups, shares map[uint16]bool
 	extensions                        map[uint16]bool
 	protocols                         map[string]bool
+	settingsProtocols                 map[string]bool
+	recordSizeLimit                   uint16
 	psks                              int
 	pskModes                          []byte
 }
@@ -127,6 +129,14 @@ func parseScopedClientHello(msg tlsBytes) (o tlsHelloOffer, ok bool) {
 			return o, false
 		}
 	}
+	for protocol := range o.settingsProtocols {
+		if !o.protocols[protocol] || !o.versions[tls.VersionTLS13] {
+			return o, false
+		}
+	}
+	if !o.versions[tls.VersionTLS13] && (o.recordSizeLimit > 16384 || o.extensions[34]) {
+		return o, false
+	}
 	if o.psks > 0 && (!o.versions[tls.VersionTLS13] || len(o.pskModes) == 0) {
 		return o, false
 	}
@@ -141,7 +151,7 @@ func (o *tlsHelloOffer) clientExtension(typ uint16, b tlsBytes) bool {
 			list.ReadUint16LengthPrefixed(&value) && list.Empty() && tlsServerName(value)
 	case 5: // OCSP with empty responder and request-extension lists.
 		return bytes.Equal(b, []byte{1, 0, 0, 0, 0})
-	case 10, 13, 50:
+	case 10, 13, 34, 50: // delegated_credential also carries a SignatureSchemeList (RFC 9345)
 		if !b.ReadUint16LengthPrefixed(&list) || !b.Empty() {
 			return false
 		}
@@ -152,16 +162,23 @@ func (o *tlsHelloOffer) clientExtension(typ uint16, b tlsBytes) bool {
 		return ok
 	case 11:
 		return b.ReadUint8LengthPrefixed(&list) && b.Empty() && bytes.Contains(list, []byte{0})
-	case 16:
+	case 16, 17513, 17613: // ALPN and the two deployed ALPS code points
 		if !b.ReadUint16LengthPrefixed(&list) || !b.Empty() || list.Empty() {
 			return false
 		}
-		o.protocols = make(map[string]bool)
+		protocols := make(map[string]bool)
 		for !list.Empty() {
-			if !list.ReadUint8LengthPrefixed(&value) || value.Empty() {
+			if !list.ReadUint8LengthPrefixed(&value) || value.Empty() || protocols[string(value)] {
 				return false
 			}
-			o.protocols[string(value)] = true
+			protocols[string(value)] = true
+		}
+		if typ == 16 {
+			o.protocols = protocols
+		} else if o.settingsProtocols == nil {
+			o.settingsProtocols = protocols
+		} else {
+			return false
 		}
 		return true
 	case 18, 22, 23, 49: // SCT, encrypt_then_mac, extended_master_secret, post_handshake_auth
@@ -174,6 +191,8 @@ func (o *tlsHelloOffer) clientExtension(typ uint16, b tlsBytes) bool {
 		}
 		_, ok := tlsWordSet(list)
 		return ok
+	case 28: // RFC 8449, includes the inner content type for TLS 1.3
+		return b.ReadUint16(&o.recordSizeLimit) && b.Empty() && o.recordSizeLimit >= 64 && o.recordSizeLimit <= 16385
 	case 35: // TLS 1.2 session ticket, opaque.
 		return true
 	case 41:
@@ -372,6 +391,11 @@ func (o *tlsHelloOffer) serverHello(b tlsBytes) (retry, ok bool) {
 			}
 		case 16:
 			if !data.ReadUint16LengthPrefixed(&list) || !data.Empty() || !list.ReadUint8LengthPrefixed(&value) || !list.Empty() || !o.protocols[string(value)] {
+				return false, false
+			}
+		case 28: // The TLS 1.3 response belongs in EncryptedExtensions.
+			var limit uint16
+			if !data.ReadUint16(&limit) || !data.Empty() || limit < 64 || limit > 16384 {
 				return false, false
 			}
 		case 18: // RFC 6962 §3.3.1: a nonempty vector of nonempty opaque SerializedSCTs.

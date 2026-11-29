@@ -82,18 +82,31 @@ internal class RuntimeProbeGate(
         require(suspectRetentionMs > 0L) { "suspectRetentionMs must be positive" }
     }
 
+    private data class SuspectMatchKey(val policy: RuntimeMatchKey, val host: String, val port: Int, val network: String) {
+        fun cacheKey(): String = "${policy.cacheKey()}\u0000$host\u0000$port\u0000$network"
+    }
+
+    private fun suspectMatchKey(
+        snapshot: RuntimeConnectionSnapshot,
+        policyMatch: RuntimeMatchKey,
+    ): SuspectMatchKey? {
+        val host = snapshot.host.trim().trimEnd('.').lowercase()
+        val network = snapshot.network.lowercase()
+        if (
+            host.isBlank() || host.length > MAX_PROBE_HOST_LENGTH || host.any(Char::isISOControl) ||
+            snapshot.destinationPort !in 1..65535 || (network != "tcp" && network != "udp")
+        ) return null
+        return SuspectMatchKey(policyMatch, host, snapshot.destinationPort, network)
+    }
+
     fun shouldProbeSuspiciousHost(
-        host: String,
+        snapshot: RuntimeConnectionSnapshot,
         policy: RuntimeProbePolicy,
-        matchKey: RuntimeMatchKey,
+        policyMatch: RuntimeMatchKey,
         contextID: String,
     ): Boolean {
-        if (
-            host.isBlank() || host.length > MAX_PROBE_HOST_LENGTH ||
-            contextID.isBlank() || !policy.enabled
-        ) {
-            return false
-        }
+        if (!policy.enabled || contextID.isBlank() || !RuntimeConnectionEventMapper.isSuspect(snapshot)) return false
+        val matchKey = suspectMatchKey(snapshot, policyMatch) ?: return false
         val key = scopedKey(contextID, matchKey.cacheKey())
         return synchronized(lock) {
             val now = nowMs()
@@ -113,8 +126,9 @@ internal class RuntimeProbeGate(
         }
     }
 
-    fun clearSuspect(matchKey: RuntimeMatchKey, contextID: String) {
-        if (contextID.isBlank()) return
+    fun clearSuspect(snapshot: RuntimeConnectionSnapshot, policyMatch: RuntimeMatchKey, contextID: String) {
+        if (!snapshot.closed || snapshot.upload <= 0 || snapshot.download <= 0 || contextID.isBlank()) return
+        val matchKey = suspectMatchKey(snapshot, policyMatch) ?: return
         synchronized(lock) {
             suspectCounts.remove(scopedKey(contextID, matchKey.cacheKey()))
         }

@@ -548,6 +548,9 @@ func TestScopedManualComparisonRejectsNamesForgedInputsCancellationAndMissingAdd
 // observation/read-token lifetime, while a committed preference outlives the
 // proof's reading window only through new short metadata/actor custody.
 func TestScopedManualCompletedProofReadAndSavedTemporaryCrossOriginalDeadlines(t *testing.T) {
+	if runScopedFixtureInChild(t, nil) {
+		return
+	}
 	f := scopedComparisonNativeFixture(t, "tls", nil, netip.MustParseAddr("8.8.8.8"))
 	if begin := beginManualVerification(t, f.r); begin.Disposition != "running" {
 		t.Fatal(begin)

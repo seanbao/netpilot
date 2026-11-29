@@ -49,6 +49,25 @@ func rank(input RankInput, receipt *speedPriorDecision) (RoutePlan, error) {
 	if err != nil {
 		return RoutePlan{}, err
 	}
+	// Keep a recently failed scoped target as a serial fallback. Rank the
+	// remaining paths normally, including hysteresis and transfer preferences.
+	var fallbackOnly []BoundPathRef
+	if prepared.scopedNative {
+		preferred := eligible[:0]
+		for _, path := range eligible {
+			h := validated.healthByPath[pathIdentityOf(path)]
+			if h.State == PathHealthDegraded && h.ConsecutiveFailures > 0 {
+				fallbackOnly = append(fallbackOnly, path)
+			} else {
+				preferred = append(preferred, path)
+			}
+		}
+		if len(preferred) > 0 {
+			eligible = preferred
+		} else {
+			eligible, fallbackOnly = fallbackOnly, nil
+		}
+	}
 	features := normalizeRankFeaturesWithHealth(eligible, validated.healthByPath, input.Network.Metered)
 	speed := applySpeedPriorFeatures(input, validated, eligible, features)
 	candidates := make([]rankCandidate, len(eligible))
@@ -155,15 +174,16 @@ func rank(input RankInput, receipt *speedPriorDecision) (RoutePlan, error) {
 			}
 		}
 	}
-	orderedCount := min(len(candidates), MaxRoutePlanCandidates)
-	ordered := make([]BoundPathRef, orderedCount)
-	for index := 0; index < orderedCount; index++ {
-		ordered[index] = candidates[index].path
+	ordered := make([]BoundPathRef, 0, len(candidates)+len(fallbackOnly))
+	for _, candidate := range candidates {
+		ordered = append(ordered, candidate.path)
 	}
+	ordered = append(ordered, fallbackOnly...)
+	ordered = ordered[:min(len(ordered), MaxRoutePlanCandidates)]
 	primary := ordered[0]
 	var secondary *BoundPathRef
 	hedgeDelay := uint32(0)
-	if policy.MaxParallelAttempts > 1 && policy.FallbackPermissions.AllowHedge && len(ordered) > 1 {
+	if policy.MaxParallelAttempts > 1 && policy.FallbackPermissions.AllowHedge && len(candidates) > 1 {
 		value := ordered[1]
 		secondary = &value
 		hedgeDelay = calibratedHedgeDelay(policy.HedgeDelayMS, candidates[0].primaryP95MS)
@@ -204,7 +224,7 @@ func rank(input RankInput, receipt *speedPriorDecision) (RoutePlan, error) {
 	}
 	plan := RoutePlan{
 		ConfidenceBPS:          confidence,
-		EligibleCandidateCount: uint16(len(candidates)),
+		EligibleCandidateCount: uint16(len(candidates) + len(fallbackOnly)),
 		Generation:             input.PlanGeneration,
 		GraphGeneration:        prepared.graph.Generation,
 		GraphSHA256:            prepared.graphSHA256,

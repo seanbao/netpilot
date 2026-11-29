@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net"
+	"net/url"
 	"runtime"
 	"sync"
 	"syscall"
@@ -373,16 +374,46 @@ type autoCloseProxyAdapter struct {
 	closeErr  error
 }
 
-// SupportsScopedTLSHelloRace checks the concrete eager transport behind the
-// parser's lifetime wrapper. Multiplexed, custom and lazy dialers decline.
+func (b BasicOption) scopedHelloDialer() bool {
+	return !b.TFO && b.DialerForAPI == nil && b.DialerProxy == ""
+}
+
+func scopedHelloTCPTransport(network string, ws WSOptions) bool {
+	switch network {
+	case "", "tcp", "http":
+		return true
+	case "ws":
+		// Before an early-data upgrade the wrapper silently ignores deadlines.
+		path, err := url.Parse(ws.Path)
+		return err == nil && path.Query().Get("ed") == "" && ws.MaxEarlyData == 0 && !ws.V2rayHttpUpgradeFastOpen
+	default:
+		return false
+	}
+}
+
+// Only concrete transports with a cancellable dial and a per-stream I/O
+// deadline can participate. In particular, the parser's SingMux wrapper
+// cannot inherit the capability from its underlying adapter.
 func (p *autoCloseProxyAdapter) SupportsScopedTLSHelloRace() bool {
 	switch leaf := p.ProxyAdapter.(type) {
 	case *Direct:
-		return !leaf.tfo
+		return leaf.SupportsScopedTLSHelloRace()
 	case *Http:
-		return leaf.option.DialerForAPI == nil && leaf.option.DialerProxy == "" && !leaf.option.TFO
+		return leaf.option.scopedHelloDialer()
 	case *Socks5:
-		return leaf.option.DialerForAPI == nil && leaf.option.DialerProxy == "" && !leaf.option.TFO
+		return leaf.option.scopedHelloDialer()
+	case *ShadowSocks:
+		return leaf.option.scopedHelloDialer() && (leaf.option.Plugin == "" || leaf.option.Plugin == "obfs")
+	case *ShadowSocksR:
+		return leaf.option.scopedHelloDialer()
+	case *Trojan:
+		return leaf.option.scopedHelloDialer() && scopedHelloTCPTransport(leaf.option.Network, leaf.option.WSOpts)
+	case *Vless:
+		return leaf.option.scopedHelloDialer() && leaf.encryption == nil && scopedHelloTCPTransport(leaf.option.Network, leaf.option.WSOpts)
+	case *Vmess:
+		return leaf.option.scopedHelloDialer() && leaf.option.TLSMirrorOpts.PrimaryKey == "" && scopedHelloTCPTransport(leaf.option.Network, leaf.option.WSOpts)
+	case *Hysteria2:
+		return leaf.option.scopedHelloDialer() && !leaf.option.RealmOpts.Enable
 	default:
 		return false
 	}

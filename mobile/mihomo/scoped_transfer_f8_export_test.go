@@ -96,8 +96,15 @@ func exportScopedF8Proof(t *testing.T, l *scopedTransferNativeLab, directory str
 
 func TestScopedTransferPublicTypedF8NegativeExporter(t *testing.T) {
 	base := os.Getenv("NETPILOT_SCOPED_TRANSFER_F8_FIXTURE_DIR")
+	if parallelScopedFixtures() {
+		t.Parallel()
+	}
+	slots := make(chan struct{}, 3)
 	for _, scenario := range []string{"source-busy", "source-loss", "trial-refused", "own-timeout", "business-cancel", "actual-fallback", "inconsistent-requested-address"} {
 		t.Run(scenario, func(t *testing.T) {
+			if runScopedFixtureInChild(t, slots) {
+				return
+			}
 			directory := ""
 			if base != "" {
 				directory = filepath.Join(base, scenario)
@@ -288,6 +295,9 @@ func TestScopedTransferPublicTypedF8NegativeExporter(t *testing.T) {
 // actual public Confirm and real socket/window producer form every result;
 // no legacy OP142, serialized trial, fake health or generated authority is used.
 func TestScopedTransferPublicTypedF8Exporter(t *testing.T) {
+	if runScopedFixtureInChild(t, nil) {
+		return
+	}
 	directory := os.Getenv("NETPILOT_SCOPED_TRANSFER_F8_FIXTURE_DIR")
 	if directory != "" {
 		if !filepath.IsAbs(directory) || filepath.Clean(directory) != directory {

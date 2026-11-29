@@ -69,6 +69,29 @@ func reduceTargetTest(t *testing.T, previous TargetEvidenceSnapshot, now int64, 
 	return result
 }
 
+func TestZeroDownloadStallOnlyAdmittedForPassiveBidirectionalTCP(t *testing.T) {
+	base, target, _ := targetEvidenceFixture(t)
+	for _, protocol := range []TargetProtocol{TargetTCP, TargetUDP} {
+		d := target
+		d.Identity.Protocol = protocol
+		snapshot, _, err := AcquireTargetEvidenceLease(base, d.Identity, 1000)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, level := range []TargetEvidenceLevel{TargetEvidenceDial, TargetEvidenceBidirectional} {
+			for _, source := range []TargetEvidenceSource{TargetEvidencePassive, TargetEvidenceActiveProbe} {
+				event := targetTestObservation(snapshot, d, snapshot.Paths[0], "stall", TargetEvidenceFailure, 6100)
+				event.Key.Level, event.FailureCode, event.ConfidenceBPS, event.Source = level, TargetFailureZeroDownloadStall, 8500, source
+				err := validateTargetObservation(snapshot, event, 6100)
+				valid := protocol == TargetTCP && level == TargetEvidenceBidirectional && source == TargetEvidencePassive
+				if (err == nil) != valid {
+					t.Fatal(protocol, level, source, err)
+				}
+			}
+		}
+	}
+}
+
 func targetTestLookup(t *testing.T, snapshot TargetEvidenceSnapshot, key TargetEvidenceKey, now int64) TargetEvidenceRecord {
 	t.Helper()
 	lease, _ := targetEvidenceLease(snapshot, key.Target)

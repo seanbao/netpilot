@@ -5,9 +5,11 @@ import (
 	"errors"
 	"io"
 	"sync"
+	"syscall"
 	"time"
 
 	N "github.com/metacubex/mihomo/common/net"
+	tlsC "github.com/metacubex/mihomo/component/tls"
 	C "github.com/metacubex/mihomo/constant"
 )
 
@@ -18,6 +20,8 @@ type scopedTLSRace struct {
 }
 
 type scopedTLSAttemptKey struct{}
+
+var errScopedTLSHelloTransport = errors.New("scoped TLS hello stream failed")
 
 type scopedTLSAttempt struct {
 	primary  *scopedTLSAttempt // secondary only, to order its actual dial against primary completion
@@ -70,28 +74,41 @@ func (a *scopedTLSAttempt) retain(c C.Conn) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.conn = c
-	if a.stopped {
-		a.closeLocked()
-	}
 }
 
-func (a *scopedTLSAttempt) closeLocked() {
-	if a.conn != nil {
-		a.closeErr = a.conn.Close()
-		a.conn = nil
+func (a *scopedTLSAttempt) armDeadline(deadline time.Time) error {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.stopped {
+		return context.Canceled
 	}
+	return a.conn.SetDeadline(deadline)
+}
+
+// An active lazy codec may still own its read or write buffer. Interrupt the
+// stream now and let the worker finish the close when it leaves exchange.
+func (a *scopedTLSAttempt) closeLocked() {
+	if a.conn == nil {
+		return
+	}
+	if !a.finished {
+		_ = a.conn.SetDeadline(time.Now())
+		return
+	}
+	a.closeErr = a.conn.Close()
+	a.conn = nil
 }
 
 func (a *scopedTLSAttempt) stopAndJoin() error {
 	if a == nil {
 		return nil
 	}
-	a.cancel()
 	a.mu.Lock()
+	a.cancel()
 	a.stopped = true
 	a.closeLocked()
 	a.mu.Unlock()
-	<-a.done // includes Close of a connection delivered after cancellation
+	<-a.done
 	return a.closeErr
 }
 
@@ -120,7 +137,7 @@ func (a *scopedTLSAttempt) exchange(ctx context.Context, hello *sealedClientHell
 		return err
 	}
 	deadline, _ := ctx.Deadline()
-	if err = socket.SetDeadline(deadline); err != nil {
+	if err = a.armDeadline(deadline); err != nil {
 		return err
 	}
 	if err = writeSealedClientHello(ctx, a, socket, hello); err != nil {
@@ -141,8 +158,8 @@ type scopedTLSResult struct {
 	err     error
 }
 
-func (r *scopedTLSRace) start(ctx context.Context, actor *routeScopedProxy, primary *scopedTLSAttempt, m *C.Metadata, hello *sealedClientHello, results chan<- scopedTLSResult) *scopedTLSAttempt {
-	ctx, cancel := context.WithTimeout(ctx, RouteScopedTCPAttemptBudget)
+func (r *scopedTLSRace) start(parent context.Context, actor *routeScopedProxy, primary *scopedTLSAttempt, m *C.Metadata, hello *sealedClientHello, results chan<- scopedTLSResult) *scopedTLSAttempt {
+	ctx, cancel := context.WithTimeoutCause(tlsC.WithoutRealityFallback(parent), RouteScopedTCPAttemptBudget, errRouteScopedTCPAttemptBudget)
 	a := &scopedTLSAttempt{primary: primary, actor: actor, current: r.current, cancel: cancel, done: make(chan struct{})}
 	a.metadata = m.Clone()
 	a.metadata.RouteScopedExecution = actor
@@ -155,11 +172,27 @@ func (r *scopedTLSRace) start(ctx context.Context, actor *routeScopedProxy, prim
 			err = a.exchange(ctx, hello)
 		}
 		a.mu.Lock()
-		a.transportFailed = err != nil && !a.dialStarted.IsZero() && !errors.Is(err, C.ErrTransferPathChanged) &&
+		a.transportFailed = !a.stopped && parent.Err() == nil && err != nil && !a.dialStarted.IsZero() && !errors.Is(err, C.ErrTransferPathChanged) &&
 			!errors.Is(err, errScopedTLSHello) && !errors.Is(err, context.Canceled)
+		failed := a.transportFailed
+		hadStream := a.conn != nil
 		a.finished = true
-		results <- scopedTLSResult{a, err}
+		if a.stopped {
+			a.closeLocked()
+		}
 		a.mu.Unlock()
+		if failed && a.authorized(parent) {
+			// A peer ending this exact pre-business stream is conclusive even
+			// if DialContext already returned a lazy socket. A losing hedge
+			// interrupted by the coordinator never reaches this observer.
+			failure := err
+			if hadStream && (errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) ||
+				errors.Is(err, io.ErrClosedPipe) || errors.Is(err, syscall.ECONNRESET) || errors.Is(err, syscall.EPIPE)) {
+				failure = errors.Join(errScopedTLSHelloTransport, err)
+			}
+			actor.observeTCPOutcome(a.metadata, a.dialStarted, "adapter_error", failure, 0, 0, false)
+		}
+		results <- scopedTLSResult{a, err}
 	}()
 	return a
 }

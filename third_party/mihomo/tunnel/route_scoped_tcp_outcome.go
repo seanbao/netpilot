@@ -513,7 +513,7 @@ func (p *routeScopedProxy) observeTCPOutcome(m *C.Metadata, started time.Time, k
 	if !ok {
 		return
 	}
-	errorKind := routeScopedTCPErrorKind(err, p.trial != nil)
+	errorKind := routeScopedTCPErrorKind(err)
 	o := &RouteScopedTCPOutcome{actor: p, metadata: m.Clone(), facts: RouteScopedTCPOutcomeFacts{
 		Permit: p.execution.facts, Resolution: p.resolution, BindingOrdinal: binding.BindingOrdinal,
 		CandidateIdentity: p.execution.candidateIdentity, Kind: kind, ErrorKind: errorKind,
@@ -546,21 +546,24 @@ func (p *routeScopedProxy) observeTCPOutcome(m *C.Metadata, started time.Time, k
 	}
 }
 
-func routeScopedTCPErrorKind(err error, trial bool) string {
+func routeScopedTCPErrorKind(err error) string {
 	if err == nil {
 		return ""
 	}
 	// Reuse the typed transport classifier. Display text and ordinary HTTP
 	// responses cannot attest a CONNECT rejection; caller cancellation wins.
 	cause := routeAttemptFailureKind(err)
-	if cause == "cancelled" {
-		return "dial_error"
-	}
-	if trial && errors.Is(err, errRouteScopedTCPAttemptBudget) {
+	switch cause {
+	case "cancelled", "connection_refused", "proxy_connect_rejected":
+		return cause
+	case "deadline", "timeout", "dns_timeout":
 		return "dial_timeout"
 	}
-	if cause == "connection_refused" || cause == "proxy_connect_rejected" {
-		return cause
+	if errors.Is(err, errRouteScopedTCPAttemptBudget) {
+		return "dial_timeout"
+	}
+	if errors.Is(err, errScopedTLSHelloTransport) {
+		return "hello_transport_error"
 	}
 	// This observer is attached to a TCP dial. A well-formed SOCKS5 CONNECT
 	// refusal is evidence about this candidate and target, just like HTTP 502.

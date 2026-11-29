@@ -94,9 +94,8 @@ func stageScopedPrepare(t *testing.T, capture *RouteNativeInspection, rows map[s
 	return e
 }
 
-// A live caller context and a still-current real actor isolate the original
-// routeScopedProxy typed-error outcome exclusions from its context/lease guards.
-func TestVlessCallerErrorChainScopedCancellationTimeoutExcludesOutcome(t *testing.T) {
+// A live parent isolates an adapter's own timeout from a cancelled caller.
+func TestVlessCallerErrorChainScopedCancellationAndAdapterTimeout(t *testing.T) {
 	for _, tc := range []struct {
 		name, code string
 		cause      error
@@ -148,8 +147,12 @@ func TestVlessCallerErrorChainScopedCancellationTimeoutExcludesOutcome(t *testin
 			if ctx.Err() != nil || !permit.Current() {
 				t.Fatal("fixture context or authority invalidated the actor instead of exercising typed exclusions")
 			}
-			if len(outcomes) != 0 {
-				t.Errorf("existing routeScopedProxy published %d health-learning outcomes for %s; want 0", len(outcomes), tc.name)
+			if tc.cause == context.DeadlineExceeded {
+				if len(outcomes) != 1 || outcomes[0].Facts().ErrorKind != "dial_timeout" || outcomes[0].Facts().Kind != "adapter_error" {
+					t.Fatal("live parent lost the adapter's typed timeout", outcomes)
+				}
+			} else if len(outcomes) != 0 {
+				t.Errorf("caller cancellation published %d outcomes", len(outcomes))
 			}
 			if len(attempts) != 1 {
 				t.Errorf("actual actor returns = %d, want 1", len(attempts))

@@ -1251,6 +1251,9 @@ func (p *routeScopedProxy) openTCPLeaf(ctx context.Context, m *C.Metadata, race 
 	currentAfterAdapter = p.allocationCurrentWithDiagnostic(ctx, m, nil, postAdapterGuard)
 	currentKnown = true
 	if race != nil {
+		if !errors.Is(err, C.ErrTransferPathChanged) && context.Cause(ctx) == errRouteScopedTCPAttemptBudget {
+			return nil, errRouteScopedTCPAttemptBudget
+		}
 		if !currentAfterAdapter || !race.authorized(ctx) {
 			return nil, C.ErrScopedExecutionRevoked
 		}
@@ -1282,7 +1285,7 @@ func (p *routeScopedProxy) openTCPLeaf(ctx context.Context, m *C.Metadata, race 
 			p.observeTCPOutcome(m, started, "adapter_return_error", err, 0, 0, closeErr != nil)
 			return nil, errors.Join(errRouteScopedTCPReturnedConnection, err, closeErr)
 		}
-		if p.leafInvoked.Load() && !errors.Is(err, C.ErrTransferPathChanged) && !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded) {
+		if p.leafInvoked.Load() && ctx.Err() == nil && !errors.Is(err, C.ErrTransferPathChanged) && !errors.Is(err, context.Canceled) {
 			p.observeTCPOutcome(m, started, "adapter_error", err, 0, 0, false)
 		}
 		return nil, err

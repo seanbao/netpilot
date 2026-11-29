@@ -5,6 +5,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/seanbao/netpilot/internal/routing"
 )
 
 func enhancementQualifiedFixture(t *testing.T) (*Service, *RuntimeEnhancementTargetLearner, *RuntimeEnhancementExecutionLease, RuntimeEnhancementTargetQuery, *enhancementExecutionTestReader, *atomic.Int64, string) {
@@ -87,8 +89,11 @@ func TestEnhancementPassiveQualificationPostPersistWithdrawCannotWarmAfterSQLite
 	}
 	q.Candidates[0].Identity = "new/" + q.Candidates[0].Identity
 	q.Candidates[1].Identity = "new/" + q.Candidates[1].Identity
-	if health, ok := current.Read(c.Leases()[0], q, now.UnixMilli()); ok {
-		t.Fatal("postpersist-withdrawn raw fact became reusable health after reopen", health)
+	health, ok := current.Read(c.Leases()[0], q, now.UnixMilli())
+	if !ok || len(health.Health) != 1 || health.Health[0].Identity != q.Candidates[0].Identity ||
+		health.Health[0].Health.State != routing.PathHealthDegraded || health.Health[0].Health.ConsecutiveFailures != 1 ||
+		health.Health[0].Health.LastObservedUnixMS != first.facts.ObservedAtUnixMS {
+		t.Fatal("only the first, settled failure should survive reopen", health)
 	}
 }
 

@@ -138,6 +138,7 @@ type RoutePlan struct {
 // when a Core snapshot changes, never on the per-flow Rank fast path.
 // Unexported fields prevent platform adapters from inventing a prepared value.
 type PreparedRankContext struct {
+	scopedNative bool
 	allowed      []BoundPathRef
 	forbidden    map[pathIdentity]struct{}
 	graph        PathGraph

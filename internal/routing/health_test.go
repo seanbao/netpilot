@@ -177,6 +177,48 @@ func TestReducePathHealthRejectsInvalidAttemptsAndCapacity(t *testing.T) {
 	}
 }
 
+func TestReducePathHealthSameTimestampUsesSequenceAndIgnoresOpaqueIDs(t *testing.T) {
+	_, spec := rankFixture(t, "balanced", 205)
+	path := spec.AllowedPaths[0]
+	input := ReducePathHealthInput{Paths: []BoundPathRef{path}, ContextID: "context:tie", NowUnixMS: 1000,
+		FailureThreshold: 2, MinimumHealthBPS: 6000, CircuitOpenForMS: 30000}
+	for _, tc := range []struct {
+		name     string
+		sequence [3]uint64
+		failures uint16
+	}{
+		{"unordered_batch", [3]uint64{}, 0},
+		{"success_last", [3]uint64{3, 1, 2}, 0},
+		{"failures_last", [3]uint64{1, 2, 3}, 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			attempts := []FlowAttempt{
+				flowAttempt(path, input.ContextID, FlowAttemptSourcePassive, FlowOutcomeConnected, 10, 1000),
+				flowAttempt(path, input.ContextID, FlowAttemptSourcePassive, FlowOutcomeTimeout, 0, 1000),
+				flowAttempt(path, input.ContextID, FlowAttemptSourcePassive, FlowOutcomePreConnectFailure, 0, 1000),
+			}
+			var first *PathHealth
+			for _, labels := range [][3]string{{"opaque-a", "opaque-b", "opaque-c"}, {"opaque-c", "opaque-b", "opaque-a"}} {
+				for i := range attempts {
+					attempts[i].OpaqueFlowID, attempts[i].SourceSequence = labels[i], tc.sequence[i]
+				}
+				for _, order := range [][3]int{{0, 1, 2}, {0, 2, 1}, {1, 2, 0}, {1, 0, 2}, {2, 0, 1}, {2, 1, 0}} {
+					input.Attempts = []FlowAttempt{attempts[order[0]], attempts[order[1]], attempts[order[2]]}
+					got, err := ReducePathHealth(input)
+					if err != nil {
+						t.Fatal(err)
+					}
+					h := got.Paths[0]
+					if h.ConsecutiveFailures != tc.failures || (h.CircuitOpenUntilUnixMS > 0) != (tc.failures == 2) || first != nil && h != *first {
+						t.Fatalf("order %v labels %v: %+v", order, labels, h)
+					}
+					first = &h
+				}
+			}
+		})
+	}
+}
+
 func flowAttempt(
 	path BoundPathRef,
 	contextID string,

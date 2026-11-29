@@ -5,6 +5,8 @@ import "errors"
 // TargetFailureQUICInitialTimeout is reserved for Core-admitted scoped UDP receipts.
 const TargetFailureQUICInitialTimeout = "quic_initial_timeout"
 
+const TargetFailureZeroDownloadStall = "zero_download_stall"
+
 const (
 	TargetEvidenceSchemaVersion uint32 = 1
 	MaxTargetEvidenceEntries           = 256

@@ -12,8 +12,11 @@ import (
 
 type Direct struct {
 	*Base
-	loopBack *loopback.Detector
+	loopBack     *loopback.Detector
+	customDialer bool
 }
+
+func (d *Direct) SupportsScopedTLSHelloRace() bool { return !d.tfo && !d.customDialer }
 
 type DirectOption struct {
 	BasicOption
@@ -83,6 +86,7 @@ func (d *Direct) IsL3Protocol(metadata *C.Metadata) bool {
 
 func NewDirectWithOption(option DirectOption) *Direct {
 	return &Direct{
+		customDialer: option.DialerProxy != "" || option.DialerForAPI != nil,
 		Base: NewBase(BaseOption{
 			Name:         option.Name,
 			Type:         C.Direct,

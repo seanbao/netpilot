@@ -75,7 +75,7 @@ func TestScopedTLSHelloServerCompatibilityAndBounds(t *testing.T) {
 	offer := tlsHelloOffer{session: "x", ciphers: map[uint16]bool{0xc02f: true, 0x1301: true},
 		versions: map[uint16]bool{tls.VersionTLS12: true, tls.VersionTLS13: true},
 		groups:   map[uint16]bool{23: true, 29: true}, shares: map[uint16]bool{29: true},
-		extensions: map[uint16]bool{18: true, 43: true, 51: true}}
+		extensions: map[uint16]bool{18: true, 28: true, 34: true, 43: true, 51: true, 17513: true, 17613: true}}
 	version := []byte{0, 43, 0, 2, 3, 4}
 	share := append([]byte{0, 51, 0, 36, 0, 29, 0, 32}, make([]byte, 32)...)
 	build := func(random []byte, session string, cipher uint16, extensions ...[]byte) []byte {
@@ -126,6 +126,12 @@ func TestScopedTLSHelloServerCompatibilityAndBounds(t *testing.T) {
 		{"TLS12_trailing_extension_byte", scopedTestTLSRecord(build(random, "", 0xc02f, sctExtension(0, 3, 0, 1, 1, 0))), false, false},
 		{"TLS13_SCT_in_ServerHello", scopedTestTLSRecord(build(random, "x", 0x1301, version, share, scts)), false, false},
 		{"TLS13_four_records", split(ok13, 4), true, false},
+		{"TLS12_record_size_limit", scopedTestTLSRecord(build(random, "", 0xc02f, []byte{0, 28, 0, 2, 64, 0})), true, false},
+		{"TLS12_oversized_record_limit", scopedTestTLSRecord(build(random, "", 0xc02f, []byte{0, 28, 0, 2, 64, 1})), false, false},
+		{"TLS12_short_record_limit", scopedTestTLSRecord(build(random, "", 0xc02f, []byte{0, 28, 0, 1, 64})), false, false},
+		{"TLS13_record_limit_in_ServerHello", scopedTestTLSRecord(build(random, "x", 0x1301, version, share, []byte{0, 28, 0, 2, 0, 64})), false, false},
+		{"TLS13_ALPS_in_ServerHello", scopedTestTLSRecord(build(random, "x", 0x1301, version, share, []byte{0x44, 0xcd, 0, 0})), false, false},
+		{"TLS13_credentials_in_ServerHello", scopedTestTLSRecord(build(random, "x", 0x1301, version, share, []byte{0, 34, 0, 0})), false, false},
 		{"HRR", scopedTestTLSRecord(build(helloRetryRandom[:], "x", 0x1301, version, retryNewGroup)), true, true},
 		{"HRR_cookie", scopedTestTLSRecord(build(helloRetryRandom[:], "x", 0x1301, version, []byte{0, 44, 0, 3, 0, 1, 1})), true, true},
 		{"five_records", split(ok13, 5), false, false},
@@ -145,6 +151,52 @@ func TestScopedTLSHelloServerCompatibilityAndBounds(t *testing.T) {
 			got, err := readScopedServerHello(bytes.NewReader(tc.wire), &offer)
 			if tc.valid != (err == nil) || tc.retry != got.retry || tc.valid && (!bytes.Equal(got.wire, tc.wire) || got.complete.IsZero()) {
 				t.Fatal("ServerHello validation or retained wire", err, got.retry)
+			}
+		})
+	}
+}
+
+func TestScopedTLSHelloModernClientExtensions(t *testing.T) {
+	ext := func(typ uint16, data ...byte) []byte {
+		return append([]byte{byte(typ >> 8), byte(typ), 0, byte(len(data))}, data...)
+	}
+	h2 := []byte{0, 3, 2, 'h', '2'}
+	alpn, versions := ext(16, h2...), ext(43, 4, 3, 4, 3, 3)
+	for _, tc := range []struct {
+		name       string
+		extensions [][]byte
+		valid      bool
+	}{
+		{"modern", [][]byte{ext(17613, h2...), versions, ext(34, 0, 4, 8, 4, 4, 3), ext(28, 64, 1), alpn}, true},
+		{"legacy_ALPS_codepoint", [][]byte{alpn, ext(17513, h2...), versions}, true},
+		{"TLS12_record_limit", [][]byte{ext(28, 0, 64)}, true},
+		{"both_ALPS_versions", [][]byte{alpn, versions, ext(17513, h2...), ext(17613, h2...)}, false},
+		{"ALPS_without_ALPN", [][]byte{versions, ext(17613, h2...)}, false},
+		{"ALPS_unoffered_protocol", [][]byte{versions, alpn, ext(17613, 0, 2, 1, 'x')}, false},
+		{"ALPS_empty_protocol", [][]byte{versions, alpn, ext(17613, 0, 1, 0)}, false},
+		{"ALPS_duplicate_protocol", [][]byte{versions, alpn, ext(17613, 0, 6, 2, 'h', '2', 2, 'h', '2')}, false},
+		{"ALPS_truncated", [][]byte{versions, alpn, ext(17613, 0, 2, 2, 'h')}, false},
+		{"ALPS_trailing", [][]byte{versions, alpn, ext(17613, 0, 3, 2, 'h', '2', 0)}, false},
+		{"TLS12_ALPS", [][]byte{alpn, ext(17613, h2...)}, false},
+		{"TLS12_credentials", [][]byte{ext(34, 0, 2, 8, 4)}, false},
+		{"odd_signature_list", [][]byte{versions, ext(34, 0, 1, 8)}, false},
+		{"empty_signature_list", [][]byte{versions, ext(34, 0, 0)}, false},
+		{"duplicate_signature", [][]byte{versions, ext(34, 0, 4, 8, 4, 8, 4)}, false},
+		{"record_limit_small", [][]byte{versions, ext(28, 0, 63)}, false},
+		{"record_limit_large", [][]byte{versions, ext(28, 64, 2)}, false},
+		{"record_limit_trailing", [][]byte{versions, ext(28, 0, 64, 1)}, false},
+		{"TLS12_record_limit_large", [][]byte{ext(28, 64, 1)}, false},
+		{"ECH_outer", [][]byte{versions, ext(0xfe0d, 0)}, false},
+		{"early_data", [][]byte{versions, ext(42)}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			body := append([]byte{3, 3}, make([]byte, 32)...)
+			body = append(body, 0, 0, 4, 0xc0, 0x2f, 0x13, 1, 1, 0)
+			wire := bytes.Join(tc.extensions, nil)
+			body = binary.BigEndian.AppendUint16(body, uint16(len(wire)))
+			body = append(body, wire...)
+			if _, ok := parseScopedClientHello(scopedTestTLSMessage(1, body)); ok != tc.valid {
+				t.Fatal("admission", ok)
 			}
 		})
 	}

@@ -595,11 +595,25 @@ func runtimeEnhancementTargetRankHealth(base routing.PathHealthSnapshot, evidenc
 	// UDP availability comes from the matched bidirectional rows below.
 	result := runtimeTargetRankHealthAtLevel(base, evidence, target, routing.TargetEvidenceDial, now)
 	for _, record := range evidence.Records {
-		if record.Key.Target != target || record.Key.Level != routing.TargetEvidenceBidirectional || record.Key.VerificationID != "" {
+		if record.Key.Target != target || record.Key.VerificationID != "" {
 			continue
 		}
-		summary := record.Summary
-		if summary.State != routing.TargetEvidenceAvailable || summary.ValidUntilUnixMS <= now || summary.LastObservedUnixMS > now {
+		summary := targetRankSummary(record, now)
+		softFailure := target.Protocol == routing.TargetTCP && summary.State == routing.TargetEvidenceDegraded
+		stallCooldown := target.Protocol == routing.TargetTCP && summary.State == routing.TargetEvidenceCooling
+		switch record.Key.Level {
+		case routing.TargetEvidenceDial:
+			if !softFailure {
+				continue // the dial projection already handled success and cooldown
+			}
+		case routing.TargetEvidenceBidirectional:
+			if summary.State != routing.TargetEvidenceAvailable && !softFailure && !stallCooldown {
+				continue
+			}
+		default:
+			continue
+		}
+		if summary.ValidUntilUnixMS <= now || summary.LastObservedUnixMS > now {
 			continue
 		}
 		index := -1
@@ -617,16 +631,30 @@ func runtimeEnhancementTargetRankHealth(base routing.PathHealthSnapshot, evidenc
 		// An already-established flow can close after newer connection
 		// refusals. Its two-way bytes prove that old flow, not new-connect
 		// recovery; the existing dial cooldown remains a hard Rank filter.
-		if value.State == routing.PathHealthQuarantined || value.State == routing.PathHealthUnhealthy || value.LastObservedUnixMS > summary.LastObservedUnixMS {
+		if value.State == routing.PathHealthQuarantined || value.State == routing.PathHealthUnhealthy ||
+			value.LastObservedUnixMS > summary.LastObservedUnixMS ||
+			value.State == routing.PathHealthDegraded && value.LastObservedUnixMS == summary.LastObservedUnixMS && !stallCooldown {
 			continue
 		}
 		if result.ValidUntilUnixMS == 0 || summary.ValidUntilUnixMS < result.ValidUntilUnixMS {
 			result.ValidUntilUnixMS = summary.ValidUntilUnixMS
 		}
+		value.LastObservedUnixMS = summary.LastObservedUnixMS
+		if softFailure || stallCooldown {
+			value.State = routing.PathHealthDegraded
+			value.ConsecutiveFailures = summary.ConsecutiveFailures
+			// A fresh failure supplies a fallback preference, without a
+			// measured availability rate or an open circuit on its own.
+			value.EvidenceCount, value.AvailabilityConfidenceBPS = 0, 0
+			if stallCooldown {
+				value.State, value.CircuitOpenUntilUnixMS = routing.PathHealthUnhealthy, summary.CooldownUntilUnixMS
+				value.EvidenceCount = uint32(summary.FailureCount)
+			}
+			continue
+		}
 		value.State = routing.PathHealthHealthy
 		value.EvidenceCount = uint32(summary.SuccessCount)
 		value.AvailabilityConfidenceBPS = summary.ConfidenceBPS
-		value.LastObservedUnixMS = summary.LastObservedUnixMS
 		value.CircuitOpenUntilUnixMS, value.ConsecutiveFailures = 0, 0
 		// A close frame proves only two-way bytes. It must not erase an
 		// independently admitted real DIRECT connect measurement, nor invent
@@ -828,18 +856,6 @@ func (l *RuntimeEnhancementTargetLearner) Ingest(ctx context.Context, witnesses 
 		if facts.Trial != nil && facts.Kind == "adapter_error" {
 			if updated, stopped := p.stopScopedTransferDial(entry, facts, now); stopped {
 				entry = updated
-				if facts.ErrorKind == "dial_timeout" {
-					updated.nativeAuthenticated, updated.lastUsed = true, now
-					updated.nativeAuthenticationOrigin = ""
-					updated.adoptions = scopedTransferAdoptions(updated.adoptions, facts)
-					next.entries[key] = updated
-					result.Accepted++
-					acceptedWitnesses = append(acceptedWitnesses, w)
-					continue
-				}
-				// A verified connection-refused retains its real target-local
-				// failure fact as well as retiring the finite trial. Budget timeout
-				// above is only an exploration stop, never target unreachability.
 			}
 		}
 		if !sameEnhancementLearningCandidates(facts.Query.Candidates, entry.candidates) {
@@ -1099,7 +1115,8 @@ func (l *RuntimeEnhancementTargetLearner) Ingest(ctx context.Context, witnesses 
 	for _, witness := range acceptedWitnesses {
 		facts := witness.Facts()
 		if facts.Flow != nil || facts.Kind != "adapter_error" ||
-			facts.ErrorKind != "connection_refused" && facts.ErrorKind != "proxy_connect_rejected" {
+			facts.ErrorKind != "connection_refused" && facts.ErrorKind != "proxy_connect_rejected" &&
+				facts.ErrorKind != "dial_timeout" && facts.ErrorKind != "hello_transport_error" {
 			continue
 		}
 		if key, valid := p.key(witness.Lease(), facts.Query, now); valid {
@@ -1521,6 +1538,17 @@ func (p *runtimeEnhancementTargetLearner) newEntry(key runtimeEnhancementLearnin
 	return runtimeEnhancementTargetLearningEntry{candidates: candidates, paths: paths, snapshot: snapshot, lastUsed: now, order: string(keyBytes)}, err
 }
 
+func scopedBidirectionalOutcome(protocol routing.TargetProtocol, terminal bool, up, down uint64, elapsedMS int64) (routing.TargetEvidenceOutcome, string, uint16) {
+	switch {
+	case up > 0 && down > 0:
+		return routing.TargetEvidenceSuccess, "", 8500
+	case protocol == routing.TargetTCP && terminal && up > 0 && down == 0 && elapsedMS >= 5000:
+		return routing.TargetEvidenceFailure, routing.TargetFailureZeroDownloadStall, 8500
+	default:
+		return routing.TargetEvidenceUnknown, "", 0
+	}
+}
+
 func (p *runtimeEnhancementTargetLearner) observation(lease *RuntimeEnhancementExecutionLease, facts RuntimeEnhancementTargetOutcome, entry runtimeEnhancementTargetLearningEntry, now int64) (routing.TargetObservation, error) {
 	index := -1
 	for i, candidate := range entry.candidates {
@@ -1541,26 +1569,29 @@ func (p *runtimeEnhancementTargetLearner) observation(lease *RuntimeEnhancementE
 		// VLESS/SS and other adapters may return a lazy connection before the
 		// remote handshake. Retain the unknown dial prior without promoting it.
 	case "adapter_error":
-		if facts.ErrorKind != "connection_refused" && facts.ErrorKind != "proxy_connect_rejected" && facts.ErrorKind != "dial_error" {
-			return routing.TargetObservation{}, ErrRuntimeEnhancementTargetLearning
-		}
-		if facts.ErrorKind == "connection_refused" {
+		switch facts.ErrorKind {
+		case "connection_refused":
 			outcome, code, confidence = routing.TargetEvidenceFailure, "dial_refused", 10000
-		} else if facts.ErrorKind == "proxy_connect_rejected" {
-			// Trusted native leaf custody already established a typed,
-			// allowlisted CONNECT rejection. This is target/path dial evidence,
-			// never TLS/HTTP/business failure or global proxy health.
+		case "proxy_connect_rejected":
 			outcome, code, confidence = routing.TargetEvidenceFailure, "proxy_connect_rejected", 10000
-		} else if facts.Query.Target.Identity.Protocol == routing.TargetUDP {
-			// The private setup witness confirms an actual failed allocation
-			// before a socket was returned. It only informs this path's dial health.
-			outcome, code, confidence = routing.TargetEvidenceFailure, "dial_error", 10000
+		case "dial_timeout", "hello_transport_error":
+			if facts.Query.Target.Identity.Protocol != routing.TargetTCP {
+				return routing.TargetObservation{}, ErrRuntimeEnhancementTargetLearning
+			}
+			outcome, code, confidence = routing.TargetEvidenceFailure, facts.ErrorKind, 10000
+			if code == "hello_transport_error" {
+				code = "dial_error" // a witnessed pre-business stream failure
+			}
+		case "dial_error":
+			if facts.Query.Target.Identity.Protocol == routing.TargetUDP {
+				outcome, code, confidence = routing.TargetEvidenceFailure, "dial_error", 10000
+			}
+		default:
+			return routing.TargetObservation{}, ErrRuntimeEnhancementTargetLearning
 		}
 	case "transport_closed":
 		level = routing.TargetEvidenceBidirectional
-		if facts.UploadBytes > 0 && facts.DownloadBytes > 0 {
-			outcome, confidence = routing.TargetEvidenceSuccess, 8500
-		}
+		outcome, code, confidence = scopedBidirectionalOutcome(facts.Query.Target.Identity.Protocol, true, facts.UploadBytes, facts.DownloadBytes, facts.ElapsedMS)
 	case "datagram_bidirectional":
 		if facts.Query.Target.Identity.Protocol != routing.TargetUDP || facts.UploadBytes == 0 || facts.DownloadBytes == 0 {
 			return routing.TargetObservation{}, ErrRuntimeEnhancementTargetLearning

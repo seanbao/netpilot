@@ -27,7 +27,7 @@ func runtimePathHealthSnapshot(
 	for _, path := range spec.AllowedPaths {
 		paths[pathKey(model.PathRef{Type: string(path.Type), Name: path.Name})] = path
 	}
-	for _, sample := range samples {
+	for index, sample := range samples {
 		if !runtimeMetricSampleEligibleForPathLearning(sample) {
 			continue
 		}
@@ -91,6 +91,7 @@ func runtimePathHealthSnapshot(
 			Phase:               routing.FlowAttemptPhaseTerminal,
 			RoutePlanGeneration: sample.RoutePlanGeneration,
 			Source:              source,
+			SourceSequence:      uint64(index) + 1, // retained metric history is in append order
 			TerminalUnixMS:      terminalUnixMS,
 			ThroughputBPS:       throughput,
 		})

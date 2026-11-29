@@ -22,6 +22,10 @@ RoutePlanSnapshot。TCP 只在发送业务数据前尝试有限的获准候选�
 
 截至 2026-12-07，`route_scoped_tls_hello.go` 和 `route_scoped_tls_race.go` 可在严格校验首个 TLS ClientHello 后，在业务数据前进行有界竞速，只向胜出路径交付后续数据。`route_scoped_packet_fallback.go` 针对获准的 QUIC Initial 顺序重试，最多暂存 4 个 Initial 数据报、合计 8 KiB。遇到 0-RTT（包括与 Initial 合并发送的报文）立即停用重试。重试前先关闭旧套接字，再通过替代路径发送暂存的 Initial。
 
+TCP 竞速支持 DIRECT、HTTP CONNECT、SOCKS5、Shadowsocks（原生或 simple-obfs）、ShadowsocksR，以及独立 TCP 流上的 Trojan、VMess 和 VLESS（含 Vision/REALITY）。标准 Hysteria2 使用独立 QUIC 流。竞速取消只中断该流的 I/O，等读写退出并关闭流后才交付胜出的 ServerHello。真实的建连或握手等待超时按目标和候选记账，取消尚在等待的副本保持中性。
+
+TFO、自定义拨号链、WebSocket early data、未验证的封装及 smux 使用串行路径。当前 AnyTLS 的控制帧写入使用共享会话期限，TUIC 的错误清理可能关闭共享 QUIC 会话，Hysteria2 Realm 另有会合拨号流程。ClientHello 可携带经过长度与版本校验的 ALPS、record_size_limit 和 delegated_credential。ECH 隐藏内部 ClientHello，携带 ECH 或 early_data 的连接保持串行。
+
 ### Provider lifecycle and atomic apply
 
 `adapter/provider/`、`component/resource/`、`hub/executor/`、`hub/hub.go` 和

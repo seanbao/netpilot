@@ -14,14 +14,27 @@ class RuntimeProbeGateTest {
         val policy = policy(suspectThreshold = 2)
         val matchKey = RuntimeMatchKey("DOMAIN-SUFFIX", "example.com")
 
-        assertFalse(gate.shouldProbeSuspiciousHost("", policy, matchKey, "context-a"))
-        assertFalse(gate.shouldProbeSuspiciousHost("example.com", policy(enabled = false), matchKey, "context-a"))
-        assertFalse(gate.shouldProbeSuspiciousHost("example.com", policy, matchKey, "context-a"))
-        assertTrue(gate.shouldProbeSuspiciousHost("example.com", policy, matchKey, "context-a"))
-        assertFalse(gate.shouldProbeSuspiciousHost("example.com", policy, matchKey, "context-b"))
-
-        gate.clearSuspect(matchKey, "context-a")
-        assertFalse(gate.shouldProbeSuspiciousHost("example.com", policy, matchKey, "context-a"))
+        val target = closed("one.example.com")
+        fun observe(snapshot: RuntimeConnectionSnapshot, context: String = "context-a"): Boolean {
+            gate.clearSuspect(snapshot, matchKey, context)
+            return gate.shouldProbeSuspiciousHost(snapshot, policy, matchKey, context)
+        }
+        assertFalse(observe(target.copy(host = "")))
+        assertFalse(gate.shouldProbeSuspiciousHost(target, policy(enabled = false), matchKey, "context-a"))
+        assertFalse(observe(target))
+        assertFalse(observe(target, "context-b"))
+        val sibling = target.copy(host = "two.example.com")
+        assertFalse(observe(sibling))
+        assertFalse(observe(sibling.copy(upload = 0)))
+        assertFalse(observe(sibling.copy(download = 1)))
+        assertFalse(observe(target.copy(upload = 0)))
+        assertFalse(observe(target.copy(download = 1, destinationPort = 80)))
+        assertFalse(observe(target.copy(download = 1, network = "udp")))
+        assertFalse(observe(target.copy(download = 1, closed = false)))
+        assertTrue(observe(target))
+        assertFalse(observe(target.copy(host = "ONE.example.com.", download = 1)))
+        assertFalse(observe(target))
+        assertTrue(observe(target, "context-b"))
     }
 
     @Test
@@ -114,7 +127,7 @@ class RuntimeProbeGateTest {
             val start = gate.tryStartProbe(host, environment(contextID = contextID))!!
             gate.finishProbe(start, success = index % 2 == 0)
             gate.shouldProbeSuspiciousHost(
-                host,
+                closed(host),
                 policy,
                 RuntimeMatchKey("DOMAIN", host),
                 contextID,
@@ -125,6 +138,12 @@ class RuntimeProbeGateTest {
         assertTrue(gate.trackedSuspectCount() <= 64)
         assertEquals(0, gate.pendingCount())
     }
+
+    private fun closed(host: String) = RuntimeConnectionSnapshot(
+        id = "flow", state = "closed", closed = true, host = host, destination = "", rule = "",
+        outbound = "", outboundType = "", chain = emptyList(), upload = 1, download = 0,
+        createdAt = 1, closedAt = 2, destinationPort = 443, network = "tcp",
+    )
 
     private fun environment(
         contextID: String = "context-a",

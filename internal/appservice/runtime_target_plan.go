@@ -91,7 +91,7 @@ func runtimeTargetRankHealthAtLevel(base routing.PathHealthSnapshot, evidence ro
 		if record.Key.Target != target || record.Key.Level != level || record.Key.VerificationID != "" {
 			continue
 		}
-		summary := record.Summary
+		summary := targetRankSummary(record, now)
 		if target.Protocol == routing.TargetUDP && level == routing.TargetEvidenceDial && summary.State != routing.TargetEvidenceCooling {
 			continue // UDP setup can supply cooldown, never target reachability.
 		}
@@ -140,4 +140,21 @@ func runtimeTargetRankHealthAtLevel(base routing.PathHealthSnapshot, evidence ro
 		}
 	}
 	return result
+}
+
+// A later inconclusive close cannot refresh an older success or failure
+// when Rank compares observations from different protocol layers.
+func targetRankSummary(record routing.TargetEvidenceRecord, now int64) routing.TargetEvidenceSummary {
+	summary := record.Summary
+	if summary.UnknownCount == 0 && summary.CancelledCount == 0 {
+		return summary
+	}
+	for i := len(record.Events) - 1; i >= 0; i-- {
+		e := record.Events[i]
+		if e.ValidUntilUnixMS > now && (e.Outcome == routing.TargetEvidenceSuccess || e.Outcome == routing.TargetEvidenceFailure) {
+			summary.LastObservedUnixMS = e.ObservedAtUnixMS
+			break
+		}
+	}
+	return summary
 }

@@ -243,8 +243,8 @@ func claimScopedTLSHelloRace(ctx context.Context, primary *routeScopedProxy) *sc
 	return &scopedTLSRace{actors: [2]*routeScopedProxy{primary, second}, stagger: delay, current: current}
 }
 
-// Group traversal stays on its guarded native path. Only the reviewed eager
-// transports can supply cancellable independent sockets for this transaction.
+// Group traversal stays on its guarded native path. Only a reviewed concrete
+// transport can supply a cancellable independent stream for this transaction.
 func tlsRaceLeafSupported(p *routeScopedProxy) bool {
 	if len(p.branch) == 0 || p.trial != nil {
 		return false
@@ -257,9 +257,6 @@ func tlsRaceLeafSupported(p *routeScopedProxy) bool {
 	leaf := p.branch[len(p.branch)-1]
 	const pkg = "github.com/metacubex/mihomo/adapter/outbound"
 	actual := leaf.Adapter()
-	if routeNativeConcrete(actual, pkg, "Direct") {
-		return !leaf.ProxyInfo().TFO
-	}
 	reviewed, ok := actual.(interface{ SupportsScopedTLSHelloRace() bool })
-	return ok && routeNativeConcrete(actual, pkg, "autoCloseProxyAdapter") && reviewed.SupportsScopedTLSHelloRace()
+	return ok && (routeNativeConcrete(actual, pkg, "Direct") || routeNativeConcrete(actual, pkg, "autoCloseProxyAdapter")) && reviewed.SupportsScopedTLSHelloRace()
 }

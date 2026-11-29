@@ -585,14 +585,13 @@ func (p *runtimeEnhancementTargetLearner) transferOutcome(e runtimeEnhancementTa
 	healthUntil := min(flow.positiveUntil, scopedPassiveFactDeadline(last.ObservedUnixNS/1_000_000,
 		e.snapshot.Limits.TTLMS, flow.facts.Query.Target.DNSValidUntilUnixMS))
 	if healthUntil > now {
-		level, outcome, confidence := routing.TargetEvidenceBidirectional, routing.TargetEvidenceUnknown, uint16(0)
-		if last.UploadEndBytes > 0 && last.DownloadEndBytes > 0 {
-			outcome, confidence = routing.TargetEvidenceSuccess, 8500
-		}
-		event := routing.TargetObservation{Key: routing.TargetEvidenceKey{Target: flow.key.Target, Path: flow.stream.Admission.Path, Level: level}, Target: flow.facts.Query.Target,
+		elapsedMS := (last.ObservedUnixNS - flow.facts.StartedUnixNS) / 1_000_000
+		outcome, code, confidence := scopedBidirectionalOutcome(flow.key.Target.Protocol, last.Terminal,
+			uint64(last.UploadEndBytes), uint64(last.DownloadEndBytes), elapsedMS)
+		event := routing.TargetObservation{Key: routing.TargetEvidenceKey{Target: flow.key.Target, Path: flow.stream.Admission.Path, Level: routing.TargetEvidenceBidirectional}, Target: flow.facts.Query.Target,
 			Scope: e.snapshot.Scope, ScopeEpoch: e.snapshot.ScopeEpoch, PlanGeneration: flow.learner.generation, PlanIdentitySHA256: flow.lease.private.binding.RecordSHA256,
 			RequestID: flow.facts.AttemptID, AttemptID: flow.facts.AttemptID + ":" + strconv.FormatInt(last.Sequence, 10), ArtifactSHA256: flow.lease.private.binding.Publication.ArtifactSHA256,
-			Source: routing.TargetEvidencePassive, Outcome: outcome, ConfidenceBPS: confidence, StartedAtUnixMS: flow.facts.StartedAtUnixMS, ObservedAtUnixMS: last.ObservedUnixNS / 1_000_000, ValidUntilUnixMS: healthUntil}
+			Source: routing.TargetEvidencePassive, Outcome: outcome, FailureCode: code, ConfidenceBPS: confidence, StartedAtUnixMS: flow.facts.StartedAtUnixMS, ObservedAtUnixMS: last.ObservedUnixNS / 1_000_000, ValidUntilUnixMS: healthUntil}
 		updated, err := routing.AdmitColdTargetEvidence(routing.ColdTargetEvidenceInput{Previous: e.snapshot, Scope: e.snapshot.Scope, ScopeEpoch: e.snapshot.ScopeEpoch, Target: flow.key.Target,
 			SourcePlanIdentitySHA256: event.PlanIdentitySHA256, SourcePlanGeneration: event.PlanGeneration, MinimumPlanGeneration: 1, NowUnixMS: now, Events: []routing.TargetObservation{event}})
 		if err != nil {

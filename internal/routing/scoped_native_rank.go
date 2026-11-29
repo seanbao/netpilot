@@ -161,6 +161,7 @@ func prepareScopedNativeRank(profile ProfileIdentity, generation uint64, behavio
 	if err != nil {
 		return nil, err
 	}
+	prepared.scopedNative = true
 	r.prepared = prepared
 	return r, nil
 }

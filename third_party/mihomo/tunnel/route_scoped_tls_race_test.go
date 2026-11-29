@@ -29,6 +29,7 @@ import (
 	RC "github.com/metacubex/mihomo/rules/common"
 	. "github.com/metacubex/mihomo/tunnel"
 	"github.com/metacubex/mihomo/tunnel/statistic"
+	vlesswire "github.com/metacubex/sing-vmess/vless"
 	"golang.org/x/crypto/hkdf"
 )
 
@@ -71,18 +72,24 @@ func (p *helloTestPermit) ObserveRouteScopedTCPFlowOutcome(o *RouteScopedTCPOutc
 }
 
 type helloTestProxy struct {
-	port    int
-	accepts atomic.Int32
+	port     int
+	protocol string
+	accepts  atomic.Int32
 }
 type helloProxyHandler func(net.Conn, *bufio.Reader)
 
 func testHelloProxy(t *testing.T, serve helloProxyHandler) *helloTestProxy {
 	t.Helper()
+	return testHelloProxyProtocol(t, "http", serve)
+}
+
+func testHelloProxyProtocol(t *testing.T, protocol string, serve helloProxyHandler) *helloTestProxy {
+	t.Helper()
 	ln, err := net.Listen("tcp4", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
-	p := &helloTestProxy{port: ln.Addr().(*net.TCPAddr).Port}
+	p := &helloTestProxy{port: ln.Addr().(*net.TCPAddr).Port, protocol: protocol}
 	var workers sync.WaitGroup
 	workers.Add(1)
 	go func() {
@@ -99,6 +106,15 @@ func testHelloProxy(t *testing.T, serve helloProxyHandler) *helloTestProxy {
 				defer c.Close()
 				c.SetDeadline(time.Now().Add(6 * time.Second))
 				b := bufio.NewReader(c)
+				if protocol == "vless" {
+					req, err := vlesswire.ReadRequest(b)
+					if err == nil && req.Command == 1 && req.UUID == [16]byte{15: 1} {
+						if _, err = c.Write([]byte{0, 0}); err == nil {
+							serve(c, b)
+						}
+					}
+					return
+				}
 				req, err := http.ReadRequest(b)
 				if err != nil || req.Method != "CONNECT" {
 					return
@@ -136,7 +152,11 @@ func installHelloPair(t *testing.T, peers []*helloTestProxy, hedge, automatic bo
 	var members []C.Proxy
 	for i, peer := range peers {
 		name := fmt.Sprintf("path-%d", i)
-		leaf, err := adapter.ParseProxy(map[string]any{"type": "http", "name": name, "server": "127.0.0.1", "port": peer.port})
+		options := map[string]any{"type": peer.protocol, "name": name, "server": "127.0.0.1", "port": peer.port}
+		if peer.protocol == "vless" {
+			options["uuid"] = "00000000-0000-0000-0000-000000000001"
+		}
+		leaf, err := adapter.ParseProxy(options)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -300,6 +320,7 @@ func TestScopedTLSHelloRaceVerifiedDownload(t *testing.T) {
 		{"TLS12", tls.VersionTLS12, false, false, false, false},
 		{"TLS12_SCT", tls.VersionTLS12, false, false, false, false},
 		{"TLS13", tls.VersionTLS13, false, false, false, false},
+		{"lazy_VLESS_primary_times_out", tls.VersionTLS13, false, false, false, false},
 		{"automatic_group", tls.VersionTLS13, false, false, false, false},
 		{"primary_before_stagger", tls.VersionTLS13, true, false, false, false},
 		{"primary_write_failure", tls.VersionTLS13, false, false, false, false},
@@ -309,6 +330,8 @@ func TestScopedTLSHelloRaceVerifiedDownload(t *testing.T) {
 	} {
 		t.Run(v.name, func(t *testing.T) {
 			writeFailure := v.name == "primary_write_failure"
+			lazyTimeout := v.name == "lazy_VLESS_primary_times_out"
+			primaryFailed := make(chan struct{})
 			file := bytes.Repeat([]byte("authorized download\n"), 8192)
 			var requests atomic.Int32
 			origin := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { requests.Add(1); w.Write(file) }))
@@ -359,6 +382,13 @@ func TestScopedTLSHelloRaceVerifiedDownload(t *testing.T) {
 					}
 					sent := make(chan struct{})
 					go func() { defer close(sent); io.Copy(up, br); up.(*net.TCPConn).CloseWrite() }()
+					if lazyTimeout {
+						select {
+						case <-primaryFailed:
+						case <-time.After(4 * time.Second):
+							return
+						}
+					}
 					if v.fragment {
 						first, err := readHelloTestRecord(up)
 						second, nextErr := readHelloTestRecord(up)
@@ -377,10 +407,23 @@ func TestScopedTLSHelloRaceVerifiedDownload(t *testing.T) {
 					<-sent
 				}
 			}
-			first := testHelloProxy(t, forward(!v.fastPrimary))
+			protocol := "http"
+			if lazyTimeout {
+				protocol = "vless"
+			}
+			first := testHelloProxyProtocol(t, protocol, forward(!v.fastPrimary))
 			second := testHelloProxy(t, forward(false))
 			p := installHelloPair(t, []*helloTestProxy{first, second}, true, v.name == "automatic_group")
-			if v.fastPrimary || writeFailure {
+			failures := make(chan RouteScopedTCPOutcomeFacts, 2)
+			p.observer = func(o *RouteScopedTCPOutcome) {
+				if facts := o.Facts(); facts.Kind == "adapter_error" {
+					failures <- facts
+					if lazyTimeout && facts.CandidateIdentity == p.ids[0] {
+						close(primaryFailed)
+					}
+				}
+			}
+			if v.fastPrimary || writeFailure || lazyTimeout {
 				p.delay = 700 * time.Millisecond
 			}
 			var localClose atomic.Int32
@@ -468,6 +511,20 @@ func TestScopedTLSHelloRaceVerifiedDownload(t *testing.T) {
 			}
 			if len(p.flows) != 1 {
 				t.Fatal("expected one promoted flow", len(p.flows))
+			}
+			if lazyTimeout || writeFailure || v.hrr {
+				failure := awaitHelloTest(t, failures)
+				want := "hello_transport_error"
+				if lazyTimeout || v.hrr {
+					want = "dial_timeout"
+				}
+				if failure.ErrorKind != want || failure.CandidateIdentity != p.ids[0] || failure.AttemptID == r.AttemptID() ||
+					failure.DownloadBytes != 0 || failure.UploadBytes != 0 {
+					t.Fatal("pre-business failure attribution", failure)
+				}
+			}
+			if len(failures) != 0 {
+				t.Fatal("speculative cancellation created an extra failure")
 			}
 			flow := <-p.flows
 			f := flow.Facts()
@@ -600,7 +657,7 @@ func TestScopedTLSHelloRaceSerialWire(t *testing.T) {
 }
 
 func TestScopedTLSHelloRaceTerminalFailures(t *testing.T) {
-	for _, mode := range []string{"both_fail", "malformed_SCT", "ticket_revoked", "cancel", "close_error"} {
+	for _, mode := range []string{"both_fail", "both_eof", "both_timeout", "malformed_SCT", "ticket_revoked", "cancel", "close_error"} {
 		t.Run(mode, func(t *testing.T) {
 			started := make(chan struct{}, 2)
 			release := make(chan struct{})
@@ -614,6 +671,13 @@ func TestScopedTLSHelloRaceTerminalFailures(t *testing.T) {
 				}
 				started <- struct{}{}
 				<-release
+				if mode == "both_eof" {
+					return
+				}
+				if mode == "both_timeout" {
+					io.Copy(io.Discard, b)
+					return
+				}
 				if mode == "close_error" || mode == "ticket_revoked" || mode == "malformed_SCT" {
 					body := append([]byte{3, 3}, make([]byte, 32)...)
 					body = append(body, 0, 0xc0, 0x2f, 0)
@@ -623,6 +687,9 @@ func TestScopedTLSHelloRaceTerminalFailures(t *testing.T) {
 					}
 					msg := append([]byte{2, 0, 0, byte(len(body))}, body...)
 					c.Write(append([]byte{22, 3, 3, 0, byte(len(msg))}, msg...))
+					if mode == "close_error" {
+						io.Copy(io.Discard, b)
+					} // both peers remain open until local cleanup
 				} else {
 					c.Write(hello)
 				} // type 01 cannot be a server winner
@@ -631,6 +698,12 @@ func TestScopedTLSHelloRaceTerminalFailures(t *testing.T) {
 			second := testHelloProxy(t, hold)
 			third := testHelloProxy(t, func(net.Conn, *bufio.Reader) {})
 			p := installHelloPair(t, []*helloTestProxy{first, second, third}, true, false)
+			failures := make(chan RouteScopedTCPOutcomeFacts, 2)
+			p.observer = func(o *RouteScopedTCPOutcome) {
+				if f := o.Facts(); f.Kind == "adapter_error" {
+					failures <- f
+				}
+			}
 			var closed atomic.Int32
 			p.wrap = func(ctx context.Context, c C.Conn) C.Conn {
 				return &helloCountingClose{Conn: c, closed: &closed, fail: mode == "close_error"}
@@ -660,6 +733,25 @@ func TestScopedTLSHelloRaceTerminalFailures(t *testing.T) {
 			awaitHelloTest(t, f.done)
 			if n != 0 || err == nil || len(p.receipts) != 0 || len(p.flows) != 0 || closed.Load() != 1 || third.accepts.Load() != 0 {
 				t.Fatal("terminal failure leaked bytes, sockets or evidence", n, err, len(p.flows), closed.Load(), third.accepts.Load())
+			}
+			if mode == "both_eof" || mode == "both_timeout" {
+				want := "hello_transport_error"
+				if mode == "both_timeout" {
+					want = "dial_timeout"
+				}
+				seen := map[string]bool{}
+				for i := 0; i < 2; i++ {
+					f := awaitHelloTest(t, failures)
+					if f.ErrorKind != want {
+						t.Fatal(f)
+					}
+					seen[f.CandidateIdentity] = true
+				}
+				if !seen[p.ids[0]] || !seen[p.ids[1]] {
+					t.Fatal("missing exact candidate", seen)
+				}
+			} else if len(failures) != 0 {
+				t.Fatal("cancelled, revoked or malformed hello became a path failure", <-failures)
 			}
 		})
 	}

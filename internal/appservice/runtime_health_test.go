@@ -113,6 +113,35 @@ func TestRuntimeHealthCapsStableNetworkEvidenceBelowDefaultPolicyTTL(t *testing.
 	}
 }
 
+func TestRuntimeHealthSameSecondPreservesRetainedSampleOrder(t *testing.T) {
+	path := model.PathRef{Type: "direct"}
+	config := runtimePlanConfig(model.RuntimePolicy{Enabled: true, CandidatePaths: []model.PathRef{path}, Strategy: "balanced", SuspectThreshold: 2}, nil, []model.PathRef{path})
+	graph, err := routing.BuildPathGraph(config.Profile, runtimeProfileGraphGeneration(config.Profile.ContentSHA256))
+	if err != nil {
+		t.Fatal(err)
+	}
+	spec, err := runtimeCanonicalPolicy(config.Profile, graph, config.RuntimePolicy, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	network := routing.NetworkContext{OpaqueID: "context:ordered"}
+	sample := model.MetricSample{Path: path, MatchKind: "DOMAIN", MatchValue: "same.example", RecordedAt: 10, NetworkContextID: network.OpaqueID, RoutePlanGeneration: 1}
+	receipts := []model.MetricSample{sample, sample, sample}
+	receipts[0].ID, receipts[1].ID, receipts[2].ID = "z", "b", "a"
+	receipts[0].Success = true
+	for _, tc := range []struct {
+		order []model.MetricSample
+		open  bool
+	}{
+		{receipts, true}, {[]model.MetricSample{receipts[1], receipts[2], receipts[0]}, false},
+	} {
+		got, err := runtimePathHealthSnapshot(spec, network, tc.order, 10000)
+		if err != nil || len(got.Paths) != 1 || got.Paths[0].LastObservedUnixMS != 10000 || (got.Paths[0].CircuitOpenUntilUnixMS > 0) != tc.open {
+			t.Fatalf("same-second retained order: %+v %v", got, err)
+		}
+	}
+}
+
 func TestRuntimeHealthRebuildDoesNotRenewFailedCircuit(t *testing.T) {
 	direct := model.PathRef{Type: "direct"}
 	proxy := model.PathRef{Type: "proxy_group", Name: "AUTO"}
