@@ -131,8 +131,9 @@ type routeScopedUDPSelectionContextKey struct{}
 
 var routeScopedUDPAssociations = struct {
 	sync.Mutex
-	entries map[routeScopedUDPSlot]*routeScopedUDPEntry
-}{entries: make(map[routeScopedUDPSlot]*routeScopedUDPEntry)}
+	entries  map[routeScopedUDPSlot]*routeScopedUDPEntry
+	bySource map[string]int // live enhanced actors only
+}{entries: make(map[routeScopedUDPSlot]*routeScopedUDPEntry), bySource: make(map[string]int)}
 
 type routeScopedUDPLaneProbe struct{ enabled func() bool }
 
@@ -193,15 +194,7 @@ func routeScopedUDPMetadataSlot(source string, m *C.Metadata) (routeScopedUDPSlo
 func handleRouteScopedUDPPacket(packet C.PacketAdapter, slot routeScopedUDPSlot, needsSniff, scopeAllowed bool) bool {
 	routeScopedUDPAssociations.Lock()
 	entry := routeScopedUDPAssociations.entries[slot]
-	protectedSource := false
-	if entry == nil {
-		for key, retained := range routeScopedUDPAssociations.entries {
-			if key.source == slot.source && retained.actor != nil && !retained.closed.Load() {
-				protectedSource = true
-				break
-			}
-		}
-	}
+	protectedSource := routeScopedUDPAssociations.bySource[slot.source] > 0
 	routeScopedUDPAssociations.Unlock()
 	if entry != nil && !entry.closed.Load() {
 		entry.sender.Send(packet)
@@ -289,23 +282,38 @@ func handleRouteScopedUDPPacket(packet C.PacketAdapter, slot routeScopedUDPSlot,
 func retainRouteScopedUDPEntry(e *routeScopedUDPEntry) (*routeScopedUDPEntry, bool) {
 	routeScopedUDPAssociations.Lock()
 	defer routeScopedUDPAssociations.Unlock()
-	if prior := routeScopedUDPAssociations.entries[e.slot]; prior != nil && !prior.closed.Load() {
+	if prior := routeScopedUDPAssociations.entries[e.slot]; prior != nil {
 		return prior, false
 	}
 	if len(routeScopedUDPAssociations.entries) >= MaxRouteScopedUDPAssociations {
 		return nil, false
 	}
 	routeScopedUDPAssociations.entries[e.slot] = e
+	if e.actor != nil {
+		routeScopedUDPAssociations.bySource[e.slot.source]++
+	}
 	return e, true
 }
 
 func (e *routeScopedUDPEntry) remove() {
-	e.closed.Store(true)
 	routeScopedUDPAssociations.Lock()
-	if routeScopedUDPAssociations.entries[e.slot] == e {
-		delete(routeScopedUDPAssociations.entries, e.slot)
+	defer routeScopedUDPAssociations.Unlock()
+	e.removeLocked()
+}
+
+func (e *routeScopedUDPEntry) removeLocked() {
+	e.closed.Store(true)
+	if routeScopedUDPAssociations.entries[e.slot] != e {
+		return
 	}
-	routeScopedUDPAssociations.Unlock()
+	delete(routeScopedUDPAssociations.entries, e.slot)
+	if e.actor != nil {
+		counts := routeScopedUDPAssociations.bySource
+		counts[e.slot.source]--
+		if counts[e.slot.source] == 0 {
+			delete(counts, e.slot.source)
+		}
+	}
 }
 
 // CloseRouteScopedUDPAssociations closes logical associations, including those
@@ -315,7 +323,7 @@ func CloseRouteScopedUDPAssociations() {
 	entries := make([]*routeScopedUDPEntry, 0, len(routeScopedUDPAssociations.entries))
 	for _, e := range routeScopedUDPAssociations.entries {
 		if e.actor != nil {
-			e.closed.Store(true)
+			e.removeLocked()
 			entries = append(entries, e)
 		}
 	}

@@ -91,7 +91,7 @@ func ParseProxyProvider(name string, mapping map[string]any, tunnel C.Tunnel, de
 				return nil, C.Path.ErrNotSafePath(path)
 			}
 		}
-		vehicle = resource.NewHTTPVehicle(schema.URL, path, schema.Proxy, schema.Header, resource.DefaultHttpTimeout, schema.SizeLimit, defaults...)
+		vehicle = resource.NewProviderVehicle(schema.URL, path, schema.Proxy, schema.Header, resource.DefaultHttpTimeout, schema.SizeLimit, defaults...)
 	case "inline":
 		return NewInlineProvider(name, schema.Payload, parser, hc)
 	default:

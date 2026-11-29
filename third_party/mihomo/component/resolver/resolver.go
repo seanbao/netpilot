@@ -55,8 +55,82 @@ type Resolver interface {
 	ResetConnection()
 }
 
+// BootstrapDNS travels with a candidate's HTTP and nested proxy/DNS dials.
+// Explicit upstream resolvers (e.g. default-nameserver) retain their role.
+type BootstrapDNS struct {
+	Hosts                Hosts
+	UseSystemHosts, IPv6 bool
+	Main, Direct, Proxy  Resolver
+}
+
+type bootstrapDNSKey struct{}
+
+func (b *BootstrapDNS) WithContext(ctx context.Context) context.Context {
+	return context.WithValue(ctx, bootstrapDNSKey{}, b)
+}
+
+func BootstrapFromContext(ctx context.Context) *BootstrapDNS {
+	b, _ := ctx.Value(bootstrapDNSKey{}).(*BootstrapDNS)
+	return b
+}
+
+func DefaultResolverFor(ctx context.Context) Resolver {
+	if b := BootstrapFromContext(ctx); b != nil {
+		return b.Main
+	}
+	return DefaultResolver
+}
+
+func ProxyResolverFor(ctx context.Context) Resolver {
+	if b := BootstrapFromContext(ctx); b != nil {
+		return b.Proxy
+	}
+	return ProxyServerHostResolver
+}
+
+func DirectResolverFor(ctx context.Context) Resolver {
+	if b := BootstrapFromContext(ctx); b != nil {
+		return b.Direct
+	}
+	return DirectHostResolver
+}
+
+func (b *BootstrapDNS) lookup(ctx context.Context, host string, r Resolver, family int) ([]netip.Addr, error) {
+	if family == 6 && !b.IPv6 {
+		return nil, ErrIPv6Disabled
+	}
+	if node, found := b.Hosts.search(host, false, b.UseSystemHosts); found {
+		var ips []netip.Addr
+		for _, ip := range node.IPs {
+			if (ip.Is4() && family != 6) || (ip.Is6() && b.IPv6 && family != 4) {
+				ips = append(ips, ip)
+			}
+		}
+		if len(ips) == 0 {
+			return nil, ErrIPVersion
+		}
+		return ips, nil
+	} else if node != nil && node.IsDomain {
+		host = node.Domain
+	}
+	if r == nil || !r.Invalid() {
+		r = b.Main
+	}
+	switch {
+	case family == 4 || !b.IPv6:
+		return r.LookupIPv4(ctx, host)
+	case family == 6:
+		return r.LookupIPv6(ctx, host)
+	default:
+		return r.LookupIP(ctx, host)
+	}
+}
+
 // LookupIPv4WithResolver same as LookupIPv4, but with a resolver
 func LookupIPv4WithResolver(ctx context.Context, host string, r Resolver) ([]netip.Addr, error) {
+	if b := BootstrapFromContext(ctx); b != nil {
+		return b.lookup(ctx, host, r, 4)
+	}
 	if node, ok := DefaultHosts.Search(host, false); ok {
 		if addrs := utils.Filter(node.IPs, func(ip netip.Addr) bool {
 			return ip.Is4()
@@ -83,7 +157,7 @@ func LookupIPv4WithResolver(ctx context.Context, host string, r Resolver) ([]net
 
 // LookupIPv4 with a host, return ipv4 list
 func LookupIPv4(ctx context.Context, host string) ([]netip.Addr, error) {
-	return LookupIPv4WithResolver(ctx, host, DefaultResolver)
+	return LookupIPv4WithResolver(ctx, host, DefaultResolverFor(ctx))
 }
 
 // ResolveIPv4WithResolver same as ResolveIPv4, but with a resolver
@@ -99,11 +173,14 @@ func ResolveIPv4WithResolver(ctx context.Context, host string, r Resolver) (neti
 
 // ResolveIPv4 with a host, return ipv4
 func ResolveIPv4(ctx context.Context, host string) (netip.Addr, error) {
-	return ResolveIPv4WithResolver(ctx, host, DefaultResolver)
+	return ResolveIPv4WithResolver(ctx, host, DefaultResolverFor(ctx))
 }
 
 // LookupIPv6WithResolver same as LookupIPv6, but with a resolver
 func LookupIPv6WithResolver(ctx context.Context, host string, r Resolver) ([]netip.Addr, error) {
+	if b := BootstrapFromContext(ctx); b != nil {
+		return b.lookup(ctx, host, r, 6)
+	}
 	if DisableIPv6 {
 		return nil, ErrIPv6Disabled
 	}
@@ -133,7 +210,7 @@ func LookupIPv6WithResolver(ctx context.Context, host string, r Resolver) ([]net
 
 // LookupIPv6 with a host, return ipv6 list
 func LookupIPv6(ctx context.Context, host string) ([]netip.Addr, error) {
-	return LookupIPv6WithResolver(ctx, host, DefaultResolver)
+	return LookupIPv6WithResolver(ctx, host, DefaultResolverFor(ctx))
 }
 
 // ResolveIPv6WithResolver same as ResolveIPv6, but with a resolver
@@ -148,11 +225,14 @@ func ResolveIPv6WithResolver(ctx context.Context, host string, r Resolver) (neti
 }
 
 func ResolveIPv6(ctx context.Context, host string) (netip.Addr, error) {
-	return ResolveIPv6WithResolver(ctx, host, DefaultResolver)
+	return ResolveIPv6WithResolver(ctx, host, DefaultResolverFor(ctx))
 }
 
 // LookupIPWithResolver same as LookupIP, but with a resolver
 func LookupIPWithResolver(ctx context.Context, host string, r Resolver) ([]netip.Addr, error) {
+	if b := BootstrapFromContext(ctx); b != nil {
+		return b.lookup(ctx, host, r, 0)
+	}
 	if node, ok := DefaultHosts.Search(host, false); ok {
 		return node.IPs, nil
 	}
@@ -176,7 +256,7 @@ func LookupIPWithResolver(ctx context.Context, host string, r Resolver) ([]netip
 
 // LookupIP with a host, return ip
 func LookupIP(ctx context.Context, host string) ([]netip.Addr, error) {
-	return LookupIPWithResolver(ctx, host, DefaultResolver)
+	return LookupIPWithResolver(ctx, host, DefaultResolverFor(ctx))
 }
 
 // ResolveIPWithResolver same as ResolveIP, but with a resolver
@@ -196,7 +276,7 @@ func ResolveIPWithResolver(ctx context.Context, host string, r Resolver) (netip.
 
 // ResolveIP with a host, return ip and priority return TypeA
 func ResolveIP(ctx context.Context, host string) (netip.Addr, error) {
-	return ResolveIPWithResolver(ctx, host, DefaultResolver)
+	return ResolveIPWithResolver(ctx, host, DefaultResolverFor(ctx))
 }
 
 // ResolveIPPrefer6WithResolver same as ResolveIP, but with a resolver
@@ -216,7 +296,7 @@ func ResolveIPPrefer6WithResolver(ctx context.Context, host string, r Resolver) 
 
 // ResolveIPPrefer6 with a host, return ip and priority return TypeAAAA
 func ResolveIPPrefer6(ctx context.Context, host string) (netip.Addr, error) {
-	return ResolveIPPrefer6WithResolver(ctx, host, DefaultResolver)
+	return ResolveIPPrefer6WithResolver(ctx, host, DefaultResolverFor(ctx))
 }
 
 func ResolveECHWithResolver(ctx context.Context, host string, r Resolver) ([]byte, error) {
@@ -227,7 +307,7 @@ func ResolveECHWithResolver(ctx context.Context, host string, r Resolver) ([]byt
 }
 
 func ResolveECH(ctx context.Context, host string) ([]byte, error) {
-	return ResolveECHWithResolver(ctx, host, DefaultResolver)
+	return ResolveECHWithResolver(ctx, host, DefaultResolverFor(ctx))
 }
 
 func ClearCache() {

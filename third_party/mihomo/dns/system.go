@@ -65,10 +65,14 @@ func newSystemClient() *systemClient {
 	}
 }
 
-func init() {
+func NewSystemResolver() *Resolver {
 	r := NewResolver(Config{})
 	c := newSystemClient()
 	c.defaultNS = transform([]NameServer{{Addr: "114.114.114.114:53"}, {Addr: "8.8.8.8:53"}}, nil)
 	r.main = []dnsClient{c}
-	resolver.SystemResolver = r
+	return r.Resolver
+}
+
+func init() {
+	resolver.SystemResolver = NewSystemResolver()
 }

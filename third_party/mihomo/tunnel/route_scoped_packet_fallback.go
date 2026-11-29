@@ -135,14 +135,22 @@ func (a *routeScopedUDPAttempt) completedOutcome(now time.Time) *RouteScopedUDPO
 }
 
 func (a *routeScopedUDPAttempt) closeSocket() error {
+	_, err := a.closeTrackedSocket()
+	return err
+}
+
+// Only the caller that actually retired the socket can report a cutoff.
+func (a *routeScopedUDPAttempt) closeTrackedSocket() (bool, error) {
+	closed := false
 	a.closeOnce.Do(func() {
+		closed = true
 		a.closeErr = a.raw.Close()
 		a.association.closedAt.Store(time.Now().UnixMilli())
 		if a.tracker != nil {
 			statistic.DefaultManager.Leave(a.tracker)
 		}
 	})
-	return a.closeErr
+	return closed, a.closeErr
 }
 
 func (a *routeScopedUDPAttempt) publish(outcome *RouteScopedUDPOutcome) {
@@ -569,7 +577,7 @@ func (c *routeScopedUDPPacketConn) closeTrackedEgress(tracker statistic.Tracker)
 	if !current {
 		return false, nil
 	}
-	return true, active.closeSocket()
+	return active.closeTrackedSocket()
 }
 
 func (c *routeScopedUDPPacketConn) Close() (err error) {

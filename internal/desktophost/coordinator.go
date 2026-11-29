@@ -75,7 +75,12 @@ func buildVersion() string {
 }
 
 type Coordinator struct {
-	mu sync.Mutex
+	mu          sync.Mutex
+	transition  *desktopTransition
+	stopPending chan struct{}
+	// requestMu protects the exact request that can still be cancelled.
+	cancelRequest string
+	cancelLoad    context.CancelFunc
 	// Proxy ownership must remain accessible even if a tracker blocks under mu.
 	proxyMu            sync.Mutex
 	proxyClosing       bool
@@ -109,7 +114,7 @@ func (h *Coordinator) setTUNEnabled(ctx context.Context, enabled bool) (bool, er
 	if err := ctx.Err(); err != nil {
 		return false, err
 	}
-	if h.closed || h.elevation != elevationIdle {
+	if h.closed || h.transition != nil || h.elevation != elevationIdle {
 		return false, errors.New("unavailable")
 	}
 	var closeErr error
@@ -227,6 +232,9 @@ func (h *Coordinator) Close() error {
 	h.closed = true
 	close(h.changed)
 	h.changeMu.Unlock()
+	if h.transition != nil {
+		h.transition.cancel()
+	}
 	clear(h.quotas)
 	for _, a := range h.activity {
 		if a.cancel != nil {
@@ -254,6 +262,9 @@ func (h *Coordinator) cancelDisposition(id string) pb.CancelDisposition {
 	h.requestMu.Lock()
 	defer h.requestMu.Unlock()
 	switch {
+	case h.cancelLoad != nil && h.cancelRequest == id:
+		h.cancelLoad()
+		return pb.CancelDisposition_CANCEL_DISPOSITION_ACCEPTED
 	case h.pending[id]:
 		return pb.CancelDisposition_CANCEL_DISPOSITION_NOT_CANCELLABLE
 	case slices.Contains(h.completed, id):
@@ -511,13 +522,33 @@ func (h *Coordinator) Execute(ctx context.Context, input []byte) []byte {
 	defer h.finish(r.GetRequestId())
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	op, payload := operation(r.GetExecute())
+	// Keep the original execution order for competing writes and Core calls.
+	// The transition snapshot, command receipts and the fenced Stop stay available.
+	for h.transition != nil || h.stopPending != nil {
+		if op == 214 || op == 216 || op == 219 || op == 213 && h.stopPending == nil {
+			break
+		}
+		done := h.stopPending
+		if done == nil {
+			done = h.transition.done
+		}
+		h.mu.Unlock()
+		select {
+		case <-done:
+		case <-ctx.Done():
+		}
+		h.mu.Lock()
+		if ctx.Err() != nil {
+			break
+		}
+	}
 	if ctx.Err() != nil {
 		return errorBytes(r, failure(pb.ErrorCode_ERROR_CODE_DEADLINE_EXCEEDED, "request deadline elapsed"))
 	}
 	if h.closed || h.elevation != elevationIdle {
 		return errorBytes(r, unavailable("desktop host is closing"))
 	}
-	op, payload := operation(r.GetExecute())
 	if !isCore(op) && (r.ProfileContentLease != nil || requiresRef(op) != (r.MutationRef != nil)) {
 		return errorBytes(r, invalid("invalid control attachments"))
 	}

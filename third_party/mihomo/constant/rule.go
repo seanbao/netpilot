@@ -152,7 +152,14 @@ type RuleWrapper interface {
 	Unwrap() Rule
 }
 
+// RuleProviderMatcher is the part of a rule provider needed during matching.
+type RuleProviderMatcher interface {
+	Match(*Metadata, RuleMatchHelper) bool
+}
+
 type RuleMatchHelper struct {
+	// RuleProvider resolves rule sets against a private candidate during bootstrap.
+	RuleProvider     func(name string) RuleProviderMatcher
 	ResolveIP        func()
 	FindProcess      func()
 	FindProcessPath  func()

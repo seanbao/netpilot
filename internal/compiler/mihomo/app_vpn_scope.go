@@ -2,6 +2,7 @@ package mihomo
 
 import (
 	"errors"
+
 	"github.com/seanbao/netpilot/internal/model"
 	"gopkg.in/yaml.v3"
 )
@@ -13,6 +14,10 @@ func AppVpnScopeFromConfig(config string) (model.AppVpnScope, error) {
 	if len(config) > 8*1024*1024 || yaml.Unmarshal([]byte(config), &root) != nil {
 		return model.AppVpnScope{}, errors.New("app VPN scope config is invalid")
 	}
+	return appVpnScopeFromDocument(root)
+}
+
+func appVpnScopeFromDocument(root map[string]any) (model.AppVpnScope, error) {
 	tun, err := mapValue(root["tun"], "tun")
 	if err != nil {
 		return model.AppVpnScope{}, err
@@ -28,42 +33,66 @@ func AppVpnScopeFromConfig(config string) (model.AppVpnScope, error) {
 		if !exists || value == nil {
 			continue
 		}
-		list, ok := value.([]any)
-		if !ok {
-			return model.AppVpnScope{}, errors.New("app VPN scope package list must be a sequence")
+		names, err := appScopePackageNames(value)
+		if err != nil {
+			return model.AppVpnScope{}, err
 		}
-		if len(list) == 0 {
+		if len(names) == 0 {
 			continue
 		}
 		if scope.Mode != model.AppVpnScopeAll {
 			return model.AppVpnScope{}, errors.New("app VPN scope cannot combine include and exclude lists")
 		}
 		scope.Mode = field.mode
-		for _, item := range list {
-			name, ok := item.(string)
-			if !ok {
-				return model.AppVpnScope{}, errors.New("app VPN scope package must be a string")
-			}
-			scope.PackageNames = append(scope.PackageNames, name)
-		}
+		scope.PackageNames = append(scope.PackageNames, names...)
 	}
 	return scope.Canonical()
+}
+
+func appScopePackageNames(value any) ([]string, error) {
+	switch list := value.(type) {
+	case []string:
+		return list, nil
+	case []any:
+		names := make([]string, len(list))
+		for i, item := range list {
+			name, ok := item.(string)
+			if !ok {
+				return nil, errors.New("app VPN scope package must be a string")
+			}
+			names[i] = name
+		}
+		return names, nil
+	default:
+		return nil, errors.New("app VPN scope package list must be a sequence")
+	}
 }
 
 // WithAppVpnScope is used only on Core-compiled artifacts. The resulting YAML
 // is hashed and persisted through the normal immutable artifact path.
 func WithAppVpnScope(config string, scope model.AppVpnScope) (string, error) {
-	canonical, err := scope.Canonical()
-	if err != nil {
-		return "", err
-	}
 	var root map[string]any
 	if err := yaml.Unmarshal([]byte(config), &root); err != nil {
 		return "", err
 	}
+	if _, err := applyAppVpnScope(root, &scope); err != nil {
+		return "", err
+	}
+	out, err := yaml.Marshal(root)
+	return string(out), err
+}
+
+func applyAppVpnScope(root map[string]any, override *model.AppVpnScope) (model.AppVpnScope, error) {
+	if override == nil {
+		return appVpnScopeFromDocument(root)
+	}
+	canonical, err := override.Canonical()
+	if err != nil {
+		return model.AppVpnScope{}, err
+	}
 	tun, err := mapValue(root["tun"], "tun")
 	if err != nil {
-		return "", err
+		return model.AppVpnScope{}, err
 	}
 	if tun == nil {
 		tun = map[string]any{}
@@ -77,6 +106,5 @@ func WithAppVpnScope(config string, scope model.AppVpnScope) (string, error) {
 		tun["exclude-package"] = canonical.PackageNames
 	}
 	root["tun"] = tun
-	out, err := yaml.Marshal(root)
-	return string(out), err
+	return canonical, nil
 }

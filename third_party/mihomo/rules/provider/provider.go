@@ -2,6 +2,7 @@ package provider
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -138,7 +139,11 @@ type RuleSetProvider struct {
 }
 
 func (rp *ruleSetProvider) Initial() error {
-	_, err := rp.Fetcher.Initial()
+	return rp.InitialContext(context.Background())
+}
+
+func (rp *ruleSetProvider) InitialContext(ctx context.Context) error {
+	_, err := rp.Fetcher.InitialContext(ctx)
 	return err
 }
 

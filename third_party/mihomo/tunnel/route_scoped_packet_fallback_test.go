@@ -806,3 +806,42 @@ func TestRouteScopedUDPEarlyReplyCommitsOnlyAfterFullWrite(t *testing.T) {
 		}
 	}
 }
+
+func TestSelectorCutoffDuringScopedUDPFallback(t *testing.T) {
+	first, next := newScopedQUICFixtureSocket(), newScopedQUICFixtureSocket()
+	a, b := scopedQUICFixtureAttempt(first, 1), scopedQUICFixtureAttempt(next, 2)
+	swapping, release := make(chan struct{}), make(chan struct{})
+	c := scopedQUICFixtureConn(t, a, 2, func(ctx context.Context, prior *routeScopedUDPAttempt) (*routeScopedUDPAttempt, error) {
+		close(swapping)
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-release:
+			return b, nil
+		}
+	})
+	defer c.Close()
+	c.track = func(attempt *routeScopedUDPAttempt) bool {
+		tracker := statistic.NewScopedUDPTracker(attempt.raw, c, statistic.DefaultManager, &C.Metadata{}, nil)
+		attempt.io, attempt.tracker = tracker, tracker
+		return true
+	}
+	c.track(a)
+	old := a.tracker
+	if _, err := c.WriteTo(scopedQUICFixtureInitial(t), net.UDPAddrFromAddrPort(c.peer)); err != nil {
+		t.Fatal(err)
+	}
+	scopedQUICFixtureTake(t, swapping)
+	result := make(chan bool, 1)
+	go func() { closed, _ := CloseTrackedTransport(old); result <- closed }()
+	close(release)
+	if <-result {
+		t.Fatal("cutoff counted an egress already retired by fallback")
+	}
+	scopedQUICFixtureTake(t, next.writes)
+	select {
+	case <-next.closed:
+		t.Fatal("cutoff closed the replacement")
+	default:
+	}
+}

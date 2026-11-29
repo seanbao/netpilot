@@ -317,7 +317,11 @@ func compileTunnelArtifactSnapshot(
 		return nil, err
 	}
 	clashAPI := cloneClashAPI(req.ClashAPI)
-	compiled, err := detached.compileProfile(ctx, model.CompileProfileRequest{
+	var override *model.AppVpnScope
+	if scope, ok := snapshot.state.AppVpnScopes[snapshot.profileID]; ok {
+		override = &scope
+	}
+	compiled, err := detached.compileProfileWithScope(ctx, model.CompileProfileRequest{
 		ProfileID:               snapshot.profileID,
 		Target:                  model.TunnelArtifactTargetMihomo,
 		SmartRouting:            smartRouting,
@@ -329,7 +333,7 @@ func compileTunnelArtifactSnapshot(
 		),
 		RuntimeEvaluationUnixSeconds: snapshot.runtimeEvaluationUnixSec,
 		RuntimeStateAuthoritative:    true,
-	})
+	}, override)
 	if err != nil {
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			return nil, ctxErr
@@ -349,20 +353,8 @@ func compileTunnelArtifactSnapshot(
 			Cause: fmt.Errorf("compiled execution summary: %w", err),
 		}
 	}
-	scope, err := effectiveAppVpnScope(snapshot.state, snapshot.profileID)
-	if err != nil {
-		return nil, &PrepareTunnelArtifactCompileError{Cause: err}
-	}
-	// Preserve byte stability for default/imported scopes; only an explicit
-	// product override changes the original artifact's package selection.
-	if _, overridden := snapshot.state.AppVpnScopes[snapshot.profileID]; overridden {
-		compiled.ConfigYAML, err = mihomo.WithAppVpnScope(compiled.ConfigYAML, scope)
-		if err != nil {
-			return nil, &PrepareTunnelArtifactCompileError{Cause: err}
-		}
-	}
 	return &model.PrepareTunnelArtifactResult{
-		AppScope:                scope,
+		AppScope:                compiled.AppVpnScope,
 		ProfileID:               snapshot.profileID,
 		SourceStateVersion:      snapshot.sourceVersion,
 		ProfileContentSHA256:    stored.Profile.ContentSHA256,
@@ -582,7 +574,7 @@ func compileProfileArtifactPreviewSnapshot(
 	if err != nil {
 		return nil, err
 	}
-	compiled, err := detached.compileProfile(ctx, model.CompileProfileRequest{
+	compiled, err := detached.compileProfileWithScope(ctx, model.CompileProfileRequest{
 		ProfileID:                    profileID,
 		SourceName:                   req.SourceName,
 		Content:                      req.Content,
@@ -594,7 +586,7 @@ func compileProfileArtifactPreviewSnapshot(
 		RuleOverlays:                 cloneStateRuleOverlays(snapshot.ruleOverlays),
 		RuntimeEvaluationUnixSeconds: snapshot.runtimeEvaluationUnixSec,
 		RuntimeStateAuthoritative:    true,
-	})
+	}, snapshot.appScope)
 	if err != nil {
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			return nil, ctxErr
@@ -632,14 +624,6 @@ func compileProfileArtifactPreviewSnapshot(
 			return nil, &PreviewProfileArtifactCompileError{Cause: impactErr}
 		}
 		policyImpact = impact
-	}
-	if snapshot.appScope != nil {
-		compiled.ConfigYAML, err = mihomo.WithAppVpnScope(compiled.ConfigYAML, *snapshot.appScope)
-		if err != nil {
-			return nil, &PreviewProfileArtifactCompileError{Cause: err}
-		}
-	} else if _, err := mihomo.AppVpnScopeFromConfig(compiled.ConfigYAML); err != nil {
-		return nil, &PreviewProfileArtifactCompileError{Cause: err}
 	}
 	return &model.PreviewProfileArtifactResult{
 		ContentDescriptor:       req.ContentDescriptor,

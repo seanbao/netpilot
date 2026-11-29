@@ -41,6 +41,8 @@ type candidateAsset struct {
 // updater invalidation used by ordinary rules, rather than freezing matchers at
 // construction time. Rejected/unpublished contexts never follow live updates.
 type Context struct {
+	preparation               context.Context
+	prepareHTTP               func(context.Context) (context.Context, error)
 	settings                  Settings
 	home                      string
 	mu                        sync.Mutex
@@ -53,6 +55,10 @@ type Context struct {
 }
 
 func NewContext(settings Settings) *Context {
+	return NewCandidateContext(context.Background(), settings, nil)
+}
+
+func NewCandidateContext(ctx context.Context, settings Settings, prepareHTTP func(context.Context) (context.Context, error)) *Context {
 	if settings.Loader == "memc" {
 		settings.Loader = "memconservative"
 	}
@@ -61,7 +67,7 @@ func NewContext(settings Settings) *Context {
 	} else {
 		settings.Matcher = "succinct"
 	}
-	return &Context{settings: settings, home: C.Path.HomeDir(), cache: newMatcherCache(),
+	return &Context{preparation: ctx, prepareHTTP: prepareHTTP, settings: settings, home: C.Path.HomeDir(), cache: newMatcherCache(),
 		ipRevision: geoIPRevision.Load(), siteRevision: geoSiteRevision.Load(), assets: make(map[string]*candidateAsset)}
 }
 
@@ -223,7 +229,14 @@ func (c *Context) asset(kind string) ([]byte, error) {
 		if c.published {
 			return nil, fmt.Errorf("load published geodata %s: %w", kind, err)
 		}
-		ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+		if c.prepareHTTP != nil {
+			preparation, err := c.prepareHTTP(c.preparation)
+			if err != nil {
+				return nil, err
+			}
+			c.preparation, c.prepareHTTP = preparation, nil
+		}
+		ctx, cancel := context.WithTimeout(c.preparation, 90*time.Second)
 		defer cancel()
 		// Explicit candidate headers avoid installing a draft HTTP User-Agent.
 		response, requestErr := mihomoHttp.HttpRequest(ctx, url, "GET", map[string][]string{"User-Agent": {c.settings.UserAgent}}, nil)
@@ -578,6 +591,7 @@ func (p *Publication) finalizeContext() {
 	if c.assets["site"] != nil && c.assets["site"].downloaded {
 		ClearGeoSiteCache()
 	}
+	c.preparation, c.prepareHTTP = nil, nil
 	c.published = true
 	c.cache = newMatcherCache()
 	c.assets = make(map[string]*candidateAsset)

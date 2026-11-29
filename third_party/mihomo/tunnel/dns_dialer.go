@@ -10,12 +10,34 @@ import (
 
 	N "github.com/metacubex/mihomo/common/net"
 	"github.com/metacubex/mihomo/component/dialer"
+	"github.com/metacubex/mihomo/component/proxydialer"
 	"github.com/metacubex/mihomo/component/resolver"
 	C "github.com/metacubex/mihomo/constant"
+	P "github.com/metacubex/mihomo/constant/provider"
 	"github.com/metacubex/mihomo/tunnel/statistic"
 )
 
 const DnsRespectRules = "RULES"
+
+// WithBootstrapRouting keeps a private DNS upstream's named proxy, rule
+// matches, and any nested dialer-proxy on the same candidate.
+func WithBootstrapRouting(ctx context.Context, mode TunnelMode, proxies map[string]C.Proxy, rules []C.Rule, subRules map[string][]C.Rule, providers map[string]P.RuleProvider) context.Context {
+	b := &proxydialer.BootstrapRouting{Proxies: proxies, DNSRoute: func(m *C.Metadata) (C.Proxy, C.Rule, error) {
+		switch mode {
+		case Direct:
+			return proxies["DIRECT"], nil, nil
+		case Global:
+			return proxies["GLOBAL"], nil, nil
+		default:
+			// DNSDialer already resolved this upstream using its default nameserver.
+			return matchRules(m, C.RuleMatchHelper{
+				CheckPassRule: checkPassRule(m, proxies),
+				RuleProvider:  func(name string) C.RuleProviderMatcher { return providers[name] },
+			}, proxies, rules, subRules)
+		}
+	}}
+	return b.WithContext(ctx)
+}
 
 type DNSDialer struct {
 	r            resolver.Resolver
@@ -33,12 +55,40 @@ func (d *DNSDialer) SupportsBoundedRecovery() bool {
 	return d != nil && d.proxyAdapter == nil && d.proxyName == ""
 }
 
+func (d *DNSDialer) upstreamProxy(ctx context.Context, metadata *C.Metadata) (C.ProxyAdapter, C.Rule, string, error) {
+	if d.proxyAdapter != nil || d.proxyName == "" {
+		return d.proxyAdapter, nil, "", nil
+	}
+	bootstrap := proxydialer.BootstrapFromContext(ctx)
+	if d.proxyName == DnsRespectRules {
+		var proxy C.Proxy
+		var rule C.Rule
+		var err error
+		if bootstrap != nil {
+			proxy, rule, err = bootstrap.DNSRoute(metadata)
+		} else {
+			proxy, rule, err = resolveMetadataContext(ctx, metadata)
+		}
+		return proxy, rule, "", err
+	}
+	var proxies map[string]C.Proxy
+	if bootstrap != nil {
+		proxies = bootstrap.Proxies
+	} else {
+		proxies = Proxies()
+	}
+	if proxy := proxies[d.proxyName]; proxy != nil {
+		metadata.SpecialProxy = d.proxyName
+		return proxy, nil, "", nil
+	}
+	return nil, nil, d.proxyName, nil // DNS may also specify a network interface.
+}
+
 func (d *DNSDialer) DialContext(ctx context.Context, network, addr string) (net.Conn, error) {
 	r := d.r
 	proxyName := d.proxyName
 	proxyAdapter := d.proxyAdapter
 	var opts []dialer.Option
-	var rule C.Rule
 	metadata := &C.Metadata{
 		UnderlayGeneration: statistic.UnderlayGeneration(),
 		NetWork:            C.TCP,
@@ -66,29 +116,19 @@ func (d *DNSDialer) DialContext(ctx context.Context, network, addr string) (net.
 		}
 	}
 
-	if proxyAdapter == nil && len(proxyName) != 0 {
-		if proxyName == DnsRespectRules {
-			if !metadata.Resolved() {
-				// resolve here before resolveMetadata to avoid its inner resolver.ResolveIP
-				dstIP, err := resolver.ResolveIPWithResolver(ctx, metadata.Host, r)
-				if err != nil {
-					return nil, err
-				}
-				metadata.DstIP = dstIP
-			}
-			proxyAdapter, rule, err = resolveMetadataContext(ctx, metadata)
-			if err != nil {
-				return nil, err
-			}
-		} else {
-			var ok bool
-			proxyAdapter, ok = Proxies()[proxyName]
-			if ok {
-				metadata.SpecialProxy = proxyName // just for log
-			} else {
-				opts = append(opts, dialer.WithInterface(proxyName))
-			}
+	if proxyAdapter == nil && proxyName == DnsRespectRules && !metadata.Resolved() {
+		dstIP, err := resolver.ResolveIPWithResolver(ctx, metadata.Host, r)
+		if err != nil {
+			return nil, err
 		}
+		metadata.DstIP = dstIP
+	}
+	proxyAdapter, rule, iface, err := d.upstreamProxy(ctx, metadata)
+	if err != nil {
+		return nil, err
+	}
+	if iface != "" {
+		opts = append(opts, dialer.WithInterface(iface))
 	}
 
 	if metadata.NetWork == C.TCP {
@@ -113,6 +153,9 @@ func (d *DNSDialer) DialContext(ctx context.Context, network, addr string) (net.
 			logMetadataErr(metadata, rule, proxyAdapter, err)
 			return nil, err
 		}
+		if proxydialer.BootstrapFromContext(ctx) != nil {
+			return conn, nil
+		}
 		logMetadata(metadata, rule, conn)
 
 		tracked := statistic.NewTCPTracker(conn, statistic.DefaultManager, metadata, rule, 0, 0, false)
@@ -135,6 +178,9 @@ func (d *DNSDialer) DialContext(ctx context.Context, network, addr string) (net.
 			logMetadataErr(metadata, rule, proxyAdapter, err)
 			return nil, err
 		}
+		if proxydialer.BootstrapFromContext(ctx) != nil {
+			return N.NewBindPacketConn(packetConn, metadata.UDPAddr()), nil
+		}
 		logMetadata(metadata, rule, packetConn)
 
 		tracked := statistic.NewUDPTracker(packetConn, statistic.DefaultManager, metadata, rule, 0, 0, false)
@@ -149,8 +195,6 @@ func (d *DNSDialer) DialContext(ctx context.Context, network, addr string) (net.
 
 func (d *DNSDialer) ListenPacket(ctx context.Context, network, addr string) (net.PacketConn, error) {
 	r := d.r
-	proxyAdapter := d.proxyAdapter
-	proxyName := d.proxyName
 	var opts []dialer.Option
 	metadata := &C.Metadata{
 		UnderlayGeneration: statistic.UnderlayGeneration(),
@@ -173,22 +217,12 @@ func (d *DNSDialer) ListenPacket(ctx context.Context, network, addr string) (net
 		metadata.DstIP = dstIP
 	}
 
-	var rule C.Rule
-	if proxyAdapter == nil {
-		if proxyName == DnsRespectRules {
-			proxyAdapter, rule, err = resolveMetadataContext(ctx, metadata)
-			if err != nil {
-				return nil, err
-			}
-		} else {
-			var ok bool
-			proxyAdapter, ok = Proxies()[proxyName]
-			if ok {
-				metadata.SpecialProxy = proxyName // just for log
-			} else {
-				opts = append(opts, dialer.WithInterface(proxyName))
-			}
-		}
+	proxyAdapter, rule, iface, err := d.upstreamProxy(ctx, metadata)
+	if err != nil {
+		return nil, err
+	}
+	if iface != "" {
+		opts = append(opts, dialer.WithInterface(iface))
 	}
 
 	if proxyAdapter == nil {
@@ -203,6 +237,9 @@ func (d *DNSDialer) ListenPacket(ctx context.Context, network, addr string) (net
 	if err != nil {
 		logMetadataErr(metadata, rule, proxyAdapter, err)
 		return nil, err
+	}
+	if proxydialer.BootstrapFromContext(ctx) != nil {
+		return packetConn, nil
 	}
 	logMetadata(metadata, rule, packetConn)
 

@@ -120,7 +120,7 @@ func (t *dnsOverTLS) dialContext(ctx context.Context) (net.Conn, error) {
 		return nil, err
 	}
 
-	tlsConfig, err := ca.GetTLSConfig(ca.Option{
+	tlsConfig, err := ca.GetTLSConfigForContext(ctx, ca.Option{
 		TLSConfig: &tls.Config{
 			ServerName:         t.host,
 			InsecureSkipVerify: t.skipCertVerify,

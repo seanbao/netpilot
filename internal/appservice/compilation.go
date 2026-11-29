@@ -16,6 +16,10 @@ func (s *Service) CompileProfile(ctx context.Context, req model.CompileProfileRe
 }
 
 func (s *Service) compileProfile(ctx context.Context, req model.CompileProfileRequest) (*model.CompileResult, error) {
+	return s.compileProfileWithScope(ctx, req, nil)
+}
+
+func (s *Service) compileProfileWithScope(ctx context.Context, req model.CompileProfileRequest, override *model.AppVpnScope) (*model.CompileResult, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -75,6 +79,7 @@ func (s *Service) compileProfile(ctx context.Context, req model.CompileProfileRe
 		}
 		return mihomo.CompileTunnel(profile, cfg, mihomo.Options{
 			SmartRouting:            smartRouting,
+			AppVpnScopeOverride:     override,
 			Runtime:                 runtimeOptions,
 			EvaluationUnixSeconds:   req.RuntimeEvaluationUnixSeconds,
 			HostExecutionCapability: req.HostExecutionCapability.Clone(),

@@ -168,7 +168,7 @@ func NewTailscale(option TailscaleOption) (*Tailscale, error) {
 		ExtraRootCAs: ca.GetCertPool(),
 		LookupHook: func(ctx context.Context, host string) ([]netip.Addr, error) {
 			log.Debugln("[Tailscale](%s) LookupHook: start lookup %s", option.Name, host)
-			ips, err := resolver.LookupIPWithResolver(ctx, host, resolver.ProxyServerHostResolver)
+			ips, err := resolver.LookupIPWithResolver(ctx, host, resolver.ProxyResolverFor(ctx))
 			log.Debugln("[Tailscale](%s) LookupHook: finish lookup %s, ips: %v, err: %v", option.Name, host, ips, err)
 			return ips, err
 		},
@@ -445,6 +445,10 @@ func (t *Tailscale) ResolveUDP(ctx context.Context, metadata *C.Metadata) error 
 
 type tailscaleDNSTransport struct {
 	tailscale *Tailscale
+}
+
+func (t *Tailscale) ExchangeCandidateDNS(ctx context.Context, msg *D.Msg) (*D.Msg, error) {
+	return (tailscaleDNSTransport{tailscale: t}).ExchangeContext(ctx, msg)
 }
 
 func (t tailscaleDNSTransport) Address() string {

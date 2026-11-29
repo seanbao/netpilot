@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/metacubex/mihomo/common/utils"
+	"github.com/metacubex/mihomo/config"
 	C "github.com/metacubex/mihomo/constant"
 	P "github.com/metacubex/mihomo/constant/provider"
 	"github.com/metacubex/mihomo/listener/inner"
@@ -45,7 +46,7 @@ func (p failingProvider) Close() error {
 }
 
 func TestLoadProviderReturnsEveryInitializationFailure(t *testing.T) {
-	err := loadProvider(map[string]failingProvider{
+	err := loadProvider(context.Background(), map[string]failingProvider{
 		"a": {name: "provider-a", err: errors.New("download failed")},
 		"b": {name: "provider-b", err: errors.New("invalid payload")},
 	})
@@ -110,6 +111,10 @@ type orderedRuleProvider struct {
 func (p orderedRuleProvider) Initial() error {
 	*p.order = append(*p.order, "rule")
 	return nil
+}
+
+func initializeProviders(proxies map[string]C.Proxy, providers map[string]P.ProxyProvider, rules map[string]P.RuleProvider) error {
+	return initializeProvidersReplacing(context.Background(), &config.Config{Proxies: proxies, Providers: providers, RuleProviders: rules}, nil, nil)
 }
 
 func TestInitializeProvidersClosesEveryCandidateBeforePublishingAFailure(t *testing.T) {
@@ -204,13 +209,11 @@ func TestInitializeProvidersReplacingPreservesReusedOwnerOnCandidateFailure(t *t
 		},
 	}
 
-	err := initializeProvidersReplacing(
-		map[string]C.Proxy{},
-		map[string]P.ProxyProvider{
+	err := initializeProvidersReplacing(context.Background(),
+		&config.Config{Providers: map[string]P.ProxyProvider{
 			"reused-under-new-name": reused,
 			"failed":                failed,
-		},
-		map[string]P.RuleProvider{},
+		}},
 		map[string]P.ProxyProvider{"published": reused},
 		nil,
 	)
@@ -465,7 +468,7 @@ rules:
 	proxy := &countingProxy{Proxy: cfg.Proxies["Proxy"]}
 	cfg.Proxies["Proxy"] = proxy
 
-	if err := initializeProviders(cfg.Proxies, cfg.Providers, cfg.RuleProviders); err != nil {
+	if err := PrepareConfig(context.Background(), cfg); err != nil {
 		t.Fatalf("initialize providers: %v", err)
 	}
 	t.Cleanup(func() {

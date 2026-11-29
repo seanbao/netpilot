@@ -13,6 +13,47 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
+func TestCompileTunnelScopePreservesCanonicalBytes(t *testing.T) {
+	t.Parallel()
+	profile, cfg, err := clash.ImportProfile("profile.yaml", []byte(`tun:
+  include-package: [org.example.app]
+hosts: {date.example: '2020-01-01'}
+rules: ['MATCH,DIRECT']
+`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	opts := Options{EvaluationUnixSeconds: 1700000000, HostExecutionCapability: tunnelCapabilityForTest()}
+	base, err := CompileTunnel(profile, cfg, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	imported, err := AppVpnScopeFromConfig(base.ConfigYAML)
+	if err != nil || imported.Mode != model.AppVpnScopeInclude || !reflect.DeepEqual(base.AppVpnScope, imported) {
+		t.Fatalf("imported scope = %+v, artifact scope = %+v, err = %v", base.AppVpnScope, imported, err)
+	}
+	// In-memory compiler callers can also supply a typed Go sequence.
+	cfg.Raw["tun"].(map[string]any)["include-package"] = []string{"org.example.app"}
+	typed, err := CompileTunnel(profile, cfg, opts)
+	if err != nil || typed.ConfigYAML != base.ConfigYAML || !reflect.DeepEqual(typed.AppVpnScope, imported) {
+		t.Fatalf("typed scope changed the compiled artifact: %v", err)
+	}
+	for _, scope := range []model.AppVpnScope{
+		{Mode: model.AppVpnScopeAll},
+		{Mode: model.AppVpnScopeExclude, PackageNames: []string{"org.example.z", "org.example.a"}},
+	} {
+		opts.AppVpnScopeOverride = &scope
+		got, err := CompileTunnel(profile, cfg, opts)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want, err := WithAppVpnScope(base.ConfigYAML, scope)
+		if err != nil || got.ConfigYAML != want {
+			t.Fatalf("%s override changed canonical artifact bytes: %v\ngot:\n%s\nwant:\n%s", scope.Mode, err, got.ConfigYAML, want)
+		}
+	}
+}
+
 func TestCompileRejectsMissingInputs(t *testing.T) {
 	t.Parallel()
 

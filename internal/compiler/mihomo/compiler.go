@@ -19,6 +19,7 @@ import (
 )
 
 type Options struct {
+	AppVpnScopeOverride     *model.AppVpnScope
 	SmartRouting            bool
 	Runtime                 RuntimeOptions
 	EvaluationUnixSeconds   int64
@@ -150,6 +151,7 @@ func compile(profile *model.Profile, cfg *clash.Config, options *Options) (*mode
 
 	appliedRuntimeRules := make([]model.CompiledRuntimeRule, 0)
 	var executionSummary *model.MihomoExecutionSummary
+	var scope model.AppVpnScope
 	generatedAt := time.Now().Unix()
 	if options != nil {
 		generatedAt = options.EvaluationUnixSeconds
@@ -158,6 +160,10 @@ func compile(profile *model.Profile, cfg *clash.Config, options *Options) (*mode
 		}
 		if err := applyHostTunnelOverlay(out, options.HostExecutionCapability); err != nil {
 			return nil, fmt.Errorf("compile mihomo: %w", err)
+		}
+		scope, err = applyAppVpnScope(out, options.AppVpnScopeOverride)
+		if err != nil {
+			return nil, err
 		}
 		if err := applyClashAPIOverlay(out, options.Runtime.ClashAPI); err != nil {
 			return nil, fmt.Errorf("compile mihomo: %w", err)
@@ -203,6 +209,7 @@ func compile(profile *model.Profile, cfg *clash.Config, options *Options) (*mode
 			appliedRuntimeRules...,
 		),
 		ExecutionSummary: executionSummary,
+		AppVpnScope:      scope,
 	}, nil
 }
 

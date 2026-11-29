@@ -14,35 +14,59 @@ type Tunnel interface {
 	Proxies() map[string]C.Proxy
 }
 
+// BootstrapRouting belongs to one parsed candidate, including nested relay
+// dials and DNS upstreams configured to respect routing rules.
+type BootstrapRouting struct {
+	Proxies  map[string]C.Proxy
+	DNSRoute func(*C.Metadata) (C.Proxy, C.Rule, error)
+}
+
+type bootstrapRoutingKey struct{}
+
+func (b *BootstrapRouting) WithContext(ctx context.Context) context.Context {
+	return context.WithValue(ctx, bootstrapRoutingKey{}, b)
+}
+
+func BootstrapFromContext(ctx context.Context) *BootstrapRouting {
+	b, _ := ctx.Value(bootstrapRoutingKey{}).(*BootstrapRouting)
+	return b
+}
+
 type byNameProxyDialer struct {
 	proxyName string
 	tunnel    C.Tunnel
 }
 
-func (d byNameProxyDialer) DialContext(ctx context.Context, network, address string) (net.Conn, error) {
-	tunnel, _ := d.tunnel.(Tunnel)
-	if tunnel == nil {
+func (d byNameProxyDialer) resolve(ctx context.Context) (C.Dialer, error) {
+	var proxies map[string]C.Proxy
+	if b := BootstrapFromContext(ctx); b != nil {
+		proxies = b.Proxies
+	} else if tunnel, ok := d.tunnel.(Tunnel); ok {
+		proxies = tunnel.Proxies()
+	} else {
 		return nil, fmt.Errorf("tunnel is invalid, must be proxydialer.Tunnel, but got: %T", d.tunnel)
 	}
-	proxies := tunnel.Proxies()
 	proxy, ok := proxies[d.proxyName]
 	if !ok {
 		return nil, fmt.Errorf("proxyName[%s] not found", d.proxyName)
 	}
-	return New(proxy, true).DialContext(ctx, network, address)
+	return New(proxy, true), nil
+}
+
+func (d byNameProxyDialer) DialContext(ctx context.Context, network, address string) (net.Conn, error) {
+	dial, err := d.resolve(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return dial.DialContext(ctx, network, address)
 }
 
 func (d byNameProxyDialer) ListenPacket(ctx context.Context, network, address string, rAddrPort netip.AddrPort) (net.PacketConn, error) {
-	tunnel, _ := d.tunnel.(Tunnel)
-	if tunnel == nil {
-		return nil, fmt.Errorf("tunnel is invalid, must be proxydialer.Tunnel, but got: %T", d.tunnel)
+	dial, err := d.resolve(ctx)
+	if err != nil {
+		return nil, err
 	}
-	proxies := tunnel.Proxies()
-	proxy, ok := proxies[d.proxyName]
-	if !ok {
-		return nil, fmt.Errorf("proxyName[%s] not found", d.proxyName)
-	}
-	return New(proxy, true).ListenPacket(ctx, network, address, rAddrPort)
+	return dial.ListenPacket(ctx, network, address, rAddrPort)
 }
 
 func NewByName(proxyName string, tunnel C.Tunnel) C.Dialer {

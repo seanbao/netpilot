@@ -12,6 +12,7 @@ import (
 
 	"github.com/metacubex/mihomo/component/ca"
 	"github.com/metacubex/mihomo/component/dialer"
+	"github.com/metacubex/mihomo/component/resolver"
 	C "github.com/metacubex/mihomo/constant"
 	"github.com/metacubex/mihomo/listener/inner"
 
@@ -77,19 +78,28 @@ func HttpRequest(ctx context.Context, url, method string, header map[string][]st
 
 	req = req.WithContext(ctx)
 
-	tlsConfig, err := ca.GetTLSConfig(opt.caOption)
+	tlsConfig, err := ca.GetTLSConfigForContext(ctx, opt.caOption)
 	if err != nil {
 		return nil, err
 	}
 
+	bootstrap := resolver.BootstrapFromContext(ctx)
+	requestCtx := ctx
 	transport := &http.Transport{
 		// from http.DefaultTransport
-		DisableKeepAlives:     runtime.GOOS == "android",
+		DisableKeepAlives:     runtime.GOOS == "android" || bootstrap != nil,
 		MaxIdleConns:          100,
 		IdleConnTimeout:       30 * time.Second,
 		TLSHandshakeTimeout:   10 * time.Second,
 		ExpectContinueTimeout: 1 * time.Second,
 		DialContext: func(ctx context.Context, network, address string) (net.Conn, error) {
+			if bootstrap != nil {
+				// A private transport has just one request. Tie even its pending dial to it.
+				ctx = requestCtx
+				if opt.dialer == nil {
+					return dialer.DialContext(ctx, network, address, dialer.WithResolver(bootstrap.Direct))
+				}
+			}
 			if opt.dialer != nil {
 				return opt.dialer.DialContext(ctx, network, address)
 			}

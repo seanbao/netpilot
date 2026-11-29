@@ -346,7 +346,7 @@ func (doq *dnsOverQUIC) openConnection(ctx context.Context) (quicConn *quic.Conn
 		return nil, err
 	}
 
-	tlsConfig, err := ca.GetTLSConfig(ca.Option{
+	tlsConfig, err := ca.GetTLSConfigForContext(ctx, ca.Option{
 		TLSConfig: &tls.Config{
 			ServerName:         host,
 			InsecureSkipVerify: doq.skipCertVerify,

@@ -42,7 +42,7 @@ func (h *Coordinator) prepareElevation(ctx context.Context, owner string, next e
 	if next == elevationIdle && h.elevation == elevationIdle {
 		return nil
 	}
-	if h.closed || h.proxyClosing || e.epoch != owner || e.proxy.restorePending {
+	if h.closed || h.transition != nil || h.proxyClosing || e.epoch != owner || e.proxy.restorePending {
 		return conflict("desktop session changed during elevation")
 	}
 	if next == elevationAcknowledged {
@@ -108,6 +108,8 @@ func (p systemProxy) handoffJournal(port int) (bool, error) {
 // load binds the saved port before enabling the account proxy again. The GUI
 // requests TUN separately so a driver failure retains the working listener.
 func (h *Coordinator) resumeElevation(ctx context.Context) error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
 	session := h.state.ElevationHandoff
 	epoch := fmt.Sprintf("rm1:%s:%d", randomHex(16), h.state.SessionGeneration+1)
 	if err := h.load(ctx, session.Profile, session.SmartRouting, "", epoch); err != nil {

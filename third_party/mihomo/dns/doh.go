@@ -401,7 +401,7 @@ func (doh *dnsOverHTTPS) createTransport(ctx context.Context) (t http.RoundTripp
 		return transport, nil
 	}
 
-	tlsConfig, err := ca.GetTLSConfig(ca.Option{
+	tlsConfig, err := ca.GetTLSConfigForContext(ctx, ca.Option{
 		TLSConfig: &tls.Config{
 			InsecureSkipVerify:     doh.skipCertVerify,
 			MinVersion:             tls.VersionTLS12,

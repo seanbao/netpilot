@@ -164,8 +164,10 @@ func applySelectorGroupSelection(service *appservice.Service, ownerEpoch, groupN
 			if !info.Start.After(switchStarted) && slices.ContainsFunc(info.Chain, func(name string) bool {
 				_, switched := slices.BinarySearch(receipt.AppliedGroups, name)
 				return switched
-			}) && tracker.Close() == nil {
-				receipt.ClosedConnections++
+			}) {
+				if closed, err := tunnel.CloseTrackedTransport(tracker); closed && err == nil {
+					receipt.ClosedConnections++
+				}
 			}
 			return true
 		})

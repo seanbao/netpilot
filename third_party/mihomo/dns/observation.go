@@ -9,6 +9,9 @@ import (
 )
 
 func beginDNSQueryObservation(ctx context.Context, phase, kind string, msg *D.Msg) (*resolver.DNSObservationRecorder, context.Context) {
+	if resolver.BootstrapFromContext(ctx) != nil {
+		return nil, ctx
+	}
 	o := resolver.DNSObservation{Phase: phase, ResolverKind: kind}
 	if msg != nil && len(msg.Question) > 0 {
 		q := msg.Question[0]

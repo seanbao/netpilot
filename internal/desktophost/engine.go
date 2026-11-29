@@ -144,6 +144,10 @@ func buildCapabilityFor(platform pb.Platform) *pb.TunnelArtifactHostExecutionCap
 // explicitly requested OS adapter may acquire it. YAML cannot add listeners,
 // enable forwarding/iptables, expose a controller, or change OS proxy settings.
 func parseDesktopConfig(yaml string) (*config.Config, error) {
+	return parseDesktopConfigContext(context.Background(), yaml)
+}
+
+func parseDesktopConfigContext(ctx context.Context, yaml string) (*config.Config, error) {
 	raw, err := config.UnmarshalRawConfig([]byte(yaml))
 	if err != nil {
 		return nil, err
@@ -162,34 +166,54 @@ func parseDesktopConfig(yaml string) (*config.Config, error) {
 	raw.DNS.Listen = ""
 	raw.NTP.Enable = false
 	raw.GeoAutoUpdate = false
-	return config.ParseRawConfig(raw)
+	return config.ParseRawConfigWithContext(ctx, raw)
 }
 
 func (h *Coordinator) load(ctx context.Context, id string, smart *bool, policy string, epoch string) error {
 	e := &h.engine
-	list, err := appservice.DefaultService().ListProfiles(ctx)
-	if err != nil {
-		return err
-	}
-	if id == "" || list.ActiveProfileID != id {
-		return errors.New("start requires the active Core profile")
-	}
 	if e.options.TUN && !e.tunAdapter.Readiness().TUNAvailable {
 		return failure(pb.ErrorCode_ERROR_CODE_PERMISSION_DENIED, "TUN requires a supported driver and network administration privileges")
 	}
-	st, err := appservice.DefaultService().RuntimeConfig(ctx, model.ListRuntimeConfigRequest{ProfileID: id})
+	h.mu.Unlock()
+	candidate, err := prepareDesktopLoad(ctx, id, smart, policy)
+	h.mu.Lock()
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
 	if err != nil {
 		return err
+	}
+	return h.applyDesktopArtifact(ctx, id, candidate.smart, candidate.policy, epoch, candidate.runtime, candidate.artifact)
+}
+
+type desktopLoad struct {
+	smart    *bool
+	policy   string
+	runtime  *model.RuntimeConfig
+	artifact *pb.PrepareTunnelArtifactResponse
+}
+
+func prepareDesktopLoad(ctx context.Context, id string, smart *bool, policy string) (*desktopLoad, error) {
+	list, err := appservice.DefaultService().ListProfiles(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if id == "" || list.ActiveProfileID != id {
+		return nil, errors.New("start requires the active Core profile")
+	}
+	st, err := appservice.DefaultService().RuntimeConfig(ctx, model.ListRuntimeConfigRequest{ProfileID: id})
+	if err != nil {
+		return nil, err
 	}
 	// OP212 can carry both an original preference and a policy expectation.
 	// OP109 takes exactly the fence belonging to the current Core authority.
 	if bundle := st.RoutingPolicy; bundle != nil && bundle.MigrationState == model.RoutingPolicyMigrationAdopted {
 		if policy != "" && policy != bundle.PolicySHA256 {
-			return conflict("the expected routing policy changed")
+			return nil, conflict("the expected routing policy changed")
 		}
 		policy, smart = bundle.PolicySHA256, nil
 	} else if policy != "" {
-		return conflict("this profile has no adopted routing policy")
+		return nil, conflict("this profile has no adopted routing policy")
 	}
 	artifact := &pb.PrepareTunnelArtifactRequest{
 		ProfileId: id, MinimumStateVersion: &pb.StateVersion{Lineage: st.StateVersion.Lineage, Generation: st.StateVersion.Generation},
@@ -198,30 +222,35 @@ func (h *Coordinator) load(ctx context.Context, id string, smart *bool, policy s
 	}
 	r := callCore(ctx, &pb.ExecuteRequest{Operation: &pb.ExecuteRequest_PrepareTunnelArtifact{PrepareTunnelArtifact: artifact}})
 	if r.GetError() != nil {
-		return wireFailure{r.GetError()}
+		return nil, wireFailure{r.GetError()}
 	}
 	a := r.GetExecute().GetPrepareTunnelArtifact()
 	if a == nil {
-		return errors.New("missing Core artifact")
+		return nil, errors.New("missing Core artifact")
 	}
-	return h.applyDesktopArtifact(ctx, id, smart, policy, epoch, st, a)
+	return &desktopLoad{smart, policy, st, a}, nil
 }
 
 func (h *Coordinator) applyDesktopArtifact(ctx context.Context, id string, smart *bool, policy, epoch string,
 	st *model.RuntimeConfig, a *pb.PrepareTunnelArtifactResponse) (err error) {
 	e := &h.engine
-	cfg, err := parseDesktopConfig(a.ConfigYaml)
+	h.mu.Unlock()
+	cfg, err := prepareDesktopConfig(ctx, a.ConfigYaml)
+	h.mu.Lock()
 	if err != nil {
-		return errors.New("Mihomo could not parse the Core artifact")
-	}
-	if _, err := tunnel.CountRouteAuthorityRules(cfg.Rules, cfg.SubRules); err != nil {
 		return err
+	}
+	// Closing the cancellation window and testing the context under the same
+	// lock keeps an accepted cancellation ahead of native publication.
+	h.endLoadCancellation()
+	if err := ctx.Err(); err != nil {
+		return errors.Join(err, executor.DiscardConfig(cfg))
 	}
 	reloading := e.in != nil
 	if !reloading {
 		e.in, err = newIngress(net.JoinHostPort("127.0.0.1", strconv.Itoa(e.options.MixedPort)))
 		if err != nil {
-			return err
+			return errors.Join(err, executor.DiscardConfig(cfg))
 		}
 	}
 	// Any failure after publication retires every owned resource. A failed
@@ -232,18 +261,18 @@ func (h *Coordinator) applyDesktopArtifact(ctx context.Context, id string, smart
 			err = errors.Join(err, h.stop(ctx))
 		}
 	}()
-	if reloading {
-		e.stopLanSharing()
-		if e.probeCancel != nil {
-			e.probeCancel()
-		}
-	}
 	if err = native.ApplyDesktopConfig(cfg); err != nil {
 		if executor.IsPostPublishError(err) {
 			e.loaded = true
 			published = true
 		}
 		return errors.New("Mihomo configuration apply failed")
+	}
+	if reloading {
+		e.stopLanSharing()
+		if e.probeCancel != nil {
+			e.probeCancel()
+		}
 	}
 	published = true
 	e.loaded = true
@@ -299,6 +328,26 @@ func (h *Coordinator) applyDesktopArtifact(ctx context.Context, id string, smart
 		}
 	}
 	return nil
+}
+
+func prepareDesktopConfig(ctx context.Context, yaml string) (*config.Config, error) {
+	cfg, err := parseDesktopConfigContext(ctx, yaml)
+	if err != nil {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		return nil, errors.New("Mihomo could not parse the Core artifact")
+	}
+	if _, err := tunnel.CountRouteAuthorityRules(cfg.Rules, cfg.SubRules); err != nil {
+		return nil, errors.Join(err, executor.DiscardConfig(cfg))
+	}
+	if err := executor.PrepareConfig(ctx, cfg); err != nil {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		return nil, errors.New("Mihomo provider preparation failed")
+	}
+	return cfg, nil
 }
 
 // Route authority is bound to e.in and the loaded artifact. The optional OS

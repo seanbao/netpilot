@@ -6,6 +6,7 @@ import (
 	"sync"
 	"sync/atomic"
 
+	"github.com/metacubex/mihomo/component/proxydialer"
 	D "github.com/miekg/dns"
 )
 
@@ -53,6 +54,16 @@ func (c *tailscaleDNSClient) Address() string {
 }
 
 func (c *tailscaleDNSClient) ExchangeContext(ctx context.Context, m *D.Msg) (*D.Msg, error) {
+	if b := proxydialer.BootstrapFromContext(ctx); b != nil {
+		if proxy := b.Proxies[c.name]; proxy != nil {
+			if adapter, ok := proxy.Adapter().(interface {
+				ExchangeCandidateDNS(context.Context, *D.Msg) (*D.Msg, error)
+			}); ok {
+				return adapter.ExchangeCandidateDNS(ctx, m)
+			}
+		}
+		return nil, fmt.Errorf("candidate proxy %q does not provide Tailscale DNS", c.name)
+	}
 	tailscaleResolverMu.RLock()
 	entry, ok := tailscaleResolvers[c.name]
 	tailscaleResolverMu.RUnlock()

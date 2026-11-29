@@ -24,7 +24,8 @@ func (*scopedUDPRegistryPacket) WriteBack([]byte, net.Addr) (int, error) { retur
 func scopedUDPRegistryIsolate(t *testing.T) {
 	t.Helper()
 	routeScopedUDPAssociations.Lock()
-	previous := routeScopedUDPAssociations.entries
+	previous, counts := routeScopedUDPAssociations.entries, routeScopedUDPAssociations.bySource
+	routeScopedUDPAssociations.bySource = make(map[string]int)
 	routeScopedUDPAssociations.entries = make(map[routeScopedUDPSlot]*routeScopedUDPEntry)
 	routeScopedUDPAssociations.Unlock()
 	t.Cleanup(func() {
@@ -34,7 +35,7 @@ func scopedUDPRegistryIsolate(t *testing.T) {
 				e.sender.Close()
 			}
 		}
-		routeScopedUDPAssociations.entries = previous
+		routeScopedUDPAssociations.entries, routeScopedUDPAssociations.bySource = previous, counts
 		routeScopedUDPAssociations.Unlock()
 	})
 }
@@ -185,4 +186,42 @@ func TestRouteScopedUDPRegistryCapacityAndNativeReadReferenceDeleteABA(t *testin
 	if found {
 		t.Fatal("exact native close retained stale read-only reference")
 	}
+}
+
+func TestRouteScopedUDPSourceCountsStayExactAcrossRetirement(t *testing.T) {
+	scopedUDPRegistryIsolate(t)
+	add := func(host string, scoped bool) *routeScopedUDPEntry {
+		e := &routeScopedUDPEntry{slot: routeScopedUDPSlot{source: "shared", host: host}, sender: newPacketSender()}
+		if scoped {
+			e.actor = &routeScopedProxy{}
+		}
+		if _, won := retainRouteScopedUDPEntry(e); !won {
+			t.Fatal("slot not admitted", host)
+		}
+		t.Cleanup(func() { e.remove(); e.sender.Close() })
+		return e
+	}
+	assert := func(want int) {
+		t.Helper()
+		routeScopedUDPAssociations.Lock()
+		defer routeScopedUDPAssociations.Unlock()
+		got, ok := routeScopedUDPAssociations.bySource["shared"]
+		if got != want || ok != (want != 0) || routeScopedUDPAssociations.bySource["other"] != 0 {
+			t.Fatal("source index", routeScopedUDPAssociations.bySource)
+		}
+	}
+	a := add("one", true)
+	b := add("two", true)
+	add("ordinary", false)
+	assert(2)
+	a.remove()
+	assert(1)
+	add("one", true)
+	a.remove()
+	assert(2)
+	CloseRouteScopedUDPAssociations()
+	assert(0)
+	add("two", true)
+	b.remove()
+	assert(1)
 }

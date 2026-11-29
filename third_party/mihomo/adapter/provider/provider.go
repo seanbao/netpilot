@@ -1,6 +1,7 @@
 package provider
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -172,11 +173,15 @@ func (pp *proxySetProvider) Update() error {
 }
 
 func (pp *proxySetProvider) Initial() error {
+	return pp.InitialContext(context.Background())
+}
+
+func (pp *proxySetProvider) InitialContext(ctx context.Context) error {
 	cachedInfo := cachefile.Cache().GetSubscriptionInfo(pp.Name())
 	if err := pp.baseProvider.Initial(); err != nil {
 		return err
 	}
-	_, err := pp.Fetcher.Initial()
+	_, err := pp.Fetcher.InitialContext(ctx)
 	if err != nil {
 		return err
 	}

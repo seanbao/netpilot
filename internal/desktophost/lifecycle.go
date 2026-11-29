@@ -114,9 +114,13 @@ func (h *Coordinator) unsettled(now int64) []*pb.HostCommandReceipt {
 	return commands
 }
 func (h *Coordinator) advanceCursor() {
+	h.state.Cursor = h.nextCursor()
+	h.state.SessionGeneration = h.state.Cursor.Ref.Generation
+}
+
+func (h *Coordinator) nextCursor() *pb.TunnelSessionCursor {
 	updated := max(time.Now().UnixMilli(), h.state.Cursor.GetUpdatedUnixMs()+1)
-	h.state.SessionGeneration++
-	h.state.Cursor = &pb.TunnelSessionCursor{Ref: &pb.TunnelSessionRef{OpaqueId: randomHex(32), Generation: h.state.SessionGeneration}, Revision: 1, UpdatedUnixMs: updated}
+	return &pb.TunnelSessionCursor{Ref: &pb.TunnelSessionRef{OpaqueId: randomHex(32), Generation: h.state.SessionGeneration + 1}, Revision: 1, UpdatedUnixMs: updated}
 }
 
 func (h *Coordinator) expectation() *pb.TunnelSessionExpectation {
@@ -126,6 +130,9 @@ func (h *Coordinator) expectation() *pb.TunnelSessionExpectation {
 	return &pb.TunnelSessionExpectation{Current: &pb.TunnelSessionExpectation_Session{Session: h.state.Cursor}}
 }
 func (h *Coordinator) status() *pb.TunnelStatusResponse {
+	if t := h.transition; t != nil && t.snapshot != nil {
+		return proto.CloneOf(t.snapshot)
+	}
 	now := time.Now()
 	e := &h.engine
 	running := e.in != nil
@@ -140,6 +147,45 @@ func (h *Coordinator) status() *pb.TunnelStatusResponse {
 		rt.Monitor = h.monitorStatus()
 	}
 	return &pb.TunnelStatusResponse{Lifecycle: l, Runtime: rt}
+}
+
+type desktopTransition struct {
+	snapshot *pb.TunnelStatusResponse
+	cancel   context.CancelFunc
+	done     chan struct{}
+}
+
+// Caller holds mu from command reservation through admitting the private load.
+func (h *Coordinator) beginLoad(ctx context.Context, id, profile string, cursor *pb.TunnelSessionCursor) (context.Context, func()) {
+	ctx, cancel := context.WithCancel(ctx)
+	snapshot := proto.CloneOf(h.status())
+	if h.engine.in == nil {
+		snapshot.Lifecycle.State = pb.TunnelLifecycleState_TUNNEL_LIFECYCLE_STATE_STARTING
+		snapshot.Lifecycle.ProfileId = proto.String(profile)
+	}
+	snapshot.Lifecycle.Session = &pb.TunnelSessionExpectation{Current: &pb.TunnelSessionExpectation_Session{Session: cursor}}
+	snapshot.Lifecycle.ArtifactApply.State = pb.TunnelArtifactApplyState_TUNNEL_ARTIFACT_APPLY_STATE_PENDING
+	snapshot.Runtime.Transition = &pb.TunnelTransitionSnapshot{Phase: pb.TunnelTransitionPhase_TUNNEL_TRANSITION_PHASE_STARTING_RUNTIME, StartedUnixMs: proto.Int64(time.Now().UnixMilli())}
+	t := &desktopTransition{snapshot: snapshot, cancel: cancel, done: make(chan struct{})}
+	h.transition = t
+	h.requestMu.Lock()
+	h.cancelRequest, h.cancelLoad = id, cancel
+	h.requestMu.Unlock()
+	h.workers.Add(1)
+	h.signal()
+	return ctx, func() {
+		h.endLoadCancellation()
+		cancel()
+		h.transition = nil
+		close(t.done)
+		h.workers.Done()
+	}
+}
+
+func (h *Coordinator) endLoadCancellation() {
+	h.requestMu.Lock()
+	h.cancelRequest, h.cancelLoad = "", nil
+	h.requestMu.Unlock()
 }
 
 func (h *Coordinator) command(ctx context.Context, r *pb.RequestEnvelope, op pb.Operation, payload proto.Message) (*pb.ExecuteResponse, error) {
@@ -183,7 +229,11 @@ func (h *Coordinator) command(ctx context.Context, r *pb.RequestEnvelope, op pb.
 		if q.Reason < pb.TunnelStopReason_TUNNEL_STOP_REASON_USER || q.Reason > pb.TunnelStopReason_TUNNEL_STOP_REASON_RECOVERY {
 			return nil, invalid("invalid stop reason")
 		}
-		if h.state.Cursor == nil || !proto.Equal(q.ExpectedTunnel, h.state.Cursor) {
+		expected := h.state.Cursor
+		if t := h.transition; t != nil {
+			expected = t.snapshot.Lifecycle.Session.GetSession()
+		}
+		if expected == nil || !proto.Equal(q.ExpectedTunnel, expected) {
 			return nil, conflict("stop tunnel expectation changed")
 		}
 	case 204:
@@ -217,6 +267,20 @@ func (h *Coordinator) command(ctx context.Context, r *pb.RequestEnvelope, op pb.
 	if op != pb.Operation_OPERATION_UPDATE_UI_PREFERENCES {
 		c.TunnelSession = h.state.Cursor
 	}
+	switch op {
+	case pb.Operation_OPERATION_START_TUNNEL:
+		c.TunnelSession = h.nextCursor()
+	case pb.Operation_OPERATION_APPLY_TUNNEL_PREFERENCES:
+		if h.engine.in != nil {
+			// A Stop targeting the old running revision cannot cancel a reload
+			// that its caller has never observed. Commit this cursor on success.
+			c.TunnelSession = proto.CloneOf(h.state.Cursor)
+			c.TunnelSession.Revision++
+			c.TunnelSession.UpdatedUnixMs = max(now, c.TunnelSession.UpdatedUnixMs+1)
+		}
+	case pb.Operation_OPERATION_STOP_TUNNEL:
+		c.TunnelSession = e.GetStopTunnel().ExpectedTunnel
+	}
 	h.state.Commands[ref.LogicalId] = c
 	if err = h.save(); err != nil {
 		delete(h.state.Commands, ref.LogicalId)
@@ -225,17 +289,30 @@ func (h *Coordinator) command(ctx context.Context, r *pb.RequestEnvelope, op pb.
 	switch op {
 	case 212:
 		q := e.GetStartTunnel()
-		gen := h.state.SessionGeneration + 1
+		gen := c.TunnelSession.Ref.Generation
+		ctx, finish := h.beginLoad(ctx, r.GetRequestId(), q.ProfileId, c.TunnelSession)
+		defer finish()
 		smart := q.SmartRouting
 		if smart == nil {
 			smart = h.state.Prefs.SmartRouting
 		}
 		err = h.load(ctx, q.ProfileId, smart, q.ExpectedRoutingPolicySha256, fmt.Sprintf("rm1:%s:%d", randomHex(16), gen))
+		h.transition.snapshot = nil
 		if err == nil {
-			h.advanceCursor()
-			c.TunnelSession = h.state.Cursor
+			h.state.Cursor, h.state.SessionGeneration = c.TunnelSession, gen
 		}
 	case 213:
+		if t := h.transition; t != nil {
+			// This Stop already reserved the observed cursor and host version.
+			// Settle its predecessor first, even if the request loses its client.
+			t.cancel()
+			h.stopPending = make(chan struct{})
+			h.workers.Add(1)
+			defer func() { close(h.stopPending); h.stopPending = nil; h.workers.Done() }()
+			h.mu.Unlock()
+			<-t.done
+			h.mu.Lock()
+		}
 		err = h.stop(ctx)
 	case 204:
 		q := e.GetUpdateUiPreferences()
@@ -247,11 +324,12 @@ func (h *Coordinator) command(ctx context.Context, r *pb.RequestEnvelope, op pb.
 	case 205:
 		q := e.GetApplyTunnelPreferences()
 		if h.engine.in != nil {
+			ctx, finish := h.beginLoad(ctx, r.GetRequestId(), h.engine.profile, c.TunnelSession)
+			defer finish()
 			err = h.load(ctx, h.engine.profile, q.SmartRouting, "", fmt.Sprintf("rm1:%s:%d", randomHex(16), h.state.Cursor.Ref.Generation))
+			h.transition.snapshot = nil
 			if err == nil {
-				h.state.Cursor = proto.CloneOf(h.state.Cursor)
-				h.state.Cursor.Revision++
-				h.state.Cursor.UpdatedUnixMs = max(time.Now().UnixMilli(), h.state.Cursor.UpdatedUnixMs+1)
+				h.state.Cursor = c.TunnelSession
 			}
 		}
 		if err == nil {
@@ -272,6 +350,10 @@ func (h *Coordinator) command(ctx context.Context, r *pb.RequestEnvelope, op pb.
 	if err != nil {
 		c.State = pb.MutationState_MUTATION_STATE_REJECTED_TERMINAL
 		c.TerminalError = &pb.StructuredError{Code: pb.ErrorCode_ERROR_CODE_FAILED_PRECONDITION, Origin: pb.ErrorOrigin_ERROR_ORIGIN_PLATFORM_HOST, Message: "desktop tunnel command failed"}
+		if errors.Is(err, context.Canceled) {
+			c.TerminalError.Code = pb.ErrorCode_ERROR_CODE_CANCELLED
+			c.TerminalError.Message = "desktop tunnel command cancelled"
+		}
 		var w wireFailure
 		if errors.As(err, &w) {
 			c.TerminalError = w.detail

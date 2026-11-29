@@ -50,7 +50,7 @@ func (ss *Socks5) StreamConnContext(ctx context.Context, c net.Conn, metadata *C
 
 func (ss *Socks5) streamConnContext(ctx context.Context, c net.Conn, metadata *C.Metadata, observe proxySetupObservation) (net.Conn, error) {
 	if ss.tls {
-		cc := tls.Client(c, ss.tlsConfig)
+		cc := tls.Client(c, ca.TLSConfigForDial(ctx, ss.tlsConfig))
 		err := cc.HandshakeContext(ctx)
 		c = cc
 		if err != nil {
@@ -122,7 +122,7 @@ func (ss *Socks5) ListenPacketContext(ctx context.Context, metadata *C.Metadata)
 	}(c)
 
 	if ss.tls {
-		cc := tls.Client(c, ss.tlsConfig)
+		cc := tls.Client(c, ca.TLSConfigForDial(ctx, ss.tlsConfig))
 		err = cc.HandshakeContext(ctx)
 		if err != nil {
 			return nil, fmt.Errorf("%s connect error: %w", ss.addr, err)

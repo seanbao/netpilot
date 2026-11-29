@@ -1,6 +1,7 @@
 package config
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net"
@@ -19,6 +20,7 @@ import (
 	"github.com/metacubex/mihomo/common/yaml"
 	"github.com/metacubex/mihomo/component/age"
 	"github.com/metacubex/mihomo/component/auth"
+	"github.com/metacubex/mihomo/component/ca"
 	"github.com/metacubex/mihomo/component/cidr"
 	"github.com/metacubex/mihomo/component/fakeip"
 	"github.com/metacubex/mihomo/component/geodata"
@@ -471,12 +473,19 @@ type RawConfig struct {
 
 // Parse config
 func Parse(buf []byte) (*Config, error) {
+	return ParseWithContext(context.Background(), buf)
+}
+
+func ParseWithContext(ctx context.Context, buf []byte) (*Config, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	rawCfg, err := UnmarshalRawConfig(buf)
 	if err != nil {
 		return nil, err
 	}
 
-	return ParseRawConfig(rawCfg)
+	return ParseRawConfigWithContext(ctx, rawCfg)
 }
 
 func DefaultRawConfig() *RawConfig {
@@ -620,6 +629,27 @@ func UnmarshalRawConfig(buf []byte) (*RawConfig, error) {
 }
 
 func ParseRawConfig(rawCfg *RawConfig) (*Config, error) {
+	return ParseRawConfigWithContext(context.Background(), rawCfg)
+}
+
+// Geo assets may be needed to parse DNS policies themselves. Until those
+// policies exist, use the candidate hosts and platform DNS on protected sockets.
+func geoBootstrapHTTP(hosts *trie.DomainTrie[resolver.HostValue], systemHosts, ipv6 bool, certificates []string) func(context.Context) (context.Context, error) {
+	return func(ctx context.Context) (context.Context, error) {
+		ctx, err := ca.WithCertificates(ctx, certificates)
+		if err != nil {
+			return nil, err
+		}
+		system := dns.NewSystemResolver()
+		b := &resolver.BootstrapDNS{Hosts: resolver.NewHosts(hosts), UseSystemHosts: systemHosts, IPv6: ipv6, Main: system, Direct: system, Proxy: system}
+		return b.WithContext(ctx), nil
+	}
+}
+
+func ParseRawConfigWithContext(ctx context.Context, rawCfg *RawConfig) (*Config, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	config := &Config{}
 	log.Infoln("Start initial configuration in progress") //Segment finished in xxm
 	startTime := time.Now()
@@ -629,11 +659,17 @@ func ParseRawConfig(rawCfg *RawConfig) (*Config, error) {
 		return nil, err
 	}
 	config.General = general
-	resources := geodata.NewContext(geodata.Settings{
+	hosts, err := parseHosts(rawCfg)
+	if err != nil {
+		return nil, err
+	}
+	config.Hosts = hosts
+
+	resources := geodata.NewCandidateContext(ctx, geodata.Settings{
 		Mode: general.GeodataMode, Loader: general.GeodataLoader, Matcher: general.GeositeMatcher,
 		GeoIPURL: general.GeoXUrl.GeoIp, GeoSiteURL: general.GeoXUrl.GeoSite,
 		MMDBURL: general.GeoXUrl.Mmdb, ASNURL: general.GeoXUrl.ASN, UserAgent: general.GlobalUA,
-	})
+	}, geoBootstrapHTTP(hosts, rawCfg.DNS.UseSystemHosts, general.IPv6, rawCfg.TLS.CustomTrustCert))
 	config.Geodata = resources
 
 	// Candidate Geo and provider resources own their HTTP defaults. Parsing
@@ -707,12 +743,6 @@ func ParseRawConfig(rawCfg *RawConfig) (*Config, error) {
 		return nil, err
 	}
 	config.Rules = rules
-
-	hosts, err := parseHosts(rawCfg)
-	if err != nil {
-		return nil, err
-	}
-	config.Hosts = hosts
 
 	parseIPV6(rawCfg) // must before DNS and Tun
 
@@ -1024,7 +1054,6 @@ func resourceContext(resources []*geodata.Context) *geodata.Context {
 }
 
 func parseRuleProviders(cfg *RawConfig, resources ...*geodata.Context) (ruleProviders map[string]P.RuleProvider, err error) {
-	RP.SetTunnel(T.Tunnel)
 	ruleProviders = map[string]P.RuleProvider{}
 	// parse rule provider
 	for name, mapping := range cfg.RuleProvider {
@@ -1122,7 +1151,7 @@ func parseRules(rulesConfig []string, proxies map[string]C.Proxy, ruleProviders 
 
 		parsed, parseErr := R.ParseRuleWithContext(tp, payload, target, params, subRules, resourceContext(resources))
 		if parseErr != nil {
-			return nil, fmt.Errorf("%s[%d] [%s] error: %s", format, idx, line, parseErr.Error())
+			return nil, fmt.Errorf("%s[%d] [%s] error: %w", format, idx, line, parseErr)
 		}
 
 		for _, name := range parsed.ProviderNames() {
@@ -1308,6 +1337,7 @@ func parseNameServer(servers []string, respectRules bool, preferH3 bool) ([]dns.
 }
 
 func init() {
+	RP.SetTunnel(T.Tunnel)
 	dns.ParseNameServer = func(servers []string) ([]dns.NameServer, error) { // using by wireguard
 		return parseNameServer(servers, false, false)
 	}
@@ -1956,7 +1986,7 @@ func parseIPRuleSet(domainSetName string, adapterName string, ruleProviders map[
 		default:
 		}
 	}
-	return RP.NewRuleSet(domainSetName, adapterName, false, true)
+	return RP.NewRuleSet(domainSetName, adapterName, false, true, ruleProviders)
 }
 
 func parseDomainRuleSet(domainSetName string, adapterName string, ruleProviders map[string]P.RuleProvider) (C.DomainMatcher, error) {
@@ -1971,5 +2001,5 @@ func parseDomainRuleSet(domainSetName string, adapterName string, ruleProviders 
 		default:
 		}
 	}
-	return RP.NewRuleSet(domainSetName, adapterName, false, true)
+	return RP.NewRuleSet(domainSetName, adapterName, false, true, ruleProviders)
 }

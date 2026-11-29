@@ -1,6 +1,7 @@
 package resource
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"io"
@@ -51,6 +52,7 @@ type Fetcher[V any] struct {
 	backoff      slowdown.Backoff
 	effects      *CandidateEffectsContext
 	initialized  bool
+	initializing chan struct{}
 	contents     V
 }
 
@@ -72,24 +74,53 @@ func (f *Fetcher[V]) UpdatedAt() time.Time {
 	return f.updatedAt
 }
 
-func (f *Fetcher[V]) Initial() (value V, initialErr error) {
+func (f *Fetcher[V]) Initialized() bool {
+	f.loadBufMutex.Lock()
+	defer f.loadBufMutex.Unlock()
+	return f.initialized
+}
+
+func (f *Fetcher[V]) Initial() (V, error) {
+	return f.InitialContext(f.ctx)
+}
+
+func (f *Fetcher[V]) InitialContext(ctx context.Context) (value V, initialErr error) {
 	if !f.admitOperation() {
 		return lo.Empty[V](), context.Canceled
 	}
 	defer f.inFlight.Done()
-	f.loadBufMutex.Lock()
-	if f.initialized {
-		value := f.contents
-		f.loadBufMutex.Unlock()
-		return value, nil
+	ctx, cancel := context.WithCancel(ctx)
+	stop := context.AfterFunc(f.ctx, cancel)
+	defer func() { stop(); cancel() }()
+	if err := ctx.Err(); err != nil {
+		return lo.Empty[V](), err
 	}
-	f.loadBufMutex.Unlock()
-	defer func() {
-		if initialErr == nil {
-			f.loadBufMutex.Lock()
-			f.initialized = true
+	for {
+		f.loadBufMutex.Lock()
+		if f.initialized {
+			value := f.contents
 			f.loadBufMutex.Unlock()
+			return value, nil
 		}
+		other := f.initializing
+		if other == nil {
+			f.initializing = make(chan struct{})
+			f.loadBufMutex.Unlock()
+			break
+		}
+		f.loadBufMutex.Unlock()
+		select {
+		case <-other:
+		case <-ctx.Done():
+			return lo.Empty[V](), ctx.Err()
+		}
+	}
+	defer func() {
+		f.loadBufMutex.Lock()
+		f.initialized = initialErr == nil
+		close(f.initializing)
+		f.initializing = nil
+		f.loadBufMutex.Unlock()
 	}()
 
 	var initialTarget *PublicationTarget
@@ -101,16 +132,16 @@ func (f *Fetcher[V]) Initial() (value V, initialErr error) {
 		}
 		initialTarget, initialData = &target, data
 	}
-	if stat, fErr := os.Stat(f.vehicle.Path()); fErr == nil {
-		// local file exists, use it first
-		buf, err := os.ReadFile(f.vehicle.Path())
-		if initialTarget != nil {
-			buf, err = initialData, nil
-		}
-		modTime := stat.ModTime()
-		if initialTarget != nil {
-			modTime = initialTarget.ModTime()
-		}
+	var modTime time.Time
+	var cachePresent bool
+	if initialTarget != nil {
+		cachePresent, modTime = initialTarget.Exists(), initialTarget.ModTime()
+	} else if stat, err := os.Stat(f.vehicle.Path()); err == nil {
+		initialData, err = os.ReadFile(f.vehicle.Path())
+		cachePresent, modTime = err == nil, stat.ModTime()
+	}
+	if cachePresent {
+		buf := initialData
 		contents, _, err := f.loadBufEffects(buf, utils.MakeHash(buf), false, initialTarget, nil)
 		f.loadBufMutex.Lock()
 		f.updatedAt = modTime // reset updatedAt to the original file's modTime
@@ -155,7 +186,7 @@ func (f *Fetcher[V]) Initial() (value V, initialErr error) {
 	}
 
 	// parse local file error, fallback to remote
-	contents, _, updateErr := f.updateTarget(initialTarget)
+	contents, _, updateErr := f.updateTarget(ctx, initialTarget)
 
 	// start the pull loop even if f.Update() failed
 	err := f.startPullLoop(false)
@@ -180,10 +211,10 @@ func (f *Fetcher[V]) Update() (V, bool, error) {
 }
 
 func (f *Fetcher[V]) update() (V, bool, error) {
-	return f.updateTarget(nil)
+	return f.updateTarget(f.ctx, nil)
 }
 
-func (f *Fetcher[V]) updateTarget(target *PublicationTarget) (V, bool, error) {
+func (f *Fetcher[V]) updateTarget(ctx context.Context, target *PublicationTarget) (V, bool, error) {
 	f.loadBufMutex.Lock()
 	oldHash := f.hash
 	var generation, activation uint64
@@ -207,9 +238,11 @@ func (f *Fetcher[V]) updateTarget(target *PublicationTarget) (V, bool, error) {
 	if _, ok := f.vehicle.(*FileVehicle); ok && f.effects != nil && targetData != nil {
 		buf, hash = targetData, utils.MakeHash(targetData)
 	} else if http, ok := f.vehicle.(*HTTPVehicle); ok && f.effects != nil {
-		buf, hash, receipt, err = http.ReadWithReceipt(f.ctx, oldHash, f.effects.subscriptionName)
+		var reserved int64
+		defer func() { providerDownloads.Release(reserved) }()
+		buf, hash, receipt, err = http.readWithReceipt(ctx, oldHash, f.effects.subscriptionName, &reserved)
 	} else {
-		buf, hash, err = f.vehicle.Read(f.ctx, oldHash)
+		buf, hash, err = f.vehicle.Read(ctx, oldHash)
 	}
 	if err != nil {
 		f.loadBufMutex.Lock()
@@ -524,11 +557,15 @@ func (f *Fetcher[V]) acceptEffects(buf []byte, hash utils.HashType, updateFile b
 			e.target, e.hasTarget = *target, true
 		}
 		if !same && buf != nil {
-			e.data = append([]byte(nil), buf...)
 			// Retained response headers belong to the accepted body cohort. A
 			// body-only SideUpdate has no receipt and cannot publish a previous
 			// HTTP body's ETag/subscription fields (or relabel them with this hash).
 			e.receipts = nil
+		}
+		// A warm cache target is already on disk. Only keep replacement
+		// bytes when the publication will actually write them.
+		if (updateFile || e.write) && buf != nil && (!same || e.data == nil) {
+			e.data = bytes.Clone(buf)
 		}
 		if updateFile {
 			e.write = true

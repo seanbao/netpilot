@@ -1,6 +1,7 @@
 package executor
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net"
@@ -116,7 +117,6 @@ func ParseWithBytes(buf []byte) (*config.Config, error) {
 func ApplyConfig(cfg *config.Config, force bool) error {
 	mux.Lock()
 	defer mux.Unlock()
-	log.SetLevel(cfg.General.LogLevel)
 
 	previousProxyProviders := tunnel.Providers()
 	previousRuleProviders := tunnel.RuleProviders()
@@ -126,9 +126,7 @@ func ApplyConfig(cfg *config.Config, force bool) error {
 	// process-wide engine. Otherwise a failed reload leaves the Host on the old artifact while
 	// Mihomo has already installed part of the replacement configuration.
 	if err := initializeProvidersReplacing(
-		cfg.Proxies,
-		cfg.Providers,
-		cfg.RuleProviders,
+		context.Background(), cfg,
 		previousProxyProviders,
 		previousRuleProviders,
 	); err != nil {
@@ -175,6 +173,7 @@ func ApplyConfig(cfg *config.Config, force bool) error {
 			return nil, nil
 		},
 		Finalize: func() {
+			log.SetLevel(cfg.General.LogLevel)
 			tunnel.OnSuspend()
 			tunnel.SetAndroidOwnerRulesEnabled(cfg.General.AndroidOwnerRules)
 			updateExperimental(cfg.Experimental)
@@ -362,19 +361,8 @@ func updateNTP(c *config.NTP) {
 	}
 }
 
-func updateDNS(c *config.DNS, generalIPv6 bool) {
-	if !c.Enable {
-		resolver.DefaultResolver = nil
-		resolver.DefaultHostMapper = nil
-		resolver.DefaultService = nil
-		resolver.ProxyServerHostResolver = nil
-		resolver.DirectHostResolver = nil
-		dns.ReCreateServer("", nil, nil)
-		return
-	}
-
-	ipv6 := c.IPv6 && generalIPv6
-	r := dns.NewResolver(dns.Config{
+func configuredResolvers(c *config.DNS, ipv6 bool) dns.Resolvers {
+	return dns.NewResolver(dns.Config{
 		Main:                 c.NameServer,
 		Fallback:             c.Fallback,
 		IPv6:                 ipv6,
@@ -391,6 +379,21 @@ func updateDNS(c *config.DNS, generalIPv6 bool) {
 		CacheAlgorithm:       c.CacheAlgorithm,
 		CacheMaxSize:         c.CacheMaxSize,
 	})
+}
+
+func updateDNS(c *config.DNS, generalIPv6 bool) {
+	if !c.Enable {
+		resolver.DefaultResolver = nil
+		resolver.DefaultHostMapper = nil
+		resolver.DefaultService = nil
+		resolver.ProxyServerHostResolver = nil
+		resolver.DirectHostResolver = nil
+		dns.ReCreateServer("", nil, nil)
+		return
+	}
+
+	ipv6 := c.IPv6 && generalIPv6
+	r := configuredResolvers(c, ipv6)
 	m := dns.NewEnhancer(dns.EnhancerConfig{
 		IPv6:          ipv6,
 		EnhancedMode:  c.EnhancedMode,
@@ -442,7 +445,7 @@ func updateRules(rules []C.Rule, subRules map[string][]C.Rule, ruleProviders map
 	tunnel.UpdateRules(rules, subRules, ruleProviders)
 }
 
-func loadProvider[T P.Provider](providers map[string]T) error {
+func loadProvider[T P.Provider](ctx context.Context, providers map[string]T) error {
 	var (
 		failuresMu sync.Mutex
 		failures   []error
@@ -455,7 +458,15 @@ func loadProvider[T P.Provider](providers map[string]T) error {
 			log.Infoln("Start initial provider %s", name)
 		}
 
-		if err := pv.Initial(); err != nil {
+		err := ctx.Err()
+		if err == nil {
+			if candidate, ok := any(pv).(interface{ InitialContext(context.Context) error }); ok {
+				err = candidate.InitialContext(ctx)
+			} else {
+				err = pv.Initial()
+			}
+		}
+		if err != nil {
 			failuresMu.Lock()
 			failures = append(failures, fmt.Errorf("initial provider %q: %w", name, err))
 			failuresMu.Unlock()
@@ -475,9 +486,17 @@ func loadProvider[T P.Provider](providers map[string]T) error {
 	wg := sync.WaitGroup{}
 	ch := make(chan struct{}, concurrentCount)
 	for _, pv := range providers {
+		if p, ok := any(pv).(interface{ Initialized() bool }); ok && p.Initialized() {
+			continue
+		}
 		pv := pv
+		select {
+		case <-ctx.Done():
+			wg.Wait()
+			return errors.Join(ctx.Err(), errors.Join(failures...))
+		case ch <- struct{}{}:
+		}
 		wg.Add(1)
-		ch <- struct{}{}
 		go func() {
 			defer func() { <-ch; wg.Done() }()
 			load(pv)
@@ -487,40 +506,50 @@ func loadProvider[T P.Provider](providers map[string]T) error {
 	return errors.Join(failures...)
 }
 
-func initializeProviders(
-	proxies map[string]C.Proxy,
-	proxyProviders map[string]P.ProxyProvider,
-	ruleProviders map[string]P.RuleProvider,
-) error {
-	return initializeProvidersReplacing(
-		proxies,
-		proxyProviders,
-		ruleProviders,
-		nil,
-		nil,
-	)
+// PrepareConfig warms a freshly parsed candidate without publishing listeners,
+// providers or resource effects. Its fetchers retain the accepted bytes and
+// parsed contents for the normal ApplyConfig publication path.
+func PrepareConfig(ctx context.Context, cfg *config.Config) error {
+	return initializeProvidersReplacing(ctx, cfg, tunnel.Providers(), tunnel.RuleProviders())
 }
 
-func initializeProvidersReplacing(
-	proxies map[string]C.Proxy,
-	proxyProviders map[string]P.ProxyProvider,
-	ruleProviders map[string]P.RuleProvider,
-	retainedProxyProviders map[string]P.ProxyProvider,
-	retainedRuleProviders map[string]P.RuleProvider,
+// DiscardConfig releases the resources of an unpublished candidate.
+func DiscardConfig(cfg *config.Config) error {
+	return errors.Join(closeProviders(providersWithoutOwners(cfg.RuleProviders, tunnel.RuleProviders())),
+		closeProviders(providersWithoutOwners(cfg.Providers, tunnel.Providers())))
+}
+
+func initializeProvidersReplacing(ctx context.Context, cfg *config.Config,
+	retainedProxyProviders map[string]P.ProxyProvider, retainedRuleProviders map[string]P.RuleProvider,
 ) error {
+	proxies, proxyProviders, ruleProviders := cfg.Proxies, cfg.Providers, cfg.RuleProviders
 	ownedProxyProviders := providersWithoutOwners(proxyProviders, retainedProxyProviders)
 	ownedRuleProviders := providersWithoutOwners(ruleProviders, retainedRuleProviders)
 	initializationErr := errors.Join(
 		bindProviderProxyDialers(proxies, ownedProxyProviders),
 		bindProviderProxyDialers(proxies, ownedRuleProviders),
 	)
+	if initializationErr == nil && (needsHTTPBootstrap(ownedProxyProviders) || needsHTTPBootstrap(ownedRuleProviders)) {
+		var release func()
+		ctx, release, initializationErr = bootstrapContext(ctx, cfg)
+		if initializationErr == nil {
+			defer release()
+		}
+	}
+	var waves []map[string]P.ProxyProvider
 	if initializationErr == nil {
-		// Proxy providers must be ready before rule providers: a candidate proxy
-		// group used by `rule-providers.*.proxy` may itself depend on them.
-		initializationErr = loadProvider(ownedProxyProviders)
+		waves, initializationErr = providerWaves(proxies, ownedProxyProviders)
+	}
+	for _, wave := range waves {
+		if initializationErr = loadProvider(ctx, wave); initializationErr != nil {
+			break
+		}
 	}
 	if initializationErr == nil {
-		initializationErr = loadProvider(ownedRuleProviders)
+		initializationErr = loadProvider(ctx, ownedRuleProviders)
+	}
+	if initializationErr == nil {
+		initializationErr = ctx.Err()
 	}
 	if initializationErr == nil {
 		return nil

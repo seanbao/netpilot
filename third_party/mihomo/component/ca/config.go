@@ -1,6 +1,7 @@
 package ca
 
 import (
+	"context"
 	"crypto/x509"
 	_ "embed"
 	"errors"
@@ -28,52 +29,87 @@ func AddCertificate(certificate string) error {
 	mutex.Lock()
 	defer mutex.Unlock()
 
+	pool := getCertPoolLocked().Clone()
+	if err := appendCertificate(pool, certificate); err != nil {
+		return err
+	}
+	globalCertPool = pool
+	return nil
+}
+
+func appendCertificate(pool *x509.CertPool, certificate string) error {
 	if certificate == "" {
 		return fmt.Errorf("certificate is empty")
 	}
-
-	if globalCertPool == nil {
-		initializeCertPool()
-	}
-
-	if globalCertPool.AppendCertsFromPEM([]byte(certificate)) {
+	if pool.AppendCertsFromPEM([]byte(certificate)) {
 		return nil
 	} else if cert, err := x509.ParseCertificate([]byte(certificate)); err == nil {
-		globalCertPool.AddCert(cert)
+		pool.AddCert(cert)
 		return nil
 	} else {
 		return fmt.Errorf("add certificate failed")
 	}
 }
 
-func initializeCertPool() {
+func newCertPool() *x509.CertPool {
+	var pool *x509.CertPool
 	var err error
 	if DisableSystemCa {
-		globalCertPool = x509.NewCertPool()
+		pool = x509.NewCertPool()
 	} else {
-		globalCertPool, err = x509.SystemCertPool()
+		pool, err = x509.SystemCertPool()
 		if err != nil {
-			globalCertPool = x509.NewCertPool()
+			pool = x509.NewCertPool()
 		}
 	}
 	if !DisableEmbedCa {
-		globalCertPool.AppendCertsFromPEM(_CaCertificates)
+		pool.AppendCertsFromPEM(_CaCertificates)
 	}
+	return pool
 }
 
 func ResetCertificate() {
 	mutex.Lock()
 	defer mutex.Unlock()
-	initializeCertPool()
+	globalCertPool = newCertPool()
 }
 
 func GetCertPool() *x509.CertPool {
 	mutex.Lock()
 	defer mutex.Unlock()
+	return getCertPoolLocked()
+}
+
+func getCertPoolLocked() *x509.CertPool {
 	if globalCertPool == nil {
-		initializeCertPool()
+		globalCertPool = newCertPool()
 	}
 	return globalCertPool
+}
+
+// WithCertificates builds a detached trust store from the same base roots as a
+// newly applied configuration. Readers never observe a partially updated pool.
+func WithCertificates(ctx context.Context, certificates []string) (context.Context, error) {
+	pool := newCertPool()
+	for _, certificate := range certificates {
+		if err := appendCertificate(pool, certificate); err != nil {
+			return nil, err
+		}
+	}
+	return context.WithValue(ctx, certPoolKey{}, pool), nil
+}
+
+type certPoolKey struct{}
+
+// TLSConfigForDial preserves the adapter's SNI and client authentication.
+// A candidate TLS proxy hop verifies its peer with the same private roots as
+// the HTTPS request carried through it.
+func TLSConfigForDial(ctx context.Context, cfg *tls.Config) *tls.Config {
+	if pool, ok := ctx.Value(certPoolKey{}).(*x509.CertPool); ok {
+		cfg = cfg.Clone()
+		cfg.RootCAs = pool
+	}
+	return cfg
 }
 
 type Option struct {
@@ -85,6 +121,10 @@ type Option struct {
 }
 
 func GetTLSConfig(opt Option) (tlsConfig *tls.Config, err error) {
+	return GetTLSConfigForContext(context.Background(), opt)
+}
+
+func GetTLSConfigForContext(ctx context.Context, opt Option) (tlsConfig *tls.Config, err error) {
 	tlsConfig = opt.TLSConfig
 	if tlsConfig == nil {
 		tlsConfig = &tls.Config{}
@@ -93,6 +133,8 @@ func GetTLSConfig(opt Option) (tlsConfig *tls.Config, err error) {
 
 	if opt.ZeroTrust {
 		tlsConfig.RootCAs = zeroTrustCertPool()
+	} else if pool, ok := ctx.Value(certPoolKey{}).(*x509.CertPool); ok {
+		tlsConfig.RootCAs = pool
 	} else {
 		tlsConfig.RootCAs = GetCertPool()
 	}

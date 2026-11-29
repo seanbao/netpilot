@@ -574,18 +574,7 @@ func resolveMetadataWithObservedTargetContext(ctx context.Context, metadata *C.M
 				}
 			}
 		},
-		CheckPassRule: func(adapterName string) bool {
-			adapter, ok := proxies[adapterName]
-			if !ok {
-				return false
-			}
-			for a := adapter; a != nil; a = a.Unwrap(metadata, false) {
-				if a.Type() == C.PassRule {
-					return true
-				}
-			}
-			return false
-		},
+		CheckPassRule: checkPassRule(metadata, proxies),
 	}
 
 	if androidOwnerRulesEnabled.Load() {
@@ -1068,16 +1057,34 @@ func logMetadata(metadata *C.Metadata, rule C.Rule, remoteConn C.Connection) {
 	}
 }
 
+func checkPassRule(metadata *C.Metadata, proxies map[string]C.Proxy) func(string) bool {
+	return func(adapterName string) bool {
+		adapter, ok := proxies[adapterName]
+		if !ok {
+			return false
+		}
+		for a := adapter; a != nil; a = a.Unwrap(metadata, false) {
+			if a.Type() == C.PassRule {
+				return true
+			}
+		}
+		return false
+	}
+}
+
 func match(metadata *C.Metadata, helper C.RuleMatchHelper) (C.Proxy, C.Rule, error) {
 	configMux.RLock()
 	defer configMux.RUnlock()
+	return matchRules(metadata, helper, proxies, rules, subRules)
+}
 
+func matchRules(metadata *C.Metadata, helper C.RuleMatchHelper, proxies map[string]C.Proxy, rules []C.Rule, subRules map[string][]C.Rule) (C.Proxy, C.Rule, error) {
 	var rematchChain []string
 	for {
 		var rematchProxy C.Proxy
 		var rematchRule C.Rule
 	GetRules:
-		for ruleIndex, rule := range getRules(metadata) {
+		for ruleIndex, rule := range getRules(metadata, rules, subRules) {
 			matched, ada := rule.Match(metadata, helper)
 			if helper.SkipOwnerRule != nil && helper.SkipOwnerRule() {
 				continue
@@ -1160,7 +1167,7 @@ func match(metadata *C.Metadata, helper C.RuleMatchHelper) (C.Proxy, C.Rule, err
 	}
 }
 
-func getRules(metadata *C.Metadata) []C.Rule {
+func getRules(metadata *C.Metadata, rules []C.Rule, subRules map[string][]C.Rule) []C.Rule {
 	if sr, ok := subRules[metadata.SpecialRules]; ok {
 		log.Debugln("[Rule] use %s rules", metadata.SpecialRules)
 		return sr

@@ -48,7 +48,7 @@ func (h *Http) StreamConnContext(ctx context.Context, c net.Conn, metadata *C.Me
 
 func (h *Http) streamConnContext(ctx context.Context, c net.Conn, metadata *C.Metadata, observe proxySetupObservation) (net.Conn, error) {
 	if h.tlsConfig != nil {
-		cc := tls.Client(c, h.tlsConfig)
+		cc := tls.Client(c, ca.TLSConfigForDial(ctx, h.tlsConfig))
 		err := cc.HandshakeContext(ctx)
 		c = cc
 		if err != nil {

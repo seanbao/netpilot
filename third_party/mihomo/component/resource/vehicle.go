@@ -16,21 +16,25 @@ import (
 	P "github.com/metacubex/mihomo/constant/provider"
 
 	"github.com/metacubex/http"
+	"golang.org/x/sync/semaphore"
 )
 
 const (
-	// Cold-start downloads within each provider class are concurrent, while proxy
-	// providers and rule providers initialize in two ordered phases. Keep each
-	// phase at 30 seconds so even a cache-empty two-phase start has ample margin
-	// before NetPilot's 120-second native claim/process-replacement boundary.
+	// Each admitted provider request has its own network timeout.
 	DefaultHttpTimeout = time.Second * 30
+
+	// Cold proxy and rule downloads share this admission budget. A known
+	// Content-Length reserves its actual size; a chunked body reserves its cap.
+	DefaultProviderSizeLimit int64 = 64 << 20
+	providerDownloadBudget   int64 = 128 << 20
 
 	fileMode os.FileMode = 0o666
 	dirMode  os.FileMode = 0o755
 )
 
 var (
-	etag atomic.Bool
+	etag              atomic.Bool
+	providerDownloads = semaphore.NewWeighted(providerDownloadBudget)
 )
 
 func ETag() bool {
@@ -99,16 +103,17 @@ type HTTPDefaults struct {
 }
 
 type HTTPVehicle struct {
-	url         string
-	path        string
-	proxy       string
-	header      http.Header
-	timeout     time.Duration
-	sizeLimit   int64
-	inRead      func(response *http.Response)
-	provider    P.ProxyProvider
-	proxyDialer C.Dialer
-	defaults    *HTTPDefaults // Immutable detached constructor copy, if configured.
+	url              string
+	path             string
+	proxy            string
+	header           http.Header
+	timeout          time.Duration
+	sizeLimit        int64
+	providerDownload bool
+	inRead           func(response *http.Response)
+	provider         P.ProxyProvider
+	proxyDialer      C.Dialer
+	defaults         *HTTPDefaults // Immutable detached constructor copy, if configured.
 }
 
 func (h *HTTPVehicle) Url() string {
@@ -165,6 +170,28 @@ func (h *HTTPVehicle) Read(ctx context.Context, oldHash utils.HashType) (buf []b
 }
 
 func (h *HTTPVehicle) ReadWithReceipt(ctx context.Context, oldHash utils.HashType, subscriptionName string) (buf []byte, hash utils.HashType, receipt *HTTPReceipt, err error) {
+	var reserved int64
+	defer func() { providerDownloads.Release(reserved) }()
+	return h.readWithReceipt(ctx, oldHash, subscriptionName, &reserved)
+}
+
+// The fetcher holds the reservation through parsing the downloaded body.
+func (h *HTTPVehicle) readWithReceipt(ctx context.Context, oldHash utils.HashType, subscriptionName string, reserved *int64) (buf []byte, hash utils.HashType, receipt *HTTPReceipt, err error) {
+	limit := h.sizeLimit
+	if h.providerDownload {
+		if limit <= 0 {
+			limit = DefaultProviderSizeLimit
+		}
+		if limit > providerDownloadBudget {
+			limit = providerDownloadBudget
+		}
+		// Admission waits for capacity without using the network timeout or
+		// opening a socket. A caller cancellation still interrupts the wait.
+		if err = providerDownloads.Acquire(ctx, limit); err != nil {
+			return
+		}
+		*reserved = limit
+	}
 	ctx, cancel := context.WithTimeout(ctx, h.timeout)
 	defer cancel()
 	var defaults HTTPDefaults
@@ -230,15 +257,29 @@ func (h *HTTPVehicle) ReadWithReceipt(ctx context.Context, oldHash utils.HashTyp
 		err = errors.New(resp.Status)
 		return
 	}
-	var reader io.Reader = resp.Body
-	if h.sizeLimit > 0 && h.sizeLimit < int64(^uint64(0)>>1) {
-		reader = io.LimitReader(reader, h.sizeLimit+1)
+	if h.providerDownload && resp.ContentLength >= 0 {
+		if resp.ContentLength > limit {
+			err = errors.New("HTTP resource body exceeds size limit")
+			return
+		}
+		providerDownloads.Release(*reserved - resp.ContentLength)
+		*reserved = resp.ContentLength
 	}
-	buf, err = io.ReadAll(reader)
+	var reader io.Reader = resp.Body
+	if limit > 0 && limit < int64(^uint64(0)>>1) {
+		reader = io.LimitReader(reader, limit+1)
+	}
+	if h.providerDownload && resp.ContentLength >= 0 {
+		buf = make([]byte, resp.ContentLength)
+		_, err = io.ReadFull(reader, buf)
+	} else {
+		buf, err = io.ReadAll(reader)
+	}
 	if err != nil {
 		return
 	}
-	if h.sizeLimit > 0 && int64(len(buf)) > h.sizeLimit {
+	if limit > 0 && int64(len(buf)) > limit {
+		buf = nil
 		err = errors.New("HTTP resource body exceeds size limit")
 		return
 	}
@@ -264,4 +305,12 @@ func NewHTTPVehicle(url string, path string, proxy string, header http.Header, t
 		vehicle.defaults = &value
 	}
 	return vehicle
+}
+
+// NewProviderVehicle applies the shared download budget to both proxy and rule
+// providers. Standalone Geo database updaters retain their own size policy.
+func NewProviderVehicle(url, path, proxy string, header http.Header, timeout time.Duration, sizeLimit int64, defaults ...HTTPDefaults) *HTTPVehicle {
+	h := NewHTTPVehicle(url, path, proxy, header, timeout, sizeLimit, defaults...)
+	h.providerDownload = true
+	return h
 }

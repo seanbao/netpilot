@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	N "github.com/metacubex/mihomo/common/net"
+	"github.com/metacubex/mihomo/component/resolver"
 	C "github.com/metacubex/mihomo/constant"
 	"github.com/metacubex/mihomo/tunnel/statistic"
 )
@@ -44,7 +45,7 @@ func (p proxyDialer) DialContext(ctx context.Context, network, address string) (
 	if err != nil {
 		return nil, err
 	}
-	if p.statistic {
+	if p.statistic && resolver.BootstrapFromContext(ctx) == nil {
 		tracked := statistic.NewTCPTracker(conn, statistic.DefaultManager, currentMeta, nil, 0, 0, false)
 		if tracked == nil {
 			return nil, statistic.ErrUnderlayChanged
@@ -68,7 +69,7 @@ func (p proxyDialer) listenPacket(ctx context.Context, currentMeta *C.Metadata) 
 	if err != nil {
 		return nil, err
 	}
-	if p.statistic {
+	if p.statistic && resolver.BootstrapFromContext(ctx) == nil {
 		tracked := statistic.NewUDPTracker(pc, statistic.DefaultManager, currentMeta, nil, 0, 0, false)
 		if tracked == nil {
 			return nil, statistic.ErrUnderlayChanged

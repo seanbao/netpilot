@@ -95,6 +95,7 @@ var (
 		return executor.ApplyConfig(cfg, true)
 	}
 	applySystemDNSUpdate   = applySystemDNS
+	parseEmbeddedYAML      = config.ParseWithContext
 	parseResetConfig       = func() (*config.Config, error) { return config.Parse(nil) }
 	awaitControllerReady   = waitControllerReady
 	awaitControllerStopped = waitControllerStopped
@@ -195,13 +196,15 @@ func Init(homeDir string, tempDir string, platform Platform) error {
 
 // ValidateConfig parses native Mihomo YAML without applying it.
 func ValidateConfig(yaml string) error {
+	ctx, finish := beginConfigPreparation()
+	defer finish()
 	operations.Lock()
 	defer operations.Unlock()
 
 	if err := requireInitialized(); err != nil {
 		return err
 	}
-	_, err := embeddedConfig(yaml)
+	_, err := embeddedConfigWithContext(ctx, yaml)
 	return err
 }
 
@@ -211,25 +214,28 @@ func ValidateConfig(yaml string) error {
 // delay probes. All DNS, proxy, group and rule semantics are parsed and applied
 // by Mihomo itself.
 func LoadConfig(yaml string) error {
+	ctx, finish := beginConfigPreparation()
+	defer finish()
 	operations.Lock()
 	defer operations.Unlock()
-	return applyConfig(yaml, false)
+	return applyConfig(ctx, yaml, false)
 }
 
 // ReloadConfig atomically applies a replacement native Mihomo configuration to
 // an initialized runtime. It preserves the independently owned Android TUN.
 func ReloadConfig(yaml string) error {
+	ctx, finish := beginConfigPreparation()
+	defer finish()
 	operations.Lock()
 	defer operations.Unlock()
-	if err := applyConfig(yaml, true); err != nil {
+	if err := applyConfig(ctx, yaml, true); err != nil {
 		return err
 	}
 	reclaimStartupMemory()
 	return nil
 }
 
-func applyConfig(yaml string, requireExisting bool) error {
-	ClearConnectionOwnerCache()
+func applyConfig(ctx context.Context, yaml string, requireExisting bool) error {
 	state.mu.RLock()
 	initialized := state.initialized
 	configLoaded := state.configLoaded
@@ -241,7 +247,7 @@ func applyConfig(yaml string, requireExisting bool) error {
 		return errors.New("mihomo configuration is not loaded")
 	}
 
-	cfg, err := embeddedConfig(yaml)
+	cfg, err := candidateForApply(ctx, yaml)
 	if err != nil {
 		return err
 	}
@@ -251,14 +257,16 @@ func applyConfig(yaml string, requireExisting bool) error {
 	}
 	routeConfig, err := routeConfigFingerprint(cfg)
 	if err != nil {
-		return err
+		return errors.Join(err, executor.DiscardConfig(cfg))
 	}
 
 	state.mu.RLock()
 	previousRouteConfig := state.routeConfig
 	state.mu.RUnlock()
+	if err := ctx.Err(); err != nil {
+		return errors.Join(err, executor.DiscardConfig(cfg))
+	}
 	var postPublishErr error
-	invalidateDNSCaptureLocked()
 	if requireExisting && previousRouteConfig == routeConfig {
 		// hub.ApplyConfig always restarts the controller asynchronously. Keep an
 		// unchanged Host-owned controller alive and apply only the engine state.
@@ -269,6 +277,7 @@ func applyConfig(yaml string, requireExisting bool) error {
 			}
 			postPublishErr = wrappedErr
 		}
+		invalidateDNSCaptureLocked()
 		clearInstalledRoutePlanSnapshot()
 		noteDNSLoadedArtifact(yaml)
 	} else {
@@ -279,6 +288,7 @@ func applyConfig(yaml string, requireExisting bool) error {
 			}
 			postPublishErr = wrappedErr
 		}
+		invalidateDNSCaptureLocked()
 		clearInstalledRoutePlanSnapshot()
 		noteDNSLoadedArtifact(yaml)
 		// Provider preparation and engine publication have succeeded, and hub.ApplyConfig has now
@@ -303,10 +313,14 @@ func applyConfig(yaml string, requireExisting bool) error {
 }
 
 func embeddedConfig(yaml string) (*config.Config, error) {
+	return embeddedConfigWithContext(context.Background(), yaml)
+}
+
+func embeddedConfigWithContext(ctx context.Context, yaml string) (*config.Config, error) {
 	if strings.TrimSpace(yaml) == "" {
 		return nil, errors.New("mihomo configuration is empty")
 	}
-	cfg, err := config.Parse([]byte(yaml))
+	cfg, err := parseEmbeddedYAML(ctx, []byte(yaml))
 	if err != nil {
 		return nil, err
 	}
@@ -534,6 +548,7 @@ func tunOptions(stack string, gateway string, dnsHijackTargets string, mtu int32
 // StopTun is idempotent. It closes Mihomo's duplicate descriptor and active
 // connections but never closes the original Android ParcelFileDescriptor.
 func StopTun() {
+	defer beginConfigTeardown()()
 	operations.Lock()
 	defer finishTeardownLocked()
 	stopTunLocked()
@@ -590,6 +605,7 @@ func stopTunLocked() {
 // fails closed until Init supplies a new Platform. Init must be called again
 // before loading or starting.
 func Shutdown() error {
+	defer beginConfigTeardown()()
 	operations.Lock()
 	defer finishTeardownLocked()
 	ClearConnectionOwnerCache()

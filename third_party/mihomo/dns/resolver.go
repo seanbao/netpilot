@@ -154,6 +154,25 @@ func (r *Resolver) ResolveECH(ctx context.Context, host string) ([]byte, error) 
 
 // ExchangeContext a batch of dns request with context.Context, and it use cache
 func (r *Resolver) ExchangeContext(ctx context.Context, m *D.Msg) (msg *D.Msg, err error) {
+	// Bootstrap queries belong exclusively to their candidate. Keep the caller's
+	// cancellation, trust and hosts through the upstream exchange, including a
+	// recursive default-nameserver lookup. No detached refresh or live telemetry.
+	if resolver.BootstrapFromContext(ctx) != nil {
+		if len(m.Question) == 0 {
+			return nil, errors.New("should have one question at least")
+		}
+		ctx, cancel := context.WithTimeout(ctx, resolver.DefaultDNSTimeout)
+		defer cancel()
+		if isIPRequest(m.Question[0]) {
+			return r.ipExchange(ctx, m)
+		}
+		clients := r.matchPolicy(m)
+		if len(clients) == 0 {
+			clients = r.main
+		}
+		msg, _, err := batchExchange(ctx, clients, m)
+		return msg, err
+	}
 	observation, ctx := beginDNSQueryObservation(ctx, "dns_exchange", "configured_resolver", m)
 	cacheState, cacheValidUntil := "not_checked", int64(0)
 	defer func() {
@@ -533,6 +552,28 @@ func (rs Resolvers) ClearCache() {
 }
 
 func (rs Resolvers) ResetConnection() {
+	rs.resetConnections(dnsClient.ResetConnection)
+}
+
+// A candidate owns its configured transports. The Android system client
+// delegates ResetConnection to the process-wide underlay and is only borrowed.
+func (rs Resolvers) CloseBootstrap() {
+	rs.resetConnections(closeBootstrapTransport)
+}
+
+func closeBootstrapTransport(c dnsClient) {
+	switch c := c.(type) {
+	case *systemClient:
+	case *clientWithEdns0Subnet:
+		closeBootstrapTransport(c.dnsClient)
+	case *clientWithDisableTypes:
+		closeBootstrapTransport(c.dnsClient)
+	default:
+		c.ResetConnection()
+	}
+}
+
+func (rs Resolvers) resetConnections(closeClient func(dnsClient)) {
 	seen := make(map[dnsClient]bool)
 	reset := func(clients []dnsClient) {
 		for _, c := range clients {
@@ -548,7 +589,7 @@ func (rs Resolvers) ResetConnection() {
 				}
 				seen[c] = true
 			}
-			c.ResetConnection()
+			closeClient(c)
 		}
 	}
 	rs.forEachResolver(func(r *Resolver) {

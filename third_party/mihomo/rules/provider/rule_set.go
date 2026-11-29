@@ -10,6 +10,7 @@ import (
 
 type RuleSet struct {
 	common.Base
+	providers        map[string]P.RuleProvider
 	ruleProviderName string
 	adapter          string
 	isSrc            bool
@@ -21,18 +22,26 @@ func (rs *RuleSet) RuleType() C.RuleType {
 }
 
 func (rs *RuleSet) Match(metadata *C.Metadata, helper C.RuleMatchHelper) (bool, string) {
-	if provider, ok := rs.getProvider(); ok {
-		if rs.isSrc {
-			metadata.SwapSrcDst()
-			defer metadata.SwapSrcDst()
-
-			helper.ResolveIP = nil // src mode should not resolve ip
-		} else if rs.noResolveIP {
-			helper.ResolveIP = nil
-		}
-		return provider.Match(metadata, helper), rs.adapter
+	if rs.providers != nil {
+		helper.RuleProvider = func(name string) C.RuleProviderMatcher { return rs.providers[name] }
 	}
-	return false, ""
+	var provider C.RuleProviderMatcher
+	if helper.RuleProvider != nil {
+		provider = helper.RuleProvider(rs.ruleProviderName)
+	} else {
+		provider = tunnel.RuleProviders()[rs.ruleProviderName]
+	}
+	if provider == nil {
+		return false, ""
+	}
+	if rs.isSrc {
+		metadata.SwapSrcDst()
+		defer metadata.SwapSrcDst()
+		helper.ResolveIP = nil
+	} else if rs.noResolveIP {
+		helper.ResolveIP = nil
+	}
+	return provider.Match(metadata, helper), rs.adapter
 }
 
 // MatchDomain implements C.DomainMatcher
@@ -59,18 +68,16 @@ func (rs *RuleSet) ProviderNames() []string {
 	return []string{rs.ruleProviderName}
 }
 
-func (rs *RuleSet) getProvider() (P.RuleProvider, bool) {
-	pp, ok := tunnel.RuleProviders()[rs.ruleProviderName]
-	return pp, ok
-}
-
-func NewRuleSet(ruleProviderName string, adapter string, isSrc bool, noResolveIP bool) (*RuleSet, error) {
+func NewRuleSet(ruleProviderName string, adapter string, isSrc bool, noResolveIP bool, providers ...map[string]P.RuleProvider) (*RuleSet, error) {
 	rs := &RuleSet{
 		Base:             common.Base{},
 		ruleProviderName: ruleProviderName,
 		adapter:          adapter,
 		isSrc:            isSrc,
 		noResolveIP:      noResolveIP,
+	}
+	if len(providers) != 0 {
+		rs.providers = providers[0]
 	}
 	return rs, nil
 }

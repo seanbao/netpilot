@@ -1,7 +1,6 @@
 package resource
 
 import (
-	"bytes"
 	"errors"
 	"path/filepath"
 	"sync/atomic"
@@ -46,7 +45,20 @@ func (f *Fetcher[V]) PrepareEffects(files *Publication, batch *cachefile.Resourc
 	activation, generation := e.activation, e.generation.Load()
 	if e.hasTarget {
 		if e.write {
-			err = files.Prepare(e.target, bytes.Clone(e.data), fileMode)
+			data := e.data
+			if data == nil && e.target.Exists() {
+				// A 304 after a warm read can request a timestamp update.
+				// Prepare still fences these bytes against the original target.
+				var captured PublicationTarget
+				captured, data, err = f.readEffectsTarget()
+				if err != nil {
+					return nil, false, err
+				}
+				if captured.Path() != e.target.Path() || !captured.fileVersion().same(e.target.fileVersion()) {
+					return nil, false, ErrPublicationTargetChanged
+				}
+			}
+			err = files.Prepare(e.target, data, fileMode)
 		} else {
 			err = files.Observe(e.target)
 		}

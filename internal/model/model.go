@@ -199,6 +199,7 @@ type CompileProfileRequest struct {
 }
 
 type CompileResult struct {
+	AppVpnScope         AppVpnScope             `json:"-"` // Derived from the same document as ConfigYAML.
 	ProfileID           string                  `json:"profile_id"`
 	Target              string                  `json:"target"`
 	ConfigYAML          string                  `json:"config_yaml"`
