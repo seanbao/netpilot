@@ -112,7 +112,7 @@ class NetpilotApplicationTest {
         assertTrue(
             content.contains(
                 "capability_id=" +
-                    AndroidTunnelArtifactHostExecutionCapabilityProvider.CAPABILITY_ID +
+                    AndroidTunnelArtifactHostExecutionCapabilityProvider.capability.capabilityId +
                     "\n",
             ),
         )

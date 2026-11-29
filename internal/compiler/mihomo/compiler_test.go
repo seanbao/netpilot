@@ -483,6 +483,34 @@ func TestCompileTunnelDualStackCapturePreservesImportedIPv6ResolverPolicy(t *tes
 	}
 }
 
+func TestCompileTunnelRedirPortFollowsHostIngressContract(t *testing.T) {
+	profile, cfg, err := clash.ImportProfile("redirect.yaml", []byte("redir-port: 7892\nrules: ['MATCH,DIRECT']\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		id       string
+		platform model.HostPlatform
+		want     any
+	}{
+		{"netpilot.android.mihomo.no-redir", model.HostPlatformAndroid, nil},
+		{"netpilot.linux.mihomo", model.HostPlatformLinux, 7892},
+		{"netpilot.test.no-redir", model.HostPlatformLinux, nil},
+	} {
+		capability := tunnelCapabilityForTest()
+		capability.CapabilityID = tc.id
+		capability.Platform = tc.platform
+		result, err := CompileTunnel(profile, cfg, Options{HostExecutionCapability: capability, EvaluationUnixSeconds: 1700000000})
+		if err != nil {
+			t.Fatal(err)
+		}
+		port := decodeYAMLMap(t, result.ConfigYAML)["redir-port"]
+		if port != tc.want {
+			t.Fatalf("%s redir-port = %v, want %v", tc.id, port, tc.want)
+		}
+	}
+}
+
 func TestCompileReportsYAMLMarshalFailure(t *testing.T) {
 	t.Parallel()
 

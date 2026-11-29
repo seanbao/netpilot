@@ -37,6 +37,7 @@ class _Client implements DailyUseClientPort {
   Object? resumeError;
   Object? scopeReadError;
   Object? appListReadError;
+  int inventoryReads = 0;
   Completer<void>? readGate;
   Completer<void>? scopeGate;
   List<InstalledAppView> apps = const [
@@ -52,6 +53,7 @@ class _Client implements DailyUseClientPort {
 
   @override
   Future<List<InstalledAppView>> installedApps() async {
+    inventoryReads++;
     if (readGate case final gate?) await gate.future;
     if (appListReadError case final error?) throw error;
     return apps;
@@ -92,6 +94,7 @@ Widget _app(_Client client,
     bool nested = false,
     HomeController? controller,
     AppLauncherIconLoader? loadAppIcon,
+    Future<String?> Function(String)? loadAppLabel,
     Future<void> Function({required bool includeInventory})?
         clearInstalledAppCaches,
     Future<bool?> Function()? readLockdownEnabled,
@@ -100,6 +103,7 @@ Widget _app(_Client client,
       client: client,
       profileId: 'profile-a',
       loadAppIcon: loadAppIcon,
+      loadAppLabel: loadAppLabel,
       clearInstalledAppCaches: clearInstalledAppCaches,
       readLockdownEnabled: readLockdownEnabled,
       onSaved: onSaved,
@@ -140,6 +144,22 @@ Widget _app(_Client client,
 }
 
 void main() {
+  testWidgets('all-app mode defers inventory until a list mode is selected',
+      (tester) async {
+    final client = _Client()
+      ..scope = AppVpnScopeView(mode: 'all', packages: const []);
+    await tester.pumpWidget(_app(client));
+    await tester.pumpAndSettle();
+    expect(client.inventoryReads, 0);
+    for (final mode in ['include', 'all', 'exclude']) {
+      final tile = find.byKey(ValueKey('app-scope-mode-$mode'));
+      await _reveal(tester, tile);
+      await tester.tap(tile);
+      await tester.pumpAndSettle();
+      expect(client.inventoryReads, 1);
+    }
+  });
+
   for (final language in AppLanguage.values) {
     testWidgets(
         'Android lockdown warning follows live inspection and scope in ${language.name}',
@@ -313,6 +333,38 @@ void main() {
     expect(find.byKey(const ValueKey('app-scope-com.test.999')), findsNothing);
     expect(find.byType(CheckboxListTile).evaluate().length, lessThan(40));
     expect(client.calls, isEmpty);
+  });
+
+  testWidgets(
+      'localized name search finds an unseen launcher without resolving the inventory on open',
+      (tester) async {
+    final client = _Client()
+      ..apps = [
+        for (var i = 0; i < 96; i++)
+          InstalledAppView(
+              packageName: 'org.example.app$i', label: 'org.example.app$i')
+      ];
+    final requested = <String>{};
+    await tester.pumpWidget(_app(client, loadAppLabel: (package) async {
+      requested.add(package);
+      return package.endsWith('94') || package.endsWith('95') ? '工具箱' : package;
+    }));
+    await tester.pumpAndSettle();
+    expect(requested.length, lessThan(20));
+    expect(requested, isNot(contains('org.example.app94')));
+    final search = find.byKey(const Key('app-scope-search'));
+    await _reveal(tester, search);
+    await tester.enterText(search, '工具');
+    await tester.pump(const Duration(milliseconds: 250));
+    await tester.pumpAndSettle();
+    for (final package in ['org.example.app94', 'org.example.app95']) {
+      final row = find.byKey(ValueKey('app-scope-$package'));
+      await _reveal(tester, row);
+      expect(
+          find.descendant(of: row, matching: find.text('工具箱')), findsOneWidget);
+      expect(find.descendant(of: row, matching: find.text(package)),
+          findsOneWidget);
+    }
   });
 
   testWidgets(

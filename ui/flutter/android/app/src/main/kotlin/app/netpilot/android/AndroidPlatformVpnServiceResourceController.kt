@@ -35,7 +35,7 @@ internal class AndroidPlatformVpnServiceResourceController(
     private val readArtifactAppScope: (String) -> AndroidAppVpnScope,
     private val prepareAppScope: (AndroidAppVpnScope) -> Unit = {},
     private val requiresTunRestart: (AndroidAppVpnScope) -> Boolean = { false },
-    private val startCommandServerWithObservation: ((String, AndroidPrestackObservationContext?, String) -> AndroidEngineRuntimeHandle)? = null,
+    private val startCommandServerWithObservation: ((String, AndroidPrestackObservationContext?, String, AndroidTunnelSessionCursor) -> AndroidEngineRuntimeHandle)? = null,
 ) : AndroidPlatformVpnServiceExactOwnerResources {
     private val mutationStateLock = Any()
 
@@ -161,7 +161,7 @@ internal class AndroidPlatformVpnServiceResourceController(
             val context = if (startCommandServerWithObservation != null) AndroidPrestackObservationContext.create(
                 command.profileID, command.desiredOwner, command.appliedSourceReceipt) else null
             prepareAppScope(appScope(command.profileID, command.desiredOwner, command.appliedSourceReceipt, config))
-            val handle = startCommandServerWithObservation?.invoke(config, context, command.profileID)
+            val handle = startCommandServerWithObservation?.invoke(config, context, command.profileID, command.desiredOwner.sessionCursor)
                 ?: startCommandServer(config, command.profileID)
             commandHandle = handle
             try {
@@ -373,7 +373,7 @@ internal class AndroidPlatformVpnServiceResourceController(
                     prepareAppScope(scope)
                     context = if (startCommandServerWithObservation != null) AndroidPrestackObservationContext.create(
                         profileID, desired, appliedSourceReceipt) else null
-                    (startCommandServerWithObservation?.invoke(config, context, profileID)
+                    (startCommandServerWithObservation?.invoke(config, context, profileID, desired.sessionCursor)
                         ?: startCommandServer(config, profileID)).also { commandHandle = it }
                 } else {
                     reloadCommandServer(config, profileID)

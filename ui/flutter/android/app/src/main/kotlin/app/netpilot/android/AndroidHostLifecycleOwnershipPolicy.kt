@@ -51,7 +51,18 @@ internal data class AndroidHostLifecycleReservedStop(
 internal data class AndroidHostLifecycleOwnershipSnapshot(
     val executionOwner: AndroidHostLifecycleOwner?,
     val reservedStop: AndroidHostLifecycleReservedStop?,
-)
+) {
+    fun blockedNativeStartCursor(): AndroidTunnelSessionCursor? {
+        val waiter = reservedStop ?: return null
+        val owner = executionOwner ?: return null
+        if (owner.command.ref != waiter.blockingOwnerRef ||
+            owner.command.ref.operation != AndroidHostCommandOperation.StartTunnel) return null
+        return owner.effects.singleOrNull {
+            it.effectID == waiter.blockingEffectID &&
+                it.kind == AndroidHostCommandEffectKind.StartNativeTunnel && !it.state.terminal
+        }?.desiredSession?.takeIf { it == waiter.cleanupTargetAtReservation }
+    }
+}
 
 internal enum class AndroidHostLifecycleCancellationMode {
     UnclaimedReady,

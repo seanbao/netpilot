@@ -176,7 +176,14 @@ final class HomeNetworkScene {
       final id = '$sessionKey${_idSegment(provenance.producerOpaqueId)}'
           '${provenance.producerGeneration}:${row.id}';
       final earlier = connections[id]?.observation;
-      if (earlier != null && earlier.lastEventAt >= row.lastEventAt) continue;
+      if (earlier != null && earlier.lastEventAt >= row.lastEventAt) {
+        final firstResponse = earlier.lastEventAt == row.lastEventAt &&
+            earlier.active &&
+            row.active &&
+            earlier.downloadBytes == 0 &&
+            row.downloadBytes > 0;
+        if (!firstResponse) continue;
+      }
 
       final hops = runtimeResolvedPathHops(row);
       final direct = hops.lastOrNull?.toUpperCase() == 'DIRECT';
@@ -212,7 +219,7 @@ final class HomeNetworkScene {
         nodeIds: List.unmodifiable(visited),
         exitNodeId: exitNodeId,
         direct: direct,
-        quality: row.suspect
+        quality: row.suspect && !(row.active && row.downloadBytes > 0)
             ? HomeNetworkConnectionQuality.needsAttention
             : row.uploadBytes > 0 && row.downloadBytes > 0
                 ? HomeNetworkConnectionQuality.twoWay

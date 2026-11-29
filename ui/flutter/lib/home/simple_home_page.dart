@@ -14,6 +14,7 @@ import '../profile/profile_name_presentation.dart';
 import '../profile/profile_setup_card.dart';
 import '../profile/profile_widgets.dart';
 import '../widgets/tunnel_presentation.dart';
+import '../rules/routing_grant_status.dart';
 import 'adaptive_routing_presentation.dart';
 import 'current_status_explanation_sheet.dart';
 import 'home_status_explanation.dart';
@@ -262,8 +263,17 @@ class SimpleHomePage extends StatelessWidget {
         !statusReadUnconfirmed &&
         !stopInProgress &&
         tunnelStatus.lifecycle.profileId == profile!.id;
-    final guideIncludesRouting = introducedProfileRoutingAvailable ||
-        onConfigureIntroducedProfileRouting != null;
+    final grants = RoutingGrantStatus.maybeOf(context)?.active;
+    final scoped = tunnelStatus.runtime.monitor?.scopedEnhancement;
+    final routingAuthorized = grants?.isNotEmpty ??
+        (connectedForSetup &&
+            scoped != null &&
+            scoped.current &&
+            scoped.installed &&
+            scoped.scopeCount > 0);
+    final guideIncludesRouting = !routingAuthorized &&
+        (introducedProfileRoutingAvailable ||
+            onConfigureIntroducedProfileRouting != null);
     Widget? introduction;
     if (setupInProgress) {
       final policyLabel = currentPolicyLabel ??
@@ -350,7 +360,6 @@ class SimpleHomePage extends StatelessWidget {
         );
       } else if (guideIncludesRouting) {
         final configure = busy ? null : onConfigureIntroducedProfileRouting;
-        final scoped = tunnelStatus.runtime.monitor?.scopedEnhancement;
         final udpActive = scoped != null && scoped.current && scoped.udpEnabled;
         final instruction = busy
             ? t.isZh

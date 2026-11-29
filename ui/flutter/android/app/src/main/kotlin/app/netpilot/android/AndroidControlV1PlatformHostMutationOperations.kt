@@ -50,6 +50,9 @@ internal class AndroidRepositoryControlV1PlatformHostMutationOperations(
         Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
             AndroidVpnProcessController.activeService?.isAlwaysOn == true
     },
+    private val cancelStartPreparation: (AndroidTunnelSessionCursor) -> Unit = { cursor ->
+        AndroidVpnProcessController.activeService?.cancelStartPreparation(cursor)
+    },
 ) : AndroidControlV1PlatformHostMutationOperations {
     override fun execute(request: RequestEnvelope): ExecuteResponse = executeValidated(validate(request))
 
@@ -97,6 +100,12 @@ internal class AndroidRepositoryControlV1PlatformHostMutationOperations(
         val observedAt = positiveClock()
         val applied = applyNewOrReplay(validated, observedAt, ownerFreeRecovery, exactAdmission,
             preparingCancellation, stopManagedByAndroid)
+        // A Stop reserved behind a claimed native Start has no runnable outbox effect yet.
+        // Interrupt only that Start's preparation; its normal receipt still releases the waiter.
+        val ownership = applied.authority.host.lifecycleOwnership
+        if (ownership.reservedStop?.command?.ref == validated.ref) {
+            ownership.blockedNativeStartCursor()?.let(cancelStartPreparation)
+        }
         if (!applied.committed) {
             return replay(validated, applied.authority, observedAt)
         }

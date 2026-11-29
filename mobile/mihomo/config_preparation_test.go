@@ -200,3 +200,18 @@ func TestConfigPreparationOwnerFencesCancelAndConsumption(t *testing.T) {
 		t.Fatal("scoped load applied a different artifact")
 	}
 }
+
+func TestGlobalCancelReachesReservedPreparationBeforeJNI(t *testing.T) {
+	start := NewConfigPreparation()
+	defer start.CancelConfigPreparation()
+	CancelConfigPreparation()
+	if err := start.PrepareCandidateConfig(""); !errors.Is(err, context.Canceled) {
+		t.Fatalf("cancelled start entered preparation: %v", err)
+	}
+	next := NewConfigPreparation()
+	defer next.CancelConfigPreparation()
+	start.CancelConfigPreparation()
+	if err := next.ctx.Err(); err != nil {
+		t.Fatalf("successor cancelled: %v", err)
+	}
+}

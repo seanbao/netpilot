@@ -13,6 +13,7 @@ import 'package:netpilot/app_strings.dart';
 import 'package:netpilot/bridge/control_v1_enhancement_target_cache.dart';
 import 'package:netpilot/bridge/gen/netpilot/v1/common.pb.dart' as common;
 import 'package:netpilot/bridge/gen/netpilot/v1/control.pb.dart' as pb;
+import 'package:netpilot/bridge/gen/netpilot/v1/read_models.pb.dart' as wire;
 import 'package:netpilot/bridge/target_evidence_models.dart';
 import 'package:netpilot/bridge/target_operation_intent_models.dart';
 import 'package:netpilot/bridge/target_verification_models.dart';
@@ -75,6 +76,53 @@ void main() {
       await tester.pumpWidget(const SizedBox.shrink());
     });
   }
+
+  testWidgets('multi-path details retain the TLS winner and its handshake time',
+      (tester) async {
+    final pair = _ReadPair();
+    pair.ordinary.firstDetails =
+        targetFixturePage(details: true, found: false, items: []);
+    final entry = cacheEntry('b', targetFixtureIdentity);
+    final original = entry.paths.single;
+    final alternate = original.deepCopy()
+      ..candidateIdentity = 'actual-root/alternate';
+    entry.paths
+        .addAll([alternate, alternate.deepCopy()..level = 'bidirectional']);
+    final observed = Int64(cacheNow - 3000);
+    entry.lastTlsHelloRace = wire.RuntimeEnhancementTLSHelloRace(
+        primaryCandidateIdentity: original.candidateIdentity,
+        secondaryCandidateIdentity: alternate.candidateIdentity,
+        winnerCandidateIdentity: alternate.candidateIdentity,
+        winnerAttemptId: 'winner-1',
+        clientHelloToServerHelloUs: Int64(227700),
+        observedAtUnixMs: observed);
+    pair.scoped.response = _scopedRead(entries: [entry]);
+    await pair.initialize();
+    addTearDown(pair.operations.dispose);
+    final status = tunnelStatusFixture(
+        state: TunnelLifecycleStateView.running,
+        profileId: pair.ordinary.profile.id,
+        monitor: RuntimeMonitorStatusView(
+            connectionState: RuntimeMonitorConnectionStateView.connected,
+            routeAuthoritySource: RouteAuthoritySourceView(
+                profileId: pair.ordinary.profile.id,
+                ownerEpoch: entry.source.publication.ownerEpoch,
+                artifactSha256: entry.source.publication.artifactSha256)));
+    await tester.pumpWidget(_app(pair, details: true, tunnel: status));
+    await tester.pumpAndSettle();
+    final cell = find.byKey(const ValueKey('target-evidence-hop-3'));
+    await _reveal(tester, cell);
+    final time = DateTime.fromMillisecondsSinceEpoch(observed.toInt())
+        .toLocal()
+        .toString()
+        .split('.')
+        .first;
+    expect(
+        find.descendant(
+            of: cell,
+            matching: find.text('NetPilot · TLS handshake race · $time')),
+        findsOneWidget);
+  });
 
   testWidgets(
       'scoped-only passive target is discoverable and stays unconfirmed',

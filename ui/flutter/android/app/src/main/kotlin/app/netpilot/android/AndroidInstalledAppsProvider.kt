@@ -24,9 +24,9 @@ internal class AndroidLauncherEntry(
     val applicationLabel: CharSequence? = null,
     val loadLabel: () -> CharSequence = { packageName },
 ) {
-    fun label(): String = (activityLabel?.takeUnless { it.isBlank() }
+    fun label(resolveResources: Boolean = false): String = (activityLabel?.takeUnless { it.isBlank() }
         ?: applicationLabel?.takeUnless { it.isBlank() }
-        ?: loadLabel()).toString().filterNot(Char::isISOControl).trim()
+        ?: if (resolveResources) loadLabel() else packageName).toString().filterNot(Char::isISOControl).trim()
         .take(AndroidInstalledAppsProvider.MAX_LABEL).ifBlank { packageName }
 }
 
@@ -86,6 +86,7 @@ internal class AndroidInstalledAppsProvider(
     private val locale: () -> String = { Locale.getDefault().toLanguageTag() },
     private val nowMs: () -> Long = { System.nanoTime() / 1_000_000 },
     private val readLabel: (String) -> Pair<Int, String>? = { null },
+    private val queryLauncher: (String) -> AndroidLauncherEntry? = { null },
     private val query: () -> List<AndroidLauncherEntry>,
 ) {
     private data class Snapshot(val locale: String, val atMs: Long, val apps: List<AndroidInstalledApp>)
@@ -106,6 +107,11 @@ internal class AndroidInstalledAppsProvider(
             labels
         }
         return cache.get(packageName, expectedUid, readLabel)
+    }
+
+    fun launcherLabel(packageName: String): String? {
+        if (packageName == ownPackageName || !validPackageName(packageName)) return null
+        return queryLauncher(packageName)?.label(resolveResources = true)
     }
 
     fun listInstalledApps(): ListInstalledAppsResponse {
@@ -171,27 +177,28 @@ internal class AndroidInstalledAppsProvider(
 
         private fun create(application: Context): AndroidInstalledAppsProvider {
             val manager = application.packageManager
+            fun entries(packageName: String?): List<AndroidLauncherEntry> {
+                val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER).setPackage(packageName)
+                @Suppress("DEPRECATION")
+                return manager.queryIntentActivities(intent, 0).mapNotNull { result ->
+                    val info = result.activityInfo ?: return@mapNotNull null
+                    if (!info.enabled || !info.applicationInfo.enabled) return@mapNotNull null
+                    val systemFlags = ApplicationInfo.FLAG_SYSTEM or ApplicationInfo.FLAG_UPDATED_SYSTEM_APP
+                    AndroidLauncherEntry(
+                        info.packageName,
+                        result.nonLocalizedLabel ?: info.nonLocalizedLabel,
+                        isSystem = info.applicationInfo.flags and systemFlags != 0,
+                        applicationLabel = info.applicationInfo.nonLocalizedLabel,
+                    ) { result.loadLabel(manager) }
+                }
+            }
             val provider = AndroidInstalledAppsProvider(application.packageName,
                 locale = { application.resources.configuration.locales.toLanguageTags() },
                 readLabel = { name ->
                     @Suppress("DEPRECATION")
                     val info = manager.getApplicationInfo(name, 0)
                     info.uid to manager.getApplicationLabel(info).toString().filterNot(Char::isISOControl).trim().take(MAX_LABEL)
-                }) {
-                val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
-                @Suppress("DEPRECATION")
-                manager.queryIntentActivities(intent, 0).mapNotNull { result ->
-                    val info = result.activityInfo ?: return@mapNotNull null
-                    if (!info.enabled || !info.applicationInfo.enabled) return@mapNotNull null
-                    val systemFlags = ApplicationInfo.FLAG_SYSTEM or ApplicationInfo.FLAG_UPDATED_SYSTEM_APP
-                    AndroidLauncherEntry(
-                        info.packageName,
-                        info.nonLocalizedLabel,
-                        isSystem = info.applicationInfo.flags and systemFlags != 0,
-                        applicationLabel = info.applicationInfo.nonLocalizedLabel,
-                    ) { result.loadLabel(manager) }
-                }
-            }
+                }, queryLauncher = { name -> entries(name).firstOrNull() }) { entries(null) }
             val filter = IntentFilter().apply {
                 addAction(Intent.ACTION_PACKAGE_ADDED)
                 addAction(Intent.ACTION_PACKAGE_REMOVED)

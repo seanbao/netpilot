@@ -25,6 +25,7 @@ class AppVpnScopePage extends StatefulWidget {
       this.initialSearchQuery,
       this.initialHighlightPackage,
       this.loadAppIcon,
+      this.loadAppLabel,
       this.clearInstalledAppCaches,
       this.readLockdownEnabled,
       this.onSaved,
@@ -35,6 +36,7 @@ class AppVpnScopePage extends StatefulWidget {
   final String? initialSearchQuery;
   final String? initialHighlightPackage;
   final AppLauncherIconLoader? loadAppIcon;
+  final Future<String?> Function(String)? loadAppLabel;
   final Future<void> Function({required bool includeInventory})?
       clearInstalledAppCaches;
   final Future<bool?> Function()? readLockdownEnabled;
@@ -73,7 +75,13 @@ class _AppVpnScopePageState extends State<AppVpnScopePage>
   bool _failed = false;
   bool _loadFailed = false;
   bool _inventoryFailed = false;
-  bool _inventoryLoading = true;
+  bool? _loadingSinglePackage;
+  bool get _inventoryLoading => _loadingSinglePackage != null;
+  bool _fullInventoryLoaded = false;
+  final _labelReads = <String, Future<String?>>{};
+  final _resolvedLabels = <String, String>{};
+  Timer? _labelSearch;
+  int _labelSearchRevision = 0;
   int _inventoryGeneration = 0;
   bool _profileUnavailable = false;
   bool _saved = false;
@@ -136,6 +144,7 @@ class _AppVpnScopePageState extends State<AppVpnScopePage>
   @override
   void dispose() {
     _cancelInitialRead();
+    _labelSearch?.cancel();
     AppLauncherIcon.clearCache();
     unawaited(widget.clearInstalledAppCaches?.call(includeInventory: false));
     WidgetsBinding.instance.removeObserver(this);
@@ -153,7 +162,6 @@ class _AppVpnScopePageState extends State<AppVpnScopePage>
       _loadFailed = false;
       _profileUnavailable = false;
     });
-    unawaited(_loadInventory(refreshApps));
     try {
       final scope = await widget.client.appVpnScope(widget.profileId);
       if (!mounted || generation != _readGeneration) return;
@@ -166,6 +174,22 @@ class _AppVpnScopePageState extends State<AppVpnScopePage>
           ..addAll(scope.packages);
         _loading = false;
       });
+      if (_mode != 'all' || _initialQuery.isNotEmpty) {
+        unawaited(_loadInventory(refreshApps));
+      } else if (refreshApps) {
+        _inventoryGeneration++;
+        _loadingSinglePackage = null;
+        _fullInventoryLoaded = false;
+        _labelReads.clear();
+        _resolvedLabels.clear();
+        _scheduleLabelSearch();
+        AppLauncherIcon.clearCache();
+        try {
+          await widget.clearInstalledAppCaches?.call(includeInventory: true);
+        } catch (_) {
+          // The saved all-apps scope is available even if launcher inspection failed.
+        }
+      }
     } catch (_) {
       if (mounted && generation == _readGeneration) {
         setState(() {
@@ -177,16 +201,81 @@ class _AppVpnScopePageState extends State<AppVpnScopePage>
     }
   }
 
+  Future<String?> _localizedLabel(String package) =>
+      _labelReads.putIfAbsent(package, () async {
+        final generation = _inventoryGeneration;
+        try {
+          final label = await widget.loadAppLabel?.call(package);
+          if (mounted && generation == _inventoryGeneration && label != null) {
+            _resolvedLabels[package] = label;
+            if (label != package) setState(() => _visibleKey = null);
+          }
+          return label;
+        } catch (_) {
+          return null;
+        }
+      });
+
+  void _scheduleLabelSearch() {
+    _labelSearch?.cancel();
+    final revision = ++_labelSearchRevision;
+    final query = _search.text.trim().toLowerCase();
+    if (query.isEmpty ||
+        _mode == 'all' ||
+        !_fullInventoryLoaded ||
+        widget.loadAppLabel == null ||
+        query == _initialQuery.toLowerCase() ||
+        _installedPackages.contains(query)) {
+      return;
+    }
+    // Unseen launcher labels can match a name search too. Resolve a few per
+    // frame, only while the user still has this search open.
+    _labelSearch = Timer(const Duration(milliseconds: 250), () async {
+      final pending = _apps
+          .where((entry) =>
+              entry.app.label == entry.app.packageName &&
+              !_resolvedLabels.containsKey(entry.app.packageName))
+          .iterator;
+      while (mounted && revision == _labelSearchRevision) {
+        final batch = <Future<String?>>[];
+        while (batch.length < 4 && pending.moveNext()) {
+          batch.add(_localizedLabel(pending.current.app.packageName));
+        }
+        if (batch.isEmpty) return;
+        await Future.wait(batch);
+        if (!mounted || revision != _labelSearchRevision) return;
+        await WidgetsBinding.instance.endOfFrame;
+      }
+    });
+  }
+
   Future<void> _loadInventory(bool refresh) async {
+    final singlePackage = _mode == 'all';
+    if (!refresh &&
+        (_fullInventoryLoaded ||
+            _loadingSinglePackage == false ||
+            (singlePackage &&
+                (_initialQuery.isEmpty || _loadingSinglePackage == true)))) {
+      return;
+    }
     final generation = ++_inventoryGeneration;
-    setState(() => _inventoryLoading = true);
+    _labelSearch?.cancel();
+    _labelSearchRevision++;
+    setState(() => _loadingSinglePackage = singlePackage);
     try {
       if (refresh) {
+        _labelReads.clear();
+        _resolvedLabels.clear();
         AppLauncherIcon.clearCache();
         await widget.clearInstalledAppCaches?.call(includeInventory: true);
         if (!mounted || generation != _inventoryGeneration) return;
       }
-      final apps = await widget.client.installedApps();
+      final apps = singlePackage
+          ? [
+              if (await _localizedLabel(_initialQuery) case final label?)
+                InstalledAppView(packageName: _initialQuery, label: label)
+            ]
+          : await widget.client.installedApps();
       if (!mounted || generation != _inventoryGeneration) return;
       final labelCounts = <String, int>{};
       final indexed = [
@@ -202,19 +291,21 @@ class _AppVpnScopePageState extends State<AppVpnScopePage>
             ifAbsent: () => 1);
       }
       setState(() {
+        _fullInventoryLoaded = !singlePackage;
         _inventoryFailed = false;
-        _inventoryLoading = false;
+        _loadingSinglePackage = null;
         _apps = indexed;
         _installedPackages = {for (final app in apps) app.packageName};
         _labelCounts = labelCounts;
         _hasAppKinds = apps.any((app) => app.isSystem != null);
         if (!_hasAppKinds) _systemApps = null;
       });
+      _scheduleLabelSearch();
     } catch (_) {
       if (mounted && generation == _inventoryGeneration) {
         setState(() {
           _inventoryFailed = true;
-          _inventoryLoading = false;
+          _loadingSinglePackage = null;
         });
       }
     }
@@ -469,7 +560,12 @@ class _AppVpnScopePageState extends State<AppVpnScopePage>
                 ? (widget.initialHighlightPackage == null
                     ? entry.package == query
                     : entry.app.packageName == _initialQuery)
-                : entry.label.contains(query) || entry.package.contains(query)))
+                : entry.label.contains(query) ||
+                    entry.package.contains(query) ||
+                    (_resolvedLabels[entry.app.packageName]
+                            ?.toLowerCase()
+                            .contains(query) ??
+                        false)))
           entry.app,
       if (_systemApps == null)
         for (final name in missing)
@@ -690,8 +786,17 @@ class _AppVpnScopePageState extends State<AppVpnScopePage>
                                           itemCount: visible.length,
                                           itemBuilder: (context, index) {
                                             final app = visible[index];
-                                            final label = app.label.trim();
                                             final package = app.packageName;
+                                            final inventoryLabel =
+                                                app.label.trim();
+                                            if (inventoryLabel == package &&
+                                                widget.loadAppLabel != null) {
+                                              unawaited(
+                                                  _localizedLabel(package));
+                                            }
+                                            final label =
+                                                _resolvedLabels[package] ??
+                                                    inventoryLabel;
                                             final highlighted = package ==
                                                     widget
                                                         .initialHighlightPackage
@@ -728,11 +833,11 @@ class _AppVpnScopePageState extends State<AppVpnScopePage>
                                                         onPressed:
                                                             _editingBlocked
                                                                 ? null
-                                                                : () =>
+                                                                : () {
+                                                                    _selectMode(
+                                                                        'exclude');
                                                                     setState(
                                                                         () {
-                                                                      _mode =
-                                                                          'exclude';
                                                                       _selected
                                                                         ..clear()
                                                                         ..add(
@@ -740,7 +845,8 @@ class _AppVpnScopePageState extends State<AppVpnScopePage>
                                                                       _selectedRevision++;
                                                                       _saved =
                                                                           false;
-                                                                    }),
+                                                                    });
+                                                                  },
                                                         child: Text(text(
                                                             '绕过 VPN',
                                                             'Bypass VPN')))
@@ -754,6 +860,7 @@ class _AppVpnScopePageState extends State<AppVpnScopePage>
                                               );
                                             }
                                             final showPackage = label.isEmpty ||
+                                                label != inventoryLabel ||
                                                 (_labelCounts[label
                                                             .toLowerCase()] ??
                                                         0) >
@@ -923,11 +1030,17 @@ class _AppVpnScopePageState extends State<AppVpnScopePage>
                       tooltip: text('清空搜索', 'Clear search'),
                       onPressed: _editingBlocked
                           ? null
-                          : () => setState(_search.clear),
+                          : () {
+                              setState(_search.clear);
+                              _scheduleLabelSearch();
+                            },
                       icon: const Icon(Icons.close),
                     ),
             ),
-            onChanged: (_) => setState(() {}),
+            onChanged: (_) {
+              setState(() {});
+              _scheduleLabelSearch();
+            },
           ),
           const SizedBox(height: 8),
           if (_mode != 'all')
@@ -1131,9 +1244,16 @@ class _AppVpnScopePageState extends State<AppVpnScopePage>
 
   void _selectMode(String mode) {
     FocusManager.instance.primaryFocus?.unfocus();
+    final needsInventory =
+        _mode == 'all' && mode != 'all' && !_fullInventoryLoaded;
     setState(() {
       _mode = mode;
       _saved = false;
     });
+    if (needsInventory) {
+      unawaited(_loadInventory(false));
+    } else {
+      _scheduleLabelSearch();
+    }
   }
 }

@@ -844,7 +844,7 @@ class AndroidPlatformVpnServiceResourceControllerTest {
                 )
                 handle
             },
-            startCommandServerWithObservation = if (!sourceAwareStart) null else { config, context, _ ->
+            startCommandServerWithObservation = if (!sourceAwareStart) null else { config, context, _, _ ->
                 events += "source-aware-start"
                 startedContext = requireNotNull(context)
                 events += "command:start:$config"

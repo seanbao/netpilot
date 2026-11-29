@@ -40,6 +40,7 @@ RuntimeObservationView _connection(
   int revision = 1,
   int producerGeneration = 1,
   bool suspect = false,
+  int? downloadBytes,
   bool probe = false,
   int at = 1004,
   bool closed = false,
@@ -57,7 +58,7 @@ RuntimeObservationView _connection(
       outboundType: outbound == 'DIRECT' ? 'direct' : 'proxy',
       chain: chain,
       uploadBytes: 8,
-      downloadBytes: suspect ? 0 : 32,
+      downloadBytes: downloadBytes ?? (suspect ? 0 : 32),
       createdAt: 1000,
       observedAt: at,
       closedAt: closed ? at : 0,
@@ -190,6 +191,27 @@ void main() {
     expect(warned(0, true), isTrue);
     expect(warned(128, true), isTrue);
     expect(warned(0, false), isFalse);
+  });
+
+  test('an active stalled connection clears attention on its first response',
+      () {
+    HomeNetworkScene sample(List<int> bytes) => HomeNetworkScene.build(
+        owner: _owner,
+        snapshot: _snapshot([
+          for (final down in bytes)
+            _connection('stall', suspect: true, downloadBytes: down)
+        ]));
+    expect(sample([0]).unresolvedSuspects, hasLength(1));
+    for (final bytes in [
+      [1],
+      [0, 1],
+      [1, 0]
+    ]) {
+      final recovered = sample(bytes);
+      expect(recovered.connections.single.quality,
+          HomeNetworkConnectionQuality.twoWay);
+      expect(recovered.unresolvedSuspects, isEmpty);
+    }
   });
 
   test(

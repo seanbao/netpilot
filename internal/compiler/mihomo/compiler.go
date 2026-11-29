@@ -294,6 +294,11 @@ func applyHostTunnelOverlay(out map[string]any, capability *model.TunnelArtifact
 	// Android owns the only reachable ingress and controller. Never carry an
 	// imported LAN listener into a tunnel artifact.
 	out["allow-lan"] = false
+	// A Host can explicitly exclude a transparent redirect listener from its
+	// advertised TUN contract. Platform alone does not change artifact bytes.
+	if strings.HasSuffix(capability.CapabilityID, ".no-redir") {
+		delete(out, "redir-port")
+	}
 	return nil
 }
 

@@ -11,6 +11,9 @@ import 'package:netpilot/home/simple_home_page.dart';
 import 'package:netpilot/home/home_selector_group_sheet.dart';
 import 'package:netpilot/profile/profile_hydration_state.dart';
 
+import 'package:netpilot/rules/routing_grant_status.dart';
+import 'package:netpilot/bridge/gen/netpilot/v1/control.pb.dart' as pb;
+
 import 'support/tunnel_status_fixtures.dart';
 
 void main() {
@@ -433,6 +436,24 @@ void main() {
     expect(find.textContaining('VPN 正在使用另一份配置'), findsOneWidget);
     expect(
         find.byKey(const Key('home-import-configure-routing')), findsNothing);
+  });
+
+  testWidgets('a current group grant completes routing setup', (tester) async {
+    final group = pb.EnhancementGrantRecord();
+    group.ensureScope().ensureGroup();
+    await tester.pumpWidget(_app(RoutingGrantStatus(
+        active: [group],
+        child: _home(
+            status: tunnelStatusFixture(
+                state: TunnelLifecycleStateView.running,
+                profileId: _profile.id,
+                ingressActive: true,
+                controlEndpointActive: true),
+            introduceProfile: true,
+            introducedProfileRoutingAvailable: true))));
+    expect(
+        find.byKey(const Key('home-import-configure-routing')), findsNothing);
+    expect(find.text('回到常用应用试一次'), findsOneWidget);
   });
 
   testWidgets('setup waits for current routing information', (tester) async {

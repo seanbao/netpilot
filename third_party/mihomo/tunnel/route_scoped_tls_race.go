@@ -132,10 +132,17 @@ func (a *scopedTLSAttempt) exchange(ctx context.Context, hello *sealedClientHell
 	if !a.authorized(ctx) {
 		return C.ErrScopedExecutionRevoked
 	}
-	socket, err := a.actor.openTCPLeaf(ctx, a.metadata, a)
+	// Connecting the proxy (including its own TLS handshake) and awaiting the
+	// target's ServerHello are distinct exchanges. Both share the original
+	// race deadline, but progress at the proxy must leave time for the target.
+	dialCtx, finishDial := context.WithTimeoutCause(ctx, RouteScopedTCPAttemptBudget, errRouteScopedTCPAttemptBudget)
+	socket, err := a.actor.openTCPLeaf(dialCtx, a.metadata, a)
+	finishDial()
 	if err != nil {
 		return err
 	}
+	ctx, finishHello := context.WithTimeout(ctx, RouteScopedTCPAttemptBudget)
+	defer finishHello()
 	deadline, _ := ctx.Deadline()
 	if err = a.armDeadline(deadline); err != nil {
 		return err
@@ -159,7 +166,7 @@ type scopedTLSResult struct {
 }
 
 func (r *scopedTLSRace) start(parent context.Context, actor *routeScopedProxy, primary *scopedTLSAttempt, m *C.Metadata, hello *sealedClientHello, results chan<- scopedTLSResult) *scopedTLSAttempt {
-	ctx, cancel := context.WithTimeoutCause(tlsC.WithoutRealityFallback(parent), RouteScopedTCPAttemptBudget, errRouteScopedTCPAttemptBudget)
+	ctx, cancel := context.WithCancel(tlsC.WithoutRealityFallback(parent))
 	a := &scopedTLSAttempt{primary: primary, actor: actor, current: r.current, cancel: cancel, done: make(chan struct{})}
 	a.metadata = m.Clone()
 	a.metadata.RouteScopedExecution = actor

@@ -18,11 +18,12 @@ import app.netpilot.contract.v1.TunnelArtifactTunExecutionCapability
  */
 internal object AndroidTunnelArtifactHostExecutionCapabilityProvider {
     const val CAPABILITY_ID = "netpilot.android.mihomo"
-    const val REVISION = 7
+    const val CAPABILITY_ID_NO_REDIR = "$CAPABILITY_ID.no-redir"
+    const val REVISION = 8
 
     val capability: TunnelArtifactHostExecutionCapability =
         TunnelArtifactHostExecutionCapability.newBuilder()
-            .setCapabilityId(CAPABILITY_ID)
+            .setCapabilityId(CAPABILITY_ID_NO_REDIR)
             .setRevision(REVISION)
             .setPlatform(Platform.PLATFORM_ANDROID)
             .setIngressMode(TunnelArtifactIngressMode.TUNNEL_ARTIFACT_INGRESS_MODE_TUN)

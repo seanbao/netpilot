@@ -11,12 +11,13 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class AndroidInstalledAppsProviderTest {
-    @Test fun reopeningScopeAfterIconTrimReusesMetadataAndLoadsOnlyDistinctResourceLabels() {
+    @Test fun reopeningScopeReusesMetadataAndOnlyRequestedRowsLoadResourceLabels() {
         var scans = 0
         var labelReads = 0
         var iconReads = 0
         val provider = AndroidInstalledAppsProvider.forUser(8012345) {
-            AndroidInstalledAppsProvider("fixture.self", nowMs = { 100L }) {
+            AndroidInstalledAppsProvider("fixture.self", nowMs = { 100L },
+                queryLauncher = { name -> AndroidLauncherEntry(name, null) { labelReads++; "Localized" } }) {
                 scans++
                 listOf(
                     AndroidLauncherEntry("fixture.self", null) { error("excluded package") },
@@ -28,12 +29,14 @@ class AndroidInstalledAppsProviderTest {
             }
         }
         repeat(3) {
-            assertEquals(listOf("Activity", "App", "Localized"), provider.listInstalledApps().appsList.map { it.label })
+            assertEquals(listOf("Activity", "App", "fixture.other"), provider.listInstalledApps().appsList.map { it.label })
             assertEquals(3, provider.installedAppKinds().size)
             repeat(2) { provider.iconCache.get("fixture.app", 1) { iconReads++; 1 to byteArrayOf(1) } }
             AndroidInstalledAppsProvider.trimIconCaches()
         }
         assertEquals(1, scans)
+        assertEquals(0, labelReads)
+        assertEquals("Localized", provider.launcherLabel("fixture.other"))
         assertEquals(1, labelReads)
         assertEquals(3, iconReads)
     }
@@ -196,7 +199,7 @@ class AndroidInstalledAppsProviderTest {
         assertEquals(3, apps.size)
     }
 
-    @Test fun largeInventoryCapsIdentifiersBeforeLoadingLabels() {
+    @Test fun largeInventoryReadsOnlyLightweightLabels() {
         var labels = 0
         val provider = AndroidInstalledAppsProvider("fixture.self") {
             (520 downTo 0).map {
@@ -205,7 +208,7 @@ class AndroidInstalledAppsProviderTest {
             }
         }
         val apps = provider.listInstalledApps().appsList
-        assertEquals(512, labels)
+        assertEquals(0, labels)
         assertEquals(512, apps.size)
         assertEquals("org.browser.app000", apps.first().packageName)
         assertEquals("org.browser.app511", apps.last().packageName)

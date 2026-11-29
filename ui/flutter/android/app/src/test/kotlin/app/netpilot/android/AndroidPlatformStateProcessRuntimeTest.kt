@@ -6,6 +6,7 @@ import java.security.MessageDigest
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 import org.junit.Assert.assertEquals
@@ -119,6 +120,132 @@ class AndroidPlatformStateProcessRuntimeTest {
             )
         } finally {
             runtime.closeForTests()
+        }
+    }
+
+    @Test
+    fun `typed Stop interrupts blocked provider preparation and settles the durable tunnel within 500ms`() =
+        cancelColdStart(duringPreparation = true)
+
+    @Test
+    fun `Stop reserved before the service publishes its handle prevents provider preparation`() =
+        cancelColdStart(duringPreparation = false)
+
+    private fun cancelColdStart(duringPreparation: Boolean) {
+        val scenario = claimedNativeStart()
+        val fixture = Fixture(authority = scenario.claimedAuthority)
+        val process = fixture.runtime()
+        val composition = process.acquire("service")
+        val repository = composition.repository
+        val preparing = CountDownLatch(1)
+        val cancelled = CountDownLatch(1)
+        val creating = CountDownLatch(1)
+        val publish = CountDownLatch(if (duringPreparation) 0 else 1)
+        val networkRunning = AtomicBoolean()
+        val tunOpens = AtomicInteger()
+        val coordinator = AndroidCommandServerCoordinator(
+            setupRuntime = {},
+            startNetworkMonitor = { networkRunning.set(true) },
+            stopNetworkMonitor = { networkRunning.set(false) },
+            stopReservedForStart = { cursor ->
+                repository.snapshotAuthority().host.lifecycleOwnership.blockedNativeStartCursor() == cursor
+            },
+            createServer = {
+                creating.countDown()
+                check(publish.await(5, TimeUnit.SECONDS))
+                AndroidMihomoEngineRuntimeHandle(
+                    platformOwner = Any(),
+                    withBootstrapPlatform = { _, checkActive, prepare -> checkActive(); prepare() },
+                    attachPlatform = { error("unexpected attach") },
+                    detachPlatform = { error("unexpected detach") },
+                    beginPreparation = {
+                        AndroidMihomoConfigPreparation(
+                            prepareCandidateConfig = {
+                                preparing.countDown()
+                                check(cancelled.await(30, TimeUnit.SECONDS)) { "provider HTTP timeout" }
+                                error("provider context cancelled")
+                            },
+                            loadConfig = { error("unexpected load") },
+                            cancelConfigPreparation = cancelled::countDown,
+                        )
+                    },
+                    openTun = { tunOpens.incrementAndGet() },
+                    startTun = { error("unexpected TUN start") },
+                    releaseTunAfterFailedStart = {},
+                )
+            },
+        )
+        val resources = AndroidPlatformVpnServiceResourceController(
+            readArtifactAppScope = { AndroidAppVpnScope() },
+            startCommandServerWithObservation = coordinator::start,
+            startCommandServer = { _, _ -> error("missing Start cursor") },
+            currentCommandServer = coordinator::currentHandle,
+            stopCommandServer = coordinator::stopIfCurrent,
+            reloadCommandServer = { _, _ -> error("unexpected reload") },
+            startRuntimeMonitor = { error("unexpected monitor") },
+            isRuntimeMonitorCurrent = { false },
+            stopRuntimeMonitor = { error("unexpected monitor") },
+            claimTunOwner = { error("unexpected TUN") },
+            closeTunOwner = { true },
+            tunSnapshot = { AndroidVpnTunResourceSnapshot(false, null, false) },
+            networkMonitorState = { AndroidVpnPhysicalUnderlayRuntimeSnapshot.EMPTY.copy(running = networkRunning.get()) },
+            abandonAll = coordinator::stop,
+        )
+        val worker = AndroidTunnelNativeWorker()
+        val runtime = AndroidPlatformVpnServiceExactOwnerRuntime(
+            resources, AndroidPlatformVpnServiceSettlingNativeOperationRunner(worker), { "test:provider" },
+        )
+        val service = composition.nativeServiceCommandExecutor(
+            AndroidPlatformVpnServiceNativeEffectPort(
+                AndroidVpnServiceOwnerLease(1),
+                { AndroidPlatformVpnServiceNativeRuntimeEvidence(true, 1, true, runtime.snapshotOwner(), "test:service") },
+                runtime,
+            ),
+            AndroidPlatformNativeTimeSource { NOW },
+        )
+        val stops = AndroidVpnNotificationStopCoordinator(
+            authority = { repository.snapshotAuthority().notificationStopAuthority() },
+            mutations = AndroidRepositoryControlV1PlatformHostMutationOperations(
+                repository, composition.outboxScheduler, clock = { NOW },
+                frameworkAlwaysOn = { false }, cancelStartPreparation = coordinator::cancelStartPreparation,
+            ),
+            clock = { NOW }, nonceFactory = { "8".repeat(32) },
+        )
+        val target = AndroidVpnNotificationStopTarget.derive(VERSION.lineage, scenario.desired.cursor.ref)
+        val executor = Executors.newSingleThreadExecutor()
+        try {
+            val start = executor.submit<AndroidPlatformNativeServiceCommandResult> {
+                service.execute(AndroidPlatformNativeServiceDispatchTicketPolicy.issue(scenario.claim))
+            }
+            val blocked = if (duringPreparation) preparing else creating
+            assertTrue("native Start must be in flight", blocked.await(5, TimeUnit.SECONDS))
+            coordinator.cancelStartPreparation(scenario.desired.cursor.copy(revision = 2))
+            assertEquals("a different session cannot interrupt this provider", 1L, cancelled.count)
+            val began = System.nanoTime()
+            val stop = stops.stopTarget(target)
+            assertTrue("Stop admission: $stop", stop is AndroidVpnNotificationStopResult.Staged)
+            if (duringPreparation) {
+                assertEquals("native cancel must run before Stop admission returns", 0L, cancelled.count)
+            }
+            publish.countDown()
+            assertTrue(start.get(500, TimeUnit.MILLISECONDS) is AndroidPlatformNativeServiceCommandResult.Committed)
+            val after = repository.snapshotAuthority()
+            val stopID = (stop as AndroidVpnNotificationStopResult.Staged).logicalID
+            assertEquals(AndroidTunnelSessionPhase.Stopped, after.tunnelSession?.phase)
+            assertEquals(AndroidHostCommandState.Committed, after.host.commands[stopID]?.state)
+            assertNull(after.host.lifecycleOwnership.reservedStop)
+            assertNull(after.host.lifecycleOwnership.executionOwner)
+            assertNull(resources.snapshot().requireCompleteOwner())
+            assertEquals(0, tunOpens.get())
+            if (!duringPreparation) assertEquals("cancelled before JNI", 1L, preparing.count)
+            val elapsed = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - began)
+            assertTrue("Stop took ${elapsed}ms", elapsed < 500)
+        } finally {
+            publish.countDown()
+            cancelled.countDown()
+            worker.shutdownNow()
+            executor.shutdownNow()
+            process.closeForTests()
         }
     }
 

@@ -1421,6 +1421,9 @@ internal fun readAndroidVpnLockdown(sdkInt: Int, readEnabled: () -> Boolean): Bo
     if (sdkInt >= Build.VERSION_CODES.Q) runCatching(readEnabled).getOrNull() else null
 
 class NetpilotVpnService : VpnService() {
+    internal fun cancelStartPreparation(cursor: AndroidTunnelSessionCursor) =
+        commandServerCoordinator.cancelStartPreparation(cursor)
+
     internal fun lockdownEnabled(): Boolean? =
         readAndroidVpnLockdown(Build.VERSION.SDK_INT) { isLockdownEnabled }
 
@@ -1557,9 +1560,7 @@ class NetpilotVpnService : VpnService() {
             },
             prepareAppScope = tunDevice::prepareAppScope,
             startCommandServer = { config, profileID -> commandServerCoordinator.start(config, profileID = profileID) },
-            startCommandServerWithObservation = { config, context, profileID ->
-                commandServerCoordinator.start(config, context, profileID)
-            },
+            startCommandServerWithObservation = commandServerCoordinator::start,
             reloadCommandServer = commandServerCoordinator::reload,
             currentCommandServer = commandServerCoordinator::currentHandle,
             stopCommandServer = ::stopDurableCommandServer,
@@ -1791,6 +1792,10 @@ class NetpilotVpnService : VpnService() {
 
     private val commandServerCoordinator: AndroidCommandServerCoordinator = AndroidCommandServerCoordinator(
         setupRuntime = { NetpilotRuntime.setup(applicationContext) },
+        stopReservedForStart = { cursor ->
+            instanceComposition.capabilityOrNull()?.processComposition?.repository?.snapshotAuthority()
+                ?.host?.lifecycleOwnership?.blockedNativeStartCursor() == cursor
+        },
         // Keep the lazy receiver behind invocation. A bound member reference would evaluate
         // physicalUnderlayRuntime while Android is still constructing this unattached Service.
         startNetworkMonitor = { physicalUnderlayRuntime.start() },

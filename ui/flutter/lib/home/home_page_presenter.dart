@@ -289,7 +289,7 @@ class HomePagePresenter {
   Widget build(BuildContext context, {(String, String)? customPolicyOwner}) {
     final state = controller.state;
     if (state.route == HomeRoute.home && customPolicyOwner == null) {
-      return LayoutBuilder(builder: (context, pane) {
+      final home = LayoutBuilder(builder: (context, pane) {
         // The shell supplies the actual safe-area pane. An unconstrained
         // presenter uses the same rail width as the shell.
         final paneWidth = pane.hasBoundedWidth
@@ -301,6 +301,15 @@ class HomePagePresenter {
             inlineTargetDetail:
                 TargetEvidencePage.supportsInlineDetail(context, paneWidth));
       });
+      final profile = state.workspace.profile;
+      final grants = controller.enhancementGrants;
+      if (profile == null || grants == null) return home;
+      return RoutingGrantReader(
+          client: grants,
+          profileId: profile.id,
+          configurationRevision:
+              state.workspace.runtimeConfig?.configurationRevision ?? '',
+          child: home);
     }
     return _buildPage(context,
         customPolicyOwner == null ? state.route : HomeRoute.advancedPolicy,
@@ -472,6 +481,7 @@ class HomePagePresenter {
           profileId: profile.id,
           initialSearchQuery: initialSearchQuery,
           initialHighlightPackage: initialHighlightPackage,
+          loadAppLabel: controller.androidInspections?.loadInstalledAppLabel,
           loadAppIcon: controller.androidInspections?.loadInstalledAppIcon,
           clearInstalledAppCaches:
               controller.androidInspections?.clearInstalledAppCaches,
@@ -843,14 +853,6 @@ class HomePagePresenter {
                           true))
               .toList(growable: false)
           : null;
-      Widget withLiveGrants(Widget child) =>
-          profile != null && controller.enhancementGrants != null
-              ? RoutingGrantReader(
-                  client: controller.enhancementGrants!,
-                  profileId: profile.id,
-                  configurationRevision: liveRevision ?? '',
-                  child: child)
-              : child;
       return SimpleHomePage(
         connectionInHeader: true,
         networkWorkspaceActive: mapOwner != null && liveVersion != null,
@@ -858,7 +860,7 @@ class HomePagePresenter {
             ? profile == null || profile.nodes.isEmpty
                 ? null
                 : ConfiguredNodeField(nodes: profile.nodes)
-            : withLiveGrants(HomeTrafficOverview(
+            : HomeTrafficOverview(
                 owner: mapOwner,
                 desktopOwnerEpoch: desktopOwnerEpoch,
                 liveWorkspace: true,
@@ -953,7 +955,7 @@ class HomePagePresenter {
                     liveOwner == null ? null : openConfiguredNodeTraffic,
                 onOpenConfiguration: () =>
                     controller.selectRoute(HomeRoute.advancedProfiles),
-              )),
+              ),
         stoppedSelectorGroups: stoppedSelectors ?? const [],
         selectorOverrides: selectorOverrides,
         introduceProfile: introduceProfile,

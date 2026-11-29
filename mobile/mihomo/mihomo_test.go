@@ -295,8 +295,9 @@ func TestTunOptionsFailClosedAndNormalizeAddresses(t *testing.T) {
 }
 
 func TestEmbeddedConfigDisablesCompetingTunAndPreservesHostController(t *testing.T) {
-	cfg, err := embeddedConfig(`
+	const yaml = `
 mixed-port: 0
+redir-port: 7892
 proxies:
   - name: direct-node
     type: direct
@@ -313,9 +314,17 @@ tun:
   file-descriptor: 99
 external-controller: 127.0.0.1:9090
 secret: netpilot-host-secret
-`)
+`
+	cfg, err := parseHostConfig(t.Context(), yaml, true)
 	if err != nil {
 		t.Fatalf("embeddedConfig: %v", err)
+	}
+	if cfg.General.RedirPort != 0 {
+		t.Fatalf("embedded runtime retained legacy redirect listener on port %d", cfg.General.RedirPort)
+	}
+	desktop, err := parseHostConfig(t.Context(), yaml, false)
+	if err != nil || desktop.General.RedirPort != 7892 {
+		t.Fatalf("desktop redirect listener changed: %v", err)
 	}
 	if cfg.General.Tun.Enable || cfg.General.Tun.AutoRoute || cfg.General.Tun.AutoDetectInterface {
 		t.Fatalf("embedded config retained competing TUN ownership: %+v", cfg.General.Tun)

@@ -1040,13 +1040,6 @@ class _TargetDetailsPageState extends State<TargetDetailsPage> {
             entry.source.publication.ownerEpoch == source.ownerEpoch &&
             entry.source.publication.artifactSha256 == source.artifactSha256)
         .toList();
-    final latestOwned = ownedVisits.firstOrNull;
-    final scopedMode = latestOwned != null &&
-            !ownedVisits.skip(1).any((other) =>
-                other.observedAtUnixMs == latestOwned.observedAtUnixMs &&
-                other.source != latestOwned.source)
-        ? latestOwned
-        : null;
     final ordinaryRecent =
         page == null || page.observationOnly || _items.isEmpty
             ? null
@@ -1327,7 +1320,7 @@ class _TargetDetailsPageState extends State<TargetDetailsPage> {
                           _TargetEvidenceChain(
                             target: widget.target,
                             event: visitEvents.firstOrNull,
-                            scoped: scopedMode,
+                            scoped: ownedVisits,
                           ),
                         ],
                         if ((page != null || _scopedPage != null) &&
@@ -2029,12 +2022,58 @@ class _AttemptTimeline extends StatelessWidget {
   }
 }
 
+typedef _ScopedRoutingDecision = ({
+  int at,
+  String attempt,
+  String lane,
+  List<String> chain
+});
+
+Iterable<_ScopedRoutingDecision> _scopedRoutingDecisions(
+    pb.RuntimeEnhancementTargetCacheEntry entry) sync* {
+  final race = entry.hasLastTlsHelloRace() ? entry.lastTlsHelloRace : null;
+  final adoptions = entry.transfer.adoptions;
+  for (final adoption in adoptions) {
+    if (adoption.attemptId == race?.winnerAttemptId) continue;
+    yield (
+      at: adoption.observedAtUnixMs.toInt(),
+      attempt: adoption.attemptId,
+      lane: adoption.selection.rankBasis == 'target_transfer_preferred' &&
+              adoption.selection.actualAttemptLane == 'rank_selected'
+          ? 'target_transfer_preferred'
+          : adoption.selection.actualAttemptLane,
+      chain: adoption.adapterChain
+    );
+  }
+  if (race != null) {
+    final adoption =
+        adoptions.where((a) => a.attemptId == race.winnerAttemptId).firstOrNull;
+    yield (
+      at: race.observedAtUnixMs.toInt(),
+      attempt: race.winnerAttemptId,
+      lane: 'tls_hello_race',
+      chain: adoption?.adapterChain ?? const <String>[]
+    );
+  }
+  if (race != null || adoptions.isNotEmpty) return;
+  final paths = entry.paths.where((p) =>
+      p.identityKind == 'scoped_branch' &&
+      p.retainedEventCount > 0 &&
+      p.summary.lastObservedUnixMs == entry.observedAtUnixMs);
+  if (paths.length != 1) return;
+  yield (
+    at: entry.observedAtUnixMs.toInt(),
+    attempt: '',
+    lane: '',
+    chain: const <String>[]
+  );
+}
+
 class _TargetEvidenceChain extends StatelessWidget {
   const _TargetEvidenceChain(
       {required this.target, required this.event, required this.scoped});
 
-  final pb.RuntimeEnhancementTargetCacheEntry? scoped;
-
+  final List<pb.RuntimeEnhancementTargetCacheEntry> scoped;
   final TargetIdentityView target;
   final TargetRawEventView? event;
 
@@ -2042,36 +2081,31 @@ class _TargetEvidenceChain extends StatelessWidget {
   Widget build(BuildContext context) {
     String text(String zh, String en) => targetText(context, zh, en);
     final theme = Theme.of(context);
-    final entry = scoped;
-    final adoptions = entry?.transfer.adoptions.toList()
-      ?..sort((a, b) => b.observedAtUnixMs.compareTo(a.observedAtUnixMs));
-    final adoption = adoptions?.firstOrNull;
-    final paths = entry?.paths
-        .where((path) =>
-            path.identityKind == 'scoped_branch' &&
-            path.retainedEventCount > 0 &&
-            path.summary.lastObservedUnixMs == entry.observedAtUnixMs)
-        .toList();
-    final pathAt = paths?.length == 1
-        ? paths!.single.summary.lastObservedUnixMs.toInt()
-        : 0;
-    final adoptionAt = adoption?.observedAtUnixMs.toInt() ?? 0;
-    final hasAdoption = adoption != null &&
-        adoptionAt >= pathAt &&
-        !adoptions!.skip(1).any((other) =>
-            other.observedAtUnixMs == adoption.observedAtUnixMs &&
-            other.attemptId != adoption.attemptId);
-    final at = hasAdoption ? adoptionAt : pathAt;
+    final observations = [
+      for (final entry in scoped)
+        for (final decision in _scopedRoutingDecisions(entry))
+          (entry.source, decision),
+    ];
+    final witnessed = observations.where((d) => d.$2.attempt.isNotEmpty);
+    final decisions = (witnessed.isEmpty ? observations : witnessed.toList())
+      ..sort((a, b) => b.$2.at.compareTo(a.$2.at));
+    final latest = decisions.firstOrNull;
+    final decision = latest == null ||
+            decisions.skip(1).any((d) =>
+                d.$2.at == latest.$2.at &&
+                (d.$1 != latest.$1 || d.$2.attempt != latest.$2.attempt))
+        ? null
+        : latest.$2;
+    final at = decision?.at ?? 0;
     final useScoped =
         at > (event == null ? 0 : _ordinaryObservedUnixMs(event!) ?? 0);
     final value = useScoped ? null : event;
     final unknown = text('待观测', 'Awaiting evidence');
-    final scopedMode =
-        switch (hasAdoption ? adoption.selection.actualAttemptLane : null) {
+    final scopedMode = switch (decision?.lane) {
       'ordered_prebusiness_fallback' => text('首包回退', 'First-packet fallback'),
       'trial_candidate' => text('获准试用', 'Approved trial'),
-      'rank_selected'
-          when adoption?.selection.rankBasis == 'target_transfer_preferred' =>
+      'tls_hello_race' => text('TLS 握手竞速', 'TLS handshake race'),
+      'target_transfer_preferred' =>
         text('根据传输记录选线', 'Transfer-based selection'),
       _ => text('授权范围选路', 'Scoped routing'),
     };
@@ -2098,8 +2132,8 @@ class _TargetEvidenceChain extends StatelessWidget {
       (text('选路模式', 'Routing mode'), mode),
       (
         text('实际出口', 'Observed exit'),
-        useScoped && hasAdoption && adoption.adapterChain.isNotEmpty
-            ? adoption.adapterChain.reversed.join(' → ')
+        useScoped && decision != null && decision.chain.isNotEmpty
+            ? decision.chain.reversed.join(' → ')
             : value == null || value.actualAdapter.isEmpty
                 ? unknown
                 : value.actualAdapter

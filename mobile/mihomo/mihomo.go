@@ -317,6 +317,10 @@ func embeddedConfig(yaml string) (*config.Config, error) {
 }
 
 func embeddedConfigWithContext(ctx context.Context, yaml string) (*config.Config, error) {
+	return parseHostConfig(ctx, yaml, runtime.GOOS == "android")
+}
+
+func parseHostConfig(ctx context.Context, yaml string, androidVPN bool) (*config.Config, error) {
 	if strings.TrimSpace(yaml) == "" {
 		return nil, errors.New("mihomo configuration is empty")
 	}
@@ -338,6 +342,9 @@ func embeddedConfigWithContext(ctx context.Context, yaml string) (*config.Config
 	// The Host owns LAN ingress. These profile features can bind independently
 	// of allow-lan, so keep them out of the embedded runtime.
 	cfg.General.AllowLan = false
+	if androidVPN {
+		cfg.General.RedirPort = 0
+	}
 	cfg.General.ShadowSocksConfig = ""
 	cfg.General.VmessConfig = ""
 	cfg.General.TuicServer = LC.TuicServer{}

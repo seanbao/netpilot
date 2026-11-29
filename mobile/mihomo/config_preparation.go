@@ -40,9 +40,9 @@ func beginConfigPreparation() (context.Context, func()) {
 	preparations.Unlock()
 	return ctx, func() {
 		preparations.Lock()
+		cancel()
 		delete(preparations.active, ctx)
 		preparations.Unlock()
-		cancel()
 	}
 }
 

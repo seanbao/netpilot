@@ -447,6 +447,12 @@ class NetPilotAndroidInspections implements NetPilotRuntimeInspections {
         const Duration(seconds: 3));
   }
 
+  Future<String?> loadInstalledAppLabel(String packageName) async {
+    final value = await _inspect(
+        ['installedAppLabel', packageName], const Duration(seconds: 3));
+    return value is String && value.isNotEmpty ? value : null;
+  }
+
   Future<Uint8List?> loadInstalledAppIcon(String packageName,
       {int? uid}) async {
     final response = await _inspect(

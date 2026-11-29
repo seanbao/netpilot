@@ -209,10 +209,12 @@ internal class AndroidCommandServerCoordinator(
     private val stopNetworkMonitor: () -> Unit,
     private val createServer: () -> AndroidEngineRuntimeHandle,
     private val logError: (String, Throwable) -> Unit = { _, _ -> },
+    private val stopReservedForStart: (AndroidTunnelSessionCursor) -> Boolean = { false },
 ) {
     private data class Lease(
         val attempt: Long,
         val handle: AndroidEngineRuntimeHandle,
+        val startCursor: AndroidTunnelSessionCursor?,
     )
 
     private data class PendingStop(
@@ -244,7 +246,19 @@ internal class AndroidCommandServerCoordinator(
         currentLease?.handle
     }
 
-    fun start(config: String, context: AndroidPrestackObservationContext? = null, profileID: String? = null): AndroidEngineRuntimeHandle {
+    fun cancelStartPreparation(cursor: AndroidTunnelSessionCursor) {
+        val handle = synchronized(stateLock) {
+            currentLease?.takeIf { it.startCursor == cursor }?.handle
+        }
+        handle?.cancelStart()
+    }
+
+    fun start(
+        config: String,
+        context: AndroidPrestackObservationContext? = null,
+        profileID: String? = null,
+        startCursor: AndroidTunnelSessionCursor? = null,
+    ): AndroidEngineRuntimeHandle {
         val (attempt, previous) = synchronized(stateLock) {
             attemptGeneration += 1
             currentAttempt = attemptGeneration
@@ -285,7 +299,7 @@ internal class AndroidCommandServerCoordinator(
             created = handle
             published = synchronized(stateLock) {
                 if (currentAttempt == attempt) {
-                    currentLease = Lease(attempt, handle)
+                    currentLease = Lease(attempt, handle, startCursor)
                     true
                 } else {
                     false
@@ -296,6 +310,8 @@ internal class AndroidCommandServerCoordinator(
                 error("stale Mihomo runtime start attempt")
             }
 
+            // A Stop may already have committed before the service/handle was published.
+            if (startCursor != null && stopReservedForStart(startCursor)) handle.cancelStart()
             handle.startWithObservation(config, context, profileID)
             if (!owns(attempt, handle)) {
                 closeHandle(handle)

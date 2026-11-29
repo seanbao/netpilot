@@ -20,7 +20,7 @@ private val ANDROID_ENGINE_RUNTIME_CAPABILITY_ID_PATTERN = Regex("[A-Za-z0-9._-]
  */
 internal object AndroidEngineRuntimeMigrationIdentity {
     val markerContent: String = markerContent(
-        capabilityID = AndroidTunnelArtifactHostExecutionCapabilityProvider.CAPABILITY_ID,
+        capabilityID = AndroidTunnelArtifactHostExecutionCapabilityProvider.CAPABILITY_ID_NO_REDIR,
         capabilityRevision = AndroidTunnelArtifactHostExecutionCapabilityProvider.REVISION,
     )
 

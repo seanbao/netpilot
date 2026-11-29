@@ -70,6 +70,9 @@ internal object AndroidInspections {
                         val uid = request[1] as? Int ?: return@runCatching null
                         if (uid > 0) context.packageManager.getPackagesForUid(uid)?.singleOrNull() else null
                     } else null
+                    "installedAppLabel" -> if (request.size == 2) {
+                        (request[1] as? String)?.let(apps::launcherLabel)
+                    } else null
                     "installedAppIcon" -> if (request.size == 3) {
                         val name = request[1] as? String ?: return@runCatching null
                         val uid = request[2]?.let { it as? Int ?: return@runCatching null }

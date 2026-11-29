@@ -863,6 +863,10 @@ void main() {
                                           client: client,
                                           profileId: owner.profileId,
                                           initialHighlightPackage: package,
+                                          loadAppLabel: (name) async =>
+                                              name == _browser.packageName
+                                                  ? _browser.label
+                                                  : null,
                                         ))),
                           )
                         ],
