@@ -90,12 +90,15 @@ Widget _app(_Client client,
     bool nested = false,
     HomeController? controller,
     AppLauncherIconLoader? loadAppIcon,
+    Future<void> Function({required bool includeInventory})?
+        clearInstalledAppCaches,
     Future<bool?> Function()? readLockdownEnabled,
     Future<void> Function(RuntimeMutationCommit)? onSaved}) {
   Widget scopePage() => AppVpnScopePage(
       client: client,
       profileId: 'profile-a',
       loadAppIcon: loadAppIcon,
+      clearInstalledAppCaches: clearInstalledAppCaches,
       readLockdownEnabled: readLockdownEnabled,
       onSaved: onSaved,
       connectionControlsBuilder: controller == null
@@ -308,6 +311,70 @@ void main() {
     expect(find.byKey(const ValueKey('app-scope-com.test.999')), findsNothing);
     expect(find.byType(CheckboxListTile).evaluate().length, lessThan(40));
     expect(client.calls, isEmpty);
+  });
+
+  testWidgets(
+      'scope requests icons only for rows entering the viewport, including a long scroll jump',
+      (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(393, 700);
+    addTearDown(tester.view.reset);
+    final apps = [
+      for (var index = 0; index < 400; index++)
+        InstalledAppView(packageName: 'fixture.app$index', label: 'App $index'),
+    ];
+    final requested = <String>{};
+    await tester.pumpWidget(
+        _app(_Client()..apps = apps, loadAppIcon: (package, {uid}) async {
+      requested.add(package);
+      return null;
+    }));
+    await tester.pumpAndSettle();
+    final list = find.byKey(const Key('app-scope-scroll'));
+    void expectVisibleRequests() {
+      final viewport = tester.getRect(list);
+      for (final package in requested) {
+        final row = find.byKey(ValueKey('app-scope-$package'));
+        expect(row, findsOneWidget, reason: package);
+        expect(viewport.overlaps(tester.getRect(row)), isTrue, reason: package);
+      }
+    }
+
+    expectVisibleRequests();
+    requested.clear();
+    final controller = tester.widget<CustomScrollView>(list).controller!;
+    controller.jumpTo(controller.position.maxScrollExtent / 2);
+    await tester.pumpAndSettle();
+    expect(requested, isNotEmpty);
+    expectVisibleRequests();
+  });
+
+  testWidgets(
+      'explicit reload refreshes inventory, leaving scope trims only icons',
+      (tester) async {
+    final clears = <bool>[];
+    final client = _Client()
+      ..appListReadError = StateError('inventory unavailable');
+    await tester.pumpWidget(_app(client,
+        nested: true,
+        clearInstalledAppCaches: ({required includeInventory}) async =>
+            clears.add(includeInventory)));
+    for (var opening = 0; opening < 2; opening++) {
+      await tester.tap(find.text('Open scope'));
+      await tester.pumpAndSettle();
+      if (opening == 0) {
+        expect(clears, isEmpty);
+        client.appListReadError = null;
+        final reload = find.text('Reload configuration');
+        await _reveal(tester, reload);
+        await tester.tap(reload);
+        await tester.pumpAndSettle();
+        expect(clears, [true]);
+      }
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+    }
+    expect(clears, [true, false, false]);
   });
 
   testWidgets(

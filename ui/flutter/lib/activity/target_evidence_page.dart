@@ -707,6 +707,8 @@ class _TargetEvidencePageState extends State<TargetEvidencePage> {
           : null,
       operations: operations,
       connectionControlsBuilder: widget.connectionControlsBuilder,
+      readTunnelStatus:
+          widget.readDailyTunnelStatus ?? () => widget.tunnelStatus,
       authority: widget.authority,
       isCurrentOwner: () =>
           widget.isCurrentOwner

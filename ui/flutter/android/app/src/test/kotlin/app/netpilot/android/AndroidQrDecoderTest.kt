@@ -124,8 +124,6 @@ class AndroidQrDecoderTest {
         val direct = subscription(SUBSCRIPTION)
         assertEquals(SUBSCRIPTION, direct.url)
         assertNull(direct.name)
-        assertEquals("http://example.com/sub.yaml",
-            subscription("http://example.com/sub.yaml").url)
         for (scheme in listOf("clash", "netpilot")) {
             val handoff = subscription(
                 "$scheme://install-config?url=https%3A%2F%2Fexample.com%2Fsub.yaml&name=Aero%20Grid",
@@ -134,7 +132,7 @@ class AndroidQrDecoderTest {
             assertEquals("Aero Grid", handoff.name)
         }
         for (text in listOf(
-            "file:///sub.yaml", "https://name@example.com/sub.yaml", "https://example.com/sub.yaml#fragment",
+            "http://example.com/sub.yaml", "file:///sub.yaml", "https://name@example.com/sub.yaml", "https://example.com/sub.yaml#fragment",
             "https://example.com:0/sub.yaml", "https://example.com/sub\n.yaml", "clash://install-config?url=file%3A%2F%2F%2Fabc",
             "netpilot://install-config?url=https://example.com/a&url=https://example.com/b",
             "netpilot://other?url=https://example.com/sub.yaml",
@@ -147,8 +145,9 @@ class AndroidQrDecoderTest {
             assertEquals(AndroidQrScanResult.Hint.LanProxy, AndroidLaunchHandoffParser.scannedSubscription(url))
         }
         for (url in listOf("https://192.168.1.4:7890", "http://192.168.1.4:7890/sub",
+            "http://user@10.1.2.3:80", "http://10.1.2.3:80/#fragment",
             "http://192.168.1.4:7890/?feed=1", "http://172.32.1.4:7890")) {
-            assertEquals(url, (AndroidLaunchHandoffParser.scannedSubscription(url) as AndroidLaunchHandoff.Subscription).url)
+            assertEquals(AndroidQrScanResult.Hint.InvalidLink, AndroidLaunchHandoffParser.scannedSubscription(url))
         }
     }
 

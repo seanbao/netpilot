@@ -1,6 +1,5 @@
 package app.netpilot.android
 
-import android.view.WindowInsetsController
 import java.io.File
 import javax.xml.parsers.DocumentBuilderFactory
 import org.junit.Assert.assertEquals
@@ -8,15 +7,15 @@ import org.junit.Test
 import org.w3c.dom.Element
 
 class AndroidSystemBarsTest {
-    @Test fun onlySupportedWindowFlagsAreSetAndBothLightBarsAreMasked() {
-        val bars = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or
-            WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
-        for (sdk in listOf(24, 28, 29, 30, 35, 36)) {
+    @Test fun lightAppearanceMatchesEachNavigationBackgroundThroughApi37() {
+        for (sdk in listOf(24, 26, 27, 28, 29, 30, 35, 36, 37)) {
             var disabled = false
-            var appearance: Pair<Int, Int>? = null
-            configureAndroidLightBars(sdk, { disabled = true }, { flags, mask -> appearance = flags to mask })
+            var status = false
+            var navigation = false
+            configureAndroidLightBars(sdk, { disabled = true }, { status = true }, { navigation = true })
             assertEquals(sdk >= 29, disabled)
-            assertEquals(if (sdk >= 30) bars to bars else null, appearance)
+            assertEquals(true, status)
+            assertEquals(sdk >= 27, navigation)
         }
     }
 

@@ -15,7 +15,7 @@ internal fun interface AndroidControlV1DailyUseOperations {
 }
 
 internal class AndroidTypedControlV1DailyUseOperations(
-    private val apps: AndroidInstalledAppsProvider,
+    private val apps: Lazy<AndroidInstalledAppsProvider>,
     private val drafts: AndroidRuleDraftStore,
     private val subscriptions: AndroidProfileSubscriptionFetcher,
     private val subscriptionChecks: AndroidProfileSubscriptionChecks,
@@ -23,7 +23,7 @@ internal class AndroidTypedControlV1DailyUseOperations(
     override fun execute(request: ExecuteRequest): ExecuteResponse = try {
         ExecuteResponse.newBuilder().apply {
         when (request.operationCase) {
-            ExecuteRequest.OperationCase.LIST_INSTALLED_APPS -> listInstalledApps = apps.listInstalledApps(refresh = true)
+            ExecuteRequest.OperationCase.LIST_INSTALLED_APPS -> listInstalledApps = apps.value.listInstalledApps()
             ExecuteRequest.OperationCase.READ_RULE_DRAFT -> readRuleDraft = drafts.read(request.readRuleDraft)
             ExecuteRequest.OperationCase.WRITE_RULE_DRAFT -> writeRuleDraft = drafts.write(request.writeRuleDraft)
             ExecuteRequest.OperationCase.DELETE_RULE_DRAFT -> deleteRuleDraft = drafts.delete(request.deleteRuleDraft)
@@ -96,7 +96,7 @@ internal object AndroidDailyUseProcessRuntime {
             cancelNotification = notifications::cancel,
         )
         val operations = AndroidTypedControlV1DailyUseOperations(
-            apps = AndroidInstalledAppsProvider.production(application),
+            apps = lazy { AndroidInstalledAppsProvider.production(application) },
             drafts = AndroidRuleDraftStore(File(application.noBackupFilesDir, "netpilot-rule-drafts/documents.pb")),
             subscriptions = fetcher,
             subscriptionChecks = checks,

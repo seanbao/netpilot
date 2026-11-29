@@ -862,7 +862,9 @@ class _BeforeConnectSettingsState extends State<_BeforeConnectSettings> {
         InkWell(
             key: key,
             onTap: open,
-            child: Padding(
+            child: Container(
+                constraints:
+                    const BoxConstraints(minHeight: kMinInteractiveDimension),
                 padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
                 child: Row(children: [
                   Expanded(

@@ -387,6 +387,7 @@ class HomePagePresenter {
         target: target,
         authority: controller,
         isCurrentOwner: currentLiveScope,
+        readTunnelStatus: readDailyTunnelStatus,
         connectionControlsBuilder: (context,
                 {required localOperationInProgress, required compact}) =>
             HomeConnectionControls(
@@ -466,6 +467,8 @@ class HomePagePresenter {
           initialSearchQuery: initialSearchQuery,
           initialHighlightPackage: initialHighlightPackage,
           loadAppIcon: controller.androidInspections?.loadInstalledAppIcon,
+          clearInstalledAppCaches:
+              controller.androidInspections?.clearInstalledAppCaches,
           readLockdownEnabled:
               controller.androidInspections?.readVpnLockdownEnabled,
           onSaved: controller.synchronizeProfileMaintenanceCommit,

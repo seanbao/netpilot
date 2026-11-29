@@ -1326,6 +1326,7 @@ void main() {
     const Size(360, 640),
     const Size(393, 873),
     const Size(844, 390),
+    const Size(814, 898),
     const Size(1070, 760),
     const Size(2248, 2480),
     const Size(2364, 1672)
@@ -1408,6 +1409,7 @@ void main() {
             'home-import-setup-app-scope'
           ]) {
             final entry = find.byKey(Key(id));
+            expect(tester.getSize(entry).height, greaterThanOrEqualTo(48.0));
             expect(entry.hitTestable(), findsOneWidget);
             await tester.ensureVisible(entry);
             await tester.tap(entry);

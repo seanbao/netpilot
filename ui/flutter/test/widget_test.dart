@@ -1484,6 +1484,26 @@ void main() {
         findsOneWidget);
   });
 
+  testWidgets(
+      'disconnected Chinese Home distinguishes navigation from starting the VPN',
+      (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(814, 898);
+    addTearDown(tester.view.reset);
+    await bridge.saveProfile(sampleConfig, sourceName: 'fold.yaml');
+    await tester.pumpWidget(NetPilotApp(bridge: bridge));
+    await tester.pumpAndSettle();
+    final home = find.bySemanticsIdentifier(connectionDestinationIdentifier);
+    final start =
+        find.bySemanticsIdentifier(simpleHomeStartSemanticsIdentifier);
+    expect(tester.getSemantics(home).label, '连接主页');
+    expect(tester.getSemantics(start).label, '连接');
+    expect(
+        find.descendant(of: home, matching: find.text('连接')), findsOneWidget);
+    expect(
+        find.descendant(of: start, matching: find.text('连接')), findsOneWidget);
+  });
+
   testWidgets('NetPilot switches and deletes saved profiles', (
     WidgetTester tester,
   ) async {

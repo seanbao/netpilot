@@ -161,10 +161,10 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     if (handoff case AndroidLaunchFailure(:final error)) {
       final t = context.t;
       _showLaunchMessage(switch (error) {
-        AndroidLaunchError.invalidSubscription => t.isZh
-            ? '未找到有效的订阅地址。请打开 HTTP 或 HTTPS 订阅链接。'
-            : 'Open a subscription link with a valid HTTP or HTTPS URL.',
-        AndroidLaunchError.invalidFile => t.profileFileSourceInvalid,
+        AndroidLaunchError.invalidSubscription =>
+          t.isZh ? '请打开 HTTPS 订阅链接。' : 'Open an HTTPS subscription link.',
+        AndroidLaunchError.invalidFile => t.profileFileTypeUnsupported,
+        AndroidLaunchError.invalidYaml => t.profileFileSourceInvalid,
         AndroidLaunchError.fileTooLarge => t.isZh
             ? 'YAML 配置超过 1 MiB。请选择更小的文件。'
             : 'YAML profiles are limited to 1 MiB. Choose a smaller file.',

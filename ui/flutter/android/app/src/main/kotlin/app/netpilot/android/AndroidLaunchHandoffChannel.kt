@@ -129,10 +129,6 @@ internal class AndroidLaunchHandoffChannel(
                         cancellation.throwIfCanceled()
                         AndroidLaunchHandoffParser.readYaml(input)
                     }
-                } catch (_: AndroidLaunchYamlTooLargeException) {
-                    AndroidLaunchHandoff.Error.FILE_TOO_LARGE
-                } catch (_: AndroidProfileFileSourceInvalidException) {
-                    AndroidLaunchHandoff.Error.INVALID_FILE
                 } catch (_: Exception) {
                     AndroidLaunchHandoff.Error.FILE_UNREADABLE
                 } finally {

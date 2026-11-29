@@ -34,6 +34,11 @@ class AndroidMainActivityCompositionTest {
         resources.recordMotionAction(1)
         assertFalse(diagnostics.isInitialized())
         resources.configureControlV1("first")
+        executor.runAll()
+        assertFalse(diagnostics.isInitialized())
+        resources.onFlutterUiDisplayed()
+        resources.onFlutterUiDisplayed()
+        assertFalse(diagnostics.isInitialized())
         executor.runNext()
         resources.recordMotionAction(2)
         resources.configureControlV1("second")
@@ -64,13 +69,30 @@ class AndroidMainActivityCompositionTest {
                 "motion:2",
                 "close:first",
                 "register:second",
-                "diagnostics:stop",
                 "shutdown:vpn",
                 "close:second",
+                "diagnostics:stop",
                 "shutdown:diagnostics",
             ),
             events,
         )
+    }
+
+    @Test
+    fun `destroy before the first frame worker runs skips diagnostics bootstrap`() {
+        val executor = ManualExecutor()
+        val resources = AndroidMainActivityOwnedResources(
+            diagnosticsOwner = lazy { error("destroyed Activity opened diagnostics") },
+            diagnosticsExecutor = executor,
+            shutdownDiagnosticsExecutor = {},
+            closeVpnPermissionLifecycle = {},
+            registerControlV1 = { _: Unit -> AutoCloseable {} },
+        )
+        resources.configureControlV1(Unit)
+        resources.onFlutterUiDisplayed()
+        resources.beginDestroy()
+        executor.runAll()
+        resources.close()
     }
 
     @Test

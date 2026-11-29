@@ -143,7 +143,7 @@ internal object AndroidDailyCoreValidation {
             return
         }
         val uri = runCatching { URI(value) }.getOrNull()
-        requireData(value.length <= 4096 && value == value.trim() && uri?.scheme == "https" &&
+        requireData(value.length <= 4096 && value == value.trim() && uri != null && uri.scheme.equals("https", ignoreCase = true) &&
             !uri.host.isNullOrBlank() && uri.userInfo == null && uri.fragment == null &&
             (uri.port == -1 || uri.port == 443), "subscription.url")
     }

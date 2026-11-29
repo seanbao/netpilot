@@ -8,7 +8,7 @@ final _nonAscii = RegExp(r'[^\x00-\x7f]+');
 final _invalidName = RegExp(r'[\x00-\x1f\x7f-\x9f\u2028\u2029\ufffd]');
 final _invalidUrlCharacter =
     RegExp(r'[\s\x00-\x1f\x7f-\x9f\\"<>^`{|}]|%(?![\da-fA-F]{2})');
-final _authority = RegExp(r'^https?://([^/?#]+)', caseSensitive: false);
+final _authority = RegExp(r'^https://([^/?#]+)', caseSensitive: false);
 final _safeHost = RegExp(
     r'^[a-zA-Z0-9](?:[a-zA-Z0-9-]*[a-zA-Z0-9])?(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9-]*[a-zA-Z0-9])?)*\.?$');
 final _safeIpv6Host = RegExp(r'^[a-fA-F0-9:.]+$');
@@ -91,12 +91,11 @@ Uri? subscriptionPrefillUri(String text,
   try {
     final uri = Uri.tryParse(text);
     if (uri == null ||
-        (uri.scheme != 'https' && uri.scheme != 'http') ||
+        uri.scheme != 'https' ||
         !uri.hasAuthority ||
         uri.authority.contains('@') ||
         uri.hasFragment ||
-        uri.port < 1 ||
-        uri.port > 65535) {
+        uri.port != 443) {
       return null;
     }
     final host = uri.host;

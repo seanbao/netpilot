@@ -28,22 +28,29 @@ internal class AndroidMainActivityOwnedResources<MessengerRef>(
 ) : AutoCloseable {
     private val activityDestroyed = AtomicBoolean(false)
     private val closed = AtomicBoolean(false)
+    private var diagnosticsScheduled = false
     private var controlV1Registration: AutoCloseable? = null
 
     fun configureControlV1(messenger: MessengerRef) {
+        controlV1Registration?.close()
+        controlV1Registration = registerControlV1(messenger)
+    }
+
+    fun onFlutterUiDisplayed() {
+        if (diagnosticsScheduled || activityDestroyed.get()) return
+        diagnosticsScheduled = true
         diagnosticsExecutor.execute {
+            if (activityDestroyed.get()) return@execute
             val diagnostics = diagnosticsOwner.value
             diagnostics.start()
             if (activityDestroyed.get()) {
                 diagnostics.stop()
             }
         }
-        controlV1Registration?.close()
-        controlV1Registration = registerControlV1(messenger)
     }
 
     fun recordMotionAction(action: Int) {
-        if (diagnosticsOwner.isInitialized()) {
+        if (!activityDestroyed.get() && diagnosticsOwner.isInitialized()) {
             diagnosticsOwner.value.recordMotionAction(action)
         }
     }
@@ -82,6 +89,8 @@ internal class AndroidMainActivityComposition private constructor(
     fun configureControlV1(messenger: BinaryMessenger) {
         resources.configureControlV1(messenger)
     }
+
+    fun onFlutterUiDisplayed() = resources.onFlutterUiDisplayed()
 
     fun recordMotionAction(action: Int) {
         resources.recordMotionAction(action)

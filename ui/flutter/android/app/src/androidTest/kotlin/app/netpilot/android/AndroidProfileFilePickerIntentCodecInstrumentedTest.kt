@@ -14,6 +14,19 @@ import org.junit.runner.RunWith
 @RunWith(AndroidJUnit4::class)
 class AndroidProfileFilePickerIntentCodecInstrumentedTest {
     @Test
+    fun createYamlDocumentKeepsCompleteEditableTitleWithoutAnImpliedSuffix() {
+        for (name in listOf("profile.yaml", "fold.work.yml")) {
+            val intent = AndroidDiagnosticsExportIntentCodec.create(
+                name, AndroidActivityDiagnosticsExportManifest.MEDIA_TYPE_UTF8_TEXT,
+            )
+            assertEquals(Intent.ACTION_CREATE_DOCUMENT, intent.action)
+            assertEquals(setOf(Intent.CATEGORY_OPENABLE), intent.categories)
+            assertEquals("application/octet-stream", intent.type)
+            assertEquals(name, intent.getStringExtra(Intent.EXTRA_TITLE))
+        }
+    }
+
+    @Test
     fun openDocumentUsesSdkAppropriateYamlProviderFilter() {
         val intent = AndroidProfileFilePickerIntentCodec.create()
         val expectedMimeTypes =

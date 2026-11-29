@@ -1,4 +1,7 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show ScrollCacheExtent;
 import 'package:flutter/foundation.dart';
 
 import '../app_strings.dart';
@@ -22,6 +25,7 @@ class AppVpnScopePage extends StatefulWidget {
       this.initialSearchQuery,
       this.initialHighlightPackage,
       this.loadAppIcon,
+      this.clearInstalledAppCaches,
       this.readLockdownEnabled,
       this.onSaved,
       this.connectionControlsBuilder});
@@ -31,6 +35,8 @@ class AppVpnScopePage extends StatefulWidget {
   final String? initialSearchQuery;
   final String? initialHighlightPackage;
   final AppLauncherIconLoader? loadAppIcon;
+  final Future<void> Function({required bool includeInventory})?
+      clearInstalledAppCaches;
   final Future<bool?> Function()? readLockdownEnabled;
   final Future<void> Function(RuntimeMutationCommit)? onSaved;
 
@@ -127,13 +133,15 @@ class _AppVpnScopePageState extends State<AppVpnScopePage>
   @override
   void dispose() {
     _cancelInitialRead();
+    AppLauncherIcon.clearCache();
+    unawaited(widget.clearInstalledAppCaches?.call(includeInventory: false));
     WidgetsBinding.instance.removeObserver(this);
     _search.dispose();
     _scrollController.dispose();
     super.dispose();
   }
 
-  Future<void> _load() async {
+  Future<void> _load({bool refreshApps = false}) async {
     _refreshLockdown();
     final generation = ++_readGeneration;
     setState(() {
@@ -142,10 +150,20 @@ class _AppVpnScopePageState extends State<AppVpnScopePage>
       _loadFailed = false;
       _profileUnavailable = false;
     });
+    Future<List<InstalledAppView>> readApps() async {
+      if (refreshApps) {
+        AppLauncherIcon.clearCache();
+        final clear = widget.clearInstalledAppCaches;
+        if (clear != null) await clear(includeInventory: true);
+        if (!mounted || generation != _readGeneration) return const [];
+      }
+      return widget.client.installedApps();
+    }
+
     try {
       final results = await Future.wait<Object>([
         widget.client.appVpnScope(widget.profileId),
-        widget.client.installedApps(),
+        readApps(),
       ]);
       if (!mounted || generation != _readGeneration) return;
       final scope = results[0] as AppVpnScopeView;
@@ -357,8 +375,7 @@ class _AppVpnScopePageState extends State<AppVpnScopePage>
     if (_editingBlocked) return;
     if (_dirty && !await _confirmDiscard(reload: true)) return;
     if (mounted) {
-      AppLauncherIcon.clearCache();
-      await _load();
+      await _load(refreshApps: true);
     }
   }
 
@@ -557,6 +574,8 @@ class _AppVpnScopePageState extends State<AppVpnScopePage>
                                 Expanded(
                                     child: CustomScrollView(
                                   key: const Key('app-scope-scroll'),
+                                  scrollCacheExtent:
+                                      const ScrollCacheExtent.pixels(0),
                                   controller: _scrollController,
                                   keyboardDismissBehavior:
                                       ScrollViewKeyboardDismissBehavior.onDrag,

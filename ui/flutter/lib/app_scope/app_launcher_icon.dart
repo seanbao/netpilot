@@ -62,6 +62,7 @@ class AppLauncherIcon extends StatefulWidget {
 class _AppLauncherIconState extends State<AppLauncherIcon> {
   Future<Uint8List?>? _icon;
   late int _generation;
+  bool _scheduled = false;
 
   @override
   void initState() {
@@ -84,15 +85,43 @@ class _AppLauncherIconState extends State<AppLauncherIcon> {
     _generation = AppLauncherIcon._generation;
     final package = widget.packageName;
     final load = widget.load;
-    _icon = package == null || load == null
-        ? null
-        : AppLauncherIcon._fetch(load, package, widget.uid);
+    _icon = load != null &&
+            package != null &&
+            AppLauncherIcon._cache.containsKey((load, package, widget.uid))
+        ? AppLauncherIcon._fetch(load, package, widget.uid)
+        : null;
+  }
+
+  void _scheduleVisibleLoad() {
+    if (_scheduled) return;
+    _scheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _scheduled = false;
+      if (!mounted || _generation != AppLauncherIcon._generation) return;
+      final package = widget.packageName;
+      final load = widget.load;
+      if (_icon == null && package != null && load != null) {
+        final icon = AppLauncherIcon._fetch(load, package, widget.uid);
+        setState(() {
+          _icon = icon;
+        });
+      }
+    });
   }
 
   @override
   Widget build(BuildContext context) {
     final size = widget.size;
     final fallback = Icon(Icons.apps_outlined, size: size);
+    if (_icon == null) {
+      return ExcludeSemantics(
+        child: widget.packageName == null || widget.load == null
+            ? fallback
+            : CustomPaint(
+                painter: _VisibleIconRequest(_scheduleVisibleLoad),
+                child: fallback),
+      );
+    }
     return ExcludeSemantics(
       child: RepaintBoundary(
           child: FutureBuilder<Uint8List?>(
@@ -103,8 +132,9 @@ class _AppLauncherIconState extends State<AppLauncherIcon> {
               snapshot.connectionState != ConnectionState.done) {
             return fallback;
           }
-          final pixels =
-              (size * MediaQuery.devicePixelRatioOf(context)).round();
+          final pixels = (size * MediaQuery.devicePixelRatioOf(context))
+              .round()
+              .clamp(1, 48);
           return ClipRRect(
             borderRadius: BorderRadius.circular(6),
             child: Image.memory(bytes,
@@ -121,4 +151,18 @@ class _AppLauncherIconState extends State<AppLauncherIcon> {
       )),
     );
   }
+}
+
+/// Slivers may lay out hundreds of unpainted rows to locate a distant scroll
+/// offset. Only a painted placeholder schedules a platform read after the frame.
+class _VisibleIconRequest extends CustomPainter {
+  const _VisibleIconRequest(this.schedule);
+  final VoidCallback schedule;
+
+  @override
+  void paint(Canvas canvas, Size size) => schedule();
+
+  @override
+  bool shouldRepaint(_VisibleIconRequest previous) =>
+      previous.schedule != schedule;
 }

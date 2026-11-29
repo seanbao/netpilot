@@ -221,7 +221,9 @@ class _TaskDestination extends StatelessWidget {
     final radius = BorderRadius.circular(NetPilotRadii.control);
     return Semantics(
       identifier: identifier,
-      label: label,
+      label: target == HomeRoute.home
+          ? (context.t.isZh ? '连接主页' : 'Connection home')
+          : label,
       selected: selected,
       button: true,
       onTap: () => onSelected(target),

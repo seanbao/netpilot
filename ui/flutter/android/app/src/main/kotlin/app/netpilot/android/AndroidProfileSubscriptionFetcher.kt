@@ -329,7 +329,7 @@ internal fun subscriptionUri(raw: String, trustedLan: Boolean): URI {
         raw == raw.trim() && raw.none(Char::isISOControl)) { "subscription URL is invalid" }
     val uri = try { URI(raw) } catch (_: Exception) { throw IllegalArgumentException("subscription URL is invalid") }
     val host = uri.host?.lowercase() ?: ""
-    require(uri.scheme == "https" && host.isNotEmpty() && uri.rawUserInfo == null && uri.rawFragment == null &&
+    require(uri.scheme.equals("https", ignoreCase = true) && host.isNotEmpty() && uri.rawUserInfo == null && uri.rawFragment == null &&
         !uri.isOpaque && (uri.port == -1 || uri.port == 443)) {
         "subscription requires an HTTPS URL without user info, fragment, or custom port"
     }

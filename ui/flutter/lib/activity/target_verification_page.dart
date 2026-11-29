@@ -30,6 +30,7 @@ Future<void> showNewTargetVerification(
   required TargetOperationCoordinator operations,
   required ConnectionControlsBuilder connectionControlsBuilder,
   required bool Function() isCurrentOwner,
+  TunnelStatusView? Function()? readTunnelStatus,
   Listenable? authority,
   TargetIdentityView? target,
   String address = '',
@@ -45,6 +46,7 @@ Future<void> showNewTargetVerification(
             connectionControlsBuilder: connectionControlsBuilder,
             authority: authority,
             isCurrentOwner: isCurrentOwner,
+            readTunnelStatus: readTunnelStatus,
           )));
 }
 
@@ -58,6 +60,7 @@ class TargetVerificationPage extends StatefulWidget {
       required this.targetOperations,
       required this.connectionControlsBuilder,
       required this.isCurrentOwner,
+      this.readTunnelStatus,
       this.authority,
       this.initialTarget,
       this.observedQuic,
@@ -87,6 +90,7 @@ class TargetVerificationPage extends StatefulWidget {
         _historicalProfileName = profileDisplayName,
         historicalOnly = true,
         isCurrentOwner = _noCurrentOwner,
+        readTunnelStatus = null,
         authority = null,
         initialFixedDestinationIP = '',
         initialOriginalPath = '',
@@ -109,6 +113,7 @@ class TargetVerificationPage extends StatefulWidget {
   final TargetOperationCoordinator targetOperations;
   final ConnectionControlsBuilder connectionControlsBuilder;
   final bool Function() isCurrentOwner;
+  final TunnelStatusView? Function()? readTunnelStatus;
   final Listenable? authority;
   final TargetIdentityView? initialTarget;
   final bool? observedQuic;
@@ -203,8 +208,17 @@ class _TargetVerificationPageState extends State<TargetVerificationPage>
       ? _quic && !_scopedEntry
       : _command!.verificationMode != null;
   bool get _editable => !_busy && _command == null;
+  bool get _needsConnection {
+    final lifecycle = widget.readTunnelStatus?.call()?.lifecycle;
+    return lifecycle != null &&
+        (!lifecycle.state.isRunning ||
+            lifecycle.profileId != null &&
+                lifecycle.profileId != widget.profileID);
+  }
+
   bool get _newAllowed =>
       _editable &&
+      !_needsConnection &&
       !widget.historicalOnly &&
       widget.profile != null &&
       !_unsupportedRecent &&
@@ -899,21 +913,32 @@ class _TargetVerificationPageState extends State<TargetVerificationPage>
                                 ])))))));
   }
 
-  Widget _startAction() => SizedBox(
-        width: double.infinity,
-        child: SpatialPress(
-            enabled: _newAllowed,
-            baseColor: Theme.of(context).colorScheme.primaryContainer,
-            child: SizedBox(
-                width: double.infinity,
-                child: FilledButton.icon(
-                    key: const Key('verification-start'),
-                    onPressed: _newAllowed ? _start : null,
-                    icon: const Icon(Icons.play_arrow_rounded, size: 20),
-                    label: Text(_starting
-                        ? text('准备检查…', 'Preparing…')
-                        : text('开始检查', 'Start check'))))),
-      );
+  Widget _startAction() {
+    final button = SizedBox(
+      width: double.infinity,
+      child: SpatialPress(
+          enabled: _newAllowed,
+          baseColor: Theme.of(context).colorScheme.primaryContainer,
+          child: SizedBox(
+              width: double.infinity,
+              child: FilledButton.icon(
+                  key: const Key('verification-start'),
+                  onPressed: _newAllowed ? _start : null,
+                  icon: const Icon(Icons.play_arrow_rounded, size: 20),
+                  label: Text(_starting
+                      ? text('准备检查…', 'Preparing…')
+                      : text('开始检查', 'Start check'))))),
+    );
+    if (!_needsConnection) return button;
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Text(_reason('profile_not_running'), textAlign: TextAlign.center),
+        button,
+      ],
+    );
+  }
 
   Widget _errorMessage() => ExperienceMessage(
       key: const Key('verification-error'),

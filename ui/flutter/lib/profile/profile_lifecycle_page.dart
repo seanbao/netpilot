@@ -173,7 +173,8 @@ class _ProfileLifecyclePageState extends State<ProfileLifecyclePage>
     if (widget.profile == null) _section = ProfileMaintenanceSection.backups;
     _section = widget.initialSection ?? _section;
     final initialSubscription = widget.initialSubscription;
-    if (initialSubscription != null) {
+    if (initialSubscription != null &&
+        _subscriptionUri(initialSubscription.url) != null) {
       _importUrl.text = initialSubscription.url;
       _importName.text = initialSubscription.name ?? '';
     }
@@ -1587,6 +1588,9 @@ class _ProfileLifecyclePageState extends State<ProfileLifecyclePage>
   }
 
   List<Widget> _creationContent(bool blocked) {
+    final input = _importUrl.text.trim();
+    final validUrl = _subscriptionUri(input) != null ||
+        parseInstallLinkPrefillInput(input) != null;
     final createdId = _createdProfileId;
     final loaded = widget.profile;
     final connect = !_failed && loaded != null && loaded.id == createdId
@@ -1616,7 +1620,13 @@ class _ProfileLifecyclePageState extends State<ProfileLifecyclePage>
           minLines: 1,
           maxLines: 4,
           decoration: InputDecoration(
+              constraints:
+                  const BoxConstraints(minHeight: kMinInteractiveDimension),
               counterText: '',
+              errorText: input.isNotEmpty && !validUrl
+                  ? _t('请输入有效的 HTTPS 订阅地址。',
+                      'Enter a valid HTTPS subscription URL.')
+                  : null,
               helperText: _importLinkUnwrapped
                   ? _t('已提取订阅地址，请核对后再下载。',
                       'Subscription URL extracted. Review it before downloading.')
@@ -1678,6 +1688,8 @@ class _ProfileLifecyclePageState extends State<ProfileLifecyclePage>
           enabled: !blocked,
           textInputAction: TextInputAction.done,
           decoration: InputDecoration(
+              constraints:
+                  const BoxConstraints(minHeight: kMinInteractiveDimension),
               labelText: _t('配置名称（可选）', 'Profile name (optional)')),
         ),
         _TrustedLanSubscriptionChoice(
@@ -1693,7 +1705,7 @@ class _ProfileLifecyclePageState extends State<ProfileLifecyclePage>
         const SizedBox(height: 16),
         FilledButton.icon(
           key: const Key('subscription-import-download'),
-          onPressed: blocked
+          onPressed: blocked || !validUrl
               ? null
               : () {
                   FocusScope.of(context).unfocus();
@@ -2080,10 +2092,8 @@ class _SubscriptionImportController extends TextEditingController {
   String toString() => 'Subscription import field';
 }
 
-Uri? _subscriptionUri(String url) {
-  final uri = subscriptionPrefillUri(url, allowInternationalHost: true);
-  return uri != null && uri.scheme == 'https' && uri.port == 443 ? uri : null;
-}
+Uri? _subscriptionUri(String url) =>
+    subscriptionPrefillUri(url, allowInternationalHost: true);
 
 /// The input owns its controller until the route actually unmounts, including
 /// the exit transition while a pending-save or tunnel status update rebuilds.

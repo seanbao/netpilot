@@ -2,10 +2,11 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:netpilot/bridge/subscription_url_prefill.dart';
 
 void main() {
-  test('direct HTTP(S) prefill preserves the entered URL', () {
+  test('direct HTTPS prefill preserves the entered URL', () {
     for (final url in [
       'https://feed.example/订阅?token=a+b%2Bc',
-      'http://host.example:8080/work.yml',
+      'HTTPS://feed.example/Work.yml',
+      'https://host.example:443/work.yml',
     ]) {
       expect(parseInstallLinkPrefillInput(url), isNull);
       expect(parseSubscriptionPrefillInput('  $url  '),
@@ -61,6 +62,10 @@ void main() {
     const link = 'clash://install-config?url=$url';
     for (final input in [
       'notes',
+      'http://example.com/profile.yaml',
+      'https://example.com:8443/profile.yaml',
+      'clash://install-config?url=http://example.com/profile.yaml',
+      'netpilot://install-config?url=http%3A%2F%2Fexample.com%2Fprofile.yaml',
       'https://a.example\nhttps://b.example',
       'file:///config.yml',
       'clash://install-config?name=only',

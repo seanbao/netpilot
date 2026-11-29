@@ -2818,15 +2818,18 @@ class AppStrings {
   String get profileFilePickerUnavailable => isZh
       ? '暂时无法打开系统文件选择器。请回到 NetPilot 后重试。'
       : 'The system file picker could not open. Return to NetPilot and try again.';
+  String get profileFileTypeUnsupported => isZh
+      ? '仅支持 .yaml 或 .yml 配置文件。'
+      : 'Only .yaml or .yml profile files are supported.';
   String get profileFileSourceInvalid => isZh
-      ? '无法读取所选文件。请选择保存在本机的 UTF-8 YAML 配置。'
-      : 'The selected file could not be read. Choose a UTF-8 YAML profile saved on this device.';
+      ? '请选择包含 UTF-8 YAML 文本的配置文件。'
+      : 'Choose a profile file containing UTF-8 YAML text.';
   String get profileFilePermissionDenied => isZh
       ? 'Android 拒绝读取所选文件。请在系统「文件」里重新选择。'
       : 'Android denied access to the selected file. Select it again in the system file picker.';
   String get profileFileReadFailed => isZh
-      ? '读取所选文件失败。请确认文件在手机上可以打开，再重新选择。'
-      : 'Reading the selected file failed. Check that it opens on your phone, then select it again.';
+      ? '无法读取所选文件。请确认文件可以打开，再重新选择。'
+      : 'Could not read the selected file. Check that it opens, then select it again.';
   String get profileFileReadTimedOut => isZh
       ? '读取文件超时。请先下载到手机，再从本机导入。'
       : 'Reading the file timed out. Download it to your phone, then import the local copy.';

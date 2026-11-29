@@ -1113,6 +1113,8 @@ class _ImportProfilePreviewDialogState
           child: TextField(
             controller: _nameController,
             decoration: InputDecoration(
+              constraints:
+                  const BoxConstraints(minHeight: kMinInteractiveDimension),
               labelText: isExactDuplicate ? t.profileCopyName : t.profileName,
               errorText: _showNameValidation
                   ? t.profileNameRequired

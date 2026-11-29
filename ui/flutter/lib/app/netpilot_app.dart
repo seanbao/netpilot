@@ -70,7 +70,9 @@ class _NetPilotAppState extends State<NetPilotApp> with WidgetsBindingObserver {
         await _bridge.updateUiLanguage(languageCode);
       },
     );
-    unawaited(_language.restore());
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) unawaited(_language.restore());
+    });
   }
 
   @override

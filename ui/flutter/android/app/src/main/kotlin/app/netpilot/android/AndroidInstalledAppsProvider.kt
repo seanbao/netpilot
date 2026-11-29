@@ -14,8 +14,23 @@ import java.io.ByteArrayOutputStream
 import java.util.Locale
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.FutureTask
+import java.util.concurrent.Semaphore
 
-internal data class AndroidInstalledApp(
+/** Resolving a resource-backed label can map the package's APK. Keep it lazy until selected. */
+internal class AndroidLauncherEntry(
+    val packageName: String,
+    val activityLabel: CharSequence?,
+    val isSystem: Boolean = false,
+    val applicationLabel: CharSequence? = null,
+    val loadLabel: () -> CharSequence = { packageName },
+) {
+    fun label(): String = (activityLabel?.takeUnless { it.isBlank() }
+        ?: applicationLabel?.takeUnless { it.isBlank() }
+        ?: loadLabel()).toString().filterNot(Char::isISOControl).trim()
+        .take(AndroidInstalledAppsProvider.MAX_LABEL).ifBlank { packageName }
+}
+
+private data class AndroidInstalledApp(
     val packageName: String,
     val label: String,
     val isSystem: Boolean = false,
@@ -71,7 +86,7 @@ internal class AndroidInstalledAppsProvider(
     private val locale: () -> String = { Locale.getDefault().toLanguageTag() },
     private val nowMs: () -> Long = { System.nanoTime() / 1_000_000 },
     private val readLabel: (String) -> Pair<Int, String>? = { null },
-    private val query: () -> List<AndroidInstalledApp>,
+    private val query: () -> List<AndroidLauncherEntry>,
 ) {
     private data class Snapshot(val locale: String, val atMs: Long, val apps: List<AndroidInstalledApp>)
     private var snapshot: Snapshot? = null
@@ -93,8 +108,8 @@ internal class AndroidInstalledAppsProvider(
         return cache.get(packageName, expectedUid, readLabel)
     }
 
-    fun listInstalledApps(refresh: Boolean = false): ListInstalledAppsResponse {
-        return ListInstalledAppsResponse.newBuilder().addAllApps(installedApps(refresh).map { app ->
+    fun listInstalledApps(): ListInstalledAppsResponse {
+        return ListInstalledAppsResponse.newBuilder().addAllApps(installedApps().map { app ->
             InstalledApp.newBuilder().setPackageName(app.packageName).setLabel(app.label).build()
         }).build()
     }
@@ -110,21 +125,18 @@ internal class AndroidInstalledAppsProvider(
     }
 
     @Synchronized
-    private fun installedApps(refresh: Boolean = false): List<AndroidInstalledApp> {
+    private fun installedApps(): List<AndroidInstalledApp> {
         val language = locale()
         val now = nowMs()
         val cached = snapshot
-        if (!refresh && cached != null && cached.locale == language && now - cached.atMs in 0 until SNAPSHOT_TTL_MS) {
+        if (cached != null && cached.locale == language && now - cached.atMs in 0 until SNAPSHOT_TTL_MS) {
             return cached.apps
         }
         snapshot = null
         val apps = query().asSequence()
             .filter { it.packageName != ownPackageName && validPackageName(it.packageName) }
             .distinctBy { it.packageName }
-            .map { app ->
-                val label = app.label.filterNot(Char::isISOControl).trim().take(MAX_LABEL)
-                app.copy(label = label.ifBlank { app.packageName })
-            }
+            .map { app -> AndroidInstalledApp(app.packageName, app.label(), app.isSystem) }
             .sortedWith(compareBy<AndroidInstalledApp> { it.label.lowercase(Locale.ROOT) }.thenBy { it.packageName })
             .toList()
         check(apps.size <= MAX_APPS) { "installed application inventory exceeds the supported limit" }
@@ -171,11 +183,12 @@ internal class AndroidInstalledAppsProvider(
                     val info = result.activityInfo ?: return@mapNotNull null
                     if (!info.enabled || !info.applicationInfo.enabled) return@mapNotNull null
                     val systemFlags = ApplicationInfo.FLAG_SYSTEM or ApplicationInfo.FLAG_UPDATED_SYSTEM_APP
-                    AndroidInstalledApp(
+                    AndroidLauncherEntry(
                         info.packageName,
-                        result.loadLabel(manager).toString(),
+                        info.nonLocalizedLabel,
                         isSystem = info.applicationInfo.flags and systemFlags != 0,
-                    )
+                        applicationLabel = info.applicationInfo.nonLocalizedLabel,
+                    ) { result.loadLabel(manager) }
                 }
             }
             val filter = IntentFilter().apply {
@@ -201,16 +214,17 @@ internal class AndroidInstalledAppsProvider(
 internal class AndroidLauncherIcons(context: Context, private val cache: AndroidPackageCache<ByteArray>) {
     private val manager = context.applicationContext.packageManager
 
-    fun load(packageName: String, expectedUid: Int?): ByteArray? = cache.get(packageName, expectedUid, ::read)
+    fun load(packageName: String, expectedUid: Int?): ByteArray? = cache.get(packageName, expectedUid) {
+        decoders.acquire()
+        try { read(it) } finally { decoders.release() }
+    }
 
     @Suppress("DEPRECATION")
     private fun read(packageName: String): Pair<Int, ByteArray>? {
         val info = manager.getApplicationInfo(packageName, 0)
         if (!info.enabled) return null
-        val component = manager.getLaunchIntentForPackage(packageName)?.component
-        val icon = component?.let { runCatching { manager.getActivityIcon(it) }.getOrNull() }
-            ?: manager.getApplicationIcon(info)
-        val bitmap = Bitmap.createBitmap(64, 64, Bitmap.Config.ARGB_8888)
+        val icon = manager.getApplicationIcon(info)
+        val bitmap = Bitmap.createBitmap(48, 48, Bitmap.Config.ARGB_8888)
         return try {
             icon.setBounds(0, 0, bitmap.width, bitmap.height)
             icon.draw(Canvas(bitmap))
@@ -220,5 +234,9 @@ internal class AndroidLauncherIcons(context: Context, private val cache: Android
         } finally {
             bitmap.recycle()
         }
+    }
+
+    private companion object {
+        val decoders = Semaphore(2)
     }
 }

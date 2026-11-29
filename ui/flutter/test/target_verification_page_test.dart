@@ -354,6 +354,44 @@ Future<void> fill(WidgetTester tester) async {
 }
 
 void main() {
+  testWidgets(
+      'Start explains a disconnected profile and follows live changes without issuing a check',
+      (tester) async {
+    final host = PageHost();
+    addTearDown(host.dispose);
+    await host.operations.refresh();
+    var status = TunnelStatusView.stopped();
+    final changes = ValueNotifier(0);
+    addTearDown(changes.dispose);
+    await tester.pumpWidget(app(TargetVerificationPage(
+      client: host.client,
+      profile: host.profile,
+      initialAddress: 'example.com',
+      targetOperations: host.operations,
+      connectionControlsBuilder: controls,
+      isCurrentOwner: () => true,
+      readTunnelStatus: () => status,
+      authority: changes,
+    )));
+    final start = find.byKey(const Key('verification-start'));
+    final hint = find.text('Connect this configuration before verifying it.');
+    expect(hint, findsOneWidget);
+    expect(tester.widget<FilledButton>(start).onPressed, isNull);
+    status = tunnelStatusFixture(
+        state: TunnelLifecycleStateView.running, profileId: 'other');
+    changes.value++;
+    await tester.pump();
+    expect(tester.widget<FilledButton>(start).onPressed, isNull);
+    status = tunnelStatusFixture(
+        state: TunnelLifecycleStateView.running, profileId: host.profile.id);
+    changes.value++;
+    await tester.pump();
+    expect(hint, findsNothing);
+    expect(tester.widget<FilledButton>(start).onPressed, isNotNull);
+    expect(host.calls, isEmpty);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   test('binary mock transports explicit QUIC and rejects ordinary UDP',
       () async {
     final host = QUICPageHost();

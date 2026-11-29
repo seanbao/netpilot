@@ -28,6 +28,12 @@ class NetpilotApplication : Application(), Configuration.Provider {
         trimLoadedMihomo(level, NetpilotRuntime.initialized) { Mihomo.trimMemory() }
     }
 
+    @Deprecated("Legacy memory pressure callback")
+    override fun onLowMemory() {
+        super.onLowMemory()
+        AndroidInstalledAppsProvider.trimIconCaches()
+    }
+
     override val workManagerConfiguration: Configuration by lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
         netpilotWorkManagerConfiguration()
     }

@@ -1,4 +1,6 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart'
+    show MatrixUtils, SemanticsAction, SemanticsNode;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:netpilot/design/connection_choice_field.dart';
 import 'package:netpilot/app_strings.dart';
@@ -175,6 +177,39 @@ void main() {
       findsOneWidget,
     );
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+      'single configured node opens at the center of its foldable accessibility bounds',
+      (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(814, 898);
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(_app(_home(
+      trafficOverview: ConfiguredNodeField(nodes: [
+        NodeView(displayName: 'Fold relay', type: 'direct', endpointHash: ''),
+      ]),
+    )));
+    final chip = find.byKey(const ValueKey(('configured-node-point', 0)));
+    await tester.ensureVisible(chip);
+    await tester.pumpAndSettle();
+    final button = find.semantics
+        .byPredicate((node) =>
+            node.label.contains('Fold relay') &&
+            node.getSemanticsData().hasAction(SemanticsAction.tap))
+        .evaluate()
+        .single;
+    var bounds = button.rect;
+    for (SemanticsNode? node = button; node != null; node = node.parent) {
+      if (node.transform case final transform?) {
+        bounds = MatrixUtils.transformRect(transform, bounds);
+      }
+    }
+    expect(bounds, tester.getRect(chip));
+    await tester.tapAt(bounds.center);
+    await tester.pumpAndSettle();
+    expect(find.bySemanticsIdentifier('netpilot.config.node_details.close'),
+        findsOneWidget);
   });
 
   testWidgets(

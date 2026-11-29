@@ -36,8 +36,10 @@ internal object AndroidInspections {
     private val producerEpochPattern = Regex("rm1:[0-9a-f]{32}:[1-9][0-9]{0,18}")
 
     fun register(messenger: BinaryMessenger, context: Context): AutoCloseable {
-        val apps = AndroidInstalledAppsProvider.production(context)
-        val icons = AndroidLauncherIcons(context, apps.iconCache)
+        // Creating the process provider registers a package receiver. First access belongs
+        // to an inspection worker, never Flutter's main-thread channel registration.
+        val apps by lazy { AndroidInstalledAppsProvider.production(context) }
+        val icons by lazy { AndroidLauncherIcons(context, apps.iconCache) }
         val lanProxy by lazy { AndroidLanProxySharing.controller(context) }
         fun lanRequest(request: List<*>): Map<String, Any?>? = when (request.firstOrNull()) {
             "lanProxyStatus" -> if (request.size == 1) lanProxy.status().toWire() else null
@@ -58,6 +60,10 @@ internal object AndroidInspections {
             val result = runCatching {
                 val request = message as? List<*> ?: return@runCatching null
                 when (request.firstOrNull()) {
+                    "clearInstalledAppCaches" -> if (request.size == 2 && request[1] is Boolean) {
+                        if (request[1] == true) apps.clearCaches() else AndroidInstalledAppsProvider.trimIconCaches()
+                        true
+                    } else null
                     "installedAppKinds" -> if (request.size == 1) apps.installedAppKinds() else null
                     "packageForUid" -> if (request.size == 2) {
                         val uid = request[1] as? Int ?: return@runCatching null

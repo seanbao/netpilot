@@ -442,6 +442,11 @@ class NetPilotAndroidInspections implements NetPilotRuntimeInspections {
     return value is String && value.isNotEmpty ? value : null;
   }
 
+  Future<void> clearInstalledAppCaches({required bool includeInventory}) async {
+    await _inspect(['clearInstalledAppCaches', includeInventory],
+        const Duration(seconds: 3));
+  }
+
   Future<Uint8List?> loadInstalledAppIcon(String packageName,
       {int? uid}) async {
     final response = await _inspect(

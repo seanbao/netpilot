@@ -13,9 +13,24 @@ import org.junit.Test
 
 class AndroidLaunchHandoffParserTest {
     @Test
+    fun `unsupported filename, malformed text, excess size and unreadable document have distinct feedback`() {
+        val parser = AndroidLaunchHandoffParser
+        assertSame(AndroidLaunchHandoff.Error.INVALID_FILE, parser.yamlFile("readable.txt") { error("unexpected read") })
+        assertSame(AndroidLaunchHandoff.Error.INVALID_YAML, parser.yamlFile("profile.yaml") {
+            parser.readYaml(byteArrayOf(0).inputStream())
+        })
+        assertSame(AndroidLaunchHandoff.Error.FILE_TOO_LARGE, parser.yamlFile("profile.yml") {
+            throw AndroidLaunchYamlTooLargeException()
+        })
+        assertSame(AndroidLaunchHandoff.Error.FILE_UNREADABLE, parser.yamlFile("profile.yaml") {
+            throw SecurityException()
+        })
+    }
+
+    @Test
     fun `shared text preserves direct and wrapped subscription values`() {
         val url = "https://example.com/feed?token=a+b%2Bc&group=1"
-        for (direct in listOf(url, "http://192.168.1.4:8080/sub.yml", "http://[fd12::1]:8080/sub.yml")) {
+        for (direct in listOf(url, "HTTPS://example.com/feed", "https://192.168.1.4:443/sub.yml", "https://[fd12::1]/sub.yml")) {
             val handoff = AndroidLaunchHandoffParser.sharedSubscriptionText("  $direct  ") as AndroidLaunchHandoff.Subscription
             assertEquals(direct, handoff.url)
             assertNull(handoff.name)
@@ -37,6 +52,7 @@ class AndroidLaunchHandoffParserTest {
             "", "some notes", "Share this: $url", "$url\n", "$url\u0000", "https://user@example.com/",
             "http://192.168.1.4:7890/", "http://10.0.0.1:80", "$wrapped&url=$url", "$wrapped&url", "$wrapped#fragment",
             "http://[fd12::1]:7890/", "http://[fe80::1]:7890",
+            "http://example.com/profile.yaml", "https://example.com:8443/profile.yaml",
             "clash://install-config?url=%GG", " ".repeat(AndroidLaunchHandoffParser.MAX_INSTALL_LINK_LENGTH) + url,
         )) {
             assertSame(AndroidLaunchHandoff.Error.INVALID_SUBSCRIPTION, AndroidLaunchHandoffParser.sharedSubscriptionText(invalid))
@@ -72,8 +88,8 @@ class AndroidLaunchHandoffParserTest {
     }
 
     @Test
-    fun `netpilot accepts http prefill and omits a missing or unsafe optional name`() {
-        val url = "http://example.com:8080/config.yml"
+    fun `netpilot accepts https prefill and omits a missing or unsafe optional name`() {
+        val url = "https://example.com:443/config.yml"
         for (link in listOf(
             installLink("netpilot", url),
             installLink("netpilot", url, "name\nsecond line"),
@@ -91,6 +107,8 @@ class AndroidLaunchHandoffParserTest {
     fun `invalid or ambiguous links return a fixed error without input data`() {
         val secret = "test-private-token"
         val invalidUrls = listOf(
+            "http://example.com/profile.yaml",
+            "https://example.com:8443/profile.yaml",
             "file:///$secret.yaml",
             "javascript:alert('$secret')",
             "",

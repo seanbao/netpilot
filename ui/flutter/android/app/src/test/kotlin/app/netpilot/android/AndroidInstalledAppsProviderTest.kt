@@ -12,20 +12,47 @@ import org.junit.Assert.assertThrows
 import org.junit.Test
 
 class AndroidInstalledAppsProviderTest {
+    @Test fun reopeningScopeAfterIconTrimReusesMetadataAndLoadsOnlyDistinctResourceLabels() {
+        var scans = 0
+        var labelReads = 0
+        var iconReads = 0
+        val provider = AndroidInstalledAppsProvider.forUser(8012345) {
+            AndroidInstalledAppsProvider("fixture.self", nowMs = { 100L }) {
+                scans++
+                listOf(
+                    AndroidLauncherEntry("fixture.self", null) { error("excluded package") },
+                    AndroidLauncherEntry("fixture.activity", "Activity", applicationLabel = "App") { error("literal") },
+                    AndroidLauncherEntry("fixture.app", " ", applicationLabel = "App") { error("literal") },
+                    AndroidLauncherEntry("fixture.other", null) { labelReads++; "Localized" },
+                    AndroidLauncherEntry("fixture.other", null) { error("duplicate launcher activity") },
+                )
+            }
+        }
+        repeat(3) {
+            assertEquals(listOf("Activity", "App", "Localized"), provider.listInstalledApps().appsList.map { it.label })
+            assertEquals(3, provider.installedAppKinds().size)
+            repeat(2) { provider.iconCache.get("fixture.app", 1) { iconReads++; 1 to byteArrayOf(1) } }
+            AndroidInstalledAppsProvider.trimIconCaches()
+        }
+        assertEquals(1, scans)
+        assertEquals(1, labelReads)
+        assertEquals(3, iconReads)
+    }
+
     @Test fun labelsAndKindsShareOneScanUntilInventoryChanges() {
         var scans = 0
         var now = 10L
         var language = "en"
         val provider = AndroidInstalledAppsProvider("app.netpilot.android", { language }, { now }) {
             scans++
-            listOf(AndroidInstalledApp("org.test.browser", "$language $scans", scans % 2 == 1))
+            listOf(AndroidLauncherEntry("org.test.browser", "$language $scans", scans % 2 == 1))
         }
         val labels = AndroidInstalledAppsProvider.forUser(1012345) { provider }
         val kinds = AndroidInstalledAppsProvider.forUser(1012345) { error("second provider for the same user") }
         val otherUser = AndroidInstalledAppsProvider.forUser(2012345) {
             AndroidInstalledAppsProvider("app.netpilot.android") { emptyList() }
         }
-        assertEquals("en 1", labels.listInstalledApps(refresh = true).appsList.single().label)
+        assertEquals("en 1", labels.listInstalledApps().appsList.single().label)
         assertEquals(true, kinds.installedAppKinds()["org.test.browser"])
         assertEquals(emptyMap<String, Boolean>(), otherUser.installedAppKinds())
         assertEquals(1, scans)
@@ -38,7 +65,8 @@ class AndroidInstalledAppsProviderTest {
         assertEquals(true, provider.installedAppKinds()["org.test.browser"])
         provider.clearCaches()
         assertEquals(false, provider.installedAppKinds()["org.test.browser"])
-        assertEquals("zh 5", provider.listInstalledApps(refresh = true).appsList.single().label)
+        provider.clearCaches()
+        assertEquals("zh 5", provider.listInstalledApps().appsList.single().label)
         assertEquals(5, scans)
     }
 
@@ -157,12 +185,12 @@ class AndroidInstalledAppsProviderTest {
 
     @Test fun inventoryIsDeduplicatedBoundedAndExcludesNetpilot() {
         val provider = AndroidInstalledAppsProvider("app.netpilot.android") { listOf(
-            AndroidInstalledApp("app.netpilot.android", "NetPilot"),
-            AndroidInstalledApp("org.browser.beta", "\nBeta\t"),
-            AndroidInstalledApp("org.browser.alpha", "Alpha"),
-            AndroidInstalledApp("org.browser.alpha", "duplicate activity"),
-            AndroidInstalledApp("not a package", "Bad"),
-            AndroidInstalledApp("org.browser.unknown", "\n"),
+            AndroidLauncherEntry("app.netpilot.android", "NetPilot"),
+            AndroidLauncherEntry("org.browser.beta", "\nBeta\t"),
+            AndroidLauncherEntry("org.browser.alpha", "Alpha"),
+            AndroidLauncherEntry("org.browser.alpha", "duplicate activity"),
+            AndroidLauncherEntry("not a package", "Bad"),
+            AndroidLauncherEntry("org.browser.unknown", "\n"),
         ) }
         val apps = provider.listInstalledApps().appsList
         assertEquals(listOf("Alpha", "Beta", "org.browser.unknown"), apps.map { it.label })
@@ -171,18 +199,18 @@ class AndroidInstalledAppsProviderTest {
 
     @Test fun excessiveInventoryFailsWithoutSilentlyHidingInstalledApps() {
         val provider = AndroidInstalledAppsProvider("app.netpilot.android") {
-            (0..512).map { AndroidInstalledApp("org.browser.app$it", "App $it") }
+            (0..512).map { AndroidLauncherEntry("org.browser.app$it", "App $it") }
         }
         assertThrows(IllegalStateException::class.java) { provider.listInstalledApps() }
     }
 
     @Test fun appKindsUseTheSameFilteredInventoryAsTheScopeEditor() {
         val provider = AndroidInstalledAppsProvider("app.netpilot.android") { listOf(
-            AndroidInstalledApp("app.netpilot.android", "NetPilot"),
-            AndroidInstalledApp("org.work.browser", "Browser"),
-            AndroidInstalledApp("com.android.settings", "Settings", isSystem = true),
-            AndroidInstalledApp("com.android.settings", "Second activity", isSystem = true),
-            AndroidInstalledApp("bad package", "Invalid", isSystem = true),
+            AndroidLauncherEntry("app.netpilot.android", "NetPilot"),
+            AndroidLauncherEntry("org.work.browser", "Browser"),
+            AndroidLauncherEntry("com.android.settings", "Settings", isSystem = true),
+            AndroidLauncherEntry("com.android.settings", "Second activity", isSystem = true),
+            AndroidLauncherEntry("bad package", "Invalid", isSystem = true),
         ) }
         assertEquals(
             mapOf("org.work.browser" to false, "com.android.settings" to true),

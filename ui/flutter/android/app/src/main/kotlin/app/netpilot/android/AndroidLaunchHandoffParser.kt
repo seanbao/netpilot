@@ -41,6 +41,7 @@ internal sealed interface AndroidLaunchHandoff {
     enum class Error(val code: String) : AndroidLaunchHandoff {
         INVALID_SUBSCRIPTION("invalidSubscription"),
         INVALID_FILE("invalidFile"),
+        INVALID_YAML("invalidYaml"),
         FILE_TOO_LARGE("fileTooLarge"),
         FILE_UNREADABLE("fileUnreadable"),
     }
@@ -89,16 +90,17 @@ internal object AndroidLaunchHandoffParser {
         val text = scanned.trim()
         val uri = parseUri(text) ?: return invalid
         if (isInstallScheme(uri.scheme)) return subscription(text) as? AndroidLaunchHandoff.Subscription ?: invalid
-        if (!isSubscriptionPrefillUrl(text)) return invalid
         if (isBareLanProxy(uri)) return AndroidQrScanResult.Hint.LanProxy
+        if (!isSubscriptionPrefillUrl(text)) return invalid
         return AndroidLaunchHandoff.Subscription(text, null)
     }
 
     private fun isBareLanProxy(uri: URI): Boolean {
         if (!uri.scheme.equals("http", ignoreCase = true) || uri.port !in 1..65535 ||
-            uri.rawPath !in listOf("", "/") || uri.rawQuery != null
+            uri.rawPath !in listOf("", "/") || uri.rawQuery != null ||
+            uri.rawUserInfo != null || uri.rawFragment != null
         ) return false
-        val host = uri.host
+        val host = uri.host ?: return false
         if (!host.startsWith('[')) return AndroidLanAddressResolver.isLanIPv4(host)
         // URI has validated this IPv6 literal. Check unique-local and link-local
         // prefixes directly so classifying a share never needs DNS.
@@ -140,12 +142,9 @@ internal object AndroidLaunchHandoffParser {
             url.any { it.isWhitespace() || it.isISOControl() }
         ) return false
         val uri = parseUri(url) ?: return false
-        return when (uri.scheme?.lowercase(Locale.ROOT)) {
-            "http", "https" -> !uri.host.isNullOrEmpty() && uri.rawUserInfo == null &&
-                uri.rawFragment == null && !uri.rawAuthority.endsWith(':') &&
-                (uri.port == -1 || uri.port in 1..65535)
-            else -> false
-        }
+        return uri.scheme.equals("https", ignoreCase = true) && !uri.host.isNullOrEmpty() &&
+            uri.rawUserInfo == null && uri.rawFragment == null && !uri.rawAuthority.endsWith(':') &&
+            (uri.port == -1 || uri.port == 443)
     }
 
     private fun parseUri(raw: String): URI? = try {
@@ -165,7 +164,15 @@ internal object AndroidLaunchHandoffParser {
 
     fun yamlFile(displayName: String?, readContent: () -> String): AndroidLaunchHandoff {
         val name = yamlName(displayName) ?: return AndroidLaunchHandoff.Error.INVALID_FILE
-        return AndroidLaunchHandoff.YamlFile(name, readContent())
+        return try {
+            AndroidLaunchHandoff.YamlFile(name, readContent())
+        } catch (_: AndroidLaunchYamlTooLargeException) {
+            AndroidLaunchHandoff.Error.FILE_TOO_LARGE
+        } catch (_: AndroidProfileFileSourceInvalidException) {
+            AndroidLaunchHandoff.Error.INVALID_YAML
+        } catch (_: Exception) {
+            AndroidLaunchHandoff.Error.FILE_UNREADABLE
+        }
     }
 
     fun readYaml(input: InputStream): String {
@@ -205,7 +212,7 @@ internal class AndroidLaunchYamlTooLargeException :
 
 /** Retained across configuration changes. Only the matching receipt may release a delivery. */
 internal class AndroidLaunchHandoffInbox {
-    val restorationKey: String = UUID.randomUUID().toString()
+    val restorationKey: String by lazy(LazyThreadSafetyMode.NONE) { UUID.randomUUID().toString() }
     private var generation = 0L
     private var awaiting = false
     private var pending: Map<String, Any?>? = null

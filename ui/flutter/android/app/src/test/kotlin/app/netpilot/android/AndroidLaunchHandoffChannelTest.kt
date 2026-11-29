@@ -64,7 +64,7 @@ class AndroidLaunchHandoffChannelTest {
         val content = "\uFEFFproxies: []\n# 配置\n"
         for (action in listOf(Intent.ACTION_SEND, Intent.ACTION_VIEW)) {
             for (mime in listOf("application/octet-stream", "text/yaml; charset=utf-8", "text/plain; charset=utf-8")) {
-                for (name in listOf("my-config.yaml", "work.YML", "archive.bin", "document.pdf", "other.apk")) {
+                for (name in listOf("my-config.yaml", "work.YML", "readable.txt", "archive.bin", "document.pdf", "other.apk")) {
                     var opens = 0
                     val handoff = receive(action, mime, text = "https://example.com/ignored", file = {
                         AndroidLaunchHandoffParser.yamlFile(name) {

@@ -771,6 +771,7 @@ class _TargetDetailsPageState extends State<TargetDetailsPage> {
                   profile: widget.profile,
                   targetOperations: operations,
                   connectionControlsBuilder: widget.connectionControlsBuilder,
+                  readTunnelStatus: widget.readDailyTunnelStatus,
                   authority: widget.authority,
                   isCurrentOwner: widget.isCurrentOwner,
                   initialTarget: widget.target,

@@ -19,6 +19,7 @@ AndroidLaunchDelivery? decodeAndroidLaunchDelivery(Object? event) {
 enum AndroidLaunchError {
   invalidSubscription,
   invalidFile,
+  invalidYaml,
   fileTooLarge,
   fileUnreadable
 }
@@ -63,6 +64,7 @@ sealed class AndroidLaunchHandoff {
         final error = switch (code) {
           'invalidSubscription' => AndroidLaunchError.invalidSubscription,
           'invalidFile' => AndroidLaunchError.invalidFile,
+          'invalidYaml' => AndroidLaunchError.invalidYaml,
           'fileTooLarge' => AndroidLaunchError.fileTooLarge,
           'fileUnreadable' => AndroidLaunchError.fileUnreadable,
           _ => null,

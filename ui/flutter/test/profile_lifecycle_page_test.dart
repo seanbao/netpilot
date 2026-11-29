@@ -574,6 +574,7 @@ void main() {
 
   for (final (label, copied) in [
     ('plain text', 'a note from the clipboard'),
+    ('an HTTP subscription', 'http://example.com/profile.yaml'),
     ('a file URL', 'file:///saved.yaml'),
     ('multiple URLs', 'https://one.example\nhttps://two.example'),
     (
@@ -851,6 +852,54 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  for (final language in AppLanguage.values) {
+    testWidgets(
+        'Android handoff explains HTTPS, file type, and read failures in ${language.name}',
+        (tester) async {
+      MockBridge.reset();
+      final send = _mockAndroidLaunches();
+      await tester.pumpWidget(NetPilotApp(
+          bridge: testNetPilotBridge(),
+          androidLaunchHandoffs: androidLaunchHandoffs()));
+      await tester.pumpAndSettle();
+      final context = tester.element(find.byType(HomeShell));
+      context.setAppLanguage(language);
+      await tester.pumpAndSettle();
+      final zh = language == AppLanguage.zh;
+      for (final (event, expected) in [
+        (
+          {
+            'kind': 'subscription',
+            'url': 'http://example.com/profile.yaml',
+            'name': null
+          },
+          zh ? '请打开 HTTPS 订阅链接。' : 'Open an HTTPS subscription link.'
+        ),
+        (
+          {'kind': 'error', 'code': 'invalidFile'},
+          zh
+              ? '仅支持 .yaml 或 .yml 配置文件。'
+              : 'Only .yaml or .yml profile files are supported.'
+        ),
+        (
+          {'kind': 'error', 'code': 'invalidYaml'},
+          AppStrings(language).profileFileSourceInvalid
+        ),
+        (
+          {'kind': 'error', 'code': 'fileUnreadable'},
+          zh ? '无法读取所选文件。' : 'Could not read the selected file.'
+        ),
+      ]) {
+        await send(event);
+        await _frame(tester);
+        expect(find.textContaining(expected), findsOneWidget);
+        expect(find.byKey(const Key('subscription-import-url')), findsNothing);
+        ScaffoldMessenger.of(context).removeCurrentSnackBar();
+        await tester.pumpAndSettle();
+      }
+    });
+  }
+
   testWidgets(
       'shortcuts, subscription and shared YAML appear during recovery; only explicit confirmation can write',
       (tester) async {
@@ -963,6 +1012,9 @@ void main() {
   testWidgets(
       'shared Android YAML stays unsaved until the existing confirmation',
       (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(814, 898);
+    addTearDown(tester.view.reset);
     MockBridge.reset();
     final bridge = _LaunchBridge();
     final send = _mockAndroidLaunches();
@@ -977,6 +1029,10 @@ void main() {
     final preview = find.byType(ImportProfilePreviewDialog);
     await send(event);
     await tester.pumpAndSettle();
+    final name =
+        find.bySemanticsIdentifier(importProfilePreviewNameSemanticsIdentifier);
+    expect(tester.getSize(name).height, greaterThanOrEqualTo(48.0));
+    expect(tester.getSemantics(name).rect.height, greaterThanOrEqualTo(48.0));
     expect(
         tester.widget<ImportProfilePreviewDialog>(preview).profile.sourceName,
         'shared.yml');
@@ -1432,21 +1488,37 @@ void main() {
   testWidgets(
       'invalid subscription URL and failed download never stage a create',
       (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(814, 898);
+    addTearDown(tester.view.reset);
     final h = _Harness();
     await h.mount(tester, creationSource: ProfileCreationSource.subscription);
+    for (final key in ['subscription-import-url', 'subscription-import-name']) {
+      final field = find.byKey(Key(key));
+      expect(tester.getSize(field).height, greaterThanOrEqualTo(48.0));
+      expect(
+          tester.getSemantics(field).rect.height, greaterThanOrEqualTo(48.0));
+    }
     await tester.enterText(find.byKey(const Key('subscription-import-url')),
         'http://example.com/feed');
     await h.reveal(
         tester, find.byKey(const Key('subscription-import-download')));
-    await tester.tap(find.byKey(const Key('subscription-import-download')));
-    await _frame(tester);
+    expect(
+        tester
+            .widget<FilledButton>(
+                find.byKey(const Key('subscription-import-download')))
+            .onPressed,
+        isNull);
     expect(h.client.downloads, isEmpty);
     final waiting = Completer<ProfileContentLeaseView>();
     h.client.subscriptionContent = waiting.future;
     await tester.enterText(find.byKey(const Key('subscription-import-url')),
         'https://example.com/feed');
+    await h.reveal(
+        tester, find.byKey(const Key('subscription-import-download')));
     await tester.tap(find.byKey(const Key('subscription-import-download')));
     await _frame(tester);
+    expect(h.client.downloads, hasLength(1));
     waiting.completeError(StateError('network unavailable'));
     await _frame(tester);
     expect(h.client.previews, isEmpty);

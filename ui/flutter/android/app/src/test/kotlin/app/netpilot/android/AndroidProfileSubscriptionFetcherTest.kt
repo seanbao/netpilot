@@ -109,13 +109,14 @@ class AndroidProfileSubscriptionFetcherTest {
         val uploader = Upload()
         val directory = Files.createTempDirectory("subscription-test").toFile()
         AndroidProfileSubscriptionFetcher(directory, { network }, uploader, versionName = "2.4.1").use { fetcher ->
-            val request = request("https://example.com/feed?token=fixture")
+            val request = request("HTTPS://example.com/feed?token=fixture")
             val response = fetcher.fetch(request)
             assertEquals(request.expectedUrlSha256, response.sourceUrlSha256)
             assertEquals(subscriptionSHA256(body), response.lease.descriptor.contentSha256)
         }
         assertArrayEquals(body, uploader.body)
         assertEquals(listOf("example.com"), resolved)
+        assertEquals("https", opened.single().url.scheme)
         assertEquals("example.com", opened.single().url.host)
         assertEquals("/feed", opened.single().url.encodedPath)
         assertEquals("token=fixture", opened.single().url.encodedQuery)

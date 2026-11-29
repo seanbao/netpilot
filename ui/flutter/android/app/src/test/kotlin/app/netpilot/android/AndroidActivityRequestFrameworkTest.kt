@@ -913,11 +913,9 @@ class AndroidActivityRequestFrameworkTest {
                 AndroidActivityDiagnosticsExportManifest.MEDIA_TYPE_UTF8_TEXT,
             ),
         )
-        for (name in listOf("profile.yaml", "profile.YML")) {
-            assertEquals("application/x-yaml", AndroidDiagnosticsExportIntentCodec.platformMediaType(
-                AndroidActivityDiagnosticsExportManifest.MEDIA_TYPE_UTF8_TEXT, name) { true })
+        for (name in listOf("profile.yaml", "profile.YML", "work.profile.YaMl")) {
             assertEquals("application/octet-stream", AndroidDiagnosticsExportIntentCodec.platformMediaType(
-                AndroidActivityDiagnosticsExportManifest.MEDIA_TYPE_UTF8_TEXT, name) { false })
+                AndroidActivityDiagnosticsExportManifest.MEDIA_TYPE_UTF8_TEXT, name))
         }
         listOf("", "text/plain", "text/html", "image/png", "text/plain; charset=UTF-8")
             .forEach { mediaType ->

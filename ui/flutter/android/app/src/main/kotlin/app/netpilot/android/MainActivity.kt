@@ -2,10 +2,11 @@ package app.netpilot.android
 
 import android.app.Activity
 import android.content.Intent
+import android.content.res.Configuration
 import android.os.Build
 import android.os.Bundle
 import android.view.MotionEvent
-import android.view.WindowInsetsController
+import androidx.core.view.WindowCompat
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import java.util.concurrent.CountDownLatch
@@ -14,14 +15,12 @@ import java.util.concurrent.TimeUnit
 private const val LAUNCH_HANDOFF_KEY = "netpilot.launchHandoffInbox"
 
 internal inline fun configureAndroidLightBars(
-    sdk: Int, disableNavigationContrast: () -> Unit, setLightAppearance: (Int, Int) -> Unit,
+    sdk: Int, disableNavigationContrast: () -> Unit, setStatusLight: () -> Unit, setNavigationLight: () -> Unit,
 ) {
     if (sdk >= Build.VERSION_CODES.Q) disableNavigationContrast()
-    if (sdk >= Build.VERSION_CODES.R) {
-        val lightBars = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or
-            WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
-        setLightAppearance(lightBars, lightBars)
-    }
+    setStatusLight()
+    // Earlier resource variants use a dark navigation background.
+    if (sdk >= Build.VERSION_CODES.O_MR1) setNavigationLight()
 }
 
 class MainActivity : FlutterActivity() {
@@ -87,9 +86,23 @@ class MainActivity : FlutterActivity() {
         if (isHandoff) launchHandoffs.receive(intent, applicationContext.contentResolver)
     }
 
-    private fun applyLightBars() = configureAndroidLightBars(Build.VERSION.SDK_INT,
-        { window.isNavigationBarContrastEnforced = false },
-        { appearance, mask -> window.insetsController?.setSystemBarsAppearance(appearance, mask) })
+    private fun applyLightBars() {
+        val controller = WindowCompat.getInsetsController(window, window.decorView)
+        configureAndroidLightBars(Build.VERSION.SDK_INT,
+            { window.isNavigationBarContrastEnforced = false },
+            { controller.isAppearanceLightStatusBars = true },
+            { controller.isAppearanceLightNavigationBars = true })
+    }
+
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) applyLightBars()
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        applyLightBars()
+    }
 
     override fun onPostResume() {
         super.onPostResume()
@@ -133,6 +146,7 @@ class MainActivity : FlutterActivity() {
     override fun onFlutterUiDisplayed() {
         super.onFlutterUiDisplayed()
         firstFlutterUi.countDown()
+        composition.onFlutterUiDisplayed()
     }
 
     /** Connected-test readiness boundary; it never blocks the Android or Flutter main thread. */

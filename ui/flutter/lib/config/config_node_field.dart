@@ -366,6 +366,7 @@ class _ConfiguredNodePoint extends StatelessWidget {
     final colors = theme.colorScheme;
     final tag = protocol.trim().toUpperCase();
     return Semantics(
+      container: true,
       button: true,
       label: name,
       onTap: onTap,
