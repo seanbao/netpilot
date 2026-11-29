@@ -108,6 +108,10 @@ String? _routeReason(BuildContext context, HomeNetworkConnection line) =>
           'NetPilot chose this path after comparing transfer records for this destination.'),
       RuntimeRouteChangeReason.trial => targetText(context, '这次连接使用了获准试用的线路。',
           'This connection used an approved trial path.'),
+      RuntimeRouteChangeReason.unknown
+          when line.observation.routeDecision!.grantSha256.isNotEmpty =>
+        targetText(context, 'NetPilot 按这条连接的换线授权选择了当前线路。',
+            'NetPilot selected this path under the routing permission for this connection.'),
       _ => null,
     };
 

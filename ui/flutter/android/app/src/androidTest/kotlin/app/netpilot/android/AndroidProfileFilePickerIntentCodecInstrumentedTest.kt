@@ -2,6 +2,7 @@ package app.netpilot.android
 
 import android.content.Intent
 import android.os.Build
+import android.webkit.MimeTypeMap
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import java.io.ByteArrayInputStream
@@ -21,7 +22,8 @@ class AndroidProfileFilePickerIntentCodecInstrumentedTest {
             )
             assertEquals(Intent.ACTION_CREATE_DOCUMENT, intent.action)
             assertEquals(setOf(Intent.CATEGORY_OPENABLE), intent.categories)
-            assertEquals("application/octet-stream", intent.type)
+            assertEquals("*/*", intent.type)
+            assertTrue(MimeTypeMap.getSingleton().getExtensionFromMimeType(intent.type).isNullOrEmpty())
             assertEquals(name, intent.getStringExtra(Intent.EXTRA_TITLE))
         }
     }

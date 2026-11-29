@@ -16,9 +16,25 @@ import (
 // an original-group member: only the normal public OtherGroups review names
 // it, and the native executor keeps that group's actual selected edge.
 func TestScopedEnhancementAuthorizedOtherGroupRealTCPColdThenHot(t *testing.T) {
+	testScopedOtherGroupColdThenHot(t, nil)
+}
+
+func TestScopedSOCKSConnectRefusalLearnsFallbackAfterOneCompletedRequest(t *testing.T) {
+	original := newScopedSOCKSFixture(t)
+	original.refuseTCP.Store(true)
+	testScopedOtherGroupColdThenHot(t, original)
+}
+
+func testScopedOtherGroupColdThenHot(t *testing.T, originalPeer *scopedSOCKSFixture) {
+	t.Helper()
 	drainScopedTCPQueueForTest()
 	socks := newScopedSOCKSFixture(t)
-	yaml := scopedSOCKSYAML(t, socks)
+	var yaml string
+	if originalPeer == nil {
+		yaml = scopedSOCKSYAML(t, socks)
+	} else {
+		yaml = scopedSOCKSYAMLForPrimary(socks, originalPeer.listener.Addr())
+	}
 	yaml = strings.Replace(yaml, "{name: Review, type: select, proxies: [Inner, healthy-alt, DIRECT]}",
 		"{name: Review, type: select, proxies: [Inner]}\n  - {name: Other, type: select, proxies: [healthy-alt, local-proxy]}", 1)
 	f := newEnhancementGrantNativeFixtureWithYAML(t, yaml, map[string]string{"Other": "healthy-alt"})
@@ -87,6 +103,9 @@ func TestScopedEnhancementAuthorizedOtherGroupRealTCPColdThenHot(t *testing.T) {
 			t.Fatal("cross-root execution replaced actual original rule/target")
 		}
 		if facts.Kind == "adapter_error" {
+			if originalPeer != nil && (facts.ErrorKind != "proxy_connect_rejected" || originalPeer.tcpConnects.Load() != 1) {
+				t.Fatal("cold request did not record the peer's SOCKS5 CONNECT refusal")
+			}
 			original = facts.CandidateIdentity
 		}
 		if facts.Kind == "transport_closed" && facts.UploadBytes > 0 && facts.DownloadBytes >= uint64(len(body)) {
@@ -102,6 +121,9 @@ func TestScopedEnhancementAuthorizedOtherGroupRealTCPColdThenHot(t *testing.T) {
 	body, metadata, err = scopedTCPExchange(t, "scope.example")
 	if err != nil || sha256.Sum256(body) != sha256.Sum256(socks.body) || socks.tcpConnects.Load() != 2 {
 		t.Fatal("actual cross-root hot full body", err)
+	}
+	if originalPeer != nil && originalPeer.tcpConnects.Load() != 1 {
+		t.Fatal("warm request returned to the rejecting SOCKS5 peer")
 	}
 	if metadata.RouteSource != "netpilot" || metadata.RouteGrantSHA256 != grant.Binding().RecordSHA256 {
 		t.Fatal("warm cross-root selection lost the executed grant", metadata.RouteSource)

@@ -38,6 +38,7 @@ type scopedSOCKSFixture struct {
 	origin                                     *httptest.Server
 	body                                       []byte
 	tcpConnects, udpAssociations, udpDatagrams atomic.Int64
+	refuseTCP                                  atomic.Bool
 	httpRequests                               atomic.Int64
 	mu                                         sync.Mutex
 	connections                                map[net.Conn]bool
@@ -169,6 +170,11 @@ func (s *scopedSOCKSFixture) serve(c net.Conn) {
 		if addr.String() != "scope.example:80" && addr.String() != "198.51.100.10:80" && !allowed {
 			return
 		}
+		if s.refuseTCP.Load() {
+			s.tcpConnects.Add(1)
+			_, _ = c.Write([]byte{5, byte(socks5.ErrConnectionRefused), 0, socks5.AtypIPv4, 0, 0, 0, 0, 0, 0})
+			return
+		}
 		upstream, err := net.DialTimeout("tcp", s.origin.Listener.Addr().String(), time.Second)
 		if err != nil {
 			return
@@ -242,8 +248,12 @@ func scopedSOCKSYAML(t *testing.T, s *scopedSOCKSFixture) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, brokenPort, _ := net.SplitHostPort(broken.Addr().String())
 	_ = broken.Close()
+	return scopedSOCKSYAMLForPrimary(s, broken.Addr())
+}
+
+func scopedSOCKSYAMLForPrimary(s *scopedSOCKSFixture, primary net.Addr) string {
+	_, primaryPort, _ := net.SplitHostPort(primary.String())
 	_, healthyPort, _ := net.SplitHostPort(s.listener.Addr().String())
 	return fmt.Sprintf(`mode: rule
 proxies:
@@ -256,7 +266,7 @@ rules:
   - DOMAIN,direct.example,DIRECT
   - DOMAIN,blocked.example,REJECT
   - MATCH,Review
-`, brokenPort, healthyPort)
+`, primaryPort, healthyPort)
 }
 
 func scopedSocketFixture(t *testing.T) (enhancementGrantNativeFixture, *scopedSOCKSFixture, ScopedEnhancementPlanningContext) {

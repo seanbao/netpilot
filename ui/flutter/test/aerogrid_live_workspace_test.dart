@@ -1404,12 +1404,13 @@ void main() {
             ),
           ));
           await tester.pumpAndSettle();
-          for (final id in [
-            'home-import-setup-policy',
-            'home-import-setup-app-scope'
+          for (final (id, minHeight) in [
+            ('home-import-setup-policy', 49.0),
+            ('home-import-setup-app-scope', 48.0)
           ]) {
             final entry = find.byKey(Key(id));
-            expect(tester.getSize(entry).height, greaterThanOrEqualTo(48.0));
+            expect(
+                tester.getSize(entry).height, greaterThanOrEqualTo(minHeight));
             expect(entry.hitTestable(), findsOneWidget);
             await tester.ensureVisible(entry);
             await tester.tap(entry);

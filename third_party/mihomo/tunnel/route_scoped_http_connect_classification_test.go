@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	C "github.com/metacubex/mihomo/constant"
+	"github.com/metacubex/mihomo/transport/socks5"
 )
 
 func TestScopedTCPErrorKindRequiresTypedCONNECTAndKeepsCancellationUnknown(t *testing.T) {
@@ -39,5 +40,20 @@ func TestScopedTCPErrorKindRequiresTypedCONNECTAndKeepsCancellationUnknown(t *te
 	}
 	if got := routeScopedTCPErrorKind(nil, false); got != "" {
 		t.Fatal("success invented error", got)
+	}
+}
+
+func TestScopedTCPSocksReplyRequiresAnActualRefusal(t *testing.T) {
+	refused := fmt.Errorf("adapter: %w", socks5.ErrConnectionRefused)
+	if got := routeScopedTCPErrorKind(refused, false); got != "proxy_connect_rejected" {
+		t.Fatalf("SOCKS5 refusal reported %q", got)
+	}
+	for _, err := range []error{
+		errors.New(refused.Error()), socks5.ErrConnectionNotAllowed, socks5.ErrAuth,
+		errors.Join(context.Canceled, refused), errors.Join(context.DeadlineExceeded, refused),
+	} {
+		if got := routeScopedTCPErrorKind(err, false); got != "dial_error" {
+			t.Errorf("%v reported %q", err, got)
+		}
 	}
 }

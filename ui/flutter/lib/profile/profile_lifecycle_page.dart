@@ -1620,8 +1620,7 @@ class _ProfileLifecyclePageState extends State<ProfileLifecyclePage>
           minLines: 1,
           maxLines: 4,
           decoration: InputDecoration(
-              constraints:
-                  const BoxConstraints(minHeight: kMinInteractiveDimension),
+              constraints: const BoxConstraints(minHeight: 49),
               counterText: '',
               errorText: input.isNotEmpty && !validUrl
                   ? _t('请输入有效的 HTTPS 订阅地址。',
@@ -1688,8 +1687,7 @@ class _ProfileLifecyclePageState extends State<ProfileLifecyclePage>
           enabled: !blocked,
           textInputAction: TextInputAction.done,
           decoration: InputDecoration(
-              constraints:
-                  const BoxConstraints(minHeight: kMinInteractiveDimension),
+              constraints: const BoxConstraints(minHeight: 49),
               labelText: _t('配置名称（可选）', 'Profile name (optional)')),
         ),
         _TrustedLanSubscriptionChoice(

@@ -858,13 +858,13 @@ class _BeforeConnectSettingsState extends State<_BeforeConnectSettings> {
   Widget build(BuildContext context) {
     final t = context.t;
     final theme = Theme.of(context);
-    Widget row(Key key, String label, String action, VoidCallback open) =>
+    Widget row(Key key, String label, String action, VoidCallback open,
+            {double minHeight = kMinInteractiveDimension}) =>
         InkWell(
             key: key,
             onTap: open,
             child: Container(
-                constraints:
-                    const BoxConstraints(minHeight: kMinInteractiveDimension),
+                constraints: BoxConstraints(minHeight: minHeight),
                 padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
                 child: Row(children: [
                   Expanded(
@@ -891,7 +891,8 @@ class _BeforeConnectSettingsState extends State<_BeforeConnectSettings> {
                 const Key('home-import-setup-policy'),
                 '${t.rankingPreference} · ${widget.policyLabel}',
                 t.isZh ? '更改' : 'Change',
-                widget.onPolicy),
+                widget.onPolicy,
+                minHeight: 49),
             if (widget.onAppScope != null)
               FutureBuilder<AppVpnScopeView>(
                 future: _scope,

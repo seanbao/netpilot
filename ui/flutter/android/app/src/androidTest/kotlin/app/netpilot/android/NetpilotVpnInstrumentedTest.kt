@@ -202,7 +202,9 @@ class NetpilotVpnInstrumentedTest {
         val profileID = CoreControlV1ConnectedTestClient(context)
             .saveProfile("instrumented-runtime-apply", runtimeApplyConfig)
             .profileId
-        val sourceStateVersion = TypedRuntimeTestClient(context).runtimeStateVersion(profileID)
+        val runtime = TypedRuntimeTestClient(context)
+        val before = runtime.runtimeConfig(profileID)
+        val sourceStateVersion = runtime.stateVersion(before)
 
         assertEquals(
             "VPN permission must be granted before the runtime-apply contract runs",
@@ -219,30 +221,51 @@ class NetpilotVpnInstrumentedTest {
                 activeSourceStateVersion.covers(sourceStateVersion),
             )
 
-            val mutation = client.upsertRuntimePolicy(
-                profileID,
-                RuntimePolicyCommand.newBuilder()
-                    .setEnabled(true)
-                    .addCandidatePaths(PathRef.newBuilder().setType(PathType.PATH_TYPE_DIRECT))
-                    .setStrategy(RuntimeStrategy.RUNTIME_STRATEGY_MANUAL_ORDER)
-                    .setLogLevel(RuntimeLogLevel.RUNTIME_LOG_LEVEL_INFO)
-                    .setCacheTtlSeconds(604_800)
-                    .setSuspectThreshold(2)
-                    .setProbeTimeoutMs(5_000)
-                    .setProbeExpected("auto")
-                    .setBandwidthBytes(524_288)
-                    .build(),
-            )
-            waitForRuntimeApply(
+            val nextStrategy = if (before.runtimePolicy.strategy == RuntimeStrategy.RUNTIME_STRATEGY_MANUAL_ORDER) {
+                RuntimeStrategy.RUNTIME_STRATEGY_BALANCED
+            } else {
+                RuntimeStrategy.RUNTIME_STRATEGY_MANUAL_ORDER
+            }
+            val policy = RuntimePolicyCommand.newBuilder()
+                .setEnabled(true)
+                .addCandidatePaths(PathRef.newBuilder().setType(PathType.PATH_TYPE_DIRECT))
+                .setStrategy(nextStrategy)
+                .setLogLevel(RuntimeLogLevel.RUNTIME_LOG_LEVEL_INFO)
+                .setCacheTtlSeconds(604_800)
+                .setSuspectThreshold(2)
+                .setProbeTimeoutMs(5_000)
+                .setProbeExpected("auto")
+                .setBandwidthBytes(524_288)
+                .build()
+            fun commitPolicy(dynamicRules: Boolean): AndroidCoreStateVersion {
+                val receipt = client.upsertRuntimePolicy(profileID, policy, dynamicRules).mutation
+                return canonicalCoreStateVersion(
+                    present = receipt.hasStateVersion(),
+                    version = receipt.stateVersion,
+                    field = "upsert_runtime_policy.mutation.state_version",
+                )
+            }
+
+            // A ranking-only edit installs a new plan on the same native owner.
+            val artifact = running.lifecycle.artifactApply.appliedArtifact
+            val planReceipt = commitPolicy(artifact.smartRouting)
+            val after = runtime.runtimeConfig(profileID)
+            assertTrue(runtime.stateVersion(after).covers(planReceipt))
+            val planHash = after.adaptiveRoutingPolicy.canonicalPolicySha256
+            assertTrue(planHash.isNotEmpty() && planHash != before.adaptiveRoutingPolicy.canonicalPolicySha256)
+            val refreshed = waitForDurableVpnRunning(client, profileID, planHash)
+            assertEquals(running.lifecycle.session.session, refreshed.lifecycle.session.session)
+            assertEquals(artifact, refreshed.lifecycle.artifactApply.appliedArtifact)
+
+            // A change to the executable routing mode must also advance the artifact receipt.
+            val desiredSmartRouting = !artifact.smartRouting
+            val applied = waitForRuntimeApply(
                 client = client,
                 profileID = profileID,
-                sourceStateVersion = activeSourceStateVersion,
-                receiptStateVersion = canonicalCoreStateVersion(
-                    present = mutation.mutation.hasStateVersion(),
-                    version = mutation.mutation.stateVersion,
-                    field = "upsert_runtime_policy.mutation.state_version",
-                ),
+                sourceStateVersion = planReceipt,
+                receiptStateVersion = commitPolicy(desiredSmartRouting),
             )
+            assertEquals(desiredSmartRouting, applied.lifecycle.artifactApply.appliedArtifact.smartRouting)
         } catch (failure: Throwable) {
             primaryFailure = failure
             throw failure
@@ -505,6 +528,7 @@ class NetpilotVpnInstrumentedTest {
     private fun waitForDurableVpnRunning(
         client: ProductionControlV1ConnectedTestClient,
         profileID: String,
+        expectedPlanHash: String? = null,
     ): app.netpilot.contract.v1.TunnelStatusResponse {
         val deadline = SystemClock.elapsedRealtime() + RUNTIME_APPLY_TIMEOUT_MS
         var lastStatus = client.tunnelStatus()
@@ -521,7 +545,10 @@ class NetpilotVpnInstrumentedTest {
                 lastStatus.runtime.hasMonitor() &&
                 lastStatus.runtime.monitor.connectionState ==
                 RuntimeMonitorConnectionState.RUNTIME_MONITOR_CONNECTION_STATE_CONNECTED &&
-                optionalAppliedStateVersion(lastStatus) != null
+                optionalAppliedStateVersion(lastStatus) != null &&
+                (expectedPlanHash == null || lastStatus.runtime.monitor.adaptiveRoutePlan.let {
+                    it.installed && it.profileId == profileID && it.canonicalPolicySha256 == expectedPlanHash
+                })
             ) {
                 return lastStatus
             }
@@ -596,7 +623,7 @@ class NetpilotVpnInstrumentedTest {
         profileID: String,
         sourceStateVersion: AndroidCoreStateVersion,
         receiptStateVersion: AndroidCoreStateVersion,
-    ) {
+    ): app.netpilot.contract.v1.TunnelStatusResponse {
         assertTrue(
             "mutation receipt $receiptStateVersion does not cover tunnel source $sourceStateVersion",
             receiptStateVersion.covers(sourceStateVersion),
@@ -624,7 +651,7 @@ class NetpilotVpnInstrumentedTest {
                 targetStateVersion == appliedStateVersion &&
                 appliedStateVersion.covers(receiptStateVersion)
             ) {
-                return
+                return lastStatus
             }
             if (SystemClock.elapsedRealtime() >= deadline) {
                 break

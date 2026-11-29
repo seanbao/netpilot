@@ -12,6 +12,7 @@ import (
 
 	N "github.com/metacubex/mihomo/common/net"
 	C "github.com/metacubex/mihomo/constant"
+	"github.com/metacubex/mihomo/transport/socks5"
 	"github.com/metacubex/sing/common"
 	"github.com/metacubex/sing/common/buf"
 	"github.com/metacubex/sing/common/network"
@@ -560,6 +561,11 @@ func routeScopedTCPErrorKind(err error, trial bool) string {
 	}
 	if cause == "connection_refused" || cause == "proxy_connect_rejected" {
 		return cause
+	}
+	// This observer is attached to a TCP dial. A well-formed SOCKS5 CONNECT
+	// refusal is evidence about this candidate and target, just like HTTP 502.
+	if cause == "other" && errors.Is(err, socks5.ErrConnectionRefused) {
+		return "proxy_connect_rejected"
 	}
 	return "dial_error"
 }

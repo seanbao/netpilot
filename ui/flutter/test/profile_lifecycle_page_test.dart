@@ -1495,9 +1495,9 @@ void main() {
     await h.mount(tester, creationSource: ProfileCreationSource.subscription);
     for (final key in ['subscription-import-url', 'subscription-import-name']) {
       final field = find.byKey(Key(key));
-      expect(tester.getSize(field).height, greaterThanOrEqualTo(48.0));
+      expect(tester.getSize(field).height, greaterThanOrEqualTo(49.0));
       expect(
-          tester.getSemantics(field).rect.height, greaterThanOrEqualTo(48.0));
+          tester.getSemantics(field).rect.height, greaterThanOrEqualTo(49.0));
     }
     await tester.enterText(find.byKey(const Key('subscription-import-url')),
         'http://example.com/feed');

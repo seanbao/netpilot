@@ -914,7 +914,7 @@ class AndroidActivityRequestFrameworkTest {
             ),
         )
         for (name in listOf("profile.yaml", "profile.YML", "work.profile.YaMl")) {
-            assertEquals("application/octet-stream", AndroidDiagnosticsExportIntentCodec.platformMediaType(
+            assertEquals("*/*", AndroidDiagnosticsExportIntentCodec.platformMediaType(
                 AndroidActivityDiagnosticsExportManifest.MEDIA_TYPE_UTF8_TEXT, name))
         }
         listOf("", "text/plain", "text/html", "image/png", "text/plain; charset=UTF-8")

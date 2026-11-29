@@ -1445,6 +1445,10 @@ void main() {
     final detail = find.byType(HomeLineDetails);
     expect(inside(detail, 'NetPilot rerouted'), findsOneWidget);
     expect(inside(detail, 'First-packet fallback'), findsOneWidget);
+    expect(
+        inside(detail,
+            'The first path could not connect. This connection used a backup.'),
+        findsOneWidget);
     expect(inside(detail, 'Routing source unconfirmed'), findsNothing);
     Navigator.of(tester.element(_sheet)).pop();
     await tester.pumpAndSettle();
@@ -1481,6 +1485,17 @@ void main() {
     expect(inside(_sheet, 'Verified reroutes this session: 2'), findsOneWidget);
     expect(inside(_sheet, 'Granted reroute'), findsOneWidget);
     expect(inside(_sheet, 'Speed learning'), findsNothing);
+    Navigator.of(tester.element(_sheet)).pop();
+    await tester.pumpAndSettle();
+    final warm = _row('warm.example:443');
+    await tester.ensureVisible(warm);
+    await tester.tap(warm);
+    await tester.pumpAndSettle();
+    expect(
+        inside(detail,
+            'NetPilot selected this path under the routing permission for this connection.'),
+        findsOneWidget);
+    expect(inside(detail, 'First-packet fallback'), findsNothing);
     await tester.pumpWidget(const SizedBox.shrink());
   });
 

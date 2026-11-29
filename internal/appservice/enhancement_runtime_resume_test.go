@@ -21,6 +21,13 @@ func enhancementResumeAdmit(t *testing.T, svc *Service, profile string, old *enh
 
 func enhancementResumeAdmitOwner(t *testing.T, svc *Service, profile string, old *enhancementExecutionTestReader, now time.Time, owner string) *enhancementExecutionTestReader {
 	t.Helper()
+	config := runtimeConfigForMutationTest(t, svc, profile)
+	artifact := prepareTunnelArtifactForTest(t, svc, profile, config.StateVersion)
+	return enhancementResumeAdmitArtifact(t, svc, config, old, now, owner, artifact)
+}
+
+func enhancementResumeAdmitArtifact(t *testing.T, svc *Service, config *model.RuntimeConfig, old *enhancementExecutionTestReader, now time.Time, owner string, artifact *model.PrepareTunnelArtifactResult) *enhancementExecutionTestReader {
+	t.Helper()
 	capture := old.capture
 	capture.CaptureID = strings.Repeat("7", 32)
 	capture.Publication.OwnerEpoch = owner
@@ -33,11 +40,9 @@ func enhancementResumeAdmitOwner(t *testing.T, svc *Service, profile string, old
 	}
 	reader := &enhancementExecutionTestReader{enhancementRuntimeTestReader: &enhancementRuntimeTestReader{enhancementReviewTestReader: &enhancementReviewTestReader{
 		runtimeCatalogTestReader: &runtimeCatalogTestReader{capture: capture, valid: true}, graph: graph, graphValid: true}}}
-	config := runtimeConfigForMutationTest(t, svc, profile)
-	artifact := prepareTunnelArtifactForTest(t, svc, profile, config.StateVersion)
 	reader.capture.Publication.ArtifactSHA256 = "sha256:" + artifact.ConfigHash
 	reader.graph.Publication = reader.capture.Publication
-	_, err := svc.AdmitRuntimeRouteCatalog(t.Context(), RuntimeCatalogAdmissionRequest{ProfileID: profile,
+	_, err := svc.AdmitRuntimeRouteCatalog(t.Context(), RuntimeCatalogAdmissionRequest{ProfileID: config.ProfileID,
 		ExpectedStateVersion: config.StateVersion, ExpectedConfigurationRevision: config.ConfigurationRevision,
 		ExpectedOwnerEpoch: reader.capture.Publication.OwnerEpoch, ExpectedArtifactSHA256: reader.capture.Publication.ArtifactSHA256,
 		NowUnixMS: now.UnixMilli()}, reader)
@@ -45,6 +50,37 @@ func enhancementResumeAdmitOwner(t *testing.T, svc *Service, profile string, old
 		t.Fatal("new trusted native publication admission", err)
 	}
 	return reader
+}
+
+func TestRestartedGrantBindsToNewOwnersExecutableArtifact(t *testing.T) {
+	svc, q, old, now := enhancementResumeReopen(t)
+	grants := cloneEnhancementGrants(svc.stateStore().state.EnhancementGrants)
+	config := runtimeConfigForMutationTest(t, svc, q.ProfileID)
+	request := model.PrepareTunnelArtifactRequest{
+		ProfileID: q.ProfileID, MinimumStateVersion: config.StateVersion,
+		Target: model.TunnelArtifactTargetMihomo, HostExecutionCapability: testTunnelArtifactHostExecutionCapability(),
+		ClashAPI: &model.ClashAPI{Enabled: true, ExternalController: "127.0.0.1:19090", Secret: "restarted-session"},
+	}
+	if svc.stateStore().state.RoutingPolicyAuthority.MigrationState == model.RoutingPolicyMigrationAdopted {
+		request.ExpectedPolicySHA256 = config.RoutingPolicy.PolicySHA256
+	} else {
+		request.SmartRouting = legacySmartRoutingForTunnelArtifactTest()
+	}
+	artifact, err := svc.PrepareTunnelArtifact(t.Context(), request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	owner := "rm1:" + strings.Repeat("8", 32) + ":2"
+	native := enhancementResumeAdmitArtifact(t, svc, config, old, now, owner, artifact)
+	if native.capture.Publication.OwnerEpoch == old.capture.Publication.OwnerEpoch ||
+		native.capture.Publication.ArtifactSHA256 == old.capture.Publication.ArtifactSHA256 {
+		t.Fatal("restarted publication must have a new owner and executable hash")
+	}
+	leases := enhancementCollectionPrepare(t, svc, q.ProfileID, func() time.Time { return now }).Leases()
+	if len(leases) != 1 || !leases[0].Current() || leases[0].Binding().Publication != native.capture.Publication ||
+		leases[0].Binding().RecordID != grants.Slots[0].Record.ID || !reflect.DeepEqual(grants, svc.stateStore().state.EnhancementGrants) {
+		t.Fatal("the restarted owner did not bind the original permission to its own executable")
+	}
 }
 
 func enhancementResumeReopen(t *testing.T) (*Service, EnhancementGroupGrantReviewRequest, *enhancementExecutionTestReader, time.Time) {

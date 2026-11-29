@@ -91,3 +91,28 @@ func TestObservedRouteSourceDescribesReturnedConnections(t *testing.T) {
 		})
 	}
 }
+
+func TestObservedRouteTLSFallbackRequiresSequentialBackupWinner(t *testing.T) {
+	for _, test := range []struct {
+		name, winner, actor string
+		hedged              bool
+		wantReason          string
+	}{
+		{"sequential backup", "backup", "backup", false, "fallback"},
+		{"overlapping backup", "backup", "backup", true, ""},
+		{"primary selected", "first", "first", false, ""},
+		{"different actor", "backup", "first", false, ""},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			actor := &routeScopedProxy{
+				execution:    &RouteScopedExecution{candidateRoot: observedRouteProxy{name: "DIRECT"}, candidateIdentity: test.actor},
+				helloReceipt: &RouteScopedTLSHelloReceipt{ids: [2]string{"first", "backup"}, winner: test.winner, hedged: test.hedged},
+			}
+			metadata := C.Metadata{RouteResolutionMode: Rule.String(), RouteResolutionKind: string(RouteResolutionConcreteRule), RouteOriginalAdapter: "Gateway"}
+			recordObservedRouteSource(&metadata, C.Chain{"DIRECT"}, actor, false)
+			if metadata.RouteSource != "netpilot" || metadata.RouteChangeReason != test.wantReason {
+				t.Fatalf("route source %q, reason %q, want netpilot and %q", metadata.RouteSource, metadata.RouteChangeReason, test.wantReason)
+			}
+		})
+	}
+}

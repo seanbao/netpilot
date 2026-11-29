@@ -41,8 +41,13 @@ func recordObservedRouteSource(metadata *C.Metadata, chain C.Chain, scoped *rout
 		}
 		if metadata.RouteSource == "netpilot" {
 			metadata.RouteGrantSHA256 = scoped.execution.facts.RecordSHA256
+			// TLS selection bypasses the serial dial loop. Its second actor can
+			// start without overlap only after the primary transport failed.
+			hello := scoped.helloReceipt
+			tlsFallback := hello != nil && !hello.hedged && hello.winner == hello.ids[1] &&
+				hello.winner == scoped.execution.candidateIdentity
 			switch {
-			case scopedFallback || scoped.attemptLane == "ordered_prebusiness_fallback":
+			case scopedFallback || scoped.attemptLane == "ordered_prebusiness_fallback" || tlsFallback:
 				metadata.RouteChangeReason = "fallback"
 			case scoped.attemptLane == "trial_candidate":
 				metadata.RouteChangeReason = "trial"

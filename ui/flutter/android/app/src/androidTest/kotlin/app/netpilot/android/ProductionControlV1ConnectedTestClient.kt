@@ -263,7 +263,10 @@ internal class ProductionControlV1ConnectedTestClient(context: Context) {
     fun upsertRuntimePolicy(
         profileID: String,
         policy: RuntimePolicyCommand,
-    ): RuntimeMutationResponse = upsertCustomRoutingPolicy(profileID, TypedRuntimeTestClient(applicationContext).customPolicy(profileID, policy))
+        dynamicRules: Boolean,
+    ): RuntimeMutationResponse = upsertCustomRoutingPolicy(
+        profileID, TypedRuntimeTestClient(applicationContext).customPolicy(profileID, policy, dynamicRules),
+    )
 
     fun selectBuiltInRoutingPolicy(
         profileID: String,

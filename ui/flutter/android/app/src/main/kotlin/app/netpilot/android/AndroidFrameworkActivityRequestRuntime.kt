@@ -37,10 +37,10 @@ internal object AndroidDiagnosticsExportIntentCodec {
         ) {
             "diagnostics export manifest media type is unsupported"
         }
-        // EXTRA_TITLE already carries the YAML suffix. The default document MIME has no
-        // implied extension, so the picker can keep the whole editable filename verbatim.
+        // The title carries the editable YAML suffix. A wildcard has no preferred
+        // extension for DocumentsUI to append when the user saves or renames it.
         return when (fileName.substringAfterLast('.', "").lowercase()) {
-            "yaml", "yml" -> "application/octet-stream"
+            "yaml", "yml" -> "*/*"
             else -> TEXT_PLAIN_MEDIA_TYPE
         }
     }

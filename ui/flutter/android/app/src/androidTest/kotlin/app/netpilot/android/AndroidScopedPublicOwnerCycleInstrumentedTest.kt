@@ -707,7 +707,9 @@ class AndroidScopedPublicOwnerCycleInstrumentedTest {
                     resumed.config.configurationRevision == n1.config.configurationRevision && resumed.rule == n1.rule)
                 check(grants.readGrants(fixture).slotsList.single() == a1.slot)
                 val rebound = shared.awaitGrantInstalled(host, resumed.network, resumed.source)
-                check(rebound.ownerEpoch != a1.status.ownerEpoch && rebound.loadedArtifactSha256 == a1.status.loadedArtifactSha256)
+                // Start compiles a new session-scoped controller credential into the artifact.
+                check(rebound.ownerEpoch != a1.status.ownerEpoch && rebound.ownerEpoch == resumed.source.ownerEpoch &&
+                    rebound.loadedArtifactSha256 == "sha256:${resumed.artifact.configSha256}")
                 val retained = cache("unchanged_restart_old_facts").entries.single { it.id == warmEntry1.id }
                 check(retained.recordId == a1.slot.record.recordId && retained.source == warmEntry1.source &&
                     retained.observedAtUnixMs == warmEntry1.observedAtUnixMs && retained.validUntilUnixMs == warmEntry1.validUntilUnixMs &&

@@ -45,7 +45,9 @@ class RuntimeConnectionMonitorInstrumentedTest {
         val data = planningSnapshot(suspectThreshold = 3, probeTimeoutMS = 10_000)
         val policy = RuntimePathSelector.probePolicy(data)
 
-        assertEquals(true, policy.enabled)
+        assertEquals(true, data.policy.enabled)
+        // Policy settings configure the budget. This fixture has no automatic probe grant.
+        assertEquals(false, policy.enabled)
         assertEquals(3, policy.suspectThreshold)
         assertEquals(10000, policy.probeTimeoutMS)
         assertEquals("auto", policy.probeExpected)
@@ -53,7 +55,7 @@ class RuntimeConnectionMonitorInstrumentedTest {
         val bounded = RuntimePathSelector.probePolicy(
             planningSnapshot(suspectThreshold = 1, probeTimeoutMS = 60_000),
         )
-        assertEquals(true, bounded.enabled)
+        assertEquals(false, bounded.enabled)
         assertEquals(1, bounded.suspectThreshold)
         assertEquals(30000, bounded.probeTimeoutMS)
 

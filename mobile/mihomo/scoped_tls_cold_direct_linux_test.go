@@ -130,6 +130,9 @@ func testScopedTLSColdRefusedPrimary(t *testing.T) {
 				t.Fatalf("download: HTTP %d, TLS %x, bytes %d, SHA-256 %x, requests %d, err %v", response.StatusCode, response.TLS.Version, len(data), sha256.Sum256(data), requests.Load()-before, err)
 			}
 			receipt := collection.private.set.sessions[0].lastTLSHelloRace.Load()
+			if metadata.RouteSource != "netpilot" || metadata.RouteChangeReason != "fallback" {
+				t.Fatalf("refused primary and completed DIRECT fallback reported source %q, reason %q", metadata.RouteSource, metadata.RouteChangeReason)
+			}
 			if metadata.RouteScopedExecution == nil || metadata.RoutePlanHedged || (receipt != nil) != (tc.delay == 0) {
 				t.Fatalf("wrong path: winner %q, hedged %t, TLS transaction %t", metadata.RoutePlanWinnerAdapter, metadata.RoutePlanHedged, receipt != nil)
 			}
