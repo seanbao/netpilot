@@ -1,7 +1,17 @@
 package app.netpilot.android
 
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import app.netpilot.contract.v1.PathRef
+import app.netpilot.contract.v1.PathType
+import app.netpilot.contract.v1.RuleOverlayCommand
+import app.netpilot.contract.v1.RuntimeLogLevel
+import app.netpilot.contract.v1.RuntimeMatchKind
 import app.netpilot.contract.v1.RuntimePathPlanSource
+import app.netpilot.contract.v1.RuntimePolicyCommand
+import app.netpilot.contract.v1.RuntimeStrategy
+import java.util.UUID
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotEquals
 import org.junit.Test
@@ -32,7 +42,7 @@ class RuntimeConnectionMonitorInstrumentedTest {
 
     @Test
     fun runtimeProbePolicyReadsAndBoundsRuntimePolicy() {
-        val data = runtimeSnapshot(suspectThreshold = 3, probeTimeoutMS = 10_000)
+        val data = planningSnapshot(suspectThreshold = 3, probeTimeoutMS = 10_000)
         val policy = RuntimePathSelector.probePolicy(data)
 
         assertEquals(true, policy.enabled)
@@ -41,14 +51,14 @@ class RuntimeConnectionMonitorInstrumentedTest {
         assertEquals("auto", policy.probeExpected)
 
         val bounded = RuntimePathSelector.probePolicy(
-            runtimeSnapshot(suspectThreshold = 1, probeTimeoutMS = 60_000),
+            planningSnapshot(suspectThreshold = 1, probeTimeoutMS = 60_000),
         )
         assertEquals(true, bounded.enabled)
         assertEquals(1, bounded.suspectThreshold)
         assertEquals(30000, bounded.probeTimeoutMS)
 
         val disabled = RuntimePathSelector.probePolicy(
-            runtimeSnapshot(enabled = false),
+            planningSnapshot(enabled = false),
         )
         assertEquals(false, disabled.enabled)
     }
@@ -90,20 +100,11 @@ class RuntimeConnectionMonitorInstrumentedTest {
 
     @Test
     fun runtimePolicyDisabledUsesAvailablePathsAndAutomaticMatchKey() {
-        val data = runtimeSnapshot(
+        val data = planningSnapshot(
             enabled = false,
-            candidatePaths = listOf(AndroidRuntimePath("proxy_group", "Policy")),
-            rules = listOf(
-                runtimeRule(
-                    kind = "DOMAIN",
-                    value = "api.example.com",
-                    candidatePaths = listOf(AndroidRuntimePath("proxy_group", "Overlay")),
-                ),
-            ),
-            availablePaths = listOf(
-                AndroidRuntimePath("direct"),
-                AndroidRuntimePath("proxy_group", "AUTO"),
-            ),
+            groups = listOf("AUTO"),
+            candidatePaths = listOf(group("AUTO")),
+            rules = listOf(runtimeRule(RuntimeMatchKind.RUNTIME_MATCH_KIND_DOMAIN, "manual.example", listOf(direct))),
         )
 
         val selection = RuntimePathSelector.select(data, "api.example.com")
@@ -111,9 +112,8 @@ class RuntimeConnectionMonitorInstrumentedTest {
             RuntimePathPlanSource.RUNTIME_PATH_PLAN_SOURCE_AVAILABLE_PATHS,
             selection.source,
         )
-        assertEquals(2, selection.paths.size)
-        assertEquals("direct", selection.paths[0].type)
-        assertEquals("AUTO", selection.paths[1].name)
+        assertEquals(setOf(AndroidRuntimePath("direct"), AndroidRuntimePath("proxy_group", "AUTO")), selection.paths.toSet())
+        assertEquals(RuntimePathPlanSource.RUNTIME_PATH_PLAN_SOURCE_RULE_OVERLAY, RuntimePathSelector.select(data, "manual.example").source)
 
         val key = RuntimePathSelector.matchKey(data, "api.example.com")
         assertEquals("DOMAIN-SUFFIX", key.kind)
@@ -122,7 +122,7 @@ class RuntimeConnectionMonitorInstrumentedTest {
 
     @Test
     fun runtimeMatchKeyNormalizesDomainsAndAddresses() {
-        val data = runtimeSnapshot()
+        val data = planningSnapshot()
         fun key(host: String) = RuntimePathSelector.matchKey(data, host).cacheKey()
 
         assertEquals("DOMAIN-SUFFIX\u0000example.com", key("api.example.com"))
@@ -134,12 +134,12 @@ class RuntimeConnectionMonitorInstrumentedTest {
 
     @Test
     fun runtimeMatchKeyUsesMatchingRuleOverlayBeforeAutomaticSuffix() {
-        val data = runtimeSnapshot(
+        val data = planningSnapshot(
             rules = listOf(
                 runtimeRule(
-                    kind = "DOMAIN",
+                    kind = RuntimeMatchKind.RUNTIME_MATCH_KIND_DOMAIN,
                     value = "api.example.com",
-                    candidatePaths = listOf(AndroidRuntimePath("direct")),
+                    candidatePaths = listOf(direct),
                 ),
             )
         )
@@ -155,21 +155,17 @@ class RuntimeConnectionMonitorInstrumentedTest {
 
     @Test
     fun runtimePathSelectionUsesFixedOverlayBeforeCandidatePaths() {
-        val data = runtimeSnapshot(
-            candidatePaths = listOf(AndroidRuntimePath("direct")),
-            availablePaths = listOf(
-                AndroidRuntimePath("direct"),
-                AndroidRuntimePath("proxy_group", "Fixed"),
-                AndroidRuntimePath("proxy_group", "Candidate"),
-            ),
+        val data = planningSnapshot(
+            candidatePaths = listOf(direct),
+            groups = listOf("Fixed", "Candidate"),
             rules = listOf(
                 runtimeRule(
-                    kind = "DOMAIN",
+                    kind = RuntimeMatchKind.RUNTIME_MATCH_KIND_DOMAIN,
                     value = "api.example.com",
-                    fixedPath = AndroidRuntimePath("proxy_group", "Fixed"),
+                    fixedPath = group("Fixed"),
                     candidatePaths = listOf(
-                        AndroidRuntimePath("direct"),
-                        AndroidRuntimePath("proxy_group", "Candidate"),
+                        direct,
+                        group("Candidate"),
                     ),
                 ),
             )
@@ -191,12 +187,12 @@ class RuntimeConnectionMonitorInstrumentedTest {
 
     @Test
     fun runtimeMatchKeyCanUseGlobalMatchOverlay() {
-        val data = runtimeSnapshot(
+        val data = planningSnapshot(
             rules = listOf(
                 runtimeRule(
-                    kind = "MATCH",
+                    kind = RuntimeMatchKind.RUNTIME_MATCH_KIND_MATCH,
                     value = "",
-                    candidatePaths = listOf(AndroidRuntimePath("direct")),
+                    candidatePaths = listOf(direct),
                 ),
             )
         )
@@ -321,47 +317,52 @@ class RuntimeConnectionMonitorInstrumentedTest {
         strategy = strategy,
     )
 
-    private fun runtimeRule(
-        kind: String,
-        value: String,
-        candidatePaths: List<AndroidRuntimePath>,
-        fixedPath: AndroidRuntimePath? = null,
-    ): AndroidRuntimeRuleSnapshot = AndroidRuntimeRuleSnapshot(
-        id = "rule-$kind-$value",
-        profileID = "profile-1",
-        enabled = true,
-        kind = kind,
-        value = value,
-        candidatePaths = candidatePaths,
-        strategy = "balanced",
-        cacheTTLSeconds = 300,
-        fixedPath = fixedPath,
-    )
+    private val direct = PathRef.newBuilder().setType(PathType.PATH_TYPE_DIRECT).build()
+    private fun group(name: String) = PathRef.newBuilder().setType(PathType.PATH_TYPE_PROXY_GROUP).setName(name).build()
+    private val profiles = mutableListOf<String>()
+    private val context get() = InstrumentationRegistry.getInstrumentation().targetContext
 
-    private fun runtimeSnapshot(
+    @After fun removePlanningFixtures() {
+        for (id in profiles.asReversed()) CoreControlV1ConnectedTestClient(context).deleteProfile(id)
+    }
+
+    private fun runtimeRule(kind: RuntimeMatchKind, value: String, candidatePaths: List<PathRef>, fixedPath: PathRef? = null) =
+        RuleOverlayCommand.newBuilder().setName("monitor rule").setEnabled(true).setKind(kind).setValue(value)
+            .addAllCandidatePaths(candidatePaths).setStrategy(RuntimeStrategy.RUNTIME_STRATEGY_BALANCED).setCacheTtlSeconds(300)
+            .apply { fixedPath?.let { setFixedPath(it) } }.build()
+
+    private fun planningSnapshot(
         enabled: Boolean = true,
-        candidatePaths: List<AndroidRuntimePath> = listOf(AndroidRuntimePath("direct")),
-        availablePaths: List<AndroidRuntimePath> = listOf(AndroidRuntimePath("direct")),
-        rules: List<AndroidRuntimeRuleSnapshot> = emptyList(),
-        decisionCaches: List<AndroidRuntimeDecisionSnapshot> = emptyList(),
-        suspectThreshold: Long = 2,
-        probeTimeoutMS: Long = 5_000,
-    ): AndroidRuntimeSnapshot = AndroidRuntimeSnapshot(
-        profileID = "profile-1",
-        stateVersion = instrumentedCoreStateVersion(1),
-        policy = AndroidRuntimePolicySnapshot(
-            enabled = enabled,
-            candidatePaths = candidatePaths,
-            strategy = "balanced",
-            logLevel = "error",
-            cacheTTLSeconds = 300,
-            suspectThreshold = suspectThreshold,
-            probeTimeoutMS = probeTimeoutMS,
-            probeExpected = "auto",
-            bandwidthBytes = 1_048_576,
-        ),
-        availablePaths = availablePaths,
-        rules = rules,
-        decisionCaches = decisionCaches,
+        groups: List<String> = emptyList(),
+        candidatePaths: List<PathRef> = listOf(direct),
+        rules: List<RuleOverlayCommand> = emptyList(),
+        suspectThreshold: Int = 2,
+        probeTimeoutMS: Int = 5_000,
+    ): AndroidRuntimeSnapshot {
+        val name = "monitor-${UUID.randomUUID()}"
+        val yaml = buildString {
+            appendLine("# $name")
+            appendLine("proxies: []")
+            if (groups.isEmpty()) appendLine("proxy-groups: []") else {
+                appendLine("proxy-groups:")
+                for (group in groups) appendLine("  - {name: $group, type: select, proxies: [DIRECT]}")
+            }
+            appendLine("rules: ['MATCH,DIRECT']")
+        }
+        val profile = CoreControlV1ConnectedTestClient(context).saveProfile(name, yaml).profileId
+        profiles += profile
+        val runtime = TypedRuntimeTestClient(context)
+        runtime.upsertRuntimePolicy(profile, RuntimePolicyCommand.newBuilder().setEnabled(enabled)
+            .addAllCandidatePaths(candidatePaths).setStrategy(RuntimeStrategy.RUNTIME_STRATEGY_BALANCED)
+            .setLogLevel(RuntimeLogLevel.RUNTIME_LOG_LEVEL_INFO).setCacheTtlSeconds(300).setSuspectThreshold(suspectThreshold)
+            .setProbeTimeoutMs(probeTimeoutMS).setProbeExpected("auto").setBandwidthBytes(1_048_576).build())
+        for (rule in rules) runtime.createRule(profile, rule)
+        return AndroidNetpilotRuntimeSnapshotProvider.read(profile)
+    }
+
+    private fun runtimeSnapshot(decisionCaches: List<AndroidRuntimeDecisionSnapshot> = emptyList()) = AndroidRuntimeSnapshot(
+        profileID = "profile-1", stateVersion = instrumentedCoreStateVersion(1),
+        policy = AndroidRuntimePolicySnapshot(true, listOf(AndroidRuntimePath("direct")), "balanced", "error", 300, 2, 5_000, "auto", 1_048_576),
+        availablePaths = listOf(AndroidRuntimePath("direct")), rules = emptyList(), decisionCaches = decisionCaches,
     )
 }

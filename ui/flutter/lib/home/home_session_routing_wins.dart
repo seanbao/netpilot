@@ -11,16 +11,16 @@ class HomeSessionRoutingWins {
   String? _epoch;
   List<FastestRouteObservation> recent = const [];
   int peakDownloadBps = 0;
-  int _fallbacks = 0, _comparisons = 0;
+  int _fallbacks = 0, _comparisons = 0, _authorized = 0;
   int get fallbacks => _fallbacks;
   int get comparisons => _comparisons;
-  int get reroutes => _fallbacks + _comparisons;
+  int get reroutes => _fallbacks + _comparisons + _authorized;
   int get retainedIdCount => _seen.length;
   bool matchesProducer(String? epoch) => _epoch == epoch;
 
   void clear() {
     _seen.clear();
-    _fallbacks = _comparisons = 0;
+    _fallbacks = _comparisons = _authorized = 0;
     recent = const [];
     peakDownloadBps = 0;
     _lastScene = null;
@@ -55,6 +55,10 @@ class HomeSessionRoutingWins {
           FastestRouteObservationKind.fallback,
         RuntimeRouteChangeReason.transferComparison =>
           FastestRouteObservationKind.learned,
+        RuntimeRouteChangeReason.unknown
+            when decision!.grantSha256.isNotEmpty &&
+                decision.originalAdapter.isNotEmpty =>
+          FastestRouteObservationKind.authorized,
         _ => null,
       };
       if (kind == null || decision == null) continue;
@@ -63,8 +67,10 @@ class HomeSessionRoutingWins {
       if (!_seen.remove(line.id)) {
         if (kind == FastestRouteObservationKind.fallback) {
           _fallbacks++;
-        } else {
+        } else if (kind == FastestRouteObservationKind.learned) {
           _comparisons++;
+        } else {
+          _authorized++;
         }
         if (_seen.length == _idLimit) _seen.remove(_seen.first);
       }

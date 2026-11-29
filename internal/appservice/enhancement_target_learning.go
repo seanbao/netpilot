@@ -461,7 +461,7 @@ func (l *RuntimeEnhancementTargetLearner) readWithContextReason(ctx context.Cont
 		return RuntimeEnhancementTargetHealth{}, false
 	}
 	base := routing.PathHealthSnapshot{ContextID: p.network.OpaqueID, Paths: []routing.PathHealth{}}
-	projected := runtimeEnhancementTargetRankHealth(base, evidence, q.Target.Identity, now)
+	projected := entry.passiveRankHealth(base, evidence, q.Target.Identity, q.OriginalCandidateIdentity, now)
 	result := RuntimeEnhancementTargetHealth{ObservedAtUnixMS: entry.snapshot.ObservedAtUnixMS, ValidUntilUnixMS: projected.ValidUntilUnixMS}
 	var chainWithdrawn, chainNotCurrent bool
 	for _, row := range projected.Paths {
@@ -548,12 +548,46 @@ func sameEnhancementLearningCandidates(a, b []routing.ScopedNativeRankCandidate)
 	return true
 }
 
+// A closed client can leave an inconclusive original dial and real two-way
+// handshake bytes on the fallback. Keep both facts, but require a conclusive
+// outcome on the original before those bytes alone can displace it.
+func (entry runtimeEnhancementTargetLearningEntry) passiveRankHealth(base routing.PathHealthSnapshot, evidence routing.TargetEvidenceSnapshot, target routing.TargetIdentity, original string, now int64) routing.PathHealthSnapshot {
+	health := runtimeEnhancementTargetRankHealth(base, evidence, target, now)
+	if target.Protocol != routing.TargetTCP || original == "" {
+		return health
+	}
+	for i, candidate := range entry.candidates {
+		if candidate.Identity != original {
+			continue
+		}
+		inconclusive := false
+		for _, record := range evidence.Records {
+			if record.Key.Target != target || record.Key.Path != entry.paths[i] || record.Key.VerificationID != "" {
+				continue
+			}
+			summary := record.Summary
+			if summary.SuccessCount > 0 || summary.FailureCount > 0 {
+				return health
+			}
+			if record.Key.Level == routing.TargetEvidenceDial && (summary.UnknownCount > 0 || summary.CancelledCount > 0) {
+				inconclusive = true
+			}
+		}
+		if inconclusive {
+			health.Paths = slices.DeleteFunc(health.Paths, func(row routing.PathHealth) bool {
+				return row.State == routing.PathHealthHealthy
+			})
+		}
+		break
+	}
+	return health
+}
+
 // Adapter return is only a prior, not proof of a completed remote handshake.
 // Ordinary scoped adapter returns therefore need actual two-way bytes for
 // availability. Independently authenticated normal DIRECT connect receipts
 // may separately prove that target's TCP establishment and connect timing.
-// Keep the
-// original bidirectional records untouched and project only their availability
+// Keep the original bidirectional records untouched and project only their availability
 // into existing Rank; connection lifetime is never connect latency or HTTP/TLS
 // success. Existing concrete dial failures still supply scoped cooldowns.
 func runtimeEnhancementTargetRankHealth(base routing.PathHealthSnapshot, evidence routing.TargetEvidenceSnapshot, target routing.TargetIdentity, now int64) routing.PathHealthSnapshot {

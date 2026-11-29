@@ -270,7 +270,7 @@ class NetpilotVpnInstrumentedTest {
         initializeCoreForTest()
 
         val profileID = CoreControlV1ConnectedTestClient(context)
-            .saveProfile("instrumented-host-traffic", sampleConfig)
+            .saveProfile("instrumented-host-traffic", sampleConfig.replace("MATCH,SELECT", "MATCH,DIRECT"))
             .profileId
         TypedRuntimeTestClient(context).createRule(
             profileID,
@@ -292,8 +292,10 @@ class NetpilotVpnInstrumentedTest {
             controllerSecret = EXECUTABLE_MIHOMO_TEST_CONTROLLER_SECRET,
         )
         val config = compileResponse.configYaml
-        assertTrue(config, config.contains(fixture.mihomoField))
-        assertTrue(config, config.contains(fixture.matchValue.removeSuffix("/32")))
+        assertTrue(config, config.contains("MATCH,DIRECT"))
+        val selection = RuntimePathSelector.select(AndroidNetpilotRuntimeSnapshotProvider.read(profileID), fixture.expectedHost)
+        assertEquals(app.netpilot.contract.v1.RuntimePathPlanSource.RUNTIME_PATH_PLAN_SOURCE_RULE_OVERLAY_FIXED, selection.source)
+        assertEquals(listOf(AndroidRuntimePath("direct")), selection.paths)
         assertExecutableMihomoControllerContract(
             label = "external traffic executable artifact",
             configYaml = config,
@@ -372,8 +374,8 @@ class NetpilotVpnInstrumentedTest {
                 AndroidVpnNotificationController.EXTRA_RECEIPT_CONTENT_HASH,
             )
             assertTrue(beforeStopTarget == null || beforeStopTarget != staleTarget.value)
-            assertEquals(beforeStopTarget == null, before.actions.isNullOrEmpty())
-            val beforeAction = before.actions?.singleOrNull()?.actionIntent
+            val beforeAction = requireNotNull(before.actions?.single()?.actionIntent)
+            assertEquals(context.packageName, beforeAction.creatorPackage)
             val action = PendingIntent.getBroadcast(
                 context,
                 AndroidVpnNotificationStopIntentContract.PENDING_INTENT_REQUEST_CODE,
@@ -917,7 +919,6 @@ class NetpilotVpnInstrumentedTest {
         val expectedPort: Int,
         val matchKind: RuntimeMatchKind,
         val matchValue: String,
-        val mihomoField: String,
         val expectedStatuses: Set<Int>,
         val shellCommand: String = "",
         val shellExitMarker: String? = null,
@@ -944,7 +945,6 @@ class NetpilotVpnInstrumentedTest {
             expectedPort = 443,
             matchKind = RuntimeMatchKind.RUNTIME_MATCH_KIND_DOMAIN_SUFFIX,
             matchValue = "baidu.com",
-            mihomoField = "DOMAIN-SUFFIX,baidu.com,DIRECT",
             expectedStatuses = emptySet(),
             // Hold stdin briefly so the active tracker is observable, then force nc to exit one
             // second after stdin EOF instead of waiting for the TLS peer to close its socket.

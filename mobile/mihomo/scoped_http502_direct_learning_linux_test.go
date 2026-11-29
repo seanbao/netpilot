@@ -173,7 +173,7 @@ rules:
 	if err != nil {
 		t.Fatal("normal independent proxy-to-DIRECT rule review", err)
 	}
-	_ = scopedEnhancementIssue(t, f, review, 61194)
+	grant := scopedEnhancementIssue(t, f, review, 61194)
 	core := scopedCollectionCore(t, f, planning)
 	learner, err := f.service.PrepareRuntimeEnhancementTargetLearning(t.Context(), core)
 	if err != nil {
@@ -198,6 +198,10 @@ rules:
 	got, metadata, err := scopedHTTP502DirectExchange(host, port)
 	if err != nil || metadata.RouteScopedExecution == nil || sha256.Sum256(got) != sha256.Sum256(body) || proxyCount.Load() != 1 || originCount.Load() != 1 {
 		t.Fatal("one actual typed proxy502 then DIRECT cold full body", err, len(got), proxyCount.Load(), originCount.Load())
+	}
+	if metadata.RouteSource != "netpilot" || metadata.RouteChangeReason != "fallback" ||
+		metadata.RouteOriginalAdapter != "local-proxy" || metadata.RouteGrantSHA256 != grant.Binding().RecordSHA256 {
+		t.Fatal("502 to DIRECT did not retain the executed grant and fallback", metadata.RouteSource, metadata.RouteChangeReason)
 	}
 	if afterColdRequest != nil {
 		afterColdRequest(t)
@@ -264,6 +268,9 @@ rules:
 	got, metadata, err = scopedHTTP502DirectExchange(host, port)
 	if err != nil || metadata.RouteScopedExecution == nil || sha256.Sum256(got) != sha256.Sum256(body) || proxyCount.Load() != 1 || originCount.Load() != 2 {
 		t.Fatal("independent hot DIRECT full body touched original proxy", err, len(got), proxyCount.Load(), originCount.Load())
+	}
+	if metadata.RouteSource != "netpilot" || metadata.RouteGrantSHA256 != grant.Binding().RecordSHA256 {
+		t.Fatal("warm DIRECT selection lost the executed grant", metadata.RouteSource)
 	}
 	hot := DrainScopedEnhancementTCPOutcomes(64)
 	hotClosed := 0

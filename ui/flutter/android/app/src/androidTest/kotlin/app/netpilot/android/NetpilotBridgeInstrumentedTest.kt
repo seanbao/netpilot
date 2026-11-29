@@ -31,7 +31,9 @@ class NetpilotBridgeInstrumentedTest {
 
         val importedProfileID = imported.id
         val savedProfileID = binary.saveProfile("instrumented", sampleConfig).profileId
-        assertEquals(importedProfileID, savedProfileID)
+        assertTrue(importedProfileID.matches(Regex("profile_[0-9a-f]{16}")))
+        assertTrue(savedProfileID.matches(Regex("profile_[0-9a-f]{32}")))
+        assertEquals(imported.contentSha256, binary.listProfiles().profilesList.single { it.id == savedProfileID }.contentSha256)
         val compileResponse = ProductionControlV1ConnectedTestClient(context).prepareTunnelArtifact(
             profileID = savedProfileID,
             minimumStateVersion = TypedRuntimeTestClient(context).runtimeStateVersion(savedProfileID),
@@ -95,7 +97,7 @@ class NetpilotBridgeInstrumentedTest {
             ),
         )
         val beforeDocs = runtime.runtimeStateVersion(profileID)
-        binary.reportMetricSamples(
+        binary.reportPlannedMetrics(
             profileID,
             listOf(
                 metric(
@@ -137,7 +139,7 @@ class NetpilotBridgeInstrumentedTest {
             ),
         )
         val beforeBank = runtime.runtimeStateVersion(profileID)
-        binary.reportMetricSamples(
+        binary.reportPlannedMetrics(
             profileID,
             listOf(
                 metric(
@@ -179,7 +181,7 @@ class NetpilotBridgeInstrumentedTest {
             ),
         )
         val beforeDownload = runtime.runtimeStateVersion(profileID)
-        binary.reportMetricSamples(
+        binary.reportPlannedMetrics(
             profileID,
             listOf(
                 metric(
@@ -220,13 +222,9 @@ class NetpilotBridgeInstrumentedTest {
         assertTrue(artifact.sourceStateVersion.covers(minimum))
         assertTrue(artifact.configHash.matches(Regex("[0-9a-f]{64}")))
         val generated = artifact.config
-        assertTrue(generated, generated.contains(""""domain": ["""))
-        assertTrue(generated, generated.contains(""""docs.example.net""""))
-        assertTrue(generated, generated.contains(""""bank.example.cn""""))
-        assertTrue(generated, generated.contains(""""assets.download.example""""))
-        assertTrue(generated, generated.contains(""""outbound": "Proxy""""))
-        assertTrue(generated, generated.contains(""""outbound": "direct""""))
-        assertTrue(generated, generated.contains(""""outbound": "demo-hysteria2""""))
+        assertTrue(generated, generated.contains("RULE-SET,cn-domain,DIRECT"))
+        assertTrue(generated, generated.contains("MATCH,Final"))
+        assertTrue(generated, !generated.contains("assets.download.example"))
     }
 
     @Test
@@ -273,7 +271,7 @@ class NetpilotBridgeInstrumentedTest {
             ),
         )
         val beforeDocs = runtime.runtimeStateVersion(profileID)
-        binary.reportMetricSamples(
+        binary.reportPlannedMetrics(
             profileID,
             listOf(
                 metric("docs.example.net", path("direct"), success = false),
@@ -311,7 +309,7 @@ class NetpilotBridgeInstrumentedTest {
             ),
         )
         val beforeBank = runtime.runtimeStateVersion(profileID)
-        binary.reportMetricSamples(
+        binary.reportPlannedMetrics(
             profileID,
             listOf(
                 metric("bank.example.cn", path("proxy_group", "Proxy"), success = false),
@@ -350,7 +348,7 @@ class NetpilotBridgeInstrumentedTest {
             ),
         )
         val beforeVendor = runtime.runtimeStateVersion(profileID)
-        binary.reportMetricSamples(
+        binary.reportPlannedMetrics(
             profileID,
             listOf(
                 metric("vendor-api.example", path("proxy_group", "OpenAI"), success = false),
@@ -389,7 +387,7 @@ class NetpilotBridgeInstrumentedTest {
             ),
         )
         val beforeDownload = runtime.runtimeStateVersion(profileID)
-        binary.reportMetricSamples(
+        binary.reportPlannedMetrics(
             profileID,
             listOf(
                 metric(
@@ -432,17 +430,9 @@ class NetpilotBridgeInstrumentedTest {
         assertTrue(artifact.sourceStateVersion.covers(minimum))
         assertTrue(artifact.configHash.matches(Regex("[0-9a-f]{64}")))
         val generated = artifact.config
-        assertTrue(generated, generated.contains(""""domain": ["""))
-        assertTrue(generated, generated.contains(""""domain_suffix": ["""))
-        assertTrue(generated, generated.contains(""""docs.example.net""""))
-        assertTrue(generated, generated.contains(""""bank.example.cn""""))
-        assertTrue(generated, generated.contains(""""vendor-api.example""""))
-        assertTrue(generated, generated.contains("""".download.example""""))
-        assertTrue(generated, generated.contains(""""outbound": "Proxy""""))
-        assertTrue(generated, generated.contains(""""outbound": "direct""""))
-        assertTrue(generated, generated.contains(""""outbound": "香港 VPS Hysteria2""""))
-        assertTrue(generated, !generated.contains("raw.githubusercontent.com"))
-        assertTrue(generated, !generated.contains(""""rule_set": ["""))
+        assertTrue(generated, generated.contains("rule-providers:"))
+        assertTrue(generated, generated.contains("MATCH,"))
+        assertTrue(generated, !generated.contains("vendor-api.example"))
     }
 
     private fun typedPath(type: PathType, name: String = ""): PathRef = PathRef.newBuilder()

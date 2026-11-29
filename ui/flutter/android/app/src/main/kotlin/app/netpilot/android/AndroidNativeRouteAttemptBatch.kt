@@ -170,7 +170,7 @@ internal data class AndroidNativeRouteAttemptBatch(
 }
 
 /** Small strict reader retains integer tokens, including all uint64 bits. No Double coercion. */
-internal class BoundedNativeJSON(private val text: String) {
+internal class BoundedNativeJSON(private val text: String, private val maxStringLength: Int = 8_192) {
     private var cursor = 0
     private var values = 0
     fun objectValue(): Map<String, Any?> {
@@ -243,7 +243,7 @@ internal class BoundedNativeJSON(private val text: String) {
                     else -> error("invalid native JSON escape")
                 }
             }
-            require(value.length <= 8_192)
+            require(value.length <= maxStringLength)
         }
         error("unterminated native JSON string")
     }

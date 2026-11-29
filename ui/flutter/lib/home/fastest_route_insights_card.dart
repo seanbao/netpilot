@@ -169,6 +169,8 @@ class _FastestRouteInsightsCardState extends State<FastestRouteInsightsCard> {
         FastestRouteObservationKind.learned => zh ? '速度学习' : 'Speed learning',
         FastestRouteObservationKind.fallback =>
           zh ? '首包回退' : 'First-packet fallback',
+        FastestRouteObservationKind.authorized =>
+          zh ? '授权换线' : 'Granted reroute',
       };
 
   String _routeName(String? name, bool zh) {
@@ -351,6 +353,10 @@ class _FastestRouteInsightsCardState extends State<FastestRouteInsightsCard> {
       final elapsed = (tlsElapsedUs / 1000).toStringAsFixed(2);
       return text('TLS ClientHello 竞速由 $route 胜出，$elapsed ms 收到 ServerHello。',
           '$route won the TLS ClientHello race. ServerHello arrived in $elapsed ms.');
+    }
+    if (win.kind == FastestRouteObservationKind.authorized) {
+      return text('此连接按授权改走 $route。',
+          'This connection used the approved route $route.');
     }
     final bytes = win.downloadBytesPerSec;
     final reason = win.kind == FastestRouteObservationKind.fallback

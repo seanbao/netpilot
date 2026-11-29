@@ -85,7 +85,7 @@ type enhancementGrantCommittedAnchor struct {
 }
 
 type enhancementGrantResumeCandidate struct {
-	ProfileID, Lineage, ConfigurationRevision, RecordSHA256, SlotRevision string
+	ProfileID, OwnerEpoch, Lineage, ConfigurationRevision, RecordSHA256, SlotRevision string
 }
 
 const maxEnhancementConsentOwners = 256
@@ -102,6 +102,19 @@ func admitEnhancementConsentOwnerLocked(store *stateStore, accepted *runtimeCata
 	owner := accepted.Publication.OwnerEpoch
 	if owner == "" {
 		return
+	}
+	profile := accepted.Catalog.Source.Profile.ID
+	for id, anchor := range store.enhancementGrantCommitted {
+		if anchor.ProfileID == profile && anchor.Publication.OwnerEpoch != owner {
+			delete(store.enhancementGrantCommitted, id)
+		}
+	}
+	// Retire the prior owner's unconsumed admission as well as its issued
+	// anchors, even when a previously retired owner is presented again.
+	for id, candidate := range store.enhancementGrantResume {
+		if candidate.ProfileID == profile && candidate.OwnerEpoch != owner {
+			delete(store.enhancementGrantResume, id)
+		}
 	}
 	if _, seen := store.enhancementGrantResumeOwners[owner]; seen {
 		return
@@ -127,12 +140,6 @@ func admitEnhancementConsentOwnerLocked(store *stateStore, accepted *runtimeCata
 	if store.enhancementGrantResume == nil {
 		store.enhancementGrantResume = make(map[string]enhancementGrantResumeCandidate)
 	}
-	profile := accepted.Catalog.Source.Profile.ID
-	for id, anchor := range store.enhancementGrantCommitted {
-		if anchor.ProfileID == profile && anchor.Publication.OwnerEpoch != owner {
-			delete(store.enhancementGrantCommitted, id)
-		}
-	}
 	for _, slot := range store.state.EnhancementGrants.Slots {
 		if slot.ProfileID != profile || slot.State != model.EnhancementGrantActive || slot.Record == nil {
 			continue
@@ -143,7 +150,7 @@ func admitEnhancementConsentOwnerLocked(store *stateStore, accepted *runtimeCata
 		if validateEnhancementGrantRecord(*slot.Record) != nil || slot.Record.Source.ProfileID != profile {
 			continue
 		}
-		store.enhancementGrantResume[slot.Record.ID] = enhancementGrantResumeCandidate{ProfileID: profile, Lineage: store.version.Lineage,
+		store.enhancementGrantResume[slot.Record.ID] = enhancementGrantResumeCandidate{ProfileID: profile, OwnerEpoch: owner, Lineage: store.version.Lineage,
 			ConfigurationRevision: slot.Record.Source.ConfigurationRevision, RecordSHA256: slot.Record.IdentitySHA256,
 			SlotRevision: enhancementGrantSlotRevision(store.state.EnhancementGrants, store.version.Lineage, profile, slot.ScopeSHA256)}
 	}
@@ -194,7 +201,7 @@ func resumeLoadedEnhancementGrantLocked(ctx context.Context, store *stateStore, 
 		return ErrRuntimeEnhancementBinding
 	}
 	accepted := store.runtimeCatalogAccepted
-	if accepted == nil || accepted.admittedStore != store || accepted.Catalog.IdentitySHA256 != req.CatalogIdentitySHA256 {
+	if accepted == nil || accepted.admittedStore != store || accepted.Publication.OwnerEpoch != pending.OwnerEpoch || accepted.Catalog.IdentitySHA256 != req.CatalogIdentitySHA256 {
 		return ErrRuntimeEnhancementBinding // An absent/newly pending source is not changed consent.
 	}
 	reject := func() error {

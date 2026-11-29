@@ -55,7 +55,7 @@ class AndroidPlatformOrphanRoutingHandoffInstrumentedTest {
             db.setForeignKeyConstraintsEnabled(true)
             AndroidPlatformStateSqliteSchema.create(db, canonicalSQL)
             db.version = AndroidPlatformStateSqliteSchema.DATABASE_VERSION
-            assertEquals(12, db.version)
+            assertEquals(AndroidPlatformStateSqliteSchema.DATABASE_VERSION, db.version)
             assertEquals(0L, scalarLong(db, "SELECT count(*) FROM platform_meta"))
             assertEquals(0L, scalarLong(db, "SELECT count(*) FROM routing_policy_handoff"))
             AndroidPlatformStateSqliteSchema.validate(db, canonicalSQL)

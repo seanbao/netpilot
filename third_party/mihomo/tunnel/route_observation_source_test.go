@@ -17,8 +17,8 @@ func (p observedRouteProxy) Name() string { return p.name }
 func TestObservedRouteDecisionUsesTheReturnedActor(t *testing.T) {
 	digest := "sha256:" + strings.Repeat("a", 64)
 	actor := &routeScopedProxy{
-		Proxy:          observedRouteProxy{name: "DIRECT"},
-		execution:      &RouteScopedExecution{facts: RouteScopedPermitFacts{RecordSHA256: digest}},
+		Proxy:          observedRouteProxy{name: "Gateway"},
+		execution:      &RouteScopedExecution{candidateRoot: observedRouteProxy{name: "DIRECT"}, facts: RouteScopedPermitFacts{RecordSHA256: digest}},
 		selectionFacts: RouteScopedTCPSelectionFacts{RankBasis: "target_transfer_preferred"},
 		attemptLane:    "rank_selected",
 	}
@@ -81,7 +81,8 @@ func TestObservedRouteSourceDescribesReturnedConnections(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			var actor *routeScopedProxy
 			if test.scoped != "" {
-				actor = &routeScopedProxy{Proxy: observedRouteProxy{name: test.scoped}}
+				actor = &routeScopedProxy{Proxy: observedRouteProxy{name: test.metadata.RouteOriginalAdapter},
+					execution: &RouteScopedExecution{candidateRoot: observedRouteProxy{name: test.scoped}}}
 			}
 			recordObservedRouteSource(&test.metadata, test.chain, actor, false)
 			if got := test.metadata.RouteSource; got != test.want {

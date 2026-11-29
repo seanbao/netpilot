@@ -22,6 +22,7 @@ import app.netpilot.contract.v1.RuntimePolicyCommand
 import app.netpilot.contract.v1.SchemaMetadata
 import app.netpilot.contract.v1.UpdateRuleOverlayCommand
 import app.netpilot.contract.v1.UpsertRuleOverlayRequest
+import app.netpilot.contract.v1.UpsertCustomRoutingPolicyCommand
 import app.netpilot.contract.v1.UpsertRuntimePolicyRequest
 import io.nekohasekai.netpilot.Netpilot
 import java.util.UUID
@@ -91,16 +92,25 @@ internal class TypedRuntimeTestClient(context: Context) {
         return config
     }
 
+    fun customPolicy(profileID: String, policy: RuntimePolicyCommand, dynamicRules: Boolean = true): UpsertCustomRoutingPolicyCommand {
+        val current = runtimeConfig(profileID)
+        return UpsertCustomRoutingPolicyCommand.newBuilder().setRuntimePolicy(policy)
+            .setDynamicRulesEnabled(dynamicRules)
+            .setExpectedProfileContentSha256(current.profileContentSha256)
+            .setExpectedCurrentPolicySha256(current.routingPolicy.policySha256).build()
+    }
+
     fun upsertRuntimePolicy(
         profileID: String,
         policy: RuntimePolicyCommand,
+        dynamicRules: Boolean = true,
     ): RuntimeConfigResponse {
         requireProfileID(profileID)
         val execute = ExecuteRequest.newBuilder()
             .setUpsertRuntimePolicy(
                 UpsertRuntimePolicyRequest.newBuilder()
                     .setProfileId(profileID)
-                    .setPolicy(policy),
+                    .setCustom(customPolicy(profileID, policy, dynamicRules)),
             )
             .build()
         val mutation = executeMutation(execute, Operation.OPERATION_UPSERT_RUNTIME_POLICY)

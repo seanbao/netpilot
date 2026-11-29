@@ -34,7 +34,7 @@ func TestScopedEnhancementAuthorizedOtherGroupRealTCPColdThenHot(t *testing.T) {
 	if err != nil {
 		t.Fatal("public explicit cross-group review", err)
 	}
-	_ = scopedEnhancementIssue(t, f, review, 46901)
+	grant := scopedEnhancementIssue(t, f, review, 46901)
 	core := scopedCollectionCore(t, f, planning)
 	learner, err := f.service.PrepareRuntimeEnhancementTargetLearning(context.Background(), core)
 	if err != nil {
@@ -65,9 +65,13 @@ func TestScopedEnhancementAuthorizedOtherGroupRealTCPColdThenHot(t *testing.T) {
 		t.Fatal("named other group did not supply exactly original + retained selected alternate")
 	}
 	source := ruleauthority.Read()
-	body, _, err := scopedTCPExchange(t, "scope.example")
+	body, metadata, err := scopedTCPExchange(t, "scope.example")
 	if err != nil || sha256.Sum256(body) != sha256.Sum256(socks.body) || socks.tcpConnects.Load() != 1 {
 		t.Fatal("actual cross-root full body", err)
+	}
+	if metadata.RouteSource != "netpilot" || metadata.RouteChangeReason != "fallback" || metadata.RouteOriginalAdapter != "Review" ||
+		metadata.RouteGrantSHA256 != grant.Binding().RecordSHA256 {
+		t.Fatal("cross-root fallback lost the executed route or grant", metadata.RouteSource, metadata.RouteChangeReason)
 	}
 	rows := DrainScopedEnhancementTCPOutcomes(64)
 	if len(rows) != 3 {
@@ -95,9 +99,12 @@ func TestScopedEnhancementAuthorizedOtherGroupRealTCPColdThenHot(t *testing.T) {
 	if result, err := learner.Ingest(context.Background(), rows); err != nil || result.Accepted != 3 {
 		t.Fatal("real cross-root evidence ingestion", result, err)
 	}
-	body, _, err = scopedTCPExchange(t, "scope.example")
+	body, metadata, err = scopedTCPExchange(t, "scope.example")
 	if err != nil || sha256.Sum256(body) != sha256.Sum256(socks.body) || socks.tcpConnects.Load() != 2 {
 		t.Fatal("actual cross-root hot full body", err)
+	}
+	if metadata.RouteSource != "netpilot" || metadata.RouteGrantSHA256 != grant.Binding().RecordSHA256 {
+		t.Fatal("warm cross-root selection lost the executed grant", metadata.RouteSource)
 	}
 	hot := DrainScopedEnhancementTCPOutcomes(64)
 	if len(hot) != 2 {

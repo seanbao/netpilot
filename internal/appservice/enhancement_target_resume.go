@@ -56,6 +56,7 @@ func (p *runtimeEnhancementTargetLearner) resumedPassiveHealth(lease *RuntimeEnh
 			continue
 		}
 		mapping := map[routing.BoundPathRef]string{}
+		var previousOriginal string
 		seen := map[string]bool{}
 		valid := true
 		for i, candidate := range entry.candidates {
@@ -66,6 +67,9 @@ func (p *runtimeEnhancementTargetLearner) resumedPassiveHealth(lease *RuntimeEnh
 			}
 			seen[candidate.SemanticSHA256] = true
 			mapping[entry.paths[i]] = actual.Identity
+			if actual.Identity == q.OriginalCandidateIdentity {
+				previousOriginal = candidate.Identity
+			}
 		}
 		if !valid {
 			continue
@@ -80,7 +84,7 @@ func (p *runtimeEnhancementTargetLearner) resumedPassiveHealth(lease *RuntimeEnh
 		if err != nil {
 			continue
 		}
-		projected := runtimeEnhancementTargetRankHealth(routing.PathHealthSnapshot{ContextID: p.network.OpaqueID}, evidence, key.Target, now)
+		projected := entry.passiveRankHealth(routing.PathHealthSnapshot{ContextID: p.network.OpaqueID}, evidence, key.Target, previousOriginal, now)
 		observed := int64(0)
 		for _, record := range evidence.Records {
 			for _, event := range record.Events {

@@ -1,5 +1,7 @@
 package app.netpilot.android
 
+import app.netpilot.contract.v1.RuntimeRouteSource
+import app.netpilot.contract.v1.RuntimeRouteChangeReason
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
@@ -481,6 +483,26 @@ class MihomoConnectionsSnapshotClientTest {
         assertEquals(7L, closed.upload)
         assertEquals(11L, closed.download)
         assertEquals(2_000L, closed.closedAt)
+    }
+
+    @Test
+    fun `granted DIRECT fallback survives the native frame and terminal observation`() {
+        val grant = "sha256:" + "c".repeat(64)
+        val cursor = MihomoConnectionDeltaCursor(nowMs = { 2_000L })
+        val snapshot = """{"connections":[{"id":"granted","metadata":{"host":"fallback.example","routeSource":"netpilot",
+            "routeOriginalAdapter":"Gateway","routeMatchedAdapter":"Gateway","routeChangeReason":"fallback",
+            "routeGrantSha256":"$grant"},"rule":"Domain","chains":["DIRECT"],"upload":70,"download":150}]}"""
+        val first = cursor.accept(mihomoTestFrame(1, snapshot)).snapshots.single()
+        val closed = cursor.accept(mihomoTestFrame(2, """{"connections":[]}""", full = true)).snapshots.single()
+        assertEquals("closed", closed.state)
+        for (row in listOf(first, closed)) {
+            val observed = RuntimeConnectionEventMapper.lifecycleObservation("fixture", row, false, 2_000L)
+            assertEquals(listOf("DIRECT"), observed.chainList)
+            assertEquals(RuntimeRouteSource.RUNTIME_ROUTE_SOURCE_NETPILOT, observed.routeSource)
+            assertEquals("Gateway", observed.routeDecision.originalAdapter)
+            assertEquals(RuntimeRouteChangeReason.RUNTIME_ROUTE_CHANGE_REASON_FALLBACK, observed.routeDecision.reason)
+            assertEquals(grant, observed.routeDecision.grantSha256)
+        }
     }
 
     @Test

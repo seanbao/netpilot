@@ -222,6 +222,35 @@ func TestEnhancementConsentResumeChangedOrTerminalDesiredStateCannotReactivate(t
 	}
 }
 
+func TestOwnerReentryCannotConsumeAnotherOwnersPendingConsent(t *testing.T) {
+	svc, q, old, now := enhancementResumeReopen(t)
+	store := svc.stateStore()
+	id := store.state.EnhancementGrants.Slots[0].Record.ID
+	bind := func() (RuntimeEnhancementBinding, error) {
+		q.CatalogIdentitySHA256 = store.runtimeCatalogAccepted.Catalog.IdentitySHA256
+		return svc.prepareRuntimeEnhancementBinding(t.Context(), enhancementRuntimeTestRequest(t, svc, q, id), func() time.Time { return now })
+	}
+	first := enhancementResumeAdmit(t, svc, q.ProfileID, old, now)
+	initial, err := bind()
+	if err != nil || initial.Publication != first.capture.Publication {
+		t.Fatal("unchanged reviewed scope did not bind to the fresh owner", err)
+	}
+	newOwner := "rm1:" + strings.Repeat("c", 32) + ":3"
+	enhancementResumeAdmitOwner(t, svc, q.ProfileID, first, now, newOwner)
+	if _, ok := store.enhancementGrantCommitted[id]; ok {
+		t.Fatal("retired owner's execution anchor survived")
+	}
+	enhancementResumeAdmitOwner(t, svc, q.ProfileID, first, now, first.capture.Publication.OwnerEpoch)
+	if _, err := bind(); err == nil {
+		t.Fatal("re-entered owner consumed the intervening owner's unused consent admission")
+	}
+	fresh := enhancementResumeAdmitOwner(t, svc, q.ProfileID, first, now, "rm1:"+strings.Repeat("a", 32)+":4")
+	current, err := bind()
+	if err != nil || current.Publication != fresh.capture.Publication || current.RecordSHA256 != initial.RecordSHA256 {
+		t.Fatal("fresh owner failed to revalidate unchanged durable consent", err)
+	}
+}
+
 func TestEnhancementConsentResumeConcurrentPreparationProducesOneFreshAnchor(t *testing.T) {
 	svc, q, old, now := enhancementResumeReopen(t)
 	enhancementResumeAdmit(t, svc, q.ProfileID, old, now)

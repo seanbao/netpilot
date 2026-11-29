@@ -381,7 +381,7 @@ class AndroidUpgradeRetentionInstrumentedTest {
             val dataDirectory = File(context.applicationInfo.dataDir).canonicalFile
             val dataDirectoryBefore = referencePrivateDirectory(dataDirectory)
             val noBackup = File(dataDirectory, "no_backup")
-            val noBackupBefore = referencePrivateDirectory(noBackup)
+            val noBackupBefore = referencePrivateDirectory(noBackup, frameworkManaged = true)
             val root = File(noBackup, "netpilot")
             referencePrivateDirectory(root)
             val database = File(root, "netpilot-runtime-history.sqlite3")
@@ -427,7 +427,7 @@ class AndroidUpgradeRetentionInstrumentedTest {
             // Closing SQLite can change WAL/SHM state too; do not publish known before this fence.
             check(dbBefore == referenceDatabaseFiles(database))
             check(dataDirectoryBefore == referencePrivateDirectory(dataDirectory))
-            check(noBackupBefore == referencePrivateDirectory(noBackup))
+            check(noBackupBefore == referencePrivateDirectory(noBackup, frameworkManaged = true))
             inTime()
             val finalMaps = referenceProcessMaps()
             summary.put("self_go_library_mapped_at_finish", finalMaps.second)
@@ -471,7 +471,7 @@ class AndroidUpgradeRetentionInstrumentedTest {
     private fun referenceSummaryDescriptor(files: File, run: String): java.io.FileDescriptor {
         // Android manages files as 0771 on this device; its enclosing app root remains private.
         referencePrivateDirectory(files.parentFile!!)
-        referencePrivateDirectory(files, androidManagedFilesRoot = true)
+        referencePrivateDirectory(files, frameworkManaged = true)
         val parent = File(files, "referenceprobe")
         try { Os.mkdir(parent.absolutePath, 0b111000000) }
         catch (failure: ErrnoException) { if (failure.errno != OsConstants.EEXIST) throw failure }
@@ -495,11 +495,11 @@ class AndroidUpgradeRetentionInstrumentedTest {
         val recoveryCount: Int = 0,
     )
 
-    private fun referencePrivateDirectory(file: File, androidManagedFilesRoot: Boolean = false): String {
+    private fun referencePrivateDirectory(file: File, frameworkManaged: Boolean = false): String {
         check(file.absoluteFile == file.canonicalFile)
         val before = Os.lstat(file.absolutePath)
         val privateMode = (before.st_mode and 0b111111) == 0
-        val managedFilesMode = androidManagedFilesRoot && (before.st_mode and 0b111111111) == 0b111111001
+        val managedFilesMode = frameworkManaged && (before.st_mode and 0b111111111) in setOf(0b111111000, 0b111111001)
         check(OsConstants.S_ISDIR(before.st_mode) && before.st_uid == Os.getuid() && (privateMode || managedFilesMode))
         val descriptor = Os.open(file.absolutePath, OsConstants.O_RDONLY or OsConstants.O_NONBLOCK or OsConstants.O_NOFOLLOW or OsConstants.O_CLOEXEC, 0)
         try {

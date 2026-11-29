@@ -36,6 +36,12 @@ import app.netpilot.contract.v1.ReportMetricSamplesResponse
 import app.netpilot.contract.v1.ReportRuntimeObservationsRequest
 import app.netpilot.contract.v1.ReportRuntimeObservationsResponse
 import app.netpilot.contract.v1.RequestEnvelope
+import app.netpilot.contract.v1.RuntimeEvidenceProducerKind
+import app.netpilot.contract.v1.RuntimeEvidenceProducerRef
+import app.netpilot.contract.v1.RuntimeConfigResponse
+import app.netpilot.contract.v1.TunnelArtifactIdentity
+import app.netpilot.contract.v1.TunnelSessionCursor
+import app.netpilot.contract.v1.TunnelSessionRef
 import app.netpilot.contract.v1.RuntimeObservation
 import app.netpilot.contract.v1.RuntimeEvidenceProvenance
 import app.netpilot.contract.v1.MetricSample
@@ -59,7 +65,7 @@ internal class CoreControlV1StructuredAssertionError(
 
 /** Direct production Go Mobile control.v1 client for connected-test Core setup and assertions. */
 internal class CoreControlV1ConnectedTestClient(
-    context: Context,
+    private val context: Context,
     private val ensureCoreInitialized: () -> Unit = {
         AndroidNetpilotCoreRuntime.ensureInitialized(context.applicationContext)
     },
@@ -84,6 +90,13 @@ internal class CoreControlV1ConnectedTestClient(
         }
     }
 
+    fun initialRoutingPolicy(lease: ProfileContentLease): InitialRoutingPolicySelection =
+        InitialRoutingPolicySelection.newBuilder().setBuiltIn(
+            SelectBuiltInPolicyCommand.newBuilder()
+                .setRef(BuiltInPolicyRef.newBuilder().setId(DEFAULT_BUILT_IN_POLICY_ID).setVersion(DEFAULT_BUILT_IN_POLICY_VERSION))
+                .setExpectedProfileContentSha256(lease.descriptor.contentSha256),
+        ).build()
+
     fun saveProfile(sourceName: String, content: String): SaveProfileResponse {
         val lease = stageProfileContent(content)
         return try {
@@ -92,20 +105,7 @@ internal class CoreControlV1ConnectedTestClient(
                     SaveProfileRequest.newBuilder()
                         .setSourceName(sourceName)
                         .setContentDescriptor(lease.descriptor)
-                        .setInitialRoutingPolicy(
-                            InitialRoutingPolicySelection.newBuilder()
-                                .setBuiltIn(
-                                    SelectBuiltInPolicyCommand.newBuilder()
-                                        .setRef(
-                                            BuiltInPolicyRef.newBuilder()
-                                                .setId(DEFAULT_BUILT_IN_POLICY_ID)
-                                                .setVersion(DEFAULT_BUILT_IN_POLICY_VERSION),
-                                        )
-                                        .setExpectedProfileContentSha256(
-                                            lease.descriptor.contentSha256,
-                                        ),
-                                ),
-                        ),
+                        .setInitialRoutingPolicy(initialRoutingPolicy(lease)),
                 )
                 .build()
             this.execute(
@@ -120,17 +120,19 @@ internal class CoreControlV1ConnectedTestClient(
         }
     }
 
-    fun deleteProfile(profileID: String): DeleteProfileResponse {
+    fun catalogOwner(profileID: String): ProfileCatalogMutationOwner {
         require(profileID.isNotBlank() && profileID == profileID.trim())
-        // Cleanup is a newly reviewed deletion, not a replay of the earlier
-        // save. Capture the current catalog owner after all fixture mutations.
         val catalog = listProfiles(ListProfilesRequest.newBuilder().setPageSize(256).build())
-        check(catalog.nextPageToken.isEmpty()) { "cleanup requires a complete catalog" }
+        check(catalog.nextPageToken.isEmpty()) { "profile mutation requires a complete catalog" }
         val summary = catalog.profilesList.single { it.id == profileID }
-        val owner = ProfileCatalogMutationOwner.newBuilder()
+        return ProfileCatalogMutationOwner.newBuilder()
             .setCatalogStateVersion(catalog.stateVersion)
             .setCatalogActiveProfileId(catalog.activeProfileId)
-            .setSummary(summary)
+            .setSummary(summary).build()
+    }
+
+    fun deleteProfile(profileID: String): DeleteProfileResponse {
+        val owner = catalogOwner(profileID)
         val execute = ExecuteRequest.newBuilder()
             .setDeleteProfile(DeleteProfileRequest.newBuilder().setProfileId(profileID).setOwner(owner))
             .build()
@@ -182,6 +184,34 @@ internal class CoreControlV1ConnectedTestClient(
             .setCloseCore(CloseCoreRequest.getDefaultInstance())
             .build()
         return this.execute(readEnvelope(execute, "close-core")).closeCore
+    }
+
+    // Synthetic monitor evidence for a disposable profile, bound to its current policy.
+    fun monitorProvenance(config: RuntimeConfigResponse): RuntimeEvidenceProvenance =
+        RuntimeEvidenceProvenance.newBuilder()
+            .setProfileId(config.profileId)
+            .setTunnelSession(TunnelSessionCursor.newBuilder()
+                .setRef(TunnelSessionRef.newBuilder().setOpaqueId("a".repeat(64)).setGeneration(1))
+                .setRevision(1).setUpdatedUnixMs(System.currentTimeMillis()))
+            .setTunnelArtifact(TunnelArtifactIdentity.newBuilder()
+                .setConfigSha256("b".repeat(64)).setSourceStateVersion(config.stateVersion)
+                .setSmartRouting(true).setRoutingPolicySha256(config.routingPolicy.policySha256))
+            .setProducer(RuntimeEvidenceProducerRef.newBuilder()
+                .setOpaqueId("rm1:${UUID.randomUUID().toString().replace("-", "")}")
+                .setGeneration(1)
+                .setKind(RuntimeEvidenceProducerKind.RUNTIME_EVIDENCE_PRODUCER_KIND_CONNECTION_MONITOR))
+            .build()
+
+    fun reportPlannedMetrics(profileID: String, samples: List<MetricSample>): ReportMetricSamplesResponse {
+        val snapshot = AndroidNetpilotRuntimeSnapshotProvider.read(profileID)
+        val config = TypedRuntimeTestClient(context).runtimeConfig(profileID)
+        val plans = samples.map { it.matchValue }.distinct().associateWith { host ->
+            requireNotNull(RuntimePathSelector.plan(snapshot, host).routePlan)
+        }
+        return reportMetricSamples(profileID, samples.map { sample ->
+            val plan = plans.getValue(sample.matchValue)
+            sample.toBuilder().setNetworkContextId(plan.networkContextID).setRoutePlanGeneration(plan.generation).build()
+        }, provenance = monitorProvenance(config))
     }
 
     fun reportMetricSamples(

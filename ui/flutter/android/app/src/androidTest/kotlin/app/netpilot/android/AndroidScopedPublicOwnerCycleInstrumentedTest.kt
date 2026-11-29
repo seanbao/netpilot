@@ -24,8 +24,8 @@ import app.netpilot.android.AndroidScopedPublicLearningInstrumentedTest.Companio
 /**
  * Explicitly opted-in physical owner-cycle evidence; a failed request remains a failure.
  * Actual owned VPN owner/framework-generation cycle, not radio loss or late-native ingestion.
- * A new owner cannot revive the old committed source anchor. N2 restoration requires a NEW
- * production157/158/159 review/confirmation, retained as an explicit separate test action.
+ * An unchanged restart must revalidate consent on a fresh owner. A changed fixture revision
+ * must retire execution until a new review and explicit confirmation on its current owner.
  * No old-review resend, fake Network/reducer publication, process binding or user data clearing.
  */
 @RunWith(AndroidJUnit4::class)
@@ -691,17 +691,45 @@ class AndroidScopedPublicOwnerCycleInstrumentedTest {
                 check(restored) { "no actual restored WiFi/new DNS-route generation" }
                 retainChanges(); checkpoint("actual_framework_restored_wifi_new_generation_observed")
             } else {
-            checkpoint("N1_actual_learning_retained_before_exact_owned_stop")
-            wire.stop(host.tunnelStatus()); shared.stopped(host)
-            val stop = host.tunnelStatus(); val nativeWorker = AndroidNetpilotTunnelNativeWorker.state()
-            val data = runCatching { AndroidVpnProcessController.dataPlaneEvidenceBundle()?.resources }
-            val native = runCatching { AndroidVpnProcessController.nativeRuntimeResourceEvidence() }
-            check(stop.lifecycle.state == TunnelLifecycleState.TUNNEL_LIFECYCLE_STATE_STOPPED && AndroidVpnProcessController.activeService == null &&
-                data.isSuccess && data.getOrNull() == null && native.isSuccess && native.getOrNull() == null &&
-                !nativeWorker.operationActive && nativeWorker.acceptedOperationCount.toLong() == 0L && !nativeWorker.restartRequired)
-            report.put("owned_stop_status_base64", Shared.encoded(stop.toByteArray())).put("owned_stop_resources_released", true)
-            retainChanges(); checkpoint("N1_owned_stop_resources_verified_not_global_radio_loss")
-            wire.start(fixture, preferences.smartRouting)
+                checkpoint("N1_actual_learning_retained_before_exact_owned_stop")
+                wire.stop(host.tunnelStatus()); shared.stopped(host)
+                val stop = host.tunnelStatus(); val nativeWorker = AndroidNetpilotTunnelNativeWorker.state()
+                val data = runCatching { AndroidVpnProcessController.dataPlaneEvidenceBundle()?.resources }
+                val native = runCatching { AndroidVpnProcessController.nativeRuntimeResourceEvidence() }
+                check(stop.lifecycle.state == TunnelLifecycleState.TUNNEL_LIFECYCLE_STATE_STOPPED && AndroidVpnProcessController.activeService == null &&
+                    data.isSuccess && data.getOrNull() == null && native.isSuccess && native.getOrNull() == null &&
+                    !nativeWorker.operationActive && nativeWorker.acceptedOperationCount.toLong() == 0L && !nativeWorker.restartRequired)
+                report.put("owned_stop_status_base64", Shared.encoded(stop.toByteArray())).put("owned_stop_resources_released", true)
+                retainChanges(); checkpoint("N1_owned_stop_resources_verified_not_global_radio_loss")
+                wire.start(fixture, preferences.smartRouting)
+                val resumed = readEpoch("unchanged_restart")
+                check(resumed.session.ref.opaqueId != n1.session.ref.opaqueId && resumed.source.ownerEpoch != n1.source.ownerEpoch &&
+                    resumed.config.configurationRevision == n1.config.configurationRevision && resumed.rule == n1.rule)
+                check(grants.readGrants(fixture).slotsList.single() == a1.slot)
+                val rebound = shared.awaitGrantInstalled(host, resumed.network, resumed.source)
+                check(rebound.ownerEpoch != a1.status.ownerEpoch && rebound.loadedArtifactSha256 == a1.status.loadedArtifactSha256)
+                val retained = cache("unchanged_restart_old_facts").entries.single { it.id == warmEntry1.id }
+                check(retained.recordId == a1.slot.record.recordId && retained.source == warmEntry1.source &&
+                    retained.observedAtUnixMs == warmEntry1.observedAtUnixMs && retained.validUntilUnixMs == warmEntry1.validUntilUnixMs &&
+                    retained.transfer.adoptionsList == warmEntry1.transfer.adoptionsList)
+                if (retained.transfer.hasCurrent()) {
+                    val current = retained.transfer.current
+                    check(!current.sourceCurrent && !current.receiptCustodyCurrent && !current.hasTrial())
+                }
+                report.put("unchanged_restart_status_base64", Shared.encoded(rebound.toByteArray()))
+                checkpoint("unchanged_consent_revalidated_by_new_owner_without_confirm")
+
+                wire.stop(host.tunnelStatus()); shared.stopped(host)
+                // Exercise the separate fresh-review path with an actual change to this
+                // disposable profile. The controlled target and its original YAML rule stay identical.
+                val direct = PathRef.newBuilder().setType(PathType.PATH_TYPE_DIRECT).build()
+                wire.mutate("owner_cycle_configuration_change", ExecuteRequest.newBuilder().setUpsertRuleOverlay(
+                    UpsertRuleOverlayRequest.newBuilder().setProfileId(fixture).setExpectedConfigurationRevision(resumed.config.configurationRevision)
+                        .setCreate(RuleOverlayCommand.newBuilder().setName("Owner cycle review boundary").setEnabled(true)
+                            .setKind(RuntimeMatchKind.RUNTIME_MATCH_KIND_DOMAIN).setValue("unused-$run.invalid")
+                            .addCandidatePaths(direct).setFixedPath(direct).setStrategy(RuntimeStrategy.RUNTIME_STRATEGY_MANUAL_ORDER)
+                            .setCacheTtlSeconds(3600))).build(), Operation.OPERATION_UPSERT_RULE_OVERLAY)
+                wire.start(fixture, preferences.smartRouting)
             }
             // Actual network retirement is observed before any new catalog admission/choices.
             // The old descriptor is only a read-only rule correlation, never authority.
@@ -714,11 +742,13 @@ class AndroidScopedPublicOwnerCycleInstrumentedTest {
                 report.put("network_cycle_session_changed", n2.session != n1.session).put("network_cycle_owner_changed", n2.source.ownerEpoch != n1.source.ownerEpoch)
                     .put("actual_wifi_loss_restore_proved", true)
             } else check(n2.network.androidNetworkGeneration > n1.network.androidNetworkGeneration && n2.source.ownerEpoch != n1.source.ownerEpoch &&
-                n2.session.ref.opaqueId != n1.session.ref.opaqueId && n2.config.configurationRevision == n1.config.configurationRevision &&
+                n2.session.ref.opaqueId != n1.session.ref.opaqueId && n2.config.configurationRevision != n1.config.configurationRevision &&
                 n2.config.routingPolicy == n1.config.routingPolicy && n2.rule == n1.rule)
             check(changes.any { it.second == n1.network } && changes.any { it.second == n2.network })
             val oldSlot = grants.readGrants(fixture).slotsList.single { it.record.recordId == a1.slot.record.recordId }
             check(oldSlot.record == a1.slot.record && oldSlot.record.permissions == a1.slot.record.permissions && oldSlot.desiredState in setOf("active", "needs_review"))
+            if (!physicalNetworkCycle) check(oldSlot.desiredState == "needs_review" && oldSlot.reason == "configuration_changed" &&
+                oldSlot.slotRevision != a1.slot.slotRevision && oldSlot.revision > a1.slot.revision)
             val requireSameScopeReissue = physicalNetworkCycle && !inFlightSlice
             val refreshObservations = JSONArray()
             report.put("N2_original_refresh_observations", refreshObservations)

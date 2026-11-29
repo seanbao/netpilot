@@ -1381,6 +1381,110 @@ void main() {
   });
 
   testWidgets(
+      'one granted proxy-to-direct fallback opens the wins sheet and reports its source in connection detail',
+      (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(980, 900);
+    addTearDown(tester.view.reset);
+    disableMotion(tester);
+    final owner = trafficOwner('7');
+    final grant = 'sha256:${'a' * 64}';
+    var snapshot = trafficSnapshot(owner, [
+      (
+        host: 'app.example',
+        exit: 'DIRECT',
+        sent: 40,
+        received: 160,
+        concern: false,
+        probe: false
+      ),
+    ], rerouted: {
+      'app.example': RuntimeRouteDecisionView(
+          originalAdapter: 'Gateway',
+          reason: RuntimeRouteChangeReason.fallback,
+          grantSha256: grant),
+    });
+    await tester.pumpWidget(_panel(
+        AppLanguage.en,
+        1,
+        Scaffold(
+            body: ListView(children: [
+          HomeTrafficOverview(
+              owner: owner,
+              minimumStateVersion: targetFixtureVersion,
+              liveWorkspace: true,
+              read: (_) async => snapshot,
+              readLiveConnectionTelemetry: (_) async =>
+                  LiveConnectionTelemetrySnapshot(
+                      producerEpoch: _producer, capturedMs: 1)),
+        ]))));
+    await tester.pumpAndSettle();
+    final impact = find.byKey(const Key('live-connections-impact-report'));
+    await tester.ensureVisible(impact);
+    await tester.tap(impact);
+    await tester.pumpAndSettle();
+    final wins = find.byKey(const Key('routing-wins-view-all'));
+    await tester.ensureVisible(wins);
+    await tester.tap(wins);
+    await tester.pumpAndSettle();
+    Finder inside(Finder view, String label) =>
+        find.descendant(of: view, matching: find.text(label));
+    final winsSheet = _sheet.last;
+    expect(
+        inside(winsSheet, 'Verified reroutes this session: 1'), findsOneWidget);
+    expect(inside(winsSheet, 'First-packet fallback'), findsOneWidget);
+    expect(inside(winsSheet, 'Gateway → Direct'), findsOneWidget);
+    Navigator.of(tester.element(winsSheet)).pop();
+    await tester.pumpAndSettle();
+    Navigator.of(tester.element(_sheet)).pop();
+    await tester.pumpAndSettle();
+    final row = _row('app.example:443');
+    await tester.ensureVisible(row);
+    await tester.tap(row);
+    await tester.pumpAndSettle();
+    final detail = find.byType(HomeLineDetails);
+    expect(inside(detail, 'NetPilot rerouted'), findsOneWidget);
+    expect(inside(detail, 'First-packet fallback'), findsOneWidget);
+    expect(inside(detail, 'Routing source unconfirmed'), findsNothing);
+    Navigator.of(tester.element(_sheet)).pop();
+    await tester.pumpAndSettle();
+    snapshot = trafficSnapshot(owner, [
+      (
+        host: 'app.example',
+        exit: 'DIRECT',
+        sent: 40,
+        received: 160,
+        concern: false,
+        probe: false
+      ),
+      (
+        host: 'warm.example',
+        exit: 'DIRECT',
+        sent: 30,
+        received: 120,
+        concern: false,
+        probe: false
+      ),
+    ], rerouted: {
+      'app.example': RuntimeRouteDecisionView(
+          originalAdapter: 'Gateway',
+          reason: RuntimeRouteChangeReason.fallback,
+          grantSha256: grant),
+      'warm.example': RuntimeRouteDecisionView(
+          originalAdapter: 'Gateway', grantSha256: grant),
+    });
+    await tester.pump(const Duration(seconds: 8));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(wins);
+    await tester.tap(wins);
+    await tester.pumpAndSettle();
+    expect(inside(_sheet, 'Verified reroutes this session: 2'), findsOneWidget);
+    expect(inside(_sheet, 'Granted reroute'), findsOneWidget);
+    expect(inside(_sheet, 'Speed learning'), findsNothing);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets(
       'session wins survive row rotation, count each reroute once and reset on a new producer',
       (tester) async {
     tester.view.devicePixelRatio = 1;

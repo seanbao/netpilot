@@ -212,14 +212,24 @@ func TestScopedPrepareReasonActualNativeSuccessPreservesHealthReadStage(t *testi
 		}
 	})
 	t.Cleanup(restore)
-	for _, want := range []string{"scoped_learning_read_view_missing", "scoped_learning_read_accepted"} {
-		body, metadata, err := scopedTCPExchange(t, "scope.example")
+	socks.mu.Lock()
+	socks.allowedTCP = map[string]bool{"scope.example:81": true, "198.51.100.10:81": true}
+	socks.mu.Unlock()
+	for _, request := range []struct {
+		port  uint16
+		stage string
+	}{
+		{80, "scoped_learning_read_view_missing"},
+		{81, "scoped_learning_read_entry_missing"},
+		{80, "scoped_learning_read_accepted"},
+	} {
+		body, metadata, err := scopedTCPExchangePort(t, "scope.example", request.port)
 		if err != nil || metadata.RouteScopedExecution == nil || sha256.Sum256(body) != sha256.Sum256(socks.body) {
 			t.Fatal("actual original Native request/body", err)
 		}
 		select {
 		case row := <-results:
-			if row.PlanStage != want || row.PlanReason != "confirmed_scoped_native_rank" || row.ApplyStage != "scoped_apply_applied" || !row.SelectorScoped || !row.MetadataScoped || strings.HasPrefix(row.PlanStage, "scoped_target_prepare_") {
+			if row.PlanStage != request.stage || row.PlanReason != "confirmed_scoped_native_rank" || row.ApplyStage != "scoped_apply_applied" || !row.SelectorScoped || !row.MetadataScoped || strings.HasPrefix(row.PlanStage, "scoped_target_prepare_") {
 				t.Fatal("accepted prepare overwrote original health diagnosis or selection", row)
 			}
 		default:
@@ -234,7 +244,7 @@ func TestScopedPrepareReasonActualNativeSuccessPreservesHealthReadStage(t *testi
 			t.Fatal("original socket custody ingest", result, err)
 		}
 	}
-	if socks.tcpConnects.Load() != 2 || f.outer.Now() != "Inner" || f.inner.Now() != "local-proxy" {
+	if socks.tcpConnects.Load() != 3 || f.outer.Now() != "Inner" || f.inner.Now() != "local-proxy" {
 		t.Fatal("diagnostic repeated requests or changed original selection")
 	}
 }

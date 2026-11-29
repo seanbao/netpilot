@@ -259,8 +259,16 @@ class AndroidScopedTargetIdentityIsolationInstrumentedTest {
                 val first = qualified.single { it.getBoolean("candidate_direct") != cold }
                 check(chosen.getString("candidate_sha256") == first.getString("candidate_sha256"))
                 if (request.protocol == "tcp") {
-                    check(chosen.getString("apply_stage") == "scoped_apply_applied" && chosen.getString("plan_stage") ==
-                        if (cold) "scoped_learning_read_entry_missing" else "scoped_learning_read_accepted")
+                    val stage = chosen.getString("plan_stage")
+                    val expectedStage = if (cold) {
+                        // Before the first retained observation there is no published view.
+                        // A different target in an existing view has no matching entry.
+                        stage == "scoped_learning_read_view_missing" || stage == "scoped_learning_read_entry_missing"
+                    } else stage == "scoped_learning_read_accepted"
+                    check(chosen.getString("apply_stage") == "scoped_apply_applied" &&
+                        chosen.getString("plan_reason") == "confirmed_scoped_native_rank" && expectedStage) {
+                        "$label TCP selection: apply=${chosen.getString("apply_stage")} plan=$stage"
+                    }
                     check((chosen.getString("rank_basis") == "original_rule_preferred") == cold)
                 } else {
                     check(cold && chosen.getString("plan_reason") == "confirmed_scoped_native_udp_rank")

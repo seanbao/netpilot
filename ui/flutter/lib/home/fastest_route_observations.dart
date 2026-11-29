@@ -2,7 +2,7 @@ import '../bridge/control_v1_enhancement_target_cache.dart';
 import '../bridge/gen/netpilot/v1/control.pb.dart' as pb;
 import '../bridge/target_evidence_models.dart';
 
-enum FastestRouteObservationKind { tlsHello, learned, fallback }
+enum FastestRouteObservationKind { tlsHello, learned, fallback, authorized }
 
 class FastestRouteObservation {
   const FastestRouteObservation({

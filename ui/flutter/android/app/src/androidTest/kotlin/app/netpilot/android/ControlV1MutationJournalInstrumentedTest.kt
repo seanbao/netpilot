@@ -19,7 +19,7 @@ import app.netpilot.contract.v1.QueryMutationResponse
 import app.netpilot.contract.v1.RenameProfileRequest
 import app.netpilot.contract.v1.SaveProfileRequest
 import io.nekohasekai.netpilot.Netpilot
-import org.json.JSONObject
+import android.database.sqlite.SQLiteDatabase
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -58,7 +58,8 @@ class ControlV1MutationJournalInstrumentedTest {
                     .setSaveProfile(
                         SaveProfileRequest.newBuilder()
                             .setSourceName(sourceName)
-                            .setContentDescriptor(saveLease.descriptor),
+                            .setContentDescriptor(saveLease.descriptor)
+                            .setInitialRoutingPolicy(core.initialRoutingPolicy(saveLease)),
                     )
                     .build(),
                 Operation.OPERATION_SAVE_PROFILE,
@@ -110,7 +111,8 @@ class ControlV1MutationJournalInstrumentedTest {
                     .setRenameProfile(
                         RenameProfileRequest.newBuilder()
                             .setProfileId(savedProfileID)
-                            .setSourceName(renamedSourceName),
+                            .setSourceName(renamedSourceName)
+                            .setOwner(core.catalogOwner(savedProfileID)),
                     )
                     .build(),
                 Operation.OPERATION_RENAME_PROFILE,
@@ -134,7 +136,7 @@ class ControlV1MutationJournalInstrumentedTest {
                 core,
                 ExecuteRequest.newBuilder()
                     .setDeleteProfile(
-                        DeleteProfileRequest.newBuilder().setProfileId(savedProfileID),
+                        DeleteProfileRequest.newBuilder().setProfileId(savedProfileID).setOwner(core.catalogOwner(savedProfileID)),
                     )
                     .build(),
                 Operation.OPERATION_DELETE_PROFILE,
@@ -187,16 +189,7 @@ class ControlV1MutationJournalInstrumentedTest {
             if (!deleteCommitted && !coreClosed) {
                 profileID?.let { savedProfileID ->
                     runCatching {
-                        val cleanup = mutation(
-                            core,
-                            ExecuteRequest.newBuilder()
-                                .setDeleteProfile(
-                                    DeleteProfileRequest.newBuilder().setProfileId(savedProfileID),
-                                )
-                                .build(),
-                            Operation.OPERATION_DELETE_PROFILE,
-                        )
-                        core.execute(cleanup.envelope)
+                        core.deleteProfile(savedProfileID)
                     }
                 }
             }
@@ -331,17 +324,27 @@ class ControlV1MutationJournalInstrumentedTest {
             stateFile.canonicalPath.startsWith(context.filesDir.canonicalPath + File.separator),
         )
 
-        val snapshot = JSONObject(stateFile.readText())
-        val journal = snapshot.getJSONObject("state").getJSONObject("mutation_journal")
-        refs.forEach { ref ->
-            assertTrue("file journal omitted ${ref.logicalId}", journal.has(ref.logicalId))
+        SQLiteDatabase.openDatabase(
+            stateFile.absolutePath, null, SQLiteDatabase.OPEN_READONLY or SQLiteDatabase.NO_LOCALIZED_COLLATORS,
+            { throw IllegalStateException("unable to read the retained Core database") },
+        ).use { database ->
+            assertTrue(database.isReadOnly)
+            for (ref in refs) {
+                database.rawQuery("SELECT fingerprint, state FROM core_mutation_journal WHERE logical_id = ?",
+                    arrayOf(ref.logicalId)).use { row ->
+                    assertTrue("SQLite journal omitted ${ref.logicalId}", row.moveToFirst())
+                    assertEquals(ref.payloadFingerprint, row.getString(0))
+                    assertEquals("committed", row.getString(1))
+                    assertFalse(row.moveToNext())
+                }
+            }
         }
 
         val filesDirCopies = context.filesDir
             .walkTopDown()
             .filter { candidate ->
                 candidate.isFile &&
-                    (candidate.name == STATE_FILE_NAME || candidate.name == "$STATE_FILE_NAME.prev")
+                    candidate.name in setOf(STATE_FILE_NAME, "$STATE_FILE_NAME-wal", "$STATE_FILE_NAME-shm", "netpilot-state.json", "netpilot-state.json.prev")
             }
             .toList()
         assertTrue(
@@ -396,7 +399,7 @@ class ControlV1MutationJournalInstrumentedTest {
 
     private companion object {
         const val CORE_DIRECTORY = "netpilot"
-        const val STATE_FILE_NAME = "netpilot-state.json"
+        const val STATE_FILE_NAME = "netpilot-runtime-history.sqlite3"
         const val RECOVERY_HORIZON_MS = 30L * 24 * 60 * 60 * 1_000
         const val MAX_LIST_PAGE_SIZE = 256
         const val MAX_LIST_PAGES = 32

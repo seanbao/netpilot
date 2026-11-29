@@ -55,6 +55,11 @@ internal data class AndroidNativeRouteAuthorityRule(
     val ruleSpace: String,
     val ruleIndex: Int,
     val ruleFingerprint: String,
+    val bindingOrdinal: Int,
+    val ruleKind: String,
+    val ruleValue: String,
+    val ruleDescriptorKnown: Boolean,
+    val ruleProviderSemanticSHA256: String?,
     val resolutionKind: String,
     val originalAdapter: String,
     val adapterKind: String,
@@ -65,6 +70,7 @@ internal data class AndroidNativeRouteAuthorityRule(
 )
 
 internal object AndroidNativeRouteAuthorityCodec {
+    private const val SCHEMA_VERSION = 2
     const val MAX_PAGE_BYTES = 64 * 1024
     const val MAX_TOTAL_BYTES = 8 * 1024 * 1024
     const val MAX_BINDINGS = 32_768
@@ -78,7 +84,7 @@ internal object AndroidNativeRouteAuthorityCodec {
         require(size <= MAX_PAGE_BYTES) { "native catalog header exceeds byte bound" }
         val value = BoundedNativeJSON(raw).objectValue()
         value.keysExactly(setOf("schema_version", "capture_id", "source", "loaded_artifact_sha256", "native_runtime_token", "mode", "rule_object_count", "binding_count", "complete", "omitted_rule_count", "total_page_bytes", "pages"))
-        require(value.uint32("schema_version") == 1 && value.string("mode") == "rule")
+        require(value.uint32("schema_version") == SCHEMA_VERSION && value.string("mode") == "rule")
         require(value.boolean("complete") && value.uint32("omitted_rule_count") == 0) { "native catalog is incomplete" }
         val capture = value.string("capture_id").also { require(TOKEN.matches(it)) }
         val runtime = value.string("native_runtime_token").also { require(TOKEN.matches(it)) }
@@ -113,16 +119,22 @@ internal object AndroidNativeRouteAuthorityCodec {
         val bytes = utf8(raw)
         require(bytes.size == descriptor.sizeBytes && bytes.size <= MAX_PAGE_BYTES)
         require(digest(bytes) == descriptor.sha256) { "native catalog page bytes differ from captured manifest" }
-        val value = BoundedNativeJSON(raw).objectValue()
+        val value = BoundedNativeJSON(raw, maxStringLength = MAX_PAGE_BYTES).objectValue()
         value.keysExactly(setOf("schema_version", "capture_id", "offset", "rows"))
-        require(value.uint32("schema_version") == 1 && value.string("capture_id") == header.captureID && value.uint32("offset") == descriptor.offset)
-        val rows = value.array("rows", 128).map { rule(it.nativeObject()) }
+        require(value.uint32("schema_version") == SCHEMA_VERSION && value.string("capture_id") == header.captureID && value.uint32("offset") == descriptor.offset)
+        val rows = value.array("rows", 128).mapIndexed { index, row -> rule(row.nativeObject(), descriptor.offset + index) }
         require(rows.size == descriptor.count)
         return frozenCatalogList(rows)
     }
 
-    private fun rule(value: Map<String, Any?>): AndroidNativeRouteAuthorityRule {
-        value.keysExactly(setOf("rule_space", "rule_index", "rule_fingerprint", "resolution_kind", "original_adapter", "adapter_kind", "adapter_is_group", "disposition", "disabled", "dependencies"))
+    private fun rule(value: Map<String, Any?>, ordinal: Int): AndroidNativeRouteAuthorityRule {
+        value.keysExactly(setOf("binding_ordinal", "rule_space", "rule_index", "rule_fingerprint", "rule_kind",
+            "rule_value", "rule_descriptor_known", "rule_provider_semantic_sha256", "resolution_kind", "original_adapter",
+            "adapter_kind", "adapter_is_group", "disposition", "disabled", "dependencies"), setOf("rule_provider_semantic_sha256"))
+        require(value.uint32("binding_ordinal") == ordinal)
+        val ruleKind = text(value.string("rule_kind"))
+        val ruleValue = value.string("rule_value").also { require(utf8(it).size <= MAX_PAGE_BYTES && it.none(Char::isISOControl)) }
+        val providerHash = if ("rule_provider_semantic_sha256" in value) sha(value.string("rule_provider_semantic_sha256")) else null
         val space = text(value.string("rule_space"))
         require(space == "main" || space.startsWith("sub:") && space.length > 4)
         val index = value.uint32("rule_index").also { require(it in 0 until MAX_RULE_OBJECTS) }
@@ -145,7 +157,8 @@ internal object AndroidNativeRouteAuthorityCodec {
             AndroidNativeRouteAuthorityDependency(dependencyKind, text(dep.string("name")), available, revision)
         }
         require(dependencies.map { it.kind to it.name }.toSet().size == dependencies.size)
-        return AndroidNativeRouteAuthorityRule(space, index, fingerprint, kind, adapter, adapterKind, isGroup,
+        return AndroidNativeRouteAuthorityRule(space, index, fingerprint, ordinal, ruleKind, ruleValue, value.boolean("rule_descriptor_known"),
+            providerHash, kind, adapter, adapterKind, isGroup,
             disposition, value.boolean("disabled"), frozenCatalogList(dependencies))
     }
 

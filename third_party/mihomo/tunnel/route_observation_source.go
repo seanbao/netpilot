@@ -26,7 +26,9 @@ func recordObservedRouteSource(metadata *C.Metadata, chain C.Chain, scoped *rout
 	}
 
 	if scoped != nil {
-		if scoped.Name() != actual {
+		// The actor embeds the rule's original root for admission. The
+		// returned chain belongs to the candidate this occurrence dialed.
+		if scoped.execution == nil || scoped.execution.candidateRoot == nil || scoped.execution.candidateRoot.Name() != actual {
 			return
 		}
 		if actual != original {
@@ -38,9 +40,7 @@ func recordObservedRouteSource(metadata *C.Metadata, chain C.Chain, scoped *rout
 			}
 		}
 		if metadata.RouteSource == "netpilot" {
-			if scoped.execution != nil {
-				metadata.RouteGrantSHA256 = scoped.execution.facts.RecordSHA256
-			}
+			metadata.RouteGrantSHA256 = scoped.execution.facts.RecordSHA256
 			switch {
 			case scopedFallback || scoped.attemptLane == "ordered_prebusiness_fallback":
 				metadata.RouteChangeReason = "fallback"

@@ -27,12 +27,6 @@ import app.netpilot.contract.v1.RuntimeLogLevel
 import app.netpilot.contract.v1.RuntimeMatchKind
 import app.netpilot.contract.v1.RuntimeMutationResponse
 import app.netpilot.contract.v1.RuntimeObservation
-import app.netpilot.contract.v1.RuntimeEvidenceProvenance
-import app.netpilot.contract.v1.RuntimeEvidenceProducerKind
-import app.netpilot.contract.v1.RuntimeEvidenceProducerRef
-import app.netpilot.contract.v1.TunnelArtifactIdentity
-import app.netpilot.contract.v1.TunnelSessionCursor
-import app.netpilot.contract.v1.TunnelSessionRef
 import app.netpilot.contract.v1.RuntimePolicyCommand
 import app.netpilot.contract.v1.RuntimeStrategy
 import app.netpilot.contract.v1.SchemaMetadata
@@ -185,19 +179,8 @@ class ControlV1CoreRuntimeBinaryInstrumentedTest {
             assertEquals(hydrated.stateVersion, runtimeConfig(core, profileID).stateVersion)
             // This is a controlled Core ingestion fixture, not a native tunnel or
             // evidence of real traffic. It lives only in this disposable profile.
-            val fixtureProvenance = RuntimeEvidenceProvenance.newBuilder()
-                .setProfileId(profileID)
-                .setTunnelSession(TunnelSessionCursor.newBuilder()
-                    .setRef(TunnelSessionRef.newBuilder().setOpaqueId("a".repeat(64)).setGeneration(1))
-                    .setRevision(1).setUpdatedUnixMs(System.currentTimeMillis()))
-                .setTunnelArtifact(TunnelArtifactIdentity.newBuilder()
-                    .setConfigSha256("b".repeat(64)).setSourceStateVersion(hydrated.stateVersion)
-                    .setSmartRouting(true).setRoutingPolicySha256(hydrated.routingPolicy.policySha256))
-                .setProducer(RuntimeEvidenceProducerRef.newBuilder()
-                    .setOpaqueId("rm1:${UUID.randomUUID().toString().replace("-", "")}")
-                    .setGeneration(1)
-                    .setKind(RuntimeEvidenceProducerKind.RUNTIME_EVIDENCE_PRODUCER_KIND_CONNECTION_MONITOR))
-                .build()
+            val fixtureProvenance = binary.monitorProvenance(hydrated)
+            val plan = requireNotNull(RuntimePathSelector.plan(AndroidNetpilotRuntimeSnapshotProvider.read(profileID), matchValue).routePlan)
             val metricReceipt = binary.reportMetricSamples(
                 profileID,
                 listOf(
@@ -209,6 +192,8 @@ class ControlV1CoreRuntimeBinaryInstrumentedTest {
                         .setPath(direct)
                         .setSuccess(true)
                         .setLatencyMs(12)
+                        .setNetworkContextId(plan.networkContextID)
+                        .setRoutePlanGeneration(plan.generation)
                         .build(),
                 ),
                 provenance = fixtureProvenance,

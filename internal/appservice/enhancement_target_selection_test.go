@@ -214,6 +214,41 @@ func newSelectionFixtureWithGrant(t *testing.T, store *stateStore, strategy stri
 	return f
 }
 
+func TestCancelledTCPClientKeepsEvidenceAndRecoveryTriesOriginal(t *testing.T) {
+	f := newSelectionFixture(t)
+	original, alternate := f.query.Candidates[0].Identity, f.query.Candidates[1].Identity
+	enhancementLearningIngest(t, f.learner, f.lease, f.query, f.clock, "held-original", original, "adapter_error", "dial_error")
+	f.sample(t, 1, "alternate-handshake", "transport_closed", 10)
+	cache, err := f.svc.ReadRuntimeEnhancementTargetCache(t.Context(), RuntimeEnhancementTargetCacheRequest{
+		ProfileID: f.lease.Binding().ProfileID, Target: &f.query.Target.Identity, NowUnixMS: f.clock.Load(),
+	})
+	if err != nil || len(cache.Entries) != 1 {
+		t.Fatal("retained evidence", err, len(cache.Entries))
+	}
+	var unknownDial, twoWay bool
+	for _, row := range cache.Entries[0].Evidence.Records {
+		switch row.Key.Level {
+		case routing.TargetEvidenceDial:
+			unknownDial = row.Summary.UnknownCount == 1 && row.Summary.FailureCount == 0
+		case routing.TargetEvidenceBidirectional:
+			twoWay = row.Summary.SuccessCount == 1
+		}
+	}
+	if !unknownDial || !twoWay {
+		t.Fatal("inconclusive original and observed fallback bytes must both survive")
+	}
+	recovery, _ := f.prepare(t)
+	if recovery.OrderedCandidateIdentities[0] != original || recovery.Plan.ReasonCode != routing.RoutePlanReasonOriginalPreferred {
+		t.Fatal("inconclusive dial displaced the original on the next request", recovery)
+	}
+	f.sample(t, 0, "new-original-refusal", "adapter_error", 5)
+	f.sample(t, 1, "new-complete-fallback", "transport_closed", 10)
+	warm, _ := f.prepare(t)
+	if warm.OrderedCandidateIdentities[0] != alternate {
+		t.Fatal("confirmed recovery did not enable the alternate", warm)
+	}
+}
+
 func TestScopedSelectionStickyPublicPolicyRetainsActualPathUntilFailureOrOriginalExpiry(t *testing.T) {
 	f := newSelectionFixtureWithPolicy(t, nil, "sticky")
 	behavior := f.learner.private.collection.private.planning.Behavior

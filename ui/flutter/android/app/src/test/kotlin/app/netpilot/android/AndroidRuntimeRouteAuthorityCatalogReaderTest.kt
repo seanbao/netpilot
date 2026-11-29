@@ -36,6 +36,26 @@ class AndroidRuntimeRouteAuthorityCatalogReaderTest {
     }
 
     @Test
+    fun schemaTwoBindsDescriptorsToTheirPageOrdinals() {
+        val longValue = "x".repeat(9_000)
+        val provider = row(1).put("rule_value", longValue).put("rule_provider_semantic_sha256", SHA_OTHER)
+        val rows = read(Fixture(listOf(listOf(row(0)), listOf(provider)))).rows
+        assertNull(rows.first().ruleProviderSemanticSHA256)
+        assertEquals(1, rows.last().bindingOrdinal)
+        assertEquals("Domain", rows.last().ruleKind)
+        assertEquals(longValue, rows.last().ruleValue)
+        assertTrue(rows.last().ruleDescriptorKnown)
+        assertEquals(SHA_OTHER, rows.last().ruleProviderSemanticSHA256)
+        for (bad in listOf(provider.put("binding_ordinal", 0), row(1).put("rule_provider_semantic_sha256", "invalid"),
+                row(1).also { it.remove("rule_descriptor_known") })) {
+            assertThrows(IllegalArgumentException::class.java) { read(Fixture(listOf(listOf(row(0)), listOf(bad)))) }
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            read(Fixture(listOf(listOf(row(0))), pageSchema = 1))
+        }
+    }
+
+    @Test
     fun wrongLoadedArtifactIsRejectedBeforeReadingRows() {
         val fixture = Fixture(listOf(listOf(row(0))))
         fixture.header = JSONObject(fixture.header).put("loaded_artifact_sha256", SHA_OTHER).toString()
@@ -135,7 +155,7 @@ class AndroidRuntimeRouteAuthorityCatalogReaderTest {
         assertFalse(result.rows[0].disabled)
         assertTrue(result.rows[1].disabled)
         assertThrows(IllegalArgumentException::class.java) {
-            read(Fixture(listOf(listOf(row(0), row(0)))))
+            read(Fixture(listOf(listOf(row(0), row(0).put("binding_ordinal", 1)))))
         }
     }
 
@@ -161,7 +181,7 @@ class AndroidRuntimeRouteAuthorityCatalogReaderTest {
         assertEquals(-1L, AndroidNativeRouteAuthorityCodec.header(raw).source.nativeEpoch)
         assertThrows(Exception::class.java) { AndroidNativeRouteAuthorityCodec.utf8("\uD800") }
         assertThrows(IllegalArgumentException::class.java) {
-            AndroidNativeRouteAuthorityCodec.header(JSONObject(raw).put("schema_version", 2).toString())
+            AndroidNativeRouteAuthorityCodec.header(JSONObject(raw).put("schema_version", 1).toString())
         }
     }
 
@@ -177,7 +197,7 @@ class AndroidRuntimeRouteAuthorityCatalogReaderTest {
             listOf(direct), emptyList(), emptyList(), SHA_OTHER)
     }
 
-    private class Fixture(rowPages: List<List<JSONObject>>, objects: Int = rowPages.flatten().size) : AndroidNativeRouteAuthorityCatalogPort {
+    private class Fixture(rowPages: List<List<JSONObject>>, objects: Int = rowPages.flatten().size, pageSchema: Int = 2) : AndroidNativeRouteAuthorityCatalogPort {
         val calls = mutableListOf<String>()
         val pages = linkedMapOf<Int, String>()
         var onCall: (String) -> Unit = {}
@@ -188,7 +208,7 @@ class AndroidRuntimeRouteAuthorityCatalogReaderTest {
             val descriptors = JSONArray()
             var totalBytes = 0
             rowPages.forEach { rows ->
-                val raw = JSONObject().put("schema_version", 1).put("capture_id", CAPTURE).put("offset", offset)
+                val raw = JSONObject().put("schema_version", pageSchema).put("capture_id", CAPTURE).put("offset", offset)
                     .put("rows", JSONArray(rows)).toString()
                 val bytes = raw.toByteArray(Charsets.UTF_8)
                 descriptors.put(JSONObject().put("offset", offset).put("count", rows.size).put("size_bytes", bytes.size)
@@ -197,7 +217,7 @@ class AndroidRuntimeRouteAuthorityCatalogReaderTest {
                 offset += rows.size
                 totalBytes += bytes.size
             }
-            header = JSONObject().put("schema_version", 1).put("capture_id", CAPTURE)
+            header = JSONObject().put("schema_version", 2).put("capture_id", CAPTURE)
                 .put("source", JSONObject().put("native_epoch", 3).put("rule_revision", SHA_OTHER).put("proxy_revision", SHA_OTHER))
                 .put("loaded_artifact_sha256", "sha256:" + "2".repeat(64)).put("native_runtime_token", "c".repeat(32))
                 .put("mode", "rule").put("rule_object_count", objects).put("binding_count", offset).put("complete", true)
@@ -212,7 +232,8 @@ class AndroidRuntimeRouteAuthorityCatalogReaderTest {
     companion object {
         private val CAPTURE = "a".repeat(32)
         private val SHA_OTHER = "sha256:" + "7".repeat(64)
-        private fun row(index: Int, adapter: String = "DIRECT") = JSONObject().put("rule_space", "main").put("rule_index", index)
+        private fun row(index: Int, adapter: String = "DIRECT") = JSONObject().put("binding_ordinal", index).put("rule_kind", "Domain").put("rule_value", "example.com").put("rule_descriptor_known", true)
+            .put("rule_space", "main").put("rule_index", index)
             .put("rule_fingerprint", "sha256:" + "8".repeat(64)).put("resolution_kind", "concrete_rule")
             .put("original_adapter", adapter).put("adapter_kind", "Direct").put("adapter_is_group", false)
             .put("disposition", "route").put("disabled", false).put("dependencies", JSONArray())
