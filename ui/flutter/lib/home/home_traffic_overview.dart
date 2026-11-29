@@ -18,6 +18,7 @@ import '../design/experience_components.dart';
 import '../diagnostics/runtime_session_scope.dart';
 import '../diagnostics/value_formatters.dart';
 import '../profile/profile_name_presentation.dart';
+import '../rules/routing_grant_status.dart';
 import 'home_live_connections.dart';
 import 'fastest_route_insights_card.dart';
 import 'home_network_inspector.dart';
@@ -69,6 +70,7 @@ class HomeTrafficOverview extends StatefulWidget {
       this.recentSelectorProbes,
       this.selectorProbeChanges,
       this.onConfigureAdaptiveRouting,
+      this.smartRoutingEnabled,
       this.onOpen,
       this.onOpenWorkspaceTarget,
       this.readLiveConnectionTelemetry,
@@ -107,6 +109,7 @@ class HomeTrafficOverview extends StatefulWidget {
       recentSelectorProbes;
   final Listenable? selectorProbeChanges;
   final VoidCallback? onConfigureAdaptiveRouting;
+  final bool? smartRoutingEnabled;
   final ValueChanged<TargetIdentityView>? onOpen;
   final ValueChanged<TargetIdentityView>? onOpenWorkspaceTarget;
   final Future<LiveConnectionTelemetrySnapshot?> Function(RuntimeEvidenceOwner)?
@@ -229,7 +232,23 @@ class _HomeTrafficOverviewState extends State<HomeTrafficOverview>
   int _generation = 0;
   bool _visible = false, _foreground = true, _reading = false, _failed = false;
   bool _needsFreshRead = true;
+  (RuntimeEvidenceOwner, String?)? _grantPresentationOwner;
+  bool? _lastKnownEmptyGrants;
+
+  bool? _needsRoutingSetup(BuildContext context) {
+    if (widget.smartRoutingEnabled == null) return null;
+    final key = (widget.owner, widget.runtimeConfig?.configurationRevision);
+    if (_grantPresentationOwner != key) {
+      _grantPresentationOwner = key;
+      _lastKnownEmptyGrants = null;
+    }
+    final grants = RoutingGrantStatus.maybeOf(context)?.active;
+    if (grants != null) _lastKnownEmptyGrants = grants.isEmpty;
+    return !widget.smartRoutingEnabled! || _lastKnownEmptyGrants == true;
+  }
+
   bool _onlyRerouted = false;
+  DateTime? _telemetryReceivedAt;
   HomeConnectionAppFilter? _appFilter;
   bool _browsingConnections = false;
   bool _viewingLiveMap = false;
@@ -259,7 +278,7 @@ class _HomeTrafficOverviewState extends State<HomeTrafficOverview>
     if (!widget.liveWorkspace || !_hasFreshSnapshot) return;
     final epoch = widget.desktopOwnerEpoch ?? sample?.producerEpoch;
     if (epoch == null && widget.readLiveConnectionTelemetry != null) return;
-    _routingWins.observe(_currentProjection.scene, epoch, sample?.throughput);
+    _routingWins.observe(_currentProjection.scene, epoch);
   }
 
   bool get _hasFreshSnapshot =>
@@ -546,6 +565,11 @@ class _HomeTrafficOverviewState extends State<HomeTrafficOverview>
     final previous = _liveTelemetry.value;
     final sample = telemetry?.throughput;
     final sameProducer = telemetry?.producerEpoch == previous?.producerEpoch;
+    if (telemetry == null) {
+      _telemetryReceivedAt = null;
+    } else if (!sameProducer || previous?.capturedMs != telemetry.capturedMs) {
+      _telemetryReceivedAt = DateTime.now();
+    }
     final changedOwners =
         !sameProducer || !mapEquals(previous?.owners, telemetry?.owners);
     if (changedOwners) _ownerRevision++;
@@ -567,7 +591,7 @@ class _HomeTrafficOverviewState extends State<HomeTrafficOverview>
     _observeRoutingWins(telemetry);
     _liveTelemetry.value = telemetry;
     _hasThroughput.value = _throughput.length >= 2;
-    return changedOwners;
+    return changedOwners || previous?.activeCount != telemetry?.activeCount;
   }
 
   Future<void> _read() async {
@@ -718,7 +742,8 @@ class _HomeTrafficOverviewState extends State<HomeTrafficOverview>
         _hasFreshSnapshot &&
         !_hasSelectorControls(projection) &&
         widget.onProbePaths == null &&
-        widget.onConfigureAdaptiveRouting == null) {
+        widget.onConfigureAdaptiveRouting == null &&
+        widget.smartRoutingEnabled == null) {
       return ValueListenableBuilder(
         valueListenable: _hasThroughput,
         builder: (context, _, __) => _buildTrafficView(context, projection),
@@ -775,6 +800,7 @@ class _HomeTrafficOverviewState extends State<HomeTrafficOverview>
                     _routingWins.recent.isNotEmpty ||
                     _hasThroughput.value ||
                     widget.onProbePaths != null ||
+                    widget.smartRoutingEnabled != null ||
                     widget.onConfigureAdaptiveRouting != null));
     if (ordered.isEmpty && !showLiveControls) {
       final title = !widget.snapshotAuthorityConfirmed
@@ -987,14 +1013,26 @@ class _HomeTrafficOverviewState extends State<HomeTrafficOverview>
           _appFilter != null) {
         return null;
       }
+      bool hasActiveTelemetry() {
+        final received = _telemetryReceivedAt;
+        final sample = currentTelemetry();
+        if (received == null || sample?.producerEpoch != epoch) return false;
+        final age = DateTime.now().difference(received);
+        return !age.isNegative &&
+            age <= const Duration(seconds: 12) &&
+            (sample?.activeCount ?? 0) > 0;
+      }
+
       bool current() =>
           sameSceneOwner() &&
           _hasFreshSnapshot &&
           _appFilter == null &&
+          !_onlyRerouted &&
           connectionEpoch() == epoch &&
-          _currentProjection.scene.connections.any((line) =>
-              line.observation.active &&
-              matchesConnectionProducer(line.observation, epoch));
+          (hasActiveTelemetry() ||
+              _currentProjection.scene.connections.any((line) =>
+                  line.observation.active &&
+                  matchesConnectionProducer(line.observation, epoch)));
       if (!current()) return null;
       return () async {
         try {
@@ -1612,6 +1650,7 @@ class _HomeTrafficOverviewState extends State<HomeTrafficOverview>
               : (node) => unawaited(selectorPicker(node).show(context)),
           probeInProgress: widget.probeInProgress,
           onProbePaths: widget.onProbePaths,
+          needsRoutingSetup: _needsRoutingSetup(context),
           onConfigureAdaptiveRouting: HomeRoutingGuideScope.isVisible(context)
               ? null
               : widget.onConfigureAdaptiveRouting,

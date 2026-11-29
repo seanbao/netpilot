@@ -74,10 +74,12 @@ func ReadLiveSelectorGroupsJSON(expectedOwnerEpoch string) (string, error) {
 			if err != nil {
 				return "", err
 			}
-			encodedSize += len(group) + 1
-			if encodedSize > maxLiveSelectorJSON {
-				return "", fmt.Errorf("live Mihomo selector snapshot exceeds its size limit")
+			// OP167 has no pagination token. Keep complete groups within the
+			// byte budget; an omitted group has no confirmed live inventory.
+			if encodedSize+len(group)+1 > maxLiveSelectorJSON {
+				continue
 			}
+			encodedSize += len(group) + 1
 			result.Groups = append(result.Groups, group)
 		}
 	}

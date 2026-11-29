@@ -837,6 +837,14 @@ class HomePagePresenter {
                           true))
               .toList(growable: false)
           : null;
+      Widget withLiveGrants(Widget child) =>
+          profile != null && controller.enhancementGrants != null
+              ? RoutingGrantReader(
+                  client: controller.enhancementGrants!,
+                  profileId: profile.id,
+                  configurationRevision: liveRevision ?? '',
+                  child: child)
+              : child;
       return SimpleHomePage(
         connectionInHeader: true,
         networkWorkspaceActive: mapOwner != null && liveVersion != null,
@@ -844,7 +852,7 @@ class HomePagePresenter {
             ? profile == null || profile.nodes.isEmpty
                 ? null
                 : ConfiguredNodeField(nodes: profile.nodes)
-            : HomeTrafficOverview(
+            : withLiveGrants(HomeTrafficOverview(
                 owner: mapOwner,
                 desktopOwnerEpoch: desktopOwnerEpoch,
                 liveWorkspace: true,
@@ -894,6 +902,8 @@ class HomePagePresenter {
                           controller.probePaths();
                         }
                       },
+                smartRoutingEnabled:
+                    canGuideRouting ? state.smartRouting : null,
                 onConfigureAdaptiveRouting:
                     liveOwner != null && canGuideRouting && !interactionsBlocked
                         ? () => openEnhancementGrants(
@@ -937,7 +947,7 @@ class HomePagePresenter {
                     liveOwner == null ? null : openConfiguredNodeTraffic,
                 onOpenConfiguration: () =>
                     controller.selectRoute(HomeRoute.advancedProfiles),
-              ),
+              )),
         stoppedSelectorGroups: stoppedSelectors ?? const [],
         selectorOverrides: selectorOverrides,
         introduceProfile: introduceProfile,

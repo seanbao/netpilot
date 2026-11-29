@@ -24,6 +24,27 @@ func monitorTestTracker(m *Manager, start time.Time, metadata *C.Metadata) *tcpT
 	return tracker
 }
 
+func TestConnectionMonitorEmitsSixSecondUnansweredTCPWithoutCounterChange(t *testing.T) {
+	m := testManager()
+	start := time.Now()
+	flow := monitorTestTracker(m, start, &C.Metadata{NetWork: C.TCP, Host: "target.test"})
+	flow.UploadTotal.Store(128)
+	first := m.snapshotConnectionMonitor("", start.Add(time.Second))
+	if first == nil || len(first.Connections) != 1 {
+		t.Fatal("missing initial flow")
+	}
+	if early := m.snapshotConnectionMonitor(first.Cursor, start.Add(5999*time.Millisecond)); early != nil && len(early.Connections) > 0 {
+		t.Fatal("early idle update")
+	}
+	stalled := m.snapshotConnectionMonitor(first.Cursor, start.Add(6*time.Second))
+	if stalled == nil || len(stalled.Connections) != 1 || stalled.Connections[0].State != "active" {
+		t.Fatal("no active stall observation at six seconds")
+	}
+	if again := m.snapshotConnectionMonitor(stalled.Cursor, start.Add(7*time.Second)); again != nil && len(again.Connections) > 0 {
+		t.Fatal("stall boundary emitted twice")
+	}
+}
+
 func TestConnectionMonitorProjectsVerifiedAndroidOwner(t *testing.T) {
 	m := testManager()
 	verified := &C.Metadata{Type: C.TUN, Uid: 12345, Process: "com.example.browser", AndroidOwnerVerified: true}

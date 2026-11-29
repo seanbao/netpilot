@@ -1027,6 +1027,26 @@ class _TargetDetailsPageState extends State<TargetDetailsPage> {
                 e.source != recentScoped.first.source)
         ? null
         : recentScoped.first;
+    final tunnel = widget.readDailyTunnelStatus?.call();
+    final source = tunnel?.runtime.monitor?.routeAuthoritySource;
+    final ownedVisits = recentScoped
+        .where((entry) =>
+            source != null &&
+            tunnel?.lifecycle.state == TunnelLifecycleStateView.running &&
+            tunnel?.lifecycle.profileId == widget.profile.id &&
+            source.profileId == widget.profile.id &&
+            entry.source.configurationRevision ==
+                widget.reviewedConfigurationRevision &&
+            entry.source.publication.ownerEpoch == source.ownerEpoch &&
+            entry.source.publication.artifactSha256 == source.artifactSha256)
+        .toList();
+    final latestOwned = ownedVisits.firstOrNull;
+    final scopedMode = latestOwned != null &&
+            !ownedVisits.skip(1).any((other) =>
+                other.observedAtUnixMs == latestOwned.observedAtUnixMs &&
+                other.source != latestOwned.source)
+        ? latestOwned
+        : null;
     final ordinaryRecent =
         page == null || page.observationOnly || _items.isEmpty
             ? null
@@ -1307,6 +1327,7 @@ class _TargetDetailsPageState extends State<TargetDetailsPage> {
                           _TargetEvidenceChain(
                             target: widget.target,
                             event: visitEvents.firstOrNull,
+                            scoped: scopedMode,
                           ),
                         ],
                         if ((page != null || _scopedPage != null) &&
@@ -2009,7 +2030,10 @@ class _AttemptTimeline extends StatelessWidget {
 }
 
 class _TargetEvidenceChain extends StatelessWidget {
-  const _TargetEvidenceChain({required this.target, required this.event});
+  const _TargetEvidenceChain(
+      {required this.target, required this.event, required this.scoped});
+
+  final pb.RuntimeEnhancementTargetCacheEntry? scoped;
 
   final TargetIdentityView target;
   final TargetRawEventView? event;
@@ -2018,13 +2042,46 @@ class _TargetEvidenceChain extends StatelessWidget {
   Widget build(BuildContext context) {
     String text(String zh, String en) => targetText(context, zh, en);
     final theme = Theme.of(context);
-    final value = event;
+    final entry = scoped;
+    final adoptions = entry?.transfer.adoptions.toList()
+      ?..sort((a, b) => b.observedAtUnixMs.compareTo(a.observedAtUnixMs));
+    final adoption = adoptions?.firstOrNull;
+    final paths = entry?.paths
+        .where((path) =>
+            path.identityKind == 'scoped_branch' &&
+            path.retainedEventCount > 0 &&
+            path.summary.lastObservedUnixMs == entry.observedAtUnixMs)
+        .toList();
+    final pathAt = paths?.length == 1
+        ? paths!.single.summary.lastObservedUnixMs.toInt()
+        : 0;
+    final adoptionAt = adoption?.observedAtUnixMs.toInt() ?? 0;
+    final hasAdoption = adoption != null &&
+        adoptionAt >= pathAt &&
+        !adoptions!.skip(1).any((other) =>
+            other.observedAtUnixMs == adoption.observedAtUnixMs &&
+            other.attemptId != adoption.attemptId);
+    final at = hasAdoption ? adoptionAt : pathAt;
+    final useScoped =
+        at > (event == null ? 0 : _ordinaryObservedUnixMs(event!) ?? 0);
+    final value = useScoped ? null : event;
     final unknown = text('待观测', 'Awaiting evidence');
-    final mode = value?.ordinaryObservation != null
-        ? text('原配置规则', 'Original configuration')
-        : value != null && value.planId.isNotEmpty
-            ? text('已记录选路', 'Route plan recorded')
-            : unknown;
+    final scopedMode =
+        switch (hasAdoption ? adoption.selection.actualAttemptLane : null) {
+      'ordered_prebusiness_fallback' => text('首包回退', 'First-packet fallback'),
+      'trial_candidate' => text('获准试用', 'Approved trial'),
+      'rank_selected'
+          when adoption?.selection.rankBasis == 'target_transfer_preferred' =>
+        text('根据传输记录选线', 'Transfer-based selection'),
+      _ => text('授权范围选路', 'Scoped routing'),
+    };
+    final mode = useScoped
+        ? 'NetPilot · $scopedMode · ${targetTimestamp(context, at)}'
+        : value?.ordinaryObservation != null
+            ? text('原配置规则', 'Original configuration')
+            : value != null && value.planId.isNotEmpty
+                ? text('已记录选路', 'Route plan recorded')
+                : unknown;
     final cells = [
       (text('目标与传输', 'Target and transport'), target.value),
       (
@@ -2041,9 +2098,11 @@ class _TargetEvidenceChain extends StatelessWidget {
       (text('选路模式', 'Routing mode'), mode),
       (
         text('实际出口', 'Observed exit'),
-        value == null || value.actualAdapter.isEmpty
-            ? unknown
-            : value.actualAdapter
+        useScoped && hasAdoption && adoption.adapterChain.isNotEmpty
+            ? adoption.adapterChain.reversed.join(' → ')
+            : value == null || value.actualAdapter.isEmpty
+                ? unknown
+                : value.actualAdapter
       ),
     ];
     Widget row(int start, int end, {bool showConnectors = false}) =>
@@ -2096,7 +2155,7 @@ class _TargetEvidenceChain extends StatelessWidget {
                           ],
                           Expanded(
                             child: Text('0${i + 1} ${cells[i].$1}',
-                                maxLines: 2,
+                                maxLines: useScoped && i == 2 ? 4 : 2,
                                 overflow: TextOverflow.ellipsis,
                                 style: theme.textTheme.labelSmall?.copyWith(
                                     fontSize: 10,

@@ -286,6 +286,33 @@ class RuntimeConnectionEventMapperTest {
         assertEquals(0, mapping.successfulSamplesSkipped)
     }
 
+    @Test
+    fun `only sustained unanswered TCP with demand can emit a stall`() {
+        val flow = snapshot(state = "active", closed = false, createdAt = 1000, closedAt = 0)
+        assertFalse(RuntimeConnectionEventMapper.isSuspect(flow, 6999))
+        assertTrue(RuntimeConnectionEventMapper.isSuspect(flow, 7000))
+        for (quiet in listOf(flow.copy(upload = 0), flow.copy(download = 1), flow.copy(host = ""),
+            flow.copy(network = "udp"), flow.copy(chain = listOf("REJECT-DROP", "Group")),
+            flow.copy(outbound = "reject"))) {
+            assertFalse(RuntimeConnectionEventMapper.isSuspect(quiet, 9000))
+        }
+        assertFalse(RuntimeConnectionEventMapper.isSuspect(flow.copy(closed = true, closedAt = 2999)))
+        assertTrue(RuntimeConnectionEventMapper.isSuspect(flow.copy(closed = true, closedAt = 3000)))
+    }
+
+    @Test
+    fun `stall hints throttle targets globally and distinguish a recorded fallback`() {
+        val throttle = StallHintThrottle()
+        assertTrue(throttle.admit("one.test", 443, 100))
+        assertFalse(throttle.admit("two.test", 443, 10099))
+        assertTrue(throttle.admit("two.test", 443, 10100))
+        assertFalse(throttle.admit("One.Test.", 443, 60099))
+        assertTrue(throttle.admit("one.test", 443, 60100))
+        assertTrue(stallHintText(true, true).contains("已记录此次异常"))
+        assertFalse(stallHintText(false, true).contains("已记录"))
+        assertEquals(4000L, AndroidStallHints.DURATION_MS)
+    }
+
     private fun snapshot(
         id: String = "conn-1",
         state: String = "closed",

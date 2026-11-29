@@ -4,6 +4,7 @@ import (
 	"errors"
 	"reflect"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -130,5 +131,63 @@ func TestProfileLifecycleRestoreRejectsConsentChangedAfterPreview(t *testing.T) 
 	}
 	if _, err := service.PreviewProfileUpdate(ctx, command, &lease, now); !errors.Is(err, ErrProfileRepairInputsChanged) {
 		t.Fatalf("preview accepted the obsolete repair-state revision: %v", err)
+	}
+}
+
+func TestSubscriptionPreviewWarnsOnlyOnNewGrantSuspension(t *testing.T) {
+	svc := New()
+	t.Cleanup(func() { _ = svc.Close() })
+	original := "proxies:\n - {name: node, type: http, server: one.test, port: 3128}\nproxy-groups:\n - {name: Proxy, type: select, proxies: [node]}\nrules:\n - DOMAIN,example.com,Proxy\n - MATCH,Proxy\n"
+	id := newLifecycleProfile(t, svc, original).ID
+	now := time.Now()
+	remote := "https://updates.example/feed"
+	life := lifecycleForTest(t, svc, id)
+	receipt := executeMutationForTest(t, svc, mutationRequestForTest(t, now, 91230, CoreMutationUpdateProfileSubscription,
+		model.UpdateProfileSubscriptionRequest{ProfileID: id, ExpectedConfigurationRevision: life.ConfigurationRevision, URL: &remote}), now)
+	if receipt.State != MutationStateCommitted {
+		t.Fatal(receipt.Error)
+	}
+	store := svc.stateStore()
+	storageGrant := enhancementFixtureRecord(t, store.state, store.version.Lineage, id)
+	no, yes := false, true
+	storageGrant.Permissions.WithinOriginalGroup = &no
+	storageGrant.Permissions.ProxyToDirect = &yes
+	storageGrant.IdentitySHA256 = enhancementGrantRecordSHA256(storageGrant)
+	store.mu.Lock()
+	err := store.mutateAndSaveLocked(func() {
+		grants := cloneEnhancementGrants(store.state.EnhancementGrants)
+		grants.Epoch, grants.ClockUnixMS = storageGrant.Revision, storageGrant.CreatedAtUnixMS
+		grants.Slots = append(grants.Slots, model.EnhancementGrantSlot{ProfileID: id, ScopeSHA256: enhancementGrantScopeSHA256(storageGrant.Scope), Revision: storageGrant.Revision, State: model.EnhancementGrantActive, Reason: "explicit_review_confirm", ChangedAtUnixMS: storageGrant.CreatedAtUnixMS, Record: &storageGrant})
+		store.state.EnhancementGrants = grants
+	})
+	store.mu.Unlock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	life = lifecycleForTest(t, svc, id)
+
+	for _, tc := range []struct {
+		name, content string
+		warn          bool
+	}{
+		{"unchanged", original, false},
+		{"equivalent", original + "# cosmetic subscription update\n", false},
+		{"changed", strings.Replace(original, "one.test", "replacement.test", 1), true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			lease := stageLifecycleBody(t, svc, []byte(tc.content), now, "subscription-"+tc.name)
+			cmd := model.ProfileUpdateCommand{ProfileID: &id, ExpectedConfigurationRevision: life.ConfigurationRevision, Kind: model.ProfileUpdateYAML,
+				ContentDescriptor: &lease.Descriptor, SubscriptionURLSHA256: life.Subscription.URLSHA256}
+			preview, err := svc.PreviewProfileUpdate(t.Context(), cmd, &lease, now)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if slices.Contains(preview.Warnings, "current_enhancement_grants_require_review") != tc.warn {
+				t.Fatalf("warnings %v", preview.Warnings)
+			}
+			if svc.stateStore().state.EnhancementGrants.Slots[0].State != model.EnhancementGrantActive {
+				t.Fatal("preview mutated the grant")
+			}
+		})
 	}
 }

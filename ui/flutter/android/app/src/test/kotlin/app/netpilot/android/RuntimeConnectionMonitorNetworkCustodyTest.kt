@@ -191,7 +191,7 @@ private class CustodyMonitorFixture {
 
     fun close(id: String, success: Boolean) {
         val flow = checkNotNull(opened.remove(id))
-        monitor.writeConnectionSnapshots(listOf(flow.copy(state = "closed", closed = true, closedAt = 1_100L,
+        monitor.writeConnectionSnapshots(listOf(flow.copy(state = "closed", closed = true, closedAt = flow.createdAt + 2_100L,
             download = if (success) 2_048L else 0L)))
     }
 

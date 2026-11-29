@@ -282,6 +282,7 @@ Future<void> showAutopilotImpactSheet(
   required List<HomeNetworkConnection> rerouted,
   required int fallbackCount,
   required int comparisonCount,
+  int? sessionReroutes,
   Widget? winsLink,
   required ValueChanged<HomeNetworkConnection> onOpenLine,
 }) async {
@@ -311,7 +312,7 @@ Future<void> showAutopilotImpactSheet(
           itemBuilder: (context, index) {
             if (index == 0) {
               return _ImpactSummary(
-                reroutedCount: rerouted.length,
+                reroutedCount: sessionReroutes ?? rerouted.length,
                 fallbackCount: fallbackCount,
                 comparisonCount: comparisonCount,
               );

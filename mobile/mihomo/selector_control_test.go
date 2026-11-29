@@ -3,6 +3,7 @@ package mihomo
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"maps"
 	"net"
@@ -412,4 +413,29 @@ func selectorTestReceipt(t *testing.T, encoded string, err error) selectorSelect
 		t.Fatal(err)
 	}
 	return receipt
+}
+
+type inventoryMember struct {
+	C.Proxy
+	label string
+}
+
+func (m inventoryMember) Name() string { return m.label }
+func TestSelectorInventoryKeepsCurrentBeyondBoundedRoster(t *testing.T) {
+	proxy := adapter.NewProxy(outbound.NewDirect())
+	p := &changingSelectorProvider{version: 1}
+	for i := 1; i <= 513; i++ {
+		p.members = append(p.members, inventoryMember{proxy, fmt.Sprintf("member-%03d", i)})
+	}
+	selector, err := outboundgroup.NewSelector(outboundgroup.GroupCommonOption{Name: "Large", Use: []string{"demo"}}, outboundgroup.SelectorOption{}, proxy, []P.ProxyProvider{p})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := selector.Set("member-513"); err != nil {
+		t.Fatal(err)
+	}
+	g := readLiveSelectorGroup("Large", selector)
+	if len(g.EffectiveMembers) != 512 || g.EffectiveMembers[511] != "member-512" || g.Now != "member-513" || slices.Contains(g.EffectiveMembers, g.Now) {
+		t.Fatal("incorrect bounded inventory", g.Now, len(g.EffectiveMembers))
+	}
 }

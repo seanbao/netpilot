@@ -50,6 +50,7 @@ internal data class RuntimeConnectionSnapshot(
     val routeOriginalLeaf: String = "",
     val routeChangeReason: String = "",
     val routeGrantSHA256: String = "",
+    val stallFallbackRecorded: Boolean = false,
     val appOwner: AndroidLiveConnectionOwner? = null,
     // Android inspection only. Never included in Core observation payloads.
     val ownerQuery: AndroidConnectionOwnerQuery? = null,
@@ -67,12 +68,16 @@ internal object RuntimeConnectionEventMapper {
     fun observationID(profileID: String, snapshot: RuntimeConnectionSnapshot): String =
         stableEvidenceID("connection", profileID, snapshot.id, snapshot.createdAt.toString())
 
-    fun isSuspect(snapshot: RuntimeConnectionSnapshot): Boolean =
-        snapshot.closed &&
-            snapshot.host.isNotBlank() &&
-            snapshot.upload > 0 &&
-            snapshot.download == 0L &&
-            snapshot.network.equals("tcp", ignoreCase = true)
+    fun isSuspect(snapshot: RuntimeConnectionSnapshot, nowMs: Long = snapshot.closedAt): Boolean {
+        val end = if (snapshot.closed) snapshot.closedAt else nowMs
+        val minimumMs = if (snapshot.closed) 2_000L else 6_000L
+        return snapshot.createdAt > 0 && end >= snapshot.createdAt && end - snapshot.createdAt >= minimumMs &&
+            snapshot.host.isNotBlank() && snapshot.network.equals("tcp", ignoreCase = true) &&
+            snapshot.upload > 0 && snapshot.download == 0L &&
+            !rejected(snapshot.outbound) && !rejected(snapshot.outboundType) && snapshot.chain.none(::rejected)
+    }
+
+    private fun rejected(adapter: String) = adapter.equals("REJECT", true) || adapter.equals("REJECT-DROP", true)
 
     fun observation(
         profileID: String,
@@ -97,7 +102,8 @@ internal object RuntimeConnectionEventMapper {
         suspect: Boolean,
         nowMs: Long,
     ): RuntimeObservation {
-        val observedAt = nowMs.coerceAtLeast(1L) / 1_000L
+        val eventTime = if (snapshot.closed && snapshot.closedAt in 1..nowMs) snapshot.closedAt else nowMs
+        val observedAt = eventTime.coerceAtLeast(1L) / 1_000L
         val routeSource = when (snapshot.routeSource) {
             "yaml" -> RuntimeRouteSource.RUNTIME_ROUTE_SOURCE_YAML
             "netpilot" -> RuntimeRouteSource.RUNTIME_ROUTE_SOURCE_NETPILOT
@@ -119,7 +125,12 @@ internal object RuntimeConnectionEventMapper {
             .setCreatedUnixSeconds(snapshot.createdAt.coerceAtLeast(0L) / 1_000L)
             .setObservedUnixSeconds(observedAt.coerceAtLeast(1L))
             .setSuspect(suspect)
-            .setReason(if (suspect) CLOSED_WITHOUT_DOWNSTREAM_TRAFFIC else "")
+            .setReason(when {
+                !suspect -> ""
+                snapshot.closed && snapshot.stallFallbackRecorded -> STALL_FALLBACK_RECORDED
+                snapshot.closed -> CLOSED_WITHOUT_DOWNSTREAM_TRAFFIC
+                else -> "active_without_downstream_traffic"
+            })
             .setRouteSource(routeSource)
             .apply {
                 if (routeSource != RuntimeRouteSource.RUNTIME_ROUTE_SOURCE_UNSPECIFIED && snapshot.routeOriginalAdapter.isNotBlank()) {
@@ -259,3 +270,5 @@ internal fun stableEvidenceID(prefix: String, vararg parts: String): String {
 
 internal const val CLOSED_WITHOUT_DOWNSTREAM_TRAFFIC = "closed without downstream traffic"
 internal const val PRECONNECT_CANDIDATE_FAILED = "pre-connect candidate failed before winner"
+
+internal const val STALL_FALLBACK_RECORDED = "zero_download_stall_fallback_recorded"

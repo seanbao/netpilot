@@ -1240,7 +1240,7 @@ class RuntimeConnectionMonitorTelemetryIsolationTest {
                 destination = old.destination, rule = old.rule, upload = old.upload)
         }
         fixture.monitor.writeConnectionSnapshots(flows)
-        fixture.monitor.writeConnectionSnapshots(flows.map { it.copy(state = "closed", closed = true, closedAt = it.createdAt + 100L) })
+        fixture.monitor.writeConnectionSnapshots(flows.map { it.copy(state = "closed", closed = true, closedAt = it.createdAt + 2_000L) })
     }
 
     private fun suspectClosures() = listOf(
@@ -1273,7 +1273,7 @@ class RuntimeConnectionMonitorTelemetryIsolationTest {
         upload = 1_024L,
         download = 0L,
         createdAt = createdAt,
-        closedAt = createdAt + 100L,
+        closedAt = createdAt + 2_000L,
         destinationPort = 443,
         routeResolutionKind = "profile_fallback",
         routeResolutionMode = "rule",

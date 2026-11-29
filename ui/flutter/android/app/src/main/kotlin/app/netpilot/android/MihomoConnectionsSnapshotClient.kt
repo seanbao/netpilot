@@ -390,6 +390,7 @@ private fun parseMihomoConnections(
                         .coerceAtLeast(0L),
                     routePlanApplied = metadata.optBoolean("routePlanApplied", false),
                     routePlanHedged = metadata.optBoolean("routePlanHedged", false),
+                    stallFallbackRecorded = value.optBoolean("stallFallbackRecorded", false),
                     routeSource = metadata.optString("routeSource"),
                     routeOriginalLeaf = metadata.optString("routeMatchedAdapter").trim(),
                     routeChangeReason = metadata.optString("routeChangeReason"),

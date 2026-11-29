@@ -64,8 +64,8 @@ Future<bool> confirmCloseAllLiveConnections(BuildContext context,
 bool _rerouted(HomeNetworkConnection line) =>
     line.observation.routeSource == RuntimeRouteSource.netpilot;
 
-bool _attention(HomeNetworkConnection line) =>
-    line.quality == HomeNetworkConnectionQuality.needsAttention ||
+bool _attention(HomeNetworkConnection line, HomeNetworkScene scene) =>
+    scene.unresolvedSuspects.contains(line.id) ||
     line.transfer?.recentDownloadRateDropped == true;
 
 class _LiveConnectionProjection {
@@ -77,19 +77,9 @@ class _LiveConnectionProjection {
     for (final line in lines) {
       distinct.putIfAbsent(line.target, () => line);
       final isRerouted = _rerouted(line);
-      final needsAttention = _attention(line);
+      final needsAttention = _attention(line, scene);
       if (isRerouted) {
         rerouted.add(line);
-        switch (line.observation.routeDecision?.reason) {
-          case RuntimeRouteChangeReason.fallback:
-            fallbackCount++;
-          case RuntimeRouteChangeReason.transferComparison:
-            comparisonCount++;
-          case RuntimeRouteChangeReason.trial:
-            trialCount++;
-          case RuntimeRouteChangeReason.unknown || null:
-            break;
-        }
       }
       if (needsAttention) attention.add(line);
       // Recency can rotate the visible paths without changing any exit.
@@ -99,15 +89,14 @@ class _LiveConnectionProjection {
         rerouted: isRerouted,
         problematic: needsAttention,
       ));
-      hasError |= line.quality == HomeNetworkConnectionQuality.needsAttention;
+      hasError |= scene.unresolvedSuspects.contains(line.id);
       hasUnknownSource |=
           line.observation.routeSource == RuntimeRouteSource.unknown;
       for (final node in line.nodeIds) {
         final stats = nodeStats.putIfAbsent(node, _NodeStats.new);
         if (line.observation.active) {
           stats.active++;
-          stats.hasError |=
-              line.quality == HomeNetworkConnectionQuality.needsAttention;
+          stats.hasError |= scene.unresolvedSuspects.contains(line.id);
           stats.attention |= needsAttention;
           stats.rerouted |= isRerouted;
         }
@@ -153,7 +142,6 @@ class _LiveConnectionProjection {
   final topology = <AccessCircuitTopology>{};
   final rerouted = <HomeNetworkConnection>[];
   final attention = <HomeNetworkConnection>[];
-  int fallbackCount = 0, comparisonCount = 0, trialCount = 0;
   int active = 0;
   int activeUpload = 0, activeDownload = 0;
   bool hasError = false, hasUnknownSource = false;
@@ -204,6 +192,7 @@ class HomeLiveConnections extends StatefulWidget {
     this.probeInProgress = false,
     this.onProbePaths,
     this.onConfigureAdaptiveRouting,
+    this.needsRoutingSetup,
     this.selectorOverrides,
     this.liveSelectorGroups = const {},
     this.liveSelectionCurrent,
@@ -236,6 +225,7 @@ class HomeLiveConnections extends StatefulWidget {
   final bool probeInProgress;
   final VoidCallback? onProbePaths;
   final VoidCallback? onConfigureAdaptiveRouting;
+  final bool? needsRoutingSetup;
   final SelectorGroupOverridesView? selectorOverrides;
   final Map<String, LiveSelectorGroupView> liveSelectorGroups;
   final bool Function(String group)? liveSelectionCurrent;
@@ -289,7 +279,7 @@ class _HomeLiveConnectionsState extends State<HomeLiveConnections> {
     final producer = widget.desktopOwnerEpoch ?? sample?.producerEpoch;
     if (widget.sessionRoutingWins == null && producer == null) return null;
     final wins = widget.sessionRoutingWins ??
-        (_localWins..observe(widget.scene, producer, sample?.throughput));
+        (_localWins..observe(widget.scene, producer));
     return FastestRouteInsightsCard.forSession(wins,
         producer: producer,
         compactHome: compactHome,
@@ -481,19 +471,57 @@ class _HomeLiveConnectionsState extends State<HomeLiveConnections> {
       int activeCount() => telemetry.value?.activeCount ?? projection.active;
       final displayed =
           distinct.values.take(slim ? 3 : 4).toList(growable: false);
-      final reroutedCount = projection.rerouted.length;
+      final producer =
+          widget.desktopOwnerEpoch ?? telemetry.value?.producerEpoch;
+      final wins = widget.sessionRoutingWins ??
+          (_localWins..observe(widget.scene, producer));
+      final ownerMatches = wins.matchesProducer(producer);
+      final reroutedCount = ownerMatches ? wins.reroutes : 0;
+      final trialCount = ownerMatches ? wins.trials : 0;
       final attentionCount = projection.attention.length;
-      final adaptiveAction =
-          current && attentionCount == 0 && reroutedCount == 0
-              ? widget.onConfigureAdaptiveRouting
-              : null;
+      final showSetup = current &&
+          attentionCount == 0 &&
+          reroutedCount == 0 &&
+          (widget.needsRoutingSetup ??
+              widget.onConfigureAdaptiveRouting != null);
       final showTotals = current && textScale <= 1 && (wide || book);
+      final hasRecentWin = projection.rerouted.any((line) =>
+          line.observation.routeDecision?.reason !=
+          RuntimeRouteChangeReason.trial);
+      Future<void> openImpact() async {
+        final changed = widget.onRoutingInspectionChanged;
+
+        final updates = widget.inspectionChanges ?? telemetry;
+        changed?.call(true);
+        try {
+          await showAutopilotImpactSheet(
+            context,
+            rerouted: projection.rerouted,
+            sessionReroutes: wins.reroutes,
+            fallbackCount: wins.fallbacks,
+            comparisonCount: wins.comparisons,
+            winsLink: telemetry.value == null && hasRecentWin
+                ? null
+                : ListenableBuilder(
+                    listenable: updates,
+                    builder: (_, __) =>
+                        _routingWins(linkOnly: true) ??
+                        const SizedBox.shrink()),
+            onOpenLine: openLine,
+          );
+        } finally {
+          changed?.call(false);
+        }
+      }
+
       Widget buildPilot(RuntimeNodeTrafficView? aggregate,
           {bool sessionTotal = true}) {
         final active = activeCount();
         return current &&
                 (projection.lines.isNotEmpty ||
-                    adaptiveAction != null ||
+                    reroutedCount > 0 ||
+                    widget.needsRoutingSetup != null ||
+                    showSetup ||
                     aggregate != null)
             ? _PilotStatusStrip(
                 tone: attentionCount == 0
@@ -501,7 +529,7 @@ class _HomeLiveConnectionsState extends State<HomeLiveConnections> {
                     : projection.hasError
                         ? ExperienceTone.error
                         : ExperienceTone.caution,
-                label: projection.lines.isEmpty
+                label: projection.lines.isEmpty && reroutedCount == 0
                     ? text('等待本次连接的访问记录', 'Waiting for access records')
                     : attentionCount > 0 && reroutedCount > 0
                         ? text(
@@ -525,15 +553,14 @@ class _HomeLiveConnectionsState extends State<HomeLiveConnections> {
                                     : text('原配置直通运行 · 暂无异常回退',
                                         'Configured routes active · No fallback observed'),
                 details: [
-                  if (projection.fallbackCount > 0)
-                    text('首包回退 ${projection.fallbackCount} 次',
-                        'First-packet fallbacks: ${projection.fallbackCount}'),
-                  if (projection.comparisonCount > 0)
-                    text('根据传输记录选线 ${projection.comparisonCount} 次',
-                        'Selected using transfer history: ${projection.comparisonCount}'),
-                  if (projection.trialCount > 0)
-                    text('获准试用 ${projection.trialCount} 条',
-                        'Approved trials: ${projection.trialCount}'),
+                  if (wins.fallbacks > 0)
+                    text('首包回退 ${wins.fallbacks} 次',
+                        'First-packet fallbacks: ${wins.fallbacks}'),
+                  if (wins.comparisons > 0)
+                    text('根据传输记录选线 ${wins.comparisons} 次',
+                        'Selected using transfer history: ${wins.comparisons}'),
+                  if (trialCount > 0)
+                    text('获准试用 $trialCount 条', 'Approved trials: $trialCount'),
                   if (attentionCount == 0 &&
                       reroutedCount == 0 &&
                       projection.lines.isNotEmpty)
@@ -541,48 +568,27 @@ class _HomeLiveConnectionsState extends State<HomeLiveConnections> {
                 ],
                 traffic: aggregate,
                 trafficIsSessionTotal: aggregate != null && sessionTotal,
-                isAdaptiveAction: adaptiveAction != null,
+                isAdaptiveAction: showSetup,
                 action: attentionCount > 0
                     ? text('立即筛选', 'Filter now')
                     : reroutedCount > 0
                         ? text('查看换线', 'View reroutes')
-                        : adaptiveAction != null
+                        : showSetup
                             ? text('开启智能选路', 'Enable smart routing')
                             : text('查看拓扑', 'View topology'),
                 onPressed: attentionCount > 0
                     ? () => _showFilter(_ConnectionFilter.attention)
                     : reroutedCount > 0
-                        ? () => _showFilter(_ConnectionFilter.rerouted)
-                        : adaptiveAction ?? widget.onOpenMap,
+                        ? hasRecentWin
+                            ? () => _showFilter(_ConnectionFilter.rerouted)
+                            : openImpact
+                        : showSetup
+                            ? widget.onConfigureAdaptiveRouting
+                            : widget.onOpenMap,
                 onOpenProblem: attentionCount == 0
                     ? null
                     : () => openLine(projection.attention.first),
-                onOpenImpact: reroutedCount == 0
-                    ? null
-                    : () async {
-                        final changed = widget.onRoutingInspectionChanged;
-
-                        final updates = widget.inspectionChanges ?? telemetry;
-                        changed?.call(true);
-                        try {
-                          await showAutopilotImpactSheet(
-                            context,
-                            rerouted: projection.rerouted,
-                            fallbackCount: projection.fallbackCount,
-                            comparisonCount: projection.comparisonCount,
-                            winsLink: telemetry.value == null
-                                ? null
-                                : ListenableBuilder(
-                                    listenable: updates,
-                                    builder: (_, __) =>
-                                        _routingWins(linkOnly: true) ??
-                                        const SizedBox.shrink()),
-                            onOpenLine: openLine,
-                          );
-                        } finally {
-                          changed?.call(false);
-                        }
-                      },
+                onOpenImpact: reroutedCount > 0 ? openImpact : null,
               )
             : const SizedBox.shrink();
       }
@@ -699,7 +705,7 @@ class _HomeLiveConnectionsState extends State<HomeLiveConnections> {
                               active: current && line.observation.active,
                               packet: null,
                               direct: line.direct,
-                              problematic: _attention(line),
+                              problematic: _attention(line, widget.scene),
                               rerouted: _rerouted(line),
                               onRelay: switch (
                                   projection.byId[line.exitNodeId]) {
@@ -955,7 +961,7 @@ class _HomeLiveConnectionsState extends State<HomeLiveConnections> {
               line: line,
               exit: exit(line),
               accent: _color(line),
-              problematic: _attention(line),
+              problematic: _attention(line, widget.scene),
               showDetails: wide,
               showProtocol: !scaled,
               showComparison:
@@ -1087,7 +1093,7 @@ class _PilotStatusStrip extends StatelessWidget {
   final List<String> details;
   final RuntimeNodeTrafficView? traffic;
   final bool trafficIsSessionTotal, isAdaptiveAction;
-  final VoidCallback onPressed;
+  final VoidCallback? onPressed;
   final VoidCallback? onOpenImpact, onOpenProblem;
 
   @override

@@ -390,6 +390,57 @@ func (l *RuntimeEnhancementTargetLearner) Read(lease *RuntimeEnhancementExecutio
 	return l.readWithReason(lease, q, nativeNow, nil)
 }
 
+// RecordedTCPStallFallback verifies a retained failure from the exact attempt
+// and the current Rank input. A generic monitor observation cannot grant a retry.
+func (l *RuntimeEnhancementTargetLearner) RecordedTCPStallFallback(lease *RuntimeEnhancementExecutionLease, q RuntimeEnhancementTargetQuery, candidate, attempt string, now int64) bool {
+	if !l.Current() || q.Target.Identity.Protocol != routing.TargetTCP {
+		return false
+	}
+	view := l.private.cache.view.Load()
+	health, ok := l.Read(lease, q, now)
+	if !ok || view == nil || view != l.private.cache.view.Load() {
+		return false
+	}
+	var stalled, alternate bool
+	for _, row := range health.Health {
+		if row.Identity == candidate {
+			stalled = row.Health.State == routing.PathHealthUnhealthy && row.Health.CircuitOpenUntilUnixMS > now
+		} else if row.Health.State == routing.PathHealthHealthy {
+			alternate = true
+		}
+	}
+	if !stalled || !alternate {
+		return false
+	}
+	key, ok := l.private.key(lease, q, now)
+	if !ok {
+		return false
+	}
+	entry, found := view.entries[key]
+	if !found || !entry.nativeAuthenticated {
+		return false
+	}
+	index := slices.IndexFunc(entry.candidates, func(c routing.ScopedNativeRankCandidate) bool { return c.Identity == candidate })
+	if index < 0 || index >= len(entry.paths) {
+		return false
+	}
+	for _, record := range entry.snapshot.Records {
+		if record.Key.Path != entry.paths[index] {
+			continue
+		}
+		if record.Key.Target != q.Target.Identity || record.Key.Level != routing.TargetEvidenceBidirectional {
+			continue
+		}
+		for _, event := range record.Events {
+			if event.AttemptID == attempt && event.FailureCode == routing.TargetFailureZeroDownloadStall &&
+				event.ObservedAtUnixMS == record.Summary.LastObservedUnixMS && event.ValidUntilUnixMS > now {
+				return view == l.private.cache.view.Load() && l.Current()
+			}
+		}
+	}
+	return false
+}
+
 // readWithReason optionally copies the reason from this original read into a
 // caller-local diagnostic. It adds no freshness checks and owns no authority;
 // in particular a reason cannot substitute for a current lease or native flow.

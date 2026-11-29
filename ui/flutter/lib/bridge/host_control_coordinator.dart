@@ -175,6 +175,11 @@ final class HostControlCoordinator {
   Future<UiPreferencesView> loadUiPreferences() async =>
       (await readAuthority()).preferences;
 
+  // The OP219 read validates and publishes its entire versioned snapshot in
+  // one synchronous turn. A late, older read fails the same monotonic fences.
+  Future<HostControlAuthority> readStatusAuthority() =>
+      _readAuthorityUnlocked();
+
   // A status read used after a Core commit must not inherit an older shared
   // authority Future started by another UI action. Keep the existing queue.
   Future<TunnelStatusView> getTunnelStatus() async =>

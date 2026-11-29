@@ -25,6 +25,7 @@ internal data class AndroidLiveConnectionTelemetry(
     val sessionUpload: Long,
     val sessionDownload: Long,
     val owners: Map<String, AndroidLiveConnectionOwner>,
+    val activeCount: Int? = null,
 )
 
 /** On-demand Android presentation reads. Control-V1 remains the authority for scope and selection. */
@@ -94,6 +95,11 @@ internal object AndroidInspections {
                     "closeAllConnections" -> closeAllConnections(request)
                     "vpnLockdownEnabled" -> if (request.size == 1) {
                         AndroidVpnProcessController.activeService?.lockdownEnabled()
+                    } else null
+                    "stallHints" -> if (request.size == 1) AndroidStallHints.enabled(context) else null
+                    "setStallHints" -> if (request.size == 2) {
+                        val enabled = request[1] as? Boolean ?: return@runCatching null
+                        AndroidStallHints.setEnabled(context, enabled)
                     } else null
                     "notificationLiveSpeed" -> if (request.size == 1) {
                         AndroidVpnNotificationSpeedPreference.enabled(context)
@@ -185,7 +191,7 @@ internal object AndroidInspections {
             "upload" to snapshot.upload,
             "download" to snapshot.download,
             "owners" to owners,
-        )
+        ) + (snapshot.activeCount?.let { mapOf("activeCount" to it) } ?: emptyMap())
     }
 
     private fun probeSelectorGroup(request: List<*>): Map<String, Any>? {

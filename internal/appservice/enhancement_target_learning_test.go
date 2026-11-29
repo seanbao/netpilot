@@ -875,3 +875,27 @@ func TestEnhancementTargetLearningPostPersistWitnessRevocationPreservesOtherTarg
 		t.Fatal("post-persist B withdrawal lost unrelated A authenticated health")
 	}
 }
+
+func TestGrantRecordedTCPStallFallbackRequiresExactRetainedFailureAndAlternate(t *testing.T) {
+	_, learner, lease, q, _, clock := enhancementLearningFixture(t)
+	a, b := q.Candidates[0].Identity, q.Candidates[1].Identity
+	enhancementLearningIngest(t, learner, lease, q, clock, "alternate", b, "two_way", "")
+	for _, id := range []string{"stall1", "stall2"} {
+		now := clock.Add(5000)
+		w := &enhancementLearningTestWitness{lease: lease, current: true, facts: RuntimeEnhancementTargetOutcome{
+			Query: q, CandidateIdentity: a, AttemptID: id, Kind: "transport_closed", StartedAtUnixMS: now - 5000, ObservedAtUnixMS: now, ElapsedMS: 5000, UploadBytes: 123}}
+		got, err := learner.Ingest(t.Context(), []RuntimeEnhancementTargetOutcomeWitness{w})
+		if err != nil || got.Accepted != 1 {
+			t.Fatal(got, err)
+		}
+	}
+	if !learner.RecordedTCPStallFallback(lease, q, a, "stall2", clock.Load()) {
+		h, _ := learner.Read(lease, q, clock.Load())
+		t.Fatalf("missing latest failure with alternate %v", h.Health)
+	}
+	for _, which := range [][2]string{{a, "stall1"}, {a, "other"}, {b, "stall2"}} {
+		if learner.RecordedTCPStallFallback(lease, q, which[0], which[1], clock.Load()) {
+			t.Fatal("unrelated or superseded stall accepted", which)
+		}
+	}
+}

@@ -142,7 +142,7 @@ class RuntimeProbeGateTest {
     private fun closed(host: String) = RuntimeConnectionSnapshot(
         id = "flow", state = "closed", closed = true, host = host, destination = "", rule = "",
         outbound = "", outboundType = "", chain = emptyList(), upload = 1, download = 0,
-        createdAt = 1, closedAt = 2, destinationPort = 443, network = "tcp",
+        createdAt = 1, closedAt = 2_001, destinationPort = 443, network = "tcp",
     )
 
     private fun environment(

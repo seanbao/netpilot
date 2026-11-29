@@ -78,6 +78,7 @@ final class AndroidLiveConnectionTelemetry
     super.throughput,
     super.sessionTraffic,
     super.owners,
+    super.activeCount,
   });
 
   static final _epoch = RegExp(r'^rm1:[0-9a-f]{32}:[1-9][0-9]*$');
@@ -123,6 +124,10 @@ final class AndroidLiveConnectionTelemetry
       return AndroidLiveConnectionTelemetry(
         producerEpoch: epoch,
         capturedMs: captured,
+        activeCount: switch (message) {
+          {'activeCount': final int count} when count >= 0 => count,
+          _ => null,
+        },
         sessionTraffic: switch (message) {
           {'sessionUpload': final int up, 'sessionDownload': final int down}
               when up >= 0 && down >= 0 =>

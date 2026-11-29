@@ -983,6 +983,7 @@ func TrafficJSON() (string, error) {
 	payload, err := json.Marshal(map[string]int64{
 		"upload":          upload,
 		"download":        download,
+		"activeCount":     int64(statistic.DefaultManager.ActiveCount()),
 		"uploadTotal":     uploadTotal,
 		"downloadTotal":   downloadTotal,
 		"sessionUpload":   session.Upload,

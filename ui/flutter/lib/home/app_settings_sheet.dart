@@ -211,8 +211,11 @@ class AppSettingsSheet extends StatelessWidget {
                               if (android && androidInspections != null) ...[
                                 const Divider(
                                     height: 1, indent: 16, endIndent: 16),
-                                _NotificationLiveSpeedTile(
+                                _NotificationPreferenceTile(
                                     inspections: androidInspections!),
+                                _NotificationPreferenceTile(
+                                    inspections: androidInspections!,
+                                    stallHints: true),
                               ],
                               if ((desktop || android) &&
                                   lanInspections != null) ...[
@@ -367,18 +370,21 @@ class AppSettingsSheet extends StatelessWidget {
   }
 }
 
-class _NotificationLiveSpeedTile extends StatefulWidget {
-  const _NotificationLiveSpeedTile({required this.inspections});
+class _NotificationPreferenceTile extends StatefulWidget {
+  const _NotificationPreferenceTile(
+      {required this.inspections, this.stallHints = false});
+
+  final bool stallHints;
 
   final NetPilotAndroidInspections inspections;
 
   @override
-  State<_NotificationLiveSpeedTile> createState() =>
-      _NotificationLiveSpeedTileState();
+  State<_NotificationPreferenceTile> createState() =>
+      _NotificationPreferenceTileState();
 }
 
-class _NotificationLiveSpeedTileState
-    extends State<_NotificationLiveSpeedTile> {
+class _NotificationPreferenceTileState
+    extends State<_NotificationPreferenceTile> {
   bool? _enabled;
   bool _checking = false;
 
@@ -391,9 +397,11 @@ class _NotificationLiveSpeedTileState
   Future<void> _confirm([bool? requested]) async {
     if (_checking) return;
     setState(() => _checking = true);
-    final current = requested == null
-        ? await widget.inspections.readNotificationLiveSpeed()
-        : await widget.inspections.setNotificationLiveSpeed(requested);
+    final current = widget.stallHints
+        ? await widget.inspections.stallHints(requested)
+        : requested == null
+            ? await widget.inspections.readNotificationLiveSpeed()
+            : await widget.inspections.setNotificationLiveSpeed(requested);
     if (mounted) {
       setState(() {
         _enabled = current;
@@ -405,8 +413,12 @@ class _NotificationLiveSpeedTileState
   @override
   Widget build(BuildContext context) {
     final zh = context.t.isZh;
-    final title = Text(zh ? '通知栏实时网速' : 'Live speed in notification');
-    const icon = ExperienceIconTile(Icons.speed_rounded);
+    final title = Text(widget.stallHints
+        ? (zh ? '后台连接无响应提示' : 'Background stall hints')
+        : (zh ? '通知栏实时网速' : 'Live speed in notification'));
+    final icon = ExperienceIconTile(widget.stallHints
+        ? Icons.notifications_none_rounded
+        : Icons.speed_rounded);
     final enabled = _enabled;
     if (_checking || enabled == null) {
       return ListTile(
@@ -421,7 +433,9 @@ class _NotificationLiveSpeedTileState
         trailing: _checking
             ? null
             : TextButton(
-                key: const Key('notification-live-speed-retry'),
+                key: Key(widget.stallHints
+                    ? 'stall-hints-retry'
+                    : 'notification-live-speed-retry'),
                 style: TextButton.styleFrom(minimumSize: const Size(48, 48)),
                 onPressed: _confirm,
                 child: Text(zh ? '重试' : 'Retry'),
@@ -429,7 +443,7 @@ class _NotificationLiveSpeedTileState
       );
     }
     return SwitchListTile(
-      key: const Key('notification-live-speed'),
+      key: Key(widget.stallHints ? 'stall-hints' : 'notification-live-speed'),
       title: title,
       secondary: icon,
       value: enabled,

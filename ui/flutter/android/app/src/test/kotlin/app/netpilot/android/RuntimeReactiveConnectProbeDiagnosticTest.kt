@@ -60,7 +60,7 @@ class RuntimeReactiveConnectProbeDiagnosticTest {
             upload = 517L,
             download = 0L,
             createdAt = 1_000L,
-            closedAt = 2_000L,
+            closedAt = 3_000L,
             network = "tcp",
         )
         assertTrue(RuntimeConnectionEventMapper.isSuspect(snapshot))

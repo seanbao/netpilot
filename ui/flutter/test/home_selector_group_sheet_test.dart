@@ -122,6 +122,17 @@ Future<void> _show(
 
 void main() {
   testWidgets(
+      'the 513th member cannot be ruled out by a search of the bounded live roster',
+      (tester) async {
+    final members = List.generate(513, (i) => 'Node ${i + 1}');
+    await _show(tester, members: members.take(512).toList());
+    expect(find.textContaining('first 512 live members'), findsOneWidget);
+    await tester.enterText(find.byKey(_searchKey), members.last);
+    await tester.pumpAndSettle();
+    expect(find.text('No matches in the loaded members.'), findsOneWidget);
+    expect(find.text('No matching members.'), findsNothing);
+  });
+  testWidgets(
       '250 members use a bounded viewport that survives keyboard filtering',
       (tester) async {
     final members = List.generate(250, (i) => i < 12 ? 'Near $i' : 'Node $i');

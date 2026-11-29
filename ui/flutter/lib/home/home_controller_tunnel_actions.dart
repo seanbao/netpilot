@@ -501,7 +501,10 @@ extension HomeTunnelActions on HomeController {
   }
 
   bool _guardTunnelAuthorityMutation() {
-    if (_recoveringStartup) return false;
+    if (_recoveringStartup &&
+        _tunnelStatus.lifecycle.state != TunnelLifecycleStateView.running) {
+      return false;
+    }
     if (_statusRefresh.hasAuthority) {
       return true;
     }
@@ -802,7 +805,15 @@ extension HomeTunnelActions on HomeController {
           next: update.status,
           result: _workspace.pathProbeResult,
         );
+    final previousStallOwner = _liveStallOwner;
+    final previousProducer =
+        _tunnelStatus.runtime.monitor?.routeAuthoritySource?.ownerEpoch;
     _tunnelStatus = update.status;
+    if (_liveStallOwner != previousStallOwner ||
+        update.status.runtime.monitor?.routeAuthoritySource?.ownerEpoch !=
+            previousProducer) {
+      stallHints.hide();
+    }
     _observeRuntimeApply(
       update.status,
       readCommitOwner: runtimeApplyReadOwner,

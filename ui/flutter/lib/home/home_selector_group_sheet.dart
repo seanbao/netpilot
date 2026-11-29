@@ -500,6 +500,8 @@ class _SelectorGroupSheetState extends State<HomeSelectorMemberPicker> {
     final overrides = selection?.overrides ?? _overrides;
     final override = overrides.selections[group.name];
     final effective = live?.effectiveMembers ?? group.proxies;
+    final bounded = live != null && effective.length >= 512;
+    final missingInventory = live == null && selection?.liveRevision != null;
     // OP167 can return a bounded inventory with the current member beyond it.
     final members =
         live != null && live.now.isNotEmpty && !effective.contains(live.now)
@@ -706,6 +708,13 @@ class _SelectorGroupSheetState extends State<HomeSelectorMemberPicker> {
                         child: Column(
                             crossAxisAlignment: CrossAxisAlignment.stretch,
                             children: [
+                          if (bounded)
+                            Text(text(
+                                '实时清单展示前 ${effective.length} 个成员。可搜索已加载的成员，整组测速最多覆盖这批成员。',
+                                'Showing the first ${effective.length} live members. Search covers loaded members. Group tests cover up to this batch.')),
+                          if (missingInventory)
+                            Text(text('实时清单未包含此组，当前仅显示配置中的成员。',
+                                'This group is absent from the live inventory. Showing configured members.')),
                           if (!scopeAvailable)
                             Text(text('VPN 会话暂不可用', 'VPN session unavailable')),
                           if (live != null &&
@@ -946,7 +955,10 @@ class _SelectorGroupSheetState extends State<HomeSelectorMemberPicker> {
                       ExperienceMessage(
                         icon: Icons.search_off,
                         title: query.isNotEmpty
-                            ? text('没有匹配的成员。', 'No matching members.')
+                            ? bounded || missingInventory
+                                ? text('已加载的成员中没有匹配项。',
+                                    'No matches in the loaded members.')
+                                : text('没有匹配的成员。', 'No matching members.')
                             : text('没有测得可用成员。', 'No reachable members.'),
                         action: query.isEmpty
                             ? null

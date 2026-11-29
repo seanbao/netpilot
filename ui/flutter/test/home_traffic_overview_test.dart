@@ -20,6 +20,8 @@ import 'package:netpilot/home/home_network_scene.dart';
 import 'package:netpilot/home/home_traffic_overview.dart';
 
 import 'support/target_evidence_fixtures.dart';
+import 'package:netpilot/rules/routing_grant_status.dart';
+import 'package:netpilot/bridge/gen/netpilot/v1/control.pb.dart' as pb;
 
 void disableMotion(WidgetTester tester) {
   final platform = tester.binding.platformDispatcher;
@@ -53,6 +55,7 @@ RuntimeConfigView trafficSnapshot(
         {List<RuntimeObservationView> retained = const [],
         RuntimeRouteSource routeSource = RuntimeRouteSource.unknown,
         Map<String, RuntimeRouteDecisionView> rerouted = const {},
+        bool closed = false,
         Set<String> observedNodes = const {}}) =>
     RuntimeConfigView(
         profileId: owner.profileId,
@@ -70,7 +73,7 @@ RuntimeConfigView trafficSnapshot(
             RuntimeObservationView(
                 id: 'activity-$i',
                 profileId: owner.profileId,
-                state: 'active',
+                state: closed ? 'closed' : 'active',
                 network: 'tcp',
                 host: row.host,
                 destination: '${row.host}:443',
@@ -82,7 +85,7 @@ RuntimeConfigView trafficSnapshot(
                 downloadBytes: row.received,
                 createdAt: 994,
                 observedAt: 999,
-                closedAt: 0,
+                closedAt: closed ? 999 : 0,
                 suspect: row.concern,
                 reason: '',
                 routeSource: rerouted.containsKey(row.host)
@@ -101,6 +104,60 @@ RuntimeConfigView trafficSnapshot(
         ]);
 
 void main() {
+  testWidgets(
+      'quiet Home action follows preference and active grants across busy, guide and unknown reads',
+      (tester) async {
+    final owner = trafficOwner('7');
+    final snapshot = trafficSnapshot(owner, []);
+    Future<void> show(
+        {required bool enabled,
+        required List<pb.EnhancementGrantRecord>? active,
+        bool busy = false,
+        bool guide = false}) async {
+      await tester.pumpWidget(AppStringsScope(
+          language: AppLanguage.en,
+          onLanguageChanged: (_) {},
+          child: MaterialApp(
+              home: Scaffold(
+                  body: ListView(children: [
+            RoutingGrantStatus(
+                active: active,
+                child: HomeRoutingGuideScope(
+                    visible: guide,
+                    child: HomeTrafficOverview(
+                        owner: owner,
+                        minimumStateVersion: targetFixtureVersion,
+                        liveWorkspace: true,
+                        smartRoutingEnabled: enabled,
+                        onConfigureAdaptiveRouting: busy ? null : () {},
+                        read: (_) async => snapshot)))
+          ])))));
+      await tester.pumpAndSettle();
+    }
+
+    final granted = [pb.EnhancementGrantRecord()];
+    for (final (busy, guide) in [
+      (false, false),
+      (true, false),
+      (false, true)
+    ]) {
+      await show(enabled: true, active: granted, busy: busy, guide: guide);
+      expect(find.text('View topology'), findsOneWidget);
+      expect(find.text('Enable smart routing'), findsNothing);
+    }
+    for (final (enabled, active, busy, guide) in [
+      (false, granted, false, false),
+      (true, <pb.EnhancementGrantRecord>[], false, false),
+      (true, <pb.EnhancementGrantRecord>[], true, false),
+      (true, null, false, true)
+    ]) {
+      await show(enabled: enabled, active: active, busy: busy, guide: guide);
+      expect(find.text('Enable smart routing'), findsOneWidget);
+      expect(find.text('View topology'), findsNothing);
+    }
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   testWidgets(
       'traffic updates retain the scene and keyed rows until a new read',
       (tester) async {

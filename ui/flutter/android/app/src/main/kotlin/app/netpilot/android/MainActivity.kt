@@ -110,6 +110,16 @@ class MainActivity : FlutterActivity() {
         applyLightBars()
     }
 
+    override fun onStart() {
+        super.onStart()
+        AndroidStallHints.visibleActivities.incrementAndGet()
+    }
+
+    override fun onStop() {
+        AndroidStallHints.visibleActivities.decrementAndGet()
+        super.onStop()
+    }
+
     override fun onResume() {
         super.onResume()
         activityRequestLifecycle?.onResume()

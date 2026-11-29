@@ -78,7 +78,10 @@ class HomeViewState {
   CompiledProfilePreview get compiledPreview => workspace.compiledPreview;
   bool get tunnelAuthorityReady =>
       tunnelAuthorityState == TunnelAuthoritySyncState.ready;
-  bool get tunnelMutationBlocked => recoveringStartup || !tunnelAuthorityReady;
+  bool get tunnelMutationBlocked =>
+      !tunnelAuthorityReady ||
+      recoveringStartup &&
+          tunnelStatus.lifecycle.state != TunnelLifecycleStateView.running;
   TunnelStatusReadWarning? get tunnelReadWarning => operation.tunnelReadWarning;
   bool get tunnelStatusUnconfirmed =>
       !tunnelAuthorityReady || tunnelReadWarning != null;

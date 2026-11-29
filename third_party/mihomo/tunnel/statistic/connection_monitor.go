@@ -99,8 +99,9 @@ type connectionMonitorRow struct {
 
 type ConnectionMonitorEvent struct {
 	*TrackerInfo
-	State                string `json:"state"`
-	AndroidOwnerVerified bool   `json:"androidOwnerVerified,omitempty"`
+	State                 string `json:"state"`
+	AndroidOwnerVerified  bool   `json:"androidOwnerVerified,omitempty"`
+	StallFallbackRecorded bool   `json:"stallFallbackRecorded,omitempty"`
 }
 
 type ConnectionMonitorSnapshot struct {
@@ -114,7 +115,18 @@ type ConnectionMonitorSnapshot struct {
 // SnapshotConnectionMonitor returns nil when the supplied cursor is still
 // current and there is nothing to publish. Its rows are detached on emission.
 func (m *Manager) SnapshotConnectionMonitor(cursor string) *ConnectionMonitorSnapshot {
-	return m.snapshotConnectionMonitor(cursor, time.Now())
+	snapshot := m.snapshotConnectionMonitor(cursor, time.Now())
+	// Read Core only after releasing the native monitor lock.
+	if snapshot != nil {
+		for i := range snapshot.Connections {
+			event := &snapshot.Connections[i]
+			if event.ClosedAt != nil && event.Metadata != nil && event.Metadata.RecordedStallFallback != nil &&
+				event.UploadTotal.Load() > 0 && event.DownloadTotal.Load() == 0 && event.ClosedAt.Sub(event.Start) >= 5*time.Second {
+				event.StallFallbackRecorded = event.Metadata.RecordedStallFallback()
+			}
+		}
+	}
+	return snapshot
 }
 
 func (m *Manager) snapshotConnectionMonitor(cursor string, now time.Time) *ConnectionMonitorSnapshot {
@@ -272,7 +284,12 @@ func (info *TrackerInfo) monitorActive(row *connectionMonitorRow, now time.Time)
 	trialProgress := row.trial &&
 		age >= 0 && age < trialMonitorLifetime && sequence >= row.windowSequence &&
 		sequence-row.windowSequence >= trialMonitorWindowBatch
-	if !row.emittedAt.IsZero() && now.UnixMilli() >= row.emittedAt.UnixMilli() &&
+	// A silent, unanswered TCP request has no counter change at six seconds.
+	// Emit one active observation at that boundary, ahead of the idle heartbeat.
+	stallAge := 6 * time.Second
+	stallBoundary := info.Metadata != nil && info.Metadata.NetWork == C.TCP && upload > 0 && download == 0 &&
+		age >= stallAge && row.emittedAt.Before(info.Start.Add(stallAge))
+	if !row.emittedAt.IsZero() && !stallBoundary && now.UnixMilli() >= row.emittedAt.UnixMilli() &&
 		now.Sub(row.emittedAt) < connectionMonitorHeartbeat &&
 		row.upload == upload && row.download == download && !trialProgress &&
 		!(sequence == 0 && row.windowSequence != 0) {

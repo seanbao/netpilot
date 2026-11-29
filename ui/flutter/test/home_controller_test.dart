@@ -35,6 +35,8 @@ import 'package:netpilot/profile/profile_hydration_state.dart';
 import 'package:netpilot/profile/profile_import_state.dart';
 
 import 'support/control_v1_test_support.dart';
+import 'support/enhancement_cache_fixtures.dart';
+import 'package:netpilot/home/target_memory_clear.dart';
 import 'support/selector_group_fixtures.dart';
 import 'support/target_evidence_fixtures.dart';
 import 'support/tunnel_status_fixtures.dart';
@@ -341,6 +343,87 @@ void main() {
           isEmpty);
     });
   }
+
+  test(
+      'target memory reset sends an exact empty clear and distinguishes ownership and failure',
+      () async {
+    MockBridge.reset();
+    final bridge = _TargetMemoryBridge();
+    final saved =
+        await bridge.saveProfile(sampleConfig, sourceName: 'memory.yaml');
+    final id = saved.profileId;
+    final controller = HomeController(bridge: bridge);
+    addTearDown(controller.dispose);
+    await controller.start();
+    final profile = controller.state.profile!;
+    final cache = bridge.enhancementTargetCache;
+    final now = DateTime.now().millisecondsSinceEpoch;
+    cache
+      ..response = (cacheRead(entries: [], snapshotUnixMs: now)..profileId = id)
+      ..nowMs = (() => now);
+    bridge.statusReads.add(() async => tunnelStatusFixture(
+        state: TunnelLifecycleStateView.running,
+        profileId: id,
+        monitor: RuntimeMonitorStatusView(
+            connectionState: RuntimeMonitorConnectionStateView.connected,
+            routeAuthoritySource: RouteAuthoritySourceView(
+                profileId: id,
+                ownerEpoch: 'rm1:${'a' * 32}:1',
+                artifactSha256: cacheHash()))));
+    await controller.syncTunnelStatus();
+    Future<TargetMemoryClearOutcome> clear({bool current = true}) =>
+        controller.resetLearnedRouteMemory(profile, cacheTarget,
+            isCurrentOwner: () => current);
+    expect(
+        await clear(current: false), TargetMemoryClearOutcome.ownershipChanged);
+    expect(cache.prepares, 0);
+    cache.affectedTargets = 0;
+    expect(await clear(), TargetMemoryClearOutcome.alreadyEmpty);
+    expect(cache.sends, 1);
+    expect(
+        cache.prepared.single.command.clearRuntimeEnhancementTargetCache.target
+            .value,
+        cacheTarget.value);
+    cache.affectedTargets = 1;
+    expect(await clear(), TargetMemoryClearOutcome.cleared);
+    cache.readError = StateError('unavailable');
+    expect(await clear(), TargetMemoryClearOutcome.failed);
+    expect(cache.sends, 2);
+  });
+
+  test(
+      'reopened and resumed Home exposes running controls while profile recovery is pending',
+      () async {
+    MockBridge.reset();
+    final client = _BootstrapUnavailableCatalogClient()
+      ..catalogUnavailable = false;
+    final bridge = testNetPilotBridge(controlV1Client: client);
+    final saved =
+        await bridge.saveProfile(sampleConfig, sourceName: 'running.yaml');
+    await bridge.startTunnel(profileId: saved.profileId, smartRouting: false);
+    final controller = HomeController(bridge: bridge);
+    addTearDown(controller.dispose);
+    client.blockProfileRestore();
+    final startup = controller.start();
+    await client.profileRestoreBlocked;
+    try {
+      for (final resume in [false, true]) {
+        if (resume) {
+          controller.handleLifecycle('paused');
+          controller.handleLifecycle('resumed');
+        }
+        await controller.syncTunnelStatus();
+        expect(controller.state.recoveringStartup, isTrue);
+        expect(controller.state.tunnelStatus.lifecycle.state,
+            TunnelLifecycleStateView.running);
+        expect(controller.state.tunnelStatusUnconfirmed, isFalse);
+        expect(controller.state.tunnelMutationBlocked, isFalse);
+      }
+    } finally {
+      client.releaseProfileRestore();
+      await startup;
+    }
+  });
 
   test(
       'Home traffic refresh scopes presentation but publishes authority changes',
@@ -5038,6 +5121,13 @@ final class _QueuedTunnelStatusBridge extends NetPilotBridge {
     }
     return statusReads.removeAt(0)();
   }
+}
+
+final class _TargetMemoryBridge extends _QueuedTunnelStatusBridge {
+  @override
+  final CacheIntentStore targetOperationIntentClient = CacheIntentStore();
+  @override
+  final CacheFixtureClient enhancementTargetCache = CacheFixtureClient();
 }
 
 final class _QueuedHostDiagnosticsBridge extends NetPilotBridge {

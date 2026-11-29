@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:fixnum/fixnum.dart';
 import 'package:flutter/material.dart';
@@ -18,11 +19,62 @@ import 'package:netpilot/bridge/target_verification_models.dart';
 
 import 'support/enhancement_cache_fixtures.dart';
 import 'support/product_test_fonts.dart';
+import 'support/tunnel_status_fixtures.dart';
+import 'package:netpilot/bridge/models.dart';
 import 'support/target_address_finder.dart';
 import 'support/target_evidence_fixtures.dart';
 
 void main() {
   setUpAll(loadProductTestFonts);
+
+  for (final sameOwner in [true, false]) {
+    testWidgets(
+        'routing mode uses scoped fallback time only for the matching owner $sameOwner',
+        (tester) async {
+      final pair = _ReadPair();
+      pair.ordinary.firstDetails =
+          targetFixturePage(details: true, found: false, items: []);
+      final entry = cacheEntry('b', targetFixtureIdentity);
+      final capture = pb.ResponseEnvelope.fromBuffer(File(
+              'android/app/src/test/resources/scoped_target_transfer_core_current/actual-fallback/actual-original-failed-alternate-returned.response.pb')
+          .readAsBytesSync());
+      final recorded = capture
+          .execute.readRuntimeEnhancementTargetCache.entries.single.transfer;
+      entry.transfer = recorded.deepCopy();
+      final latest = entry.transfer.adoptions
+          .reduce((a, b) => a.observedAtUnixMs > b.observedAtUnixMs ? a : b);
+      entry.observedAtUnixMs = latest.observedAtUnixMs;
+      pair.scoped.response = _scopedRead(entries: [entry]);
+      await pair.initialize();
+      addTearDown(pair.operations.dispose);
+      final status = tunnelStatusFixture(
+          state: TunnelLifecycleStateView.running,
+          profileId: pair.ordinary.profile.id,
+          monitor: RuntimeMonitorStatusView(
+              connectionState: RuntimeMonitorConnectionStateView.connected,
+              routeAuthoritySource: RouteAuthoritySourceView(
+                  profileId: pair.ordinary.profile.id,
+                  ownerEpoch: sameOwner
+                      ? entry.source.publication.ownerEpoch
+                      : 'rm1:other:1',
+                  artifactSha256: entry.source.publication.artifactSha256)));
+      await tester.pumpWidget(_app(pair, details: true, tunnel: status));
+      await tester.pumpAndSettle();
+      final cell = find.byKey(const ValueKey('target-evidence-hop-3'));
+      await _reveal(tester, cell);
+      expect(
+          find.descendant(
+              of: cell,
+              matching:
+                  find.textContaining('NetPilot · First-packet fallback · ')),
+          sameOwner ? findsOneWidget : findsNothing);
+      expect(
+          find.descendant(of: cell, matching: find.text('Awaiting evidence')),
+          sameOwner ? findsNothing : findsOneWidget);
+      expect(find.text('This HTTP check passed'), findsNothing);
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+  }
 
   testWidgets(
       'scoped-only passive target is discoverable and stays unconfirmed',
@@ -367,7 +419,7 @@ void _expectReadOnly(_ReadPair pair) {
   expect(pair.store.deletes, 0);
 }
 
-Widget _app(_ReadPair pair, {bool details = false}) {
+Widget _app(_ReadPair pair, {bool details = false, TunnelStatusView? tunnel}) {
   Widget controls(BuildContext context,
           {required bool localOperationInProgress, required bool compact}) =>
       const SizedBox.shrink();
@@ -385,6 +437,7 @@ Widget _app(_ReadPair pair, {bool details = false}) {
                   verificationClient: pair.verification,
                   connectionControlsBuilder: controls,
                   reviewedConfigurationRevision: targetFixtureHash,
+                  readDailyTunnelStatus: () => tunnel,
                   nowUnixMs: cacheNow,
                   onOpenDiagnostics: () {},
                   onChanged: (_) {},

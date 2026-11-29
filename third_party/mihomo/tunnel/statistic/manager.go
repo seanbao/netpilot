@@ -69,6 +69,9 @@ func (m *Manager) Get(id string) (c Tracker) {
 	return
 }
 
+// ActiveCount reads the current tracker total without copying connection metadata.
+func (m *Manager) ActiveCount() int { return m.connections.Size() }
+
 func (m *Manager) Range(f func(c Tracker) bool) {
 	m.connections.Range(func(key string, value Tracker) bool {
 		return f(value)

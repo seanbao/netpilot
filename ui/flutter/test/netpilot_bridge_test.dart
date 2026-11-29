@@ -2155,7 +2155,8 @@ void main() {
     );
   });
 
-  test('initial tunnel authority waits for payload command reconciliation',
+  test(
+      'payload command recovery still requires a terminal receipt and fresh authority',
       () async {
     final typed = _RecordingControlV1Client();
     final pending = _recoverableHostCommand(
@@ -2166,6 +2167,7 @@ void main() {
     typed.recoverableHostCommands.add(pending);
     final rebuilt = testNetPilotBridge(controlV1Client: typed);
 
+    await rebuilt.recoverHostCommands();
     final authority = await rebuilt.tunnelStatus();
 
     expect(authority.lifecycle.state, TunnelLifecycleStateView.stopped);
@@ -2262,6 +2264,35 @@ void main() {
     );
   });
 
+  test(
+      'open and resume reads show running authority while mutation recovery waits',
+      () async {
+    final host = _RecordingControlV1Client();
+    await testNetPilotBridge(controlV1Client: host)
+        .startTunnel(profileId: 'p', smartRouting: false);
+    final pending = _recoverableHostCommand(
+        nonce: 0xb1,
+        operation: common.Operation.OPERATION_UPDATE_UI_PREFERENCES,
+        hostStateVersion: _hostVersion(host._hostGeneration));
+    host
+      ..recoverableHostCommands.add(pending)
+      ..hostCommandQueryGate = Completer<void>()
+      ..hostCommandQueryStarted = Completer<void>();
+    final bridge = testNetPilotBridge(controlV1Client: host);
+    final mutations = host.hostMutationCount;
+    final write = bridge.updateUiLanguage('zh-CN');
+    await host.hostCommandQueryStarted!.future;
+    for (var i = 0; i < 2; i++) {
+      final status = await bridge.tunnelStatus();
+      expect(status.lifecycle.state, TunnelLifecycleStateView.running);
+      expect(status.lifecycle.profileId, 'p');
+      expect(host.hostMutationCount, mutations);
+    }
+    host.hostCommandQueryGate!.complete();
+    expect((await write).language, 'zh-CN');
+    expect(host.hostMutationCount, mutations + 1);
+  });
+
   test('four reads use typed control v1', () async {
     final typed = _RecordingControlV1Client();
     final bridge = testNetPilotBridge(controlV1Client: typed);
@@ -2279,7 +2310,6 @@ void main() {
       'getHostSnapshot',
       'getHostSnapshot',
       'getNotificationPermissionStatus',
-      'getHostSnapshot',
       'getHostSnapshot',
       'getHostDiagnostics',
     ]);

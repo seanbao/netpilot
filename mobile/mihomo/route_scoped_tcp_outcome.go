@@ -739,6 +739,17 @@ func (h *ScopedEnhancementLearnerHealthHandle) ReadScopedEnhancementHealth(lease
 		TransferComparison: value.TransferComparison, TransferTrialPreference: value.TransferTrialPreference, TransferCollectionPreference: value.TransferCollectionPreference, Trial: value.Trial, ComparisonIdentitySHA256: value.ComparisonIdentitySHA256, ChainGuard: value.ChainGuard}, ok
 }
 
+// RecordedTCPStallFallback reads the same target, permit and qualified branches used by Rank.
+func (s *ScopedEnhancementExecution) RecordedTCPStallFallback(resolution tunnel.RouteResolution, candidates []tunnel.RouteScopedCandidateFact, candidate, attempt string) bool {
+	if !s.Current() || s.context.Health == nil || s.context.Health.learner == nil {
+		return false
+	}
+	infos, found := scopedEnhancementActualCandidateInfos(candidates, candidate)
+	now := time.Now().UnixMilli()
+	query, ok := scopedEnhancementTargetQuery(resolution, infos, s.dnsContextID, now)
+	return found && ok && s.context.Health.learner.RecordedTCPStallFallback(s.lease, query, candidate, attempt, now) && s.Current()
+}
+
 func scopedEnhancementActualCandidateInfos(facts []tunnel.RouteScopedCandidateFact, selected string) ([]ScopedEnhancementCandidate, bool) {
 	infos := make([]ScopedEnhancementCandidate, 0, len(facts))
 	found := false

@@ -2,7 +2,6 @@ package outboundgroup
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"net"
 	"net/http"
@@ -40,15 +39,25 @@ func TestBoundedSelectorDelayChecksTheRosterBeforeProbing(t *testing.T) {
 	second := &selectorDelayMember{name: "Second"}
 	selector := &Selector{GroupBase: &GroupBase{providerProxies: []C.Proxy{first, first, second}}}
 	ctx := context.Background()
-	if _, err := selector.BoundedURLTest(ctx, "", nil, 1, time.Second); !errors.Is(err, ErrSelectorDelayMemberLimit) {
-		t.Fatalf("oversized roster error = %v", err)
+	delays, err := selector.BoundedURLTest(ctx, "", nil, 1, time.Second)
+	if err != nil || len(delays) != 1 || delays[first.name] != 10 || first.calls.Load() != 1 || second.calls.Load() != 0 {
+		t.Fatalf("probe escaped bounded unique roster: %v, %v", delays, err)
 	}
-	if first.calls.Load() != 0 || second.calls.Load() != 0 {
-		t.Fatal("admission must precede every probe")
+	delays, err = selector.BoundedURLTest(ctx, "", nil, 2, time.Second)
+	if err != nil || len(delays) != 2 || first.calls.Load() != 2 || second.calls.Load() != 1 {
+		t.Fatalf("each unique member should be tested once per batch: %v, %v", delays, err)
 	}
-	delays, err := selector.BoundedURLTest(ctx, "", nil, 2, time.Second)
-	if err != nil || len(delays) != 2 || first.calls.Load() != 1 || second.calls.Load() != 1 {
-		t.Fatalf("each unique member should be tested once: %v, %v", delays, err)
+}
+
+func TestSelectorDelayReturnsFirst512Members(t *testing.T) {
+	members := make([]C.Proxy, 513)
+	for i := range members {
+		members[i] = &selectorDelayMember{name: fmt.Sprint(i)}
+	}
+	s := &Selector{GroupBase: &GroupBase{providerProxies: members}}
+	result, err := s.BoundedURLTest(t.Context(), "", nil, 512, time.Second)
+	if err != nil || len(result) != 512 || result["511"] != 10 || members[512].(*selectorDelayMember).calls.Load() != 0 {
+		t.Fatalf("large selector probe returned %d results, error %v", len(result), err)
 	}
 }
 

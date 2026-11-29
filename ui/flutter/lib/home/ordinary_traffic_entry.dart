@@ -625,7 +625,7 @@ class _OrdinaryTrafficEntryState extends State<OrdinaryTrafficEntry> {
               ? null
               : (target) async {
                   final cleared = await widget.onClearTargetMemory!(target);
-                  if (cleared && mounted) setState(_restart);
+                  if (cleared.confirmed && mounted) setState(_restart);
                   return cleared;
                 }),
     ]);

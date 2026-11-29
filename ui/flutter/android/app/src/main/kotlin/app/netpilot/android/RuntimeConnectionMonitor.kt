@@ -79,6 +79,7 @@ internal class RuntimeConnectionMonitor(
     initialSelectorControlRevision: Long = 0L,
     private val selectorControl: AndroidMihomoSelectorControl = AndroidMihomoSelectorControl(),
     initialOverriddenSelectorGroups: Set<String> = emptySet(),
+    private val onStallObserved: (RuntimeConnectionSnapshot) -> Unit = {},
     private val onNotificationSpeedTick: (Boolean) -> Unit = {},
     private val resolveConnectionOwner: ((AndroidConnectionOwnerQuery) -> AndroidConnectionOwnerResolution)? = null,
 ) : RuntimeConnectionSnapshotHandler, AndroidRuntimeMonitorHandle {
@@ -903,6 +904,7 @@ internal class RuntimeConnectionMonitor(
         return AndroidLiveConnectionTelemetry(
             producerEpoch = connectionOwnerEpoch,
             capturedMs = SystemClock.elapsedRealtime(),
+            activeCount = traffic.optInt("activeCount", -1).takeIf { it >= 0 },
             upload = traffic.getLong("upload"),
             download = traffic.getLong("download"),
             sessionUpload = traffic.getLong("sessionUpload"),
@@ -1034,7 +1036,7 @@ internal class RuntimeConnectionMonitor(
             RuntimeConnectionEventMapper.lifecycleObservation(
                 profileID = profileID,
                 snapshot = snapshot,
-                suspect = RuntimeConnectionEventMapper.isSuspect(snapshot),
+                suspect = RuntimeConnectionEventMapper.isSuspect(snapshot, observedAtMs),
                 nowMs = observedAtMs,
             )
         }
@@ -1043,6 +1045,12 @@ internal class RuntimeConnectionMonitor(
         settleReportedConnectionSnapshots(snapshots)
         if (!isTelemetryClaimCurrent(claim)) return false
 
+        snapshots.forEachIndexed { i, snapshot ->
+            if (observations[i].suspect && (!snapshot.closed || observedAtMs - snapshot.closedAt in 0L..4_000L) &&
+                isTelemetryClaimCurrent(claim)) {
+                runCatching { onStallObserved(snapshot) }
+            }
+        }
         val closedSnapshots = snapshots.filter(RuntimeConnectionSnapshot::closed)
         if (closedSnapshots.isEmpty()) {
             refreshRoutePlanSnapshotAfterActiveObservation(reportedCoreStateVersion, claim)

@@ -178,6 +178,9 @@ func (s *Service) PreviewProfileUpdate(ctx context.Context, command model.Profil
 	var currentSettings *model.ProfileUpdateSettingsSummary
 	var overlaysChanged, scopeChanged bool
 	if command.ProfileID != nil {
+		if command.Kind == model.ProfileUpdateYAML && grantSuspendedByUpdate(store.state.EnhancementGrants, candidate.EnhancementGrants, profile.ID) {
+			warnings = append(warnings, "current_enhancement_grants_require_review")
+		}
 		var currentScope model.AppVpnScope
 		currentSettings, currentScope, err = profileUpdateSettingsForState(store.state, *command.ProfileID)
 		if err != nil {
@@ -202,6 +205,24 @@ func (s *Service) PreviewProfileUpdate(ctx context.Context, command model.Profil
 		RestoredRuleCount:           uint32(len(candidate.RuleOverlays[profile.ID])), Warnings: warnings,
 		CurrentSettings: currentSettings, CandidateSettings: candidateSettings,
 		OverlayRulesChanged: overlaysChanged, AppScopeSelectionChanged: scopeChanged}, nil
+}
+
+func grantSuspendedByUpdate(before, after *model.EnhancementGrantCollection, profileID string) bool {
+	if before == nil || after == nil {
+		return false
+	}
+	active := make(map[string]bool)
+	for _, slot := range before.Slots {
+		if slot.ProfileID == profileID && slot.State == model.EnhancementGrantActive {
+			active[slot.ScopeSHA256] = true
+		}
+	}
+	for _, slot := range after.Slots {
+		if slot.ProfileID == profileID && slot.State == model.EnhancementGrantNeedsReview && active[slot.ScopeSHA256] {
+			return true
+		}
+	}
+	return false
 }
 
 func (s *Service) applyProfileUpdateCandidate(ctx context.Context, state *stateFile, command model.ProfileUpdateCommand, body []byte, now time.Time, version model.StateVersion) (*model.Profile, []string, error) {

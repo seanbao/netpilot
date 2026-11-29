@@ -1483,6 +1483,23 @@ void main() {
           final owner = trafficOwner('8');
           final profile = _impactProfile(owner);
           final snapshot = _impactSnapshot(owner);
+          // One confirmed switch predates the retained preview. The four wins
+          // include that switch, and the separately labelled trial is history.
+          var currentSnapshot = trafficSnapshot(owner, [
+            (
+              host: 'earlier.test',
+              exit: 'DIRECT',
+              sent: 100,
+              received: 300,
+              concern: false,
+              probe: false
+            )
+          ], rerouted: {
+            'earlier.test': RuntimeRouteDecisionView(
+                originalAdapter: 'Original',
+                grantSha256: 'sha256:${'a' * 64}',
+                reason: RuntimeRouteChangeReason.unknown)
+          });
           final opened = <TargetIdentityView>[];
           final opensTarget = scale < 2;
           String text(String zh, String en) =>
@@ -1523,7 +1540,7 @@ void main() {
                             minimumStateVersion: targetFixtureVersion,
                             snapshotAuthorityConfirmed: confirmed,
                             liveWorkspace: true,
-                            read: (_) async => snapshot,
+                            read: (_) async => currentSnapshot,
                             onOpen: opensTarget ? opened.add : null,
                           ),
                         ],
@@ -1533,6 +1550,9 @@ void main() {
                 ),
               );
           await tester.pumpWidget(app());
+          await tester.pumpAndSettle();
+          currentSnapshot = snapshot;
+          await tester.pump(const Duration(seconds: 8));
           await tester.pumpAndSettle();
           final action = find.byKey(_impactAction);
           expect(find.text(text('首包回退 2 次', 'First-packet fallbacks: 2')),

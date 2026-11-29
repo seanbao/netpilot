@@ -2258,6 +2258,31 @@ void main() {
       expect(h.client.applies, isEmpty);
     });
 
+    for (final suspended in [false, true]) {
+      testWidgets(
+          'subscription preview reports changed grant scope only when Core suspends it $language $suspended',
+          (tester) async {
+        final h = _Harness(language: language);
+        if (suspended) {
+          h.client.previewWarnings = [
+            'current_enhancement_grants_require_review'
+          ];
+        }
+        await h.mount(tester);
+        final check = find
+            .text(language == AppLanguage.zh ? '检查更新' : 'Check for updates');
+        await h.reveal(tester, check);
+        await tester.tap(check);
+        await _frame(tester);
+        expect(h.client.previews.single.kind, ProfileUpdateKindView.yaml);
+        expect(
+            find.textContaining(language == AppLanguage.zh
+                ? '范围已变化的增强授权将暂停'
+                : 'The update pauses routing permissions'),
+            suspended ? findsOneWidget : findsNothing);
+        expect(h.client.applies, isEmpty);
+      });
+    }
     testWidgets('unprojected content change requires source review $language',
         (tester) async {
       final h = _Harness(language: language);

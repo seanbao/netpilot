@@ -1,53 +1,86 @@
 part of 'home_controller.dart';
 
 extension HomeRuntimeActions on HomeController {
-  Future<bool> resetLearnedRouteMemory(
+  Future<TargetMemoryClearOutcome> resetLearnedRouteMemory(
       ProfileView profile, TargetIdentityView target,
       {required bool Function() isCurrentOwner}) async {
     final operations = targetOperations;
     final cache = operations?.enhancementCacheClient;
-    if (operations == null ||
-        cache == null ||
-        !operations.canCreate ||
-        !isCurrentOwner()) {
-      return false;
+    if (!isCurrentOwner()) return TargetMemoryClearOutcome.ownershipChanged;
+    if (operations == null || cache == null || !operations.canCreate) {
+      return TargetMemoryClearOutcome.failed;
     }
-
     final authority = state.tunnelStatus.runtime.monitor?.routeAuthoritySource;
     final config = state.workspace.runtimeConfig;
-    if (authority == null || config == null) return false;
-    final page = await cache.read(profile.id,
-        target: target, minimumStateVersion: config.stateVersion);
-    final hasMemory = page.facts.entries.any((entry) =>
-        entry.source.configurationRevision == config.configurationRevision &&
-        entry.source.publication.ownerEpoch == authority.ownerEpoch &&
-        entry.source.publication.artifactSha256 == authority.artifactSha256);
-    if (!hasMemory) return false;
-
-    final commit = await operations.changeEnhancementCache(
-        pb.ExecuteRequest(
-            clearRuntimeEnhancementTargetCache:
-                pb.ClearRuntimeEnhancementTargetCacheRequest(
-                    profileId: profile.id,
-                    expectedCacheRevision: page.facts.cacheRevision,
-                    target: enhancementCacheTarget(target))),
-        profileDisplayName: profile.sourceName,
-        canSendReviewed: () =>
-            isCurrentOwner() &&
-            page.freshAt(DateTime.now().millisecondsSinceEpoch));
-    final reviewed = operations.snapshot;
-    if (reviewed != null &&
-        identical(commit, operations.enhancementCacheCommit) &&
-        operations.canDismiss) {
-      // A successful one-tap reset acknowledges this exact terminal receipt.
-      // Unconfirmed operations retain their existing recovery entry.
-      try {
-        await operations.dismissReviewed(reviewed);
-      } catch (_) {
-        // The clear receipt is already confirmed. The saved intent can be reviewed again.
-      }
+    if (authority == null || config == null) {
+      return TargetMemoryClearOutcome.ownershipChanged;
     }
-    return commit.result.affectedTargets > 0;
+    bool ownerStillCurrent() {
+      final latest = state;
+      final source = latest.tunnelStatus.runtime.monitor?.routeAuthoritySource;
+      return isCurrentOwner() &&
+          config.profileId == profile.id &&
+          source?.profileId == profile.id &&
+          latest.tunnelStatus.lifecycle.state ==
+              TunnelLifecycleStateView.running &&
+          latest.workspace.profile?.contentSha256 == profile.contentSha256 &&
+          latest.workspace.runtimeConfig?.configurationRevision ==
+              config.configurationRevision &&
+          source?.ownerEpoch == authority.ownerEpoch &&
+          source?.artifactSha256 == authority.artifactSha256;
+    }
+
+    if (!ownerStillCurrent()) return TargetMemoryClearOutcome.ownershipChanged;
+    try {
+      final page = await cache.read(profile.id,
+          target: target, minimumStateVersion: config.stateVersion);
+      final entries = page.facts.entries;
+      if (!ownerStillCurrent() ||
+          page.facts.profileId != profile.id ||
+          (entries.isNotEmpty &&
+              !entries.any((entry) =>
+                  entry.source.configurationRevision ==
+                      config.configurationRevision &&
+                  entry.source.publication.ownerEpoch == authority.ownerEpoch &&
+                  entry.source.publication.artifactSha256 ==
+                      authority.artifactSha256))) {
+        return TargetMemoryClearOutcome.ownershipChanged;
+      }
+
+      final commit = await operations.changeEnhancementCache(
+          pb.ExecuteRequest(
+              clearRuntimeEnhancementTargetCache:
+                  pb.ClearRuntimeEnhancementTargetCacheRequest(
+                      profileId: profile.id,
+                      expectedCacheRevision: page.facts.cacheRevision,
+                      target: enhancementCacheTarget(target))),
+          profileDisplayName: profile.sourceName,
+          canSendReviewed: () =>
+              ownerStillCurrent() &&
+              page.freshAt(DateTime.now().millisecondsSinceEpoch));
+      final reviewed = operations.snapshot;
+      if (reviewed != null &&
+          identical(commit, operations.enhancementCacheCommit) &&
+          operations.canDismiss) {
+        // A successful one-tap reset acknowledges this exact terminal receipt.
+        // Unconfirmed operations retain their existing recovery entry.
+        try {
+          await operations.dismissReviewed(reviewed);
+        } catch (_) {
+          // The clear receipt is already confirmed. The saved intent can be reviewed again.
+        }
+      }
+      if (!ownerStillCurrent()) {
+        return TargetMemoryClearOutcome.ownershipChanged;
+      }
+      return commit.result.affectedTargets > 0
+          ? TargetMemoryClearOutcome.cleared
+          : TargetMemoryClearOutcome.alreadyEmpty;
+    } catch (_) {
+      return ownerStillCurrent()
+          ? TargetMemoryClearOutcome.failed
+          : TargetMemoryClearOutcome.ownershipChanged;
+    }
   }
 
   void _wireRuntimeCoordinators() {

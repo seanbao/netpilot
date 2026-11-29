@@ -223,7 +223,7 @@ void main() {
       ]);
       for (var poll = 0; poll < 2; poll++) {
         wins.observe(HomeNetworkScene.build(owner: owner, snapshot: snapshot),
-            _producer, null);
+            _producer);
       }
       expect(wins.retainedIdCount, lessThanOrEqualTo(512));
       expect(wins.reroutes, i + 1);
@@ -333,6 +333,65 @@ void main() {
     });
   }
 
+  testWidgets(
+      'close all uses a fresh aggregate even when all forty displayed observations have closed',
+      (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(1070, 900);
+    addTearDown(tester.view.reset);
+    final owner = trafficOwner('7');
+    var calls = 0;
+    final snapshot = trafficSnapshot(
+        owner,
+        [
+          for (var i = 0; i < 40; i++)
+            (
+              host: 'closed-$i.test',
+              exit: 'DIRECT',
+              sent: 8,
+              received: 12,
+              concern: false,
+              probe: false
+            )
+        ],
+        closed: true);
+    var tick = 0;
+    await tester.pumpWidget(_panel(
+        AppLanguage.en,
+        1,
+        Scaffold(
+            body: ListView(children: [
+          HomeTrafficOverview(
+              owner: owner,
+              minimumStateVersion: targetFixtureVersion,
+              liveWorkspace: true,
+              read: (_) async => snapshot,
+              readLiveConnectionTelemetry: (_) async =>
+                  LiveConnectionTelemetrySnapshot(
+                      producerEpoch: _producer,
+                      capturedMs: ++tick,
+                      activeCount: 3),
+              closeAllConnections: (epoch) async {
+                expect(epoch, _producer);
+                calls++;
+                return LiveConnectionsCloseResult.closed;
+              })
+        ]))));
+    await tester.pumpAndSettle();
+    final browse = find.text('View all');
+    await tester.ensureVisible(browse);
+    await tester.tap(browse);
+    await tester.pumpAndSettle();
+    final close = find.byKey(const Key('live-connections-close-all'));
+    await tester.ensureVisible(close);
+    await tester.tap(close);
+    await tester.pumpAndSettle();
+    await tester.tap(find.descendant(
+        of: find.byType(AlertDialog), matching: find.text('Close all')));
+    await tester.pumpAndSettle();
+    expect(calls, 1);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
   testWidgets(
       'close all confirms the displayed owner and refreshes the split sheet',
       (tester) async {
@@ -1554,7 +1613,8 @@ void main() {
     Finder inside(String text) =>
         find.descendant(of: sheet, matching: find.text(text));
     expect(inside('Verified reroutes this session: 2'), findsOneWidget);
-    expect(inside('Peak measured download: 10.0 Mbps'), findsOneWidget);
+    expect(inside('Peak measured download: 10.0 Mbps'), findsNothing);
+    expect(inside('Approved trials: 1'), findsOneWidget);
     expect(inside('Exit A → Direct'), findsOneWidget);
     expect(inside('trial.example:443'), findsNothing);
     expect(inside('First-packet fallback'), findsOneWidget);
@@ -1563,7 +1623,21 @@ void main() {
     await tester.pump(const Duration(seconds: 8));
     await tester.pumpAndSettle();
     expect(inside('rescue.example:443'), findsOneWidget);
-    expect(inside('Peak measured download: 10.0 Mbps'), findsOneWidget);
+    expect(inside('Peak measured download: 10.0 Mbps'), findsNothing);
+    expect(inside('Approved trials: 1'), findsOneWidget);
+    Navigator.of(tester.element(sheet)).pop();
+    await tester.pumpAndSettle();
+    final reroutes = find.text('View reroutes');
+    await tester.ensureVisible(reroutes);
+    await tester.tap(reroutes);
+    await tester.pumpAndSettle();
+    expect(inside('Rerouting this session'), findsOneWidget);
+    expect(inside('View all 2 routing wins ›'), findsOneWidget);
+    Navigator.of(tester.element(sheet)).pop();
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(link);
+    await tester.tap(link);
+    await tester.pumpAndSettle();
     snapshot = first;
     await tester.pump(const Duration(seconds: 8));
     await tester.pumpAndSettle();

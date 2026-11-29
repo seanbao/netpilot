@@ -1184,6 +1184,11 @@ class NetPilotBridge {
     _TunnelStopIntent intent,
   ) async {
     await recoverHostCommands();
+    final pending = _pendingStopTunnelReceipt;
+    final authority = _hostControl.latest;
+    if (pending != null && authority != null) {
+      await _retireStopBeforeExternalStart(intent, pending, authority);
+    }
     final pendingHandle = _pendingStopTunnelHandle;
     final pendingReceipt = _pendingStopTunnelReceipt;
     final profileSwitch = intent.expectedRunningVersion != null;
@@ -1544,26 +1549,18 @@ class NetPilotBridge {
   }
 
   Future<TunnelStatusView> tunnelStatus() async {
-    // Initial UI authority is not ready until the durable Host command index
-    // has been reconciled. This keeps lifecycle buttons behind the same
-    // process-rebuild barrier as Start, Stop, and Recover.
-    await recoverHostCommands();
-    final pending = _pendingStopTunnelReceipt;
-    final authority = _hostControl.latest;
-    if (pending != null && authority != null) {
-      await _retireStopBeforeExternalStart(pending, authority);
-    }
-    return _hostControl.getTunnelStatus();
+    final authority = await _hostControl.readStatusAuthority();
+    return authority.tunnel;
   }
 
   // An independent Start can replace the stopped tombstone before the UI reattaches.
   // Retire only the old command's local recovery handle. A later user Stop must obtain
   // its own fresh authority and cannot inherit this command or its outcome.
-  Future<void> _retireStopBeforeExternalStart(
+  Future<void> _retireStopBeforeExternalStart(_TunnelStopIntent intent,
       HostCommandReceiptView pending, HostControlAuthority authority) async {
     final old = pending.targetTunnel;
     final live = authority.tunnel.lifecycle.sessionCursor;
-    if (_inFlightStopTunnel != null ||
+    if (!identical(_inFlightStopTunnelIntent, intent) ||
         old == null ||
         live == null ||
         authority.tunnel.lifecycle.state != TunnelLifecycleStateView.running ||
@@ -1587,7 +1584,7 @@ class NetPilotBridge {
           settledAt < live.updatedAt &&
           authority.hostStateVersion.covers(receipt.hostStateVersion) &&
           identical(_pendingStopTunnelReceipt, pending) &&
-          _inFlightStopTunnel == null) {
+          identical(_inFlightStopTunnelIntent, intent)) {
         _clearPendingStopTunnel();
       }
     } on NetPilotControlV1Exception {

@@ -181,6 +181,7 @@ class CacheFixtureClient implements EnhancementTargetCacheClientPort {
   pb.ReadRuntimeEnhancementTargetCacheResponse response = cacheRead();
   Object? readError, sendError, queryError;
   int reads = 0, sends = 0, queries = 0, prepares = 0;
+  int affectedTargets = 1;
   final readTargets = <TargetIdentityView?>[];
   Future<pb.ReadRuntimeEnhancementTargetCacheResponse> Function(int)? onRead;
   int Function() nowMs = () => cacheNow;
@@ -239,7 +240,7 @@ class CacheFixtureClient implements EnhancementTargetCacheClientPort {
     beforeSend?.call(command);
     sends++;
     if (sendError != null) throw sendError!;
-    return cacheCommit(command);
+    return cacheCommit(command)..result.affectedTargets = affectedTargets;
   }
 
   @override

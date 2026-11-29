@@ -12,6 +12,7 @@ class HomeSessionRoutingWins {
   List<FastestRouteObservation> recent = const [];
   int peakDownloadBps = 0;
   int _fallbacks = 0, _comparisons = 0, _authorized = 0;
+  int trials = 0;
   int get fallbacks => _fallbacks;
   int get comparisons => _comparisons;
   int get reroutes => _fallbacks + _comparisons + _authorized;
@@ -20,15 +21,21 @@ class HomeSessionRoutingWins {
 
   void clear() {
     _seen.clear();
-    _fallbacks = _comparisons = _authorized = 0;
+    _fallbacks = _comparisons = _authorized = trials = 0;
     recent = const [];
     peakDownloadBps = 0;
     _lastScene = null;
     _epoch = null;
   }
 
-  void observe(
-      HomeNetworkScene scene, String? epoch, LiveThroughputSample? throughput) {
+  bool _remember(String id) {
+    final fresh = !_seen.remove(id);
+    if (_seen.length == _idLimit) _seen.remove(_seen.first);
+    _seen.add(id);
+    return fresh;
+  }
+
+  void observe(HomeNetworkScene scene, String? epoch) {
     if (_epoch != epoch) {
       clear();
       _epoch = epoch;
@@ -37,7 +44,6 @@ class HomeSessionRoutingWins {
       if (rate > peakDownloadBps) peakDownloadBps = rate;
     }
 
-    if (throughput != null) recordPeak(throughput.downBytesPerSec * 8);
     if (identical(scene, _lastScene)) return;
     _lastScene = scene;
     final byConnection = {for (final win in recent) win.attempt: win};
@@ -45,11 +51,12 @@ class HomeSessionRoutingWins {
       final row = line.observation;
       if (epoch != null && !matchesConnectionProducer(row, epoch)) continue;
       final transfer = line.transfer;
-      if (transfer != null) {
-        recordPeak((transfer.peakDownloadBytesPerSecond * 8).round());
-      }
       if (row.routeSource != RuntimeRouteSource.netpilot) continue;
       final decision = row.routeDecision;
+      if (decision?.reason == RuntimeRouteChangeReason.trial) {
+        if (_remember(line.id)) trials++;
+        continue;
+      }
       final kind = switch (decision?.reason) {
         RuntimeRouteChangeReason.fallback =>
           FastestRouteObservationKind.fallback,
@@ -62,9 +69,12 @@ class HomeSessionRoutingWins {
         _ => null,
       };
       if (kind == null || decision == null) continue;
+      if (transfer != null) {
+        recordPeak((transfer.peakDownloadBytesPerSecond * 8).round());
+      }
       // Move every visible win to the newest end, including long-lived streams
       // that overlap many polls. Home requests at most 40 rows per snapshot.
-      if (!_seen.remove(line.id)) {
+      if (_remember(line.id)) {
         if (kind == FastestRouteObservationKind.fallback) {
           _fallbacks++;
         } else if (kind == FastestRouteObservationKind.learned) {
@@ -72,9 +82,7 @@ class HomeSessionRoutingWins {
         } else {
           _authorized++;
         }
-        if (_seen.length == _idLimit) _seen.remove(_seen.first);
       }
-      _seen.add(line.id);
       final at = row.lastEventAt * 1000;
       final previous = byConnection[line.id];
       if (previous != null && previous.at > at) continue;

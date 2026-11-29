@@ -1770,6 +1770,7 @@ class NetpilotVpnService : VpnService() {
     }
     private val frameworkHost: AndroidVpnServiceFrameworkHost
         get() = frameworkHostOwner.value
+    private val stallHints by lazy { AndroidStallHints(this) }
     private val notificationLiveSpeed = AndroidVpnLiveSpeedThrottle()
     private val notificationIdleHandler = lazy { Handler(Looper.getMainLooper()) }
     private val notificationIdleLock = Any()
@@ -1895,6 +1896,7 @@ class NetpilotVpnService : VpnService() {
                 ordinaryObservations = AndroidOrdinaryRouteObservation,
                 initialSelectorControlRevision = request.selectorControlState.revision,
                 initialOverriddenSelectorGroups = request.selectorControlState.overriddenGroups,
+                onStallObserved = { snapshot -> showStallHint(request, snapshot) },
                 onNotificationSpeedTick = { hasActive -> sampleNotificationLiveSpeed(request, hasActive) },
                 resolveConnectionOwner = ::resolveConnectionOwner,
             )
@@ -4791,6 +4793,12 @@ class NetpilotVpnService : VpnService() {
         if (!current()) return AndroidCloseAllConnectionsResult.Error
         val result = runtimeMonitorCoordinator.closeAllConnections(request, ownerEpoch)
         return if (current()) result else AndroidCloseAllConnectionsResult.Error
+    }
+
+    private fun showStallHint(request: AndroidRuntimeMonitorRequest, snapshot: RuntimeConnectionSnapshot) {
+        if (runtimeMonitorCoordinator.isCurrentActiveRequest(request) && isUnderlaySessionLive()) {
+            stallHints.show(snapshot, instanceComposition.languageTagOr(DEFAULT_LANGUAGE_TAG))
+        }
     }
 
     private fun sampleNotificationLiveSpeed(request: AndroidRuntimeMonitorRequest, hasActive: Boolean) {

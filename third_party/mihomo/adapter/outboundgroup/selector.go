@@ -161,8 +161,6 @@ const manualProbeConcurrency = 16
 // Requests share the dial budget, including overlapping controller callers.
 var manualProbeSlots = make(chan struct{}, manualProbeConcurrency)
 
-var ErrSelectorDelayMemberLimit = errors.New("selector delay member limit exceeded")
-
 // Test one captured provider roster so an update cannot expand the batch after admission.
 func (s *Selector) BoundedURLTest(ctx context.Context, url string, expected utils.IntRanges[uint16], limit int, timeout time.Duration) (map[string]uint16, error) {
 	var members []C.Proxy
@@ -173,7 +171,7 @@ func (s *Selector) BoundedURLTest(ctx context.Context, url string, expected util
 			continue
 		}
 		if len(members) >= limit {
-			return nil, ErrSelectorDelayMemberLimit
+			break
 		}
 		seen[name] = struct{}{}
 		members = append(members, proxy)

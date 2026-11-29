@@ -639,7 +639,8 @@ class _TargetEvidencePageState extends State<TargetEvidencePage> {
       onOpenEnhancementGrant: widget.onOpenEnhancementGrant,
       dailyRoutingClient: widget.dailyRoutingClient,
       onOpenDailyRule: widget.onOpenDailyRule,
-      readDailyTunnelStatus: widget.readDailyTunnelStatus,
+      readDailyTunnelStatus:
+          widget.readDailyTunnelStatus ?? () => widget.tunnelStatus,
       verificationClient: widget.verificationClient,
       temporaryClient: widget.temporaryClient,
       loadTemporaryAuthoritySource: widget.loadTemporaryAuthoritySource,

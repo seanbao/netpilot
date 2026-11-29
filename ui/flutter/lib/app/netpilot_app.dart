@@ -8,9 +8,11 @@ import '../app_scope/app_launcher_icon.dart';
 import '../app_strings.dart';
 import '../bridge/android_launch_handoff.dart';
 import '../bridge/netpilot_bridge.dart';
+import '../bridge/models.dart';
 import '../design/foldable_workspace.dart';
 import '../home/fold_connection_overview.dart';
 import '../home/home_controller.dart';
+import '../home/live_stall_hint.dart';
 import '../home/home_screen.dart';
 import '../platform/desktop/desktop_window_channel.dart';
 import '../platform/desktop/desktop_tray.dart';
@@ -54,6 +56,7 @@ class _NetPilotAppState extends State<NetPilotApp> with WidgetsBindingObserver {
   late final NetPilotBridge _bridge;
   late final AppLanguageController _language;
   late final HomeController _home;
+  Timer? _stallSampling;
 
   @override
   void initState() {
@@ -64,6 +67,7 @@ class _NetPilotAppState extends State<NetPilotApp> with WidgetsBindingObserver {
       bridge: _bridge,
       enableUiHeartbeat: widget.enableUiHeartbeat,
     );
+    _home.addListener(_syncStallSampling);
     _language = AppLanguageController(
       loadLanguage: () async => (await _bridge.loadUiPreferences()).language,
       saveLanguage: (languageCode) async {
@@ -75,6 +79,21 @@ class _NetPilotAppState extends State<NetPilotApp> with WidgetsBindingObserver {
     });
   }
 
+  void _syncStallSampling() {
+    final state = _home.state;
+    if (state.lifecycleState == 'resumed' &&
+        state.tunnelAuthorityReady &&
+        state.tunnelStatus.lifecycle.state ==
+            TunnelLifecycleStateView.running) {
+      _stallSampling ??= Timer.periodic(
+          const Duration(seconds: 8), (_) => _home.sampleForegroundStalls());
+    } else {
+      _stallSampling?.cancel();
+      _stallSampling = null;
+      _home.stallHints.hide();
+    }
+  }
+
   @override
   void didHaveMemoryPressure() => AppLauncherIcon.clearCache();
 
@@ -82,6 +101,8 @@ class _NetPilotAppState extends State<NetPilotApp> with WidgetsBindingObserver {
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _language.dispose();
+    _stallSampling?.cancel();
+    _home.removeListener(_syncStallSampling);
     _home.dispose();
     super.dispose();
   }
@@ -122,10 +143,12 @@ class _NetPilotAppState extends State<NetPilotApp> with WidgetsBindingObserver {
             themeMode: ThemeMode.light,
             builder: (context, navigator) => Theme(
               data: NetPilotTheme.routeThemeOf(context),
-              child: FoldableWorkspace(
-                companion: FoldConnectionOverview(controller: _home),
-                child: navigator!,
-              ),
+              child: LiveStallHintOverlay(
+                  hints: _home.stallHints,
+                  child: FoldableWorkspace(
+                    companion: FoldConnectionOverview(controller: _home),
+                    child: navigator!,
+                  )),
             ),
             home: window == null
                 ? home(null)

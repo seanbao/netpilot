@@ -2,7 +2,6 @@ package route
 
 import (
 	"context"
-	"errors"
 	"strconv"
 	"time"
 
@@ -97,11 +96,6 @@ func getGroupDelay(w http.ResponseWriter, r *http.Request) {
 		ctx, cancel := context.WithTimeout(r.Context(), perMember)
 		defer cancel()
 		dm, err = group.URLTest(ctx, url, expectedStatus)
-	}
-	if errors.Is(err, outboundgroup.ErrSelectorDelayMemberLimit) {
-		render.Status(r, http.StatusRequestEntityTooLarge)
-		render.JSON(w, r, newError(err.Error()))
-		return
 	}
 	if err != nil {
 		render.Status(r, http.StatusGatewayTimeout)

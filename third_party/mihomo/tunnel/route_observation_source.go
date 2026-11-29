@@ -1,6 +1,7 @@
 package tunnel
 
 import (
+	"fmt"
 	"slices"
 
 	C "github.com/metacubex/mihomo/constant"
@@ -11,6 +12,18 @@ import (
 // leaf observed during the original rule match.
 func recordObservedRouteSource(metadata *C.Metadata, chain C.Chain, scoped *routeScopedProxy, scopedFallback bool) {
 	metadata.RouteSource, metadata.RouteChangeReason, metadata.RouteGrantSHA256 = "", "", ""
+	metadata.RecordedStallFallback = nil
+	if scoped != nil && scoped.network == C.TCP && scoped.execution != nil && len(scoped.candidateFacts) > 1 {
+		if reader, ok := scoped.execution.permit.(interface {
+			RecordedTCPStallFallback(RouteResolution, []RouteScopedCandidateFact, string, string) bool
+		}); ok {
+			resolution, candidates := scoped.resolution, scoped.candidateFacts
+			candidate, attempt := scoped.execution.candidateIdentity, fmt.Sprintf("native-scoped-tcp-v1:%d", scoped.attemptID.Load())
+			metadata.RecordedStallFallback = func() bool {
+				return reader.RecordedTCPStallFallback(resolution, candidates, candidate, attempt)
+			}
+		}
+	}
 	original := metadata.RouteOriginalAdapter
 	if metadata.RouteResolutionMode != Rule.String() || original == "" || len(chain) == 0 {
 		return

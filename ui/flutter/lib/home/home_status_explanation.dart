@@ -165,7 +165,9 @@ String? _currentStartStage(AppStrings t, TunnelStatusView status) {
   if (event == null ||
       event.observedAt != runtime.observedAt ||
       event.kind != TunnelRuntimeEventKindView.lifecycleChanged ||
-      event.lifecycleState != TunnelLifecycleStateView.starting) return null;
+      event.lifecycleState != TunnelLifecycleStateView.starting) {
+    return null;
+  }
   return switch (event.detail) {
     'vpn_start_stage=waiting_for_underlay' =>
       t.isZh ? '正在等待可用的物理网络' : 'Waiting for a physical network',

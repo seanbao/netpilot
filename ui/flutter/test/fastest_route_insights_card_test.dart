@@ -174,53 +174,57 @@ class _Cache extends Fake implements EnhancementTargetCacheClientPort {
 void main() {
   setUpAll(loadProductTestFonts);
 
-  testWidgets('reset acts on the learned target once and confirms completion',
-      (tester) async {
-    final now = DateTime.now().millisecondsSinceEpoch;
-    final observations = latestFastestRouteInsights(
-      EnhancementTargetCachePage(_observed(now),
-          target: null, limit: 16, receivedUnixMs: now),
-      _grants(),
-      owner: _owner,
-      artifact: _artifact,
-      network: _network,
-      now: now,
-    ).map((item) => item.observation).toList();
-    final cleared = <TargetIdentityView>[];
-    final receipt = Completer<bool>();
-    await tester.pumpWidget(AppStringsScope(
-      language: AppLanguage.en,
-      onLanguageChanged: (_) {},
-      child: MaterialApp(
-          home: Scaffold(
-              body: FastestRouteInsightsCard(
-        observations: observations,
-        onClearTargetMemory: (target) {
-          cleared.add(target);
-          return receipt.future;
-        },
-      ))),
-    ));
-    final reset = find.text('Reset memory').last;
-    expect(find.text('Reset memory'), findsNWidgets(2));
-    expect(tester.getSize(find.byType(TextButton).last).height,
-        greaterThanOrEqualTo(48));
-    await tester.tap(reset);
-    await tester.pumpAndSettle();
-    expect(
-        find.descendant(
-            of: find.byType(AlertDialog),
-            matching: find.text('download.example:443')),
-        findsOneWidget);
-    expect(cleared, isEmpty);
-    await tester.tap(find.byKey(const Key('routing-win-confirm-reset')));
-    await tester.pump();
-    expect(cleared.map((target) => target.value), ['download.example']);
-    receipt.complete(true);
-    await tester.pumpAndSettle();
-    expect(find.text('Reset memory'), findsOneWidget);
-    expect(find.text('Route memory reset'), findsOneWidget);
-  });
+  for (final outcome in TargetMemoryClearOutcome.values) {
+    testWidgets(
+        'target memory reset reports $outcome and preserves retry when needed',
+        (tester) async {
+      final now = DateTime.now().millisecondsSinceEpoch;
+      final observations = latestFastestRouteInsights(
+        EnhancementTargetCachePage(_observed(now),
+            target: null, limit: 16, receivedUnixMs: now),
+        _grants(),
+        owner: _owner,
+        artifact: _artifact,
+        network: _network,
+        now: now,
+      ).map((item) => item.observation).toList();
+      final cleared = <TargetIdentityView>[];
+      final receipt = Completer<TargetMemoryClearOutcome>();
+      await tester.pumpWidget(AppStringsScope(
+        language: AppLanguage.en,
+        onLanguageChanged: (_) {},
+        child: MaterialApp(
+            home: Scaffold(
+                body: FastestRouteInsightsCard(
+          observations: observations,
+          onClearTargetMemory: (target) {
+            cleared.add(target);
+            return receipt.future;
+          },
+        ))),
+      ));
+      final reset = find.text('Reset memory').last;
+      expect(find.text('Reset memory'), findsNWidgets(2));
+      expect(tester.getSize(find.byType(TextButton).last).height,
+          greaterThanOrEqualTo(48));
+      await tester.tap(reset);
+      await tester.pumpAndSettle();
+      expect(
+          find.descendant(
+              of: find.byType(AlertDialog),
+              matching: find.text('download.example:443')),
+          findsOneWidget);
+      expect(cleared, isEmpty);
+      await tester.tap(find.byKey(const Key('routing-win-confirm-reset')));
+      await tester.pump();
+      expect(cleared.map((target) => target.value), ['download.example']);
+      receipt.complete(outcome);
+      await tester.pumpAndSettle();
+      expect(
+          find.text('Reset memory'), findsNWidgets(outcome.confirmed ? 1 : 2));
+      expect(find.text(outcome.message(false)), findsWidgets);
+    });
+  }
 
   test('insights require the current source and a matching learned selection',
       () {
@@ -423,7 +427,7 @@ void main() {
             onInspectTarget: (_) {},
             onClearTargetMemory: (target) async {
               cleared.add(target);
-              return true;
+              return TargetMemoryClearOutcome.cleared;
             }),
       ]))),
     ));

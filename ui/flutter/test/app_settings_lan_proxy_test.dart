@@ -388,6 +388,7 @@ class _LanSharingHost {
     messenger.setMockDecodedMessageHandler<Object?>(_channel, (message) async {
       final request = message as List<Object?>;
       switch (request.first) {
+        case 'stallHints':
         case 'notificationLiveSpeed':
           return false;
         case 'setLanProxySharing':

@@ -40,11 +40,12 @@ func (h *Coordinator) monitorProvenance() *pb.RuntimeEvidenceProvenance {
 }
 
 func connectionObservation(profile string, event statistic.ConnectionMonitorEvent) *pb.RuntimeObservation {
+	now := time.Now()
 	m := event.Metadata
 	r := &pb.RuntimeObservation{Id: event.UUID.String(), ProfileId: profile, State: event.State,
 		Network: m.NetWork.String(), Host: m.RuleHost(), Destination: m.RemoteAddress(), Rule: event.Rule,
 		Chain: event.Chain, UploadBytes: event.UploadTotal.Load(), DownloadBytes: event.DownloadTotal.Load(),
-		CreatedUnixSeconds: event.Start.Unix(), ObservedUnixSeconds: time.Now().Unix()}
+		CreatedUnixSeconds: event.Start.Unix(), ObservedUnixSeconds: now.Unix()}
 	if r.Host == "" && m.DstIP.IsValid() {
 		r.Host = m.DstIP.String()
 	}
@@ -59,11 +60,23 @@ func connectionObservation(profile string, event statistic.ConnectionMonitorEven
 			r.OutboundType = "direct"
 		}
 	}
+	end, minimumAge := now, 6*time.Second
 	if event.ClosedAt != nil {
-		r.ClosedUnixSeconds = event.ClosedAt.Unix()
-		r.Suspect = r.Network == "tcp" && r.Host != "" && r.UploadBytes > 0 && r.DownloadBytes == 0
-		if r.Suspect {
+		end, minimumAge = *event.ClosedAt, 2*time.Second
+		r.ClosedUnixSeconds = end.Unix()
+	}
+	rejected := slices.ContainsFunc(event.Chain, func(adapter string) bool {
+		return strings.EqualFold(adapter, "REJECT") || strings.EqualFold(adapter, "REJECT-DROP")
+	})
+	r.Suspect = !rejected && m.RuleHost() != "" && r.Network == "tcp" && r.UploadBytes > 0 && r.DownloadBytes == 0 &&
+		!event.Start.IsZero() && end.Sub(event.Start) >= minimumAge
+	if r.Suspect {
+		r.Reason = "active_without_downstream_traffic"
+		if event.ClosedAt != nil {
 			r.Reason = "closed_without_downstream_traffic"
+			if event.StallFallbackRecorded {
+				r.Reason = "zero_download_stall_fallback_recorded"
+			}
 		}
 	}
 	switch m.RouteSource {

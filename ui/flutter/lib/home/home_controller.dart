@@ -91,6 +91,9 @@ import '../rules/runtime_policy_editor.dart';
 import '../rules/runtime_rule_action_coordinator.dart';
 import '../rules/runtime_rule_command_coordinator.dart';
 import 'home_view_state.dart';
+import 'home_network_scene.dart';
+import 'live_stall_hint.dart';
+import 'target_memory_clear.dart';
 import 'home_selector_selection_result.dart';
 import 'home_selector_probe_history.dart';
 
@@ -608,11 +611,76 @@ class HomeController extends ChangeNotifier {
       // passive traffic preview must not supersede it or queue a second one.
       unawaited(syncTunnelStatus());
     }
-    return _bridge.runtimeConfig(profileId,
+    return _readTrafficAndStalls(profileId);
+  }
+
+  final stallHints = LiveStallHintController();
+  Future<RuntimeConfigView>? _stallRead;
+  RuntimeEvidenceOwner? _stallOwner;
+  int _lastStallReadMs = 0;
+
+  RuntimeEvidenceOwner? get _liveStallOwner {
+    final id = _tunnelStatus.lifecycle.profileId;
+    if (!isActive ||
+        _lifecycleState != 'resumed' ||
+        id == null ||
+        id.isEmpty ||
+        !_statusRefresh.hasAuthority ||
+        _operation.tunnelReadWarning != null ||
+        _tunnelStatus.lifecycle.state != TunnelLifecycleStateView.running) {
+      return null;
+    }
+    return currentRuntimeEvidenceOwner(
+        profileId: id, tunnelStatus: _tunnelStatus);
+  }
+
+  Future<RuntimeConfigView> _readTrafficAndStalls(String profileId) async {
+    final owner = _liveStallOwner;
+    final activeRead = _stallRead;
+    if (owner != null &&
+        owner.profileId == profileId &&
+        owner == _stallOwner &&
+        activeRead != null) {
+      return activeRead;
+    }
+    final read = _bridge.runtimeConfig(profileId,
         preview: true,
         maxObservations: 40,
         maxMetricSamples: 1,
         maxChangeHistory: 1);
+    if (owner == null || owner.profileId != profileId) return read;
+    _stallOwner = owner;
+    _stallRead = read;
+    _lastStallReadMs = DateTime.now().millisecondsSinceEpoch;
+    try {
+      final snapshot = await read;
+      final source = _tunnelStatus.runtime.monitor?.routeAuthoritySource;
+      if (owner == _liveStallOwner &&
+          source != null &&
+          source.profileId == profileId &&
+          source.artifactSha256 == 'sha256:${owner.artifact.configSha256}' &&
+          snapshot.observations.any((row) => row.suspect)) {
+        stallHints.observe(
+            HomeNetworkScene.build(snapshot: snapshot, owner: owner),
+            source.ownerEpoch,
+            DateTime.now().millisecondsSinceEpoch);
+      }
+      return snapshot;
+    } finally {
+      if (identical(read, _stallRead)) _stallRead = null;
+    }
+  }
+
+  // Home normally supplies this read. Other foreground routes share its owner
+  // and in-flight snapshot, including when a sheet covers the traffic view.
+  void sampleForegroundStalls() {
+    final owner = _liveStallOwner;
+    if (owner == null ||
+        owner == _stallOwner &&
+            DateTime.now().millisecondsSinceEpoch - _lastStallReadMs < 7000) {
+      return;
+    }
+    _readTrafficAndStalls(owner.profileId).ignore();
   }
 
   EnhancementTargetCacheClientPort? get enhancementTargetCache =>
@@ -709,6 +777,7 @@ class HomeController extends ChangeNotifier {
     }
     _lifecycleState = state;
     _statusPolling.setForeground(state == 'resumed');
+    if (state != 'resumed') stallHints.hide();
     if (state != 'resumed' && _profileSwitchInProgress) {
       ++_profileSwitchEpoch;
     }
@@ -913,6 +982,7 @@ class HomeController extends ChangeNotifier {
     _tunnelAuthorityChangesSubscription = null;
     _statusPolling.dispose();
     _statusRefresh.dispose();
+    stallHints.dispose();
     _profileMaintenance.dispose();
     _selectorProbes.dispose();
     _presentationRevision.dispose();

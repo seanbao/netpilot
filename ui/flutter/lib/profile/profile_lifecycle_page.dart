@@ -981,6 +981,10 @@ class _ProfileLifecyclePageState extends State<ProfileLifecyclePage>
                     .map((warning) => Text(switch (warning) {
                           'routing_policy_requires_review' => _t('当前策略需要重新确认。',
                               'Review the current routing policy.'),
+                          'current_enhancement_grants_require_review'
+                              when command.kind == ProfileUpdateKindView.yaml =>
+                            _t('更新后，范围已变化的增强授权将暂停。请在规则页重新审阅并确认。',
+                                'The update pauses routing permissions whose scope changed. Review them again in Rules.'),
                           'current_enhancement_grants_require_review' => _t(
                               '恢复会暂停此配置已生效的增强授权。请在规则页重新审阅并确认。',
                               'Restoring pauses active enhancement permissions for this configuration. Review and confirm them again in Rules.'),

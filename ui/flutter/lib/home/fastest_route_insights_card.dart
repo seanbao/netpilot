@@ -9,18 +9,19 @@ import '../design/experience_components.dart';
 import '../design/netpilot_haptics.dart';
 import '../diagnostics/value_formatters.dart';
 import 'fastest_route_observations.dart';
+import 'target_memory_clear.dart';
 import 'home_network_inspector.dart';
 import 'home_session_routing_wins.dart';
 
 export 'fastest_route_observations.dart';
-
-typedef ClearTargetMemory = Future<bool> Function(TargetIdentityView target);
+export 'target_memory_clear.dart';
 
 class FastestRouteInsightsCard extends StatefulWidget {
   const FastestRouteInsightsCard({
     super.key,
     required this.observations,
     this.reroutes,
+    this.trials = 0,
     this.peakDownloadBps,
     this.linkOnly = false,
     this.onInspectTarget,
@@ -30,6 +31,7 @@ class FastestRouteInsightsCard extends StatefulWidget {
 
   final List<FastestRouteObservation> observations;
   final int? reroutes, peakDownloadBps;
+  final int trials;
   final bool linkOnly;
   final ValueChanged<TargetIdentityView>? onInspectTarget;
   final ClearTargetMemory? onClearTargetMemory;
@@ -60,6 +62,7 @@ class FastestRouteInsightsCard extends StatefulWidget {
       key: ValueKey((wins, producer)),
       observations: wins.recent,
       reroutes: wins.reroutes,
+      trials: wins.trials,
       peakDownloadBps: wins.peakDownloadBps,
       linkOnly: linkOnly,
       onInspectTarget: onInspectTarget,
@@ -77,7 +80,7 @@ class _FastestRouteInsightsCardState extends State<FastestRouteInsightsCard> {
   final _revision = ValueNotifier(0);
   bool _sheetOpen = false;
   TargetIdentityView? _pending;
-  final _cleared = <TargetIdentityView, int>{};
+  final _cleared = <TargetIdentityView, (int, TargetMemoryClearOutcome)>{};
   List<FastestRouteObservation> get _visible => widget.observations
       .where((win) =>
           win.kind != FastestRouteObservationKind.tlsHello ||
@@ -90,7 +93,7 @@ class _FastestRouteInsightsCardState extends State<FastestRouteInsightsCard> {
     super.didUpdateWidget(oldWidget);
     _cleared.removeWhere((target, at) =>
         !widget.observations.any((w) => w.target == target) ||
-        widget.observations.any((w) => w.target == target && w.at > at));
+        widget.observations.any((w) => w.target == target && w.at > at.$1));
     if (_sheetOpen) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted && _sheetOpen) _revision.value++;
@@ -140,17 +143,15 @@ class _FastestRouteInsightsCardState extends State<FastestRouteInsightsCard> {
       final latest = _visible.where((w) => w.target == target).firstOrNull;
       if (clear == null || latest == null) return;
       unawaited(const NetPilotHaptics().selection());
-      var cleared = false;
+      var outcome = TargetMemoryClearOutcome.failed;
       try {
-        cleared = await clear(target);
+        outcome = await clear(target);
       } catch (_) {
         // A failed or unconfirmed receipt leaves the action available to retry.
       }
-      if (mounted && cleared) _cleared[target] = latest.at;
+      if (mounted && outcome.confirmed) _cleared[target] = (latest.at, outcome);
       if (messenger?.mounted != true) return;
-      final message = cleared
-          ? (zh ? '测速记忆已重置' : 'Route memory reset')
-          : (zh ? '未能确认测速记忆已重置' : 'Could not confirm the memory reset');
+      final message = outcome.message(zh);
       messenger!
         ..hideCurrentSnackBar()
         ..showSnackBar(SnackBar(content: Text(message)));
@@ -234,7 +235,7 @@ class _FastestRouteInsightsCardState extends State<FastestRouteInsightsCard> {
                         : text('重置测速', 'Reset memory')),
                   )
                 else if (expanded)
-                  Text(text('测速记忆已重置', 'Route memory reset')),
+                  Text(_cleared[win.target]!.$2.message(zh)),
             ]),
           ]),
     );
@@ -281,6 +282,10 @@ class _FastestRouteInsightsCardState extends State<FastestRouteInsightsCard> {
                             Text(zh
                                 ? '本次已观测换线 $count 次'
                                 : 'Verified reroutes this session: $count'),
+                          if (mounted && widget.trials > 0)
+                            Text(zh
+                                ? '获准试用 ${widget.trials} 条'
+                                : 'Approved trials: ${widget.trials}'),
                           if (peak > 0)
                             Text(zh
                                 ? '最高实测下载速率 ${formatThroughputBps(peak)}'
