@@ -1,105 +1,53 @@
-# NetPilot Corresponding Source
+# NetPilot Corresponding Source Guide
 
-> Status: Preview source-distribution contract; no formal Release is currently declared.
+> Status: **Preview** open-source build and corresponding-source guide (`GPL-3.0-only`).
 
-NetPilot-owned code uses `GPL-3.0-only`. Distributors of an Android APK/AAB or desktop binary must provide corresponding source for the exact NetPilot object code they distribute. Separately licensed binaries also have their own distribution terms.
+NetPilot-owned source code is licensed under `GPL-3.0-only` (see `LICENSE`), and compiled binaries embed a patched Mihomo tree (`third_party/mihomo/`, GPL-3.0) along with third-party dependencies listed in `THIRD_PARTY_NOTICES.md`. Anyone distributing an Android APK/AAB or desktop binary of NetPilot must provide corresponding source matching the exact distributed binary under the terms of the GPL.
 
-## Required release identity
+## Corresponding Source Contents
 
-Record the entries that apply to each candidate and platform:
+A complete source distribution matching a binary build includes:
 
-- NetPilot source revision or content-addressed source manifest;
-- Go Mobile AAR ABI, variant, size, and SHA-256;
-- App APK/AAB and AndroidTest APK size and SHA-256;
-- protobuf descriptor and source fingerprints;
-- Flutter, Go, JDK, Android SDK/NDK, Gradle, and protoc versions;
-- Mihomo upstream version/commit/module sum and NetPilot patch contract;
-- geodata revision, sizes, hashes, and license;
-- desktop OS, architecture, daemon and Flutter bundle file hashes, package or installer SHA-256, packaging tool versions and linked or copied runtime libraries;
+- `cmd/`, `internal/`, `mobile/`, and `ui/flutter/` application and host sources;
+- `contracts/` Protobuf schemas, generated language bindings, and public fixtures (`fixtures/`);
+- `third_party/mihomo/`, including all NetPilot patches (`NETPILOT_PATCH.md`) and tests;
+- `Makefile`, Gradle wrapper files, packaging scripts (`scripts/`), and dependency lockfiles (`go.mod`, `go.sum`, `ui/flutter/pubspec.lock`, `geodata-lock.properties`);
+- `LICENSE`, `THIRD_PARTY_NOTICES.md`, `PRIVACY.md`, and this `SOURCE.md` file.
 
-- build command, timestamps, and exit status.
+Never include private proxy YAML files, signing keystores/passwords, local build caches, or user diagnostic exports in a source archive.
 
-## Corresponding-source contents
-
-Include the inputs used to build and install the candidate:
-
-- `cmd/`, `internal/`, `mobile/`, and `ui/flutter/` source;
-- `contracts/`, generated bindings, and public fixtures;
-- `third_party/mihomo/`, including all NetPilot modifications and tests;
-- `Makefile`, Gradle wrapper, build scripts, module/package lock files, and configuration needed to
-  reproduce the object code;
-- `LICENSE`, `LEGAL.md`, this file, and `THIRD_PARTY_NOTICES.md`;
-- license/source metadata for bundled geodata and other distributed assets.
-
-For Ubuntu, include `cmd/netpilot-desktopd/`, `internal/desktophost/`, the Flutter Linux runner, the TUN launcher, Polkit helper and policy, and the `.deb` packaging and maintainer hooks. For Windows, include the Flutter Windows runner, daemon, portable ZIP packager and Inno Setup installer script. Identify the Flutter engine, Wintun prebuilt DLL and MSVC runtime files by version, origin, license and hash. Inventory system-supplied dependencies separately from files copied into a bundle.
-
-Do not include private YAML, user profiles, signing keys, passwords, diagnostic exports, test
-databases, local build caches, or device evidence containing user data.
-
-## Preferred distribution method
-
-Publish an immutable source archive or source tag beside each APK/AAB, desktop archive or installer and provide a prominent link
-from the download page and the App legal screen. The source location must remain available for the
-period required by the applicable GPL distribution method.
-
-Bind each candidate’s artifact hashes to the exact reviewed revision that produced it. If the build includes working-tree changes, publish a content-addressed source manifest and matching source archive that include those changes. Record the dependency and toolchain inputs alongside the artifacts.
-
-## Build entry points
+## Primary Build Entry Points
 
 ```bash
+# Run offline host verification gates (Go, Flutter, Android JVM, contract & hygiene checks)
 make verify-local
+
+# Build signed Android ARM64 Preview APK (keystore supplied via external env vars)
 make release-signing-env
 make release-apk-arm64
+
+# Build Ubuntu Linux amd64 .deb package
 make desktop-deb-linux
 ```
 
-On native Windows x64, `.\scripts\package_desktop_windows.ps1 -BuildInstaller` builds the portable ZIP and an installer from that archive. Desktop signing, installation, upgrades and TUN behavior require separate acceptance for each candidate.
+On native Windows `x64`, run `.\scripts\package_desktop_windows.ps1 -BuildInstaller` to build the portable ZIP archive and the Inno Setup `Program Files` installer.
 
-`make verify-local` is a host L0-L2 gate and does not establish physical-device or formal-release
-acceptance. Release signing credentials are external secrets and must never be included in the
-corresponding-source archive.
+When publishing a binary on GitHub Releases, record the exact Git commit / tag (or matching source archive if working-tree modifications exist) and the artifact SHA-256 checksum in the release notes.
 
 ## Content-addressed Preview bundle
 
-The host target builds the ARM64 Debug Preview bundle on Linux.
+On a configured Linux build host (with Go, Flutter, JDK 17, Android SDK/NDK, and `protoc`), you can assemble an isolated ARM64 Debug Preview bundle together with its deterministic source snapshot, artifact manifest, and CycloneDX 1.6 SBOM:
 
 ```bash
-make build-preview-bundle-arm64 ANDROID_PREVIEW_OUT=/tmp/netpilot-preview-new-candidate
+make build-preview-bundle-arm64 ANDROID_PREVIEW_OUT=/tmp/netpilot-preview-candidate
 ```
 
-This target freezes the repository's source inputs in an isolated workspace, prepares Flutter
-with the locked package graph, and assembles the ARM64 App and AndroidTest APKs with the same AAR.
-It verifies the APK and records build evidence before packaging. The build needs the configured
-Android, Flutter, Go and NDK tooling and access to any dependencies absent from local caches.
-No Android device or private test fixture is required.
-
-The packaging target takes an existing ARM64 Debug App/AAR/AndroidTest candidate and its recorded build evidence.
+If you already have a matching ARM64 Debug App APK, AAR, AndroidTest APK, and recorded v2 build evidence, you can package that exact candidate directly:
 
 ```bash
 make preview-bundle-arm64 \
   ANDROID_PREVIEW_BUILD_EVIDENCE=/absolute/path/candidate-build-evidence.txt \
-  ANDROID_PREVIEW_OUT=/tmp/netpilot-preview-new-candidate
+  ANDROID_PREVIEW_OUT=/tmp/netpilot-preview-candidate
 ```
 
-The collector currently runs on Linux with the configured Android/Flutter/Go/NDK toolchains.
-The output directory must be new, absolute, and outside the repository. This command exports the
-resolved Debug runtime graph and verifies the existing build evidence against the current source,
-App APK, AAR, and AndroidTest APK. It does not refresh stale evidence. The bundle contains the App
-APK, AAR, a deterministic repository source snapshot, an artifact/source manifest, and a CycloneDX
-1.6 SBOM. AndroidTest APK bytes, private device evidence, signing material, and build caches are not
-distributed in the bundle.
-
-The repository source snapshot includes the build inputs, public tests, documentation, license
-texts, and workflow configuration. Its complete file manifest is distinct from the existing v2
-build-input fingerprint; neither identity replaces or relabels the other. Go module identities are
-read from the actual native library, Flutter packages are selected from the compiled kernel inputs,
-and Android runtime dependencies come from Gradle's resolved graph. The APK kernel must match
-the compiled inputs. Native libraries must match either their exact original bytes or the exact
-output of the configured NDK's `llvm-strip --strip-unneeded`; the tool and both byte identities
-are recorded. A different binary cannot pass by sharing a library name or build ID.
-
-This is a **Preview inventory and repository snapshot**, with incomplete dependency/source and
-license review explicitly recorded in the SBOM. External module/package sources, SDK distribution
-obligations, per-asset provenance, complete notices, and the legal suitability of the chosen source
-offer still require review. Generating the bundle alone does not establish GPL compliance, a full
-corresponding-source distribution, reproducible object code, or formal Release acceptance.
+The output directory must be fresh, absolute, and outside the repository. It bundles the App APK, AAR, deterministic repository source archive (`source.tar.gz`), `manifest.json`, and `sbom.cdx.json` while excluding signing secrets, private test fixtures, and AndroidTest APK bytes.

@@ -1,80 +1,48 @@
-# NetPilot Preview Privacy Notice
+# NetPilot Privacy Notice (Preview)
 
-> NetPilot’s distribution channel is GitHub Releases. This notice describes the current Preview.
-> A formal release still requires the maintainer identity, contact channel, effective date,
-> retention commitments, user-rights process and any applicable jurisdiction-specific information.
+> NetPilot is a local-first open-source VPN and proxy client distributed in **Preview** via GitHub Releases.
 
-## Product boundary
+## Local-Only Design
 
-NetPilot manages user-provided profiles locally on Android, Ubuntu Linux and Windows.
-The Preview has no NetPilot cloud account, advertising SDK, analytics SDK or NetPilot telemetry service.
-Routing, subscription checks and probes contact network endpoints as described below.
+NetPilot manages user-supplied Clash / Mihomo profiles locally on Android, Ubuntu Linux, and Windows.
 
-## Data stored on the device
+- **No NetPilot cloud account** or remote sync service;
+- **No advertising SDK, analytics SDK, or background telemetry** reporting to NetPilot;
+- **No bundled proxy nodes or subscription services** — all network endpoints come from the profile or URLs you configure.
 
-NetPilot keeps the following data in Android app-private storage or in the desktop user’s account:
+## Data Stored on Your Device
 
-- imported Profile content and source-name metadata;
-- policy, RuleOverlay, path-health, and RoutePlan state;
-- Android tunnel command/effect and recovery state;
-- bounded connection observations, metric samples, runtime changes, and diagnostic state;
-- UI language and product preferences.
+NetPilot stores operational data strictly inside Android app-private storage (with Android cloud auto-backup disabled) or your local desktop user directory:
 
-On Linux, the daemon stores data in `$XDG_DATA_HOME/netpilot` (normally `~/.local/share/netpilot`) and proxy settings in `$XDG_CONFIG_HOME/netpilot` (normally `~/.config/netpilot`). Windows uses `%LOCALAPPDATA%\NetPilot`. The Ubuntu package records a per-user TUN grant under `/var/lib/netpilot/tun-authorized-uids` when an administrator approves it.
+- Imported profile YAML content, subscription metadata, and up to five local profile versions;
+- Routing policy settings, scoped smart-routing permissions, rule overlays, and local drafts;
+- Tunnel lifecycle/recovery state and bounded recent connection observations, path-health samples, and diagnostic records;
+- UI language and local app preferences.
 
-Android backup is disabled for the application. Uninstalling the app or clearing its storage uses
-Android's platform behavior to remove App-private state. Product actions can delete Profiles or
-clear retained diagnostic data within their documented scope.
+Desktop paths:
+- **Linux**: `$XDG_DATA_HOME/netpilot` (`~/.local/share/netpilot`) and `$XDG_CONFIG_HOME/netpilot` (`~/.config/netpilot`); optional administrator-approved per-user TUN grants are recorded in `/var/lib/netpilot/tun-authorized-uids`.
+- **Windows**: `%LOCALAPPDATA%\NetPilot`.
 
-## Network data flows
+Uninstalling the app or clearing app storage removes app-private data on Android. Within the app, you can delete profiles, revoke permissions, or clear retained diagnostic observations at any time.
 
-Depending on the imported profile and user actions, data may leave the device through:
+## Network Activity
 
-- ordinary VPN traffic to the destinations requested by the user's applications;
-- DNS resolvers supplied by the profile or operating system;
-- proxy nodes, proxy providers, and rule providers declared by the Profile;
-- user-initiated or automatic path probes to the selected probe URL;
-- subscription downloads and opt-in Android periodic checks of public HTTPS subscriptions. Trusted LAN sources are checked manually;
-- remote services selected by the user.
+Depending on your imported profile and explicit actions, network traffic leaves your device only toward endpoints you or your profile select:
 
-With LAN sharing enabled, other devices on the eligible local network can send inbound HTTP or SOCKS5 connections through NetPilot. The connection QR gives those devices the proxy address and port. Enable sharing only on a network whose clients you trust.
+- Application traffic routed through `DIRECT` or your configured proxy nodes;
+- DNS resolvers configured in your profile or provided by the operating system;
+- Proxy providers and rule providers declared in your YAML profile;
+- Connectivity probe URLs when running candidate probes or user-initiated **Access Check** runs;
+- Subscription HTTPS URLs during manual downloads or opt-in periodic checks for public HTTPS sources (trusted LAN HTTPS sources are checked manually only).
 
-NetPilot's default probe URL is a connectivity-check endpoint and can be changed by the user.
-Candidate-probe success does not prove that browser traffic, Android routing, TUN, or DNS is usable.
+When **LAN sharing** is enabled by you, devices on your local network can connect to NetPilot's local HTTP / SOCKS5 proxy port shown in the connection QR code. Enable LAN sharing only on networks you trust.
 
-## Subscription links and QR codes
+## Subscriptions, Backups, and Diagnostic Exports
 
-On Android you can scan a subscription QR with the camera or select an image from the gallery. The app reads the link for review before you download the profile. Android file and text shares and supported subscription links can also open the import form. The subscription form reads clipboard text only when you choose to paste. Review the link and select Download and preview to fetch the profile.
+- **Clipboard & QR codes**: The subscription form reads clipboard contents only when you tap paste. Camera/gallery QR scanning previews the decoded link before fetching. Sharing a subscription QR code exposes the full subscription URL (including any token), so share it only with trusted devices.
+- **Backups & raw YAML exports**: Exported YAML files and profile backups are unencrypted and may contain proxy credentials, policies, rule overlays, and per-app VPN scope (subscription URLs and runtime connection history are excluded from backups).
+- **Diagnostic exports**: Everyday UI screens hide node secrets and subscription tokens. Summary diagnostic exports omit per-connection hostnames and target details, whereas full diagnostic exports may include hostnames, timing, path names, and network context. Always review and redact sensitive identifiers locally before sharing any diagnostic export publicly.
 
-If you choose to display a subscription QR or copy its URL, it contains the full address, which can include an access token. Anyone who scans or receives it may be able to retrieve the subscription. Share it only with a trusted recipient.
+## Android Permissions
 
-## Diagnostics and exports
-
-Ordinary screens omit node secrets and subscription credentials. Diagnostic summaries reduce the
-amount of connection detail; full diagnostics may contain hostnames, timing, path, device, network,
-and runtime context. Redaction reduces exposure but is not anonymization.
-
-Custom routing paths receive aliases within each report. Profile source names
-and custom probe expectations are withheld.
-
-On Android you choose a document provider for exports. On desktop you choose a destination in the file-save dialog. A saved file is accessible according to the destination’s permissions and sync settings.
-
-Raw YAML exports and profile backups are unencrypted and can contain node credentials. A backup also includes policies, rule overrides and app VPN scope. It excludes the subscription URL and connection history. Review diagnostic summaries locally and redact identifying details before posting a public issue.
-
-## Private test data
-
-Real test YAML is not repository source. Physical-device gates require an explicit ignored external
-file through `NETPILOT_PRIVATE_YAML`; normal builds and the production APK must not contain it.
-
-## Permissions and platform services
-
-The Android app uses network access, network-state access, foreground-service support, notification
-permission where required, boot recovery, and the system VPN service. Quick Settings is optional.
-Permissions and system callbacks are used for the local VPN lifecycle and diagnostics described
-above.
-
-## Preview limitations
-
-The privacy and dependency audit is not complete. Formal release remains blocked on a complete
-SBOM, final third-party notices, a supported-device matrix, and accurate privacy and support
-information for GitHub Releases.
+The Android client requests standard permissions solely to operate the local VPN lifecycle and user-selected features: `VpnService`, internet and network-state access, foreground service execution, optional notifications, boot/process recovery, Quick Settings tile integration, and optional camera access when scanning QR codes.

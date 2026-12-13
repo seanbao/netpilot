@@ -43,9 +43,8 @@ PUBLIC_TREES = (
 )
 OPTIONAL_VALIDATION_INPUTS = (
     "docs", "README.md", "README_EN.md", "SOURCE.md", "LICENSE",
-    "THIRD_PARTY_NOTICES.md", "NOTICE", "LEGAL.md", "PRIVACY.md", "CONTRIBUTING.md",
+    "THIRD_PARTY_NOTICES.md", "NOTICE", "PRIVACY.md",
     ".gitignore", ".gitattributes",
-    "netpilot-network-control-plane.md",
 )
 SELECTOR_ENV = (
     "MAKEFLAGS", "MFLAGS", "GNUMAKEFLAGS", "MAKEFILES", "MAKEOVERRIDES", "GOFLAGS",

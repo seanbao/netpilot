@@ -45,7 +45,7 @@ class Fixture(unittest.TestCase):
         self.write("ui/flutter/android/app/src/main/runtime.kt", "runtime")
         self.write(".github/workflows/quality.yml", "full validation")
         self.write("ui/flutter/test/goldens/current.png", b"synthetic golden")
-        for name in ("LEGAL.md", "PRIVACY.md", "CONTRIBUTING.md"):
+        for name in ("README.md", "PRIVACY.md", "SOURCE.md"):
             self.write(name, name)
         self.out = self.base / "evidence"
 
@@ -96,7 +96,7 @@ class IdentityTest(Fixture):
         for name in ("Makefile", "internal/fixture.txt", "scripts/fixture.txt",
                      "ui/flutter/test/fixture.txt", "ui/flutter/test/goldens/current.png",
                      "ui/flutter/android/app/src/main/runtime.kt", "ui/flutter/android/build.gradle.kts",
-                     ".github/workflows/quality.yml", "LEGAL.md", "PRIVACY.md", "CONTRIBUTING.md"):
+                     ".github/workflows/quality.yml", "README.md", "PRIVACY.md", "SOURCE.md"):
             with self.subTest(name=name):
                 path = self.root / name
                 old = path.read_bytes()

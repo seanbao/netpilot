@@ -1,255 +1,138 @@
-# NetPilot 架构
+# NetPilot 系统架构与选路机制
 
-> 发布阶段：**Preview / 预览发布**。本文描述当前生产架构，不表示兼容性、长期稳定性或发布矩阵
-> 已经完成。
+> 当前阶段：**Preview（预览版）**。本文说明 NetPilot 当前的代码架构、跨层通信协议与智能选路工作原理。
 
-## 1. 架构目标
+## 1. 设计目标
 
-NetPilot 的优势来自一个独立、本地且可解释的控制层：它保留用户导入配置的静态语义，同时在规则
-允许的范围内，根据当前网络和近期结果为后续新连接生成 RoutePlan。
+NetPilot 的核心价值来自一个**独立、纯本地且可解释的选路控制层**：在完全保留用户导入 Clash / Mihomo 配置静态语义的基础上，仅在用户明确授权的范围内，结合当前网络上下文与近期真实连接表现，为后续新连接动态生成 `RoutePlan`。
 
-架构必须同时满足：
+整体架构遵循以下原则：
 
-- 普通与高级体验共享一个行为模型；
-- UI 不拥有路由算法，Android Host 不复制 Core policy；
-- 学习不改写源配置；普通规则的首选出口可在获准范围内调整，明确拒绝、用户锁定和本地访问边界仍是硬约束；
-- 路径变化不要求重建 TUN 或完整 Reload；
-- 恢复歧义、owner 缺失和危险配置失败关闭；
-- 每个结论能够追溯到 source、state、artifact 和 runtime evidence。
+- **单一行为模型**：日常简洁界面与高级参数面板共用同一套 Go Core 策略与状态机，UI 层不自行实现第二套选路算法；
+- **原配置默认权威**：学习结果绝不反向篡改用户的源 YAML；`REJECT` 规则、内网访问边界和手动锁定出口始终作为最高优先级硬约束；
+- **无感路径热更新**：路径健康度与候选排序变化通过轻量不可变快照下发，不触发重建 TUN 网卡或完整 Reload Mihomo；
+- **失败安全收敛（Fail-Closed）**：权限归属不明、恢复状态歧义或固定路径缺失时安全拒绝，不偷偷退回全局候选池。
 
-## 2. 四层职责
+---
+
+## 2. 四层职责划分
 
 ```text
 Flutter UI
-  intent / draft / presentation owner
-        |
-        | typed control.v1
-        v
+  用户意图 / 编辑草稿 / 实时线路图 / 状态呈现
+        │
+        │  强类型 control.v1 Protobuf 二进制协议
+        ▼
 Go Core
-  Profile / policy / rule / validation / persistence / RoutePlan
-        |
-        | artifact + policy/state identity
-        v
-Android Host or desktop daemon
-  Android: VpnService, external TUN, network and recovery
-  Ubuntu / Windows: local proxy, OS proxy, tray integration and optional TUN
-        |
-        | platform ingress + RoutePlanSnapshot
-        v
-Mihomo
-  imported rule match / path connect / traffic execution / observation
+  Profile 导入校验 / 策略与授权 / RuleOverlay / PathHealth / RoutePlanSnapshot / SQLite 持久化
+        │
+        │  编译产物 + 状态版本 (StateVersion) + 选路快照
+        ▼
+Android Host / Desktop Daemon
+  Android: VpnService · 外部 TUN 持有 · 底层网络与系统 DNS 同步 · 进程恢复与快捷磁贴
+  Ubuntu / Windows: 本地安全 IPC · HTTP/SOCKS5 · 系统代理 · 托盘与可选 Polkit/Wintun TUN
+        │
+        │  平台流量入口 + RoutePlanSnapshot 安装
+        ▼
+Embedded Mihomo (third_party/mihomo)
+  原规则匹配 · 受控路径拨号与握手竞速 · 流量转发 · 连接级观测上报
 ```
 
-### Flutter UI
+### Flutter UI（`ui/flutter/lib/`）
 
-负责用户意图、编辑草稿、页面导航、渐进式呈现和操作级 owner。它可以显示 Core/Host 真相，但不能
-定义策略参数、重新排名路径或保存第二份 Tunnel 状态。
+负责页面导航（**连接 / 访问 / 配置** 三大主入口）、交互式线路图渲染、规则编辑草稿及异步操作协调。Flutter 只读取并展示 Core 与 Host 的权威快照，不在前端复制策略参数或缓存第二份 VPN 会话状态。即使配置读取尚未完成，连接控制栏仍可直接根据 Host 状态执行取消、断开或恢复。
 
-弹窗属于异步交互边界。新建、编辑和观察建议的规则草稿由同一个 coordinator 捕获并重验 Profile
-与 Core configurationRevision；该不透明摘要绑定配置内容、策略和有序规则，遥测更新不会使编辑
-失效。缺少修订的旧 Host 保留精确 StateVersion 栅栏。配置变化后必须显式重审差异，提交携带已审阅
-修订，由 Core 锁内 CAS 拒绝并发修改；重审本身不会提交规则。
+### Go Core（`internal/`）
 
-HostRuleDraftStore 只持久化按 Profile/规则槽位绑定的编辑输入，不是配置权威。恢复草稿需要可验证
-修订；列表刷新不取得写入权，读取具体草稿后按 write ID 条件保存，确认提交后才条件删除。保存失败
-明确提示恢复不可保证，保留重试和放弃未保存输入的出口。配置读取未完成时，首页仍根据 Host 权威
-显示断开、取消或恢复；安全退出不依赖 Profile 可用。
+负责配置解析与有界校验、版本化内置策略、自定义策略、规则覆盖（`RuleOverlay`）、增强授权审阅、路径健康（`PathHealth`）、`RoutePlanSnapshot` 生成以及确定性 Mihomo 配置编译。所有写入通过单一持久化 `mutation journal` 与 `StateVersion{lineage, generation}` 保证并发一致性。
 
-规则归属、提交回调和诊断证据接线的源码检查使用代码 token、平衡调用与直接参数约束，减少对缩进
-和换行的耦合。格式变化可通过，丢弃回调、绕过归属或借用其它节点语义仍须被变异测试拒绝；这些
-结构检查不取代 widget/controller 行为测试或真机执行证据。
+### Android Host（`ui/flutter/android/`）与桌面守护进程（`cmd/netpilot-desktopd/`）
 
-### Go Core
+- **Android Host**：管理 `VpnService` 权限与外部 TUN 文件描述符（Mihomo 仅借用 fd 副本）、前台通知、Quick Settings 磁贴、底层物理网络与系统 DNS 同步，以及跨进程死亡或外部 VPN 抢占（`onRevoke()`）后的持久化恢复。并通过 `reserved_host_control_v1` 为 `STOP_TUNNEL` 与状态查询保留独立有界通道，避免普通请求阻塞断开操作。
+- **Desktop Host（Desktop Preview）**：Ubuntu `amd64` 与 Windows `x64` 原生窗口启动 `netpilot-desktopd`，由 `internal/desktophost/` 统一协调本地认证 IPC（Linux Unix Domain Socket 对端校验 / Windows 认证回环 TCP）、HTTP/SOCKS5 代理、系统代理及可选 TUN（Ubuntu Polkit 按用户授权 `netpilot-tun-launch` + `systemd-resolved` DNS 状态；Windows `Program Files` 提权 Wintun）。
 
-负责 Profile、版本化内置策略、自定义策略、RuleOverlay、PathHealth、CanonicalPolicySpec、
-RuleConstraint、RoutePlan、持久化、校验和确定性编译。它不请求 Android 权限，也不直接持有 TUN。
+### 嵌入式 Mihomo 数据面（`third_party/mihomo/`）
 
-### Android Host
+作为唯一生产数据面引擎，负责规则匹配、代理协议连接与数据包转发。NetPilot 基于锁定版本 `v1.19.28` 维护最小化补丁（详见 `third_party/mihomo/NETPILOT_PATCH.md`），提供 `RoutePlanSnapshot` 热替换接口、发包前有界回退/竞速与连接级双向观测采集，不重复造代理协议轮子。
 
-负责 VPN 权限、前台服务、`VpnService`、TUN、底层网络、通知、Quick Settings、SQLite 平台状态、
-durable command/effect 和进程恢复。它通过 control.v1 OP219 `GET_HOST_SNAPSHOT` 提供一致的平台只读
-快照；它消费 Core 结果，不复制 Core 的选路逻辑。
+---
 
-### 桌面 Host
+## 3. 核心控制流
 
-Ubuntu Linux amd64 和 Windows x64 的 Flutter runner 负责窗口、托盘及启动。`cmd/netpilot-desktopd/` 通过本机 IPC 接收控制请求，由 `internal/desktophost/` 管理 Mihomo、本地 HTTP/SOCKS5 代理、系统代理和可选 TUN。Ubuntu `.deb` 安装受保护的按用户授权启动器，并读取 systemd-resolved 的链路 DNS 状态。Windows 便携包支持本地代理，Program Files 安装支持提权运行 Wintun。桌面安装与实际网络行为需在目标系统验收。macOS 暂无 runner。
-
-### Mihomo
-
-负责解析和执行最终 Mihomo 配置、命中导入规则、建立连接和转发流量。NetPilot 只维护必要的窄
-Go Mobile 适配层和补丁，不重新实现代理协议。
-
-Android 生产数据面只使用 Mihomo，不提供第二执行引擎。
-
-原生控制通道选择续期唤醒时间时，只读取已安装句柄的原始期限、原子退役状态和注册表身份。
-该调度提示不证明授权或来源仍有效，也不进入 Core、原生来源或 provider 校验，避免只读维护占用
-真实请求终态上报所需的锁。真正执行续期仍重新验证原句柄、Core 授权、来源、期限和精确 CAS；
-读取提示不会延长旧期限、确认请求结果或给新连接授予权限。
-
-## 3. 主控制流
-
-### 导入与准备
+### 配置导入、备份与订阅更新
 
 ```text
-系统文件选择器
-  -> Host 私有 staging / 有界上传
-  -> Core 纯预览
-  -> 用户确认
-  -> mutation journal 保存并激活 Profile
-  -> Core 读取 Profile + policy + rule
-  -> 编译 Mihomo artifact
+文件选择 / 订阅下载 / 备份恢复
+  -> Host 私有暂存与有界读取
+  -> Core 纯只读预览（不写库、不推进 StateVersion）
+  -> 用户核对差异并确认
+  -> Core mutation journal 原子提交（单配置最多保留 5 个历史版本，全库 32 MiB 上限）
+  -> 编译生成目标 Mihomo 运行产物
 ```
 
-预览不写入 Profile、遥测或 live state。重复内容优先复用现有 Profile；确认前复验目录 owner，避免
-迟到确认基于旧目录写入。
+- **配置修订隔离**：`configuration_revision` 绑定 YAML 正文、策略、覆盖规则、分应用范围与订阅元数据，排除高频运行遥测，因此后台流量统计刷新不会打断用户正在编辑的规则草稿。
+- **物理网络订阅拉取**：Android 订阅下载绑定非 VPN 物理网络，校验原始域名 SNI 与系统信任的 HTTPS 证书（最多 3 次重定向、20 秒超时、1 MiB 上限）。公网 HTTPS 订阅可按来源开启周期检查，可信局域网 HTTPS 来源仅在直连 Wi-Fi / 以太网下手动检查；下载结果仅作为预览附件，必须经用户确认后才应用，并自动保留等价的日常选路授权与覆盖规则。
 
-### 配置备份、历史与订阅更新（D1 / D2）
-
-`ProfileUpdateCommand` 统一描述 YAML 更新、便携备份恢复和保留版本恢复；OP136 只做预览，OP137
-通过既有 mutation journal 与业务事务提交。`configuration_revision` 覆盖完整可编辑配置和 Core
-lineage，排除 telemetry 与缓存，因此预览后修改策略、规则、应用范围或订阅地址都会拒绝旧确认，
-普通诊断刷新不会使编辑失效。YAML 更新继承用户覆盖；恢复操作应用备份中的策略、规则和显式应用范围。
-单 Profile 的 body、配置引用和回执具有一个提交边界；多个 Profile 的恢复不具有全局原子性。
-
-历史最多五版/Profile、全库 32 MiB，历史文档与 YAML 使用同一不可变 blob 存储。SQLite 只保存
-内容引用及摘要，加载时校验，GC 同时保留当前状态、恢复 checkpoint 和未完成 mutation 所引用的 body。
-便携备份通过 OP135 按 48 KiB 读取，OP125 最多暂存 4 MiB 传输；YAML 解析仍限制 1 MiB。备份包含
-原始 YAML，因而可能包含节点凭据，但排除订阅 URL、运行历史和 Host 权威。新的配置身份不会继承旧
-Host 会话；恢复到现有 Profile 保留其本地订阅元数据。
-
-订阅地址由 Core OP138 持久化。Android OP224 使用物理非 VPN `Network` 解析和下载，不改变进程
-网络绑定或应用自身 UID 的 TUN 捕获约束。默认按公网 HTTPS 校验各跳。显式受信的局域网地址仅可经直连 Wi-Fi 或以太网手动检查。连接固定到已校验
-IP，同时使用原域名的 HTTP Host、SNI 和默认 TLS hostname verifier。下载最多三次重定向、20 秒总等待
-和 1 MiB，不自动应用。成功结果仅为暂存 lease；失败、过期 owner 或用户取消保留当前配置。
-下载和清理采用固定 worker 与有界槽；无法中断的 OS/Core 调用会占用已有资源，不能通过无界新线程
-绕过它，也不宣称此预算能中断系统调用。公网 HTTPS 来源可逐个开启 Android 周期检查，发现变更后由用户预览并确认应用。
-
-**English:** Configuration lifecycle mutations share Core's existing journal and atomic per-profile
-transaction. A configuration digest fences YAML, policy, rules, application scope and subscription
-metadata without depending on telemetry generation. Backups and five-version history use bounded
-content-addressed blobs. Android binds subscription fetches to a physical network and verifies the original TLS hostname. Public HTTPS sources support periodic checks by opt-in. Trusted LAN sources use manual checks on a directly connected network. Fetching produces an
-attachment; preview and explicit application remain separate. A timeout bounds the caller's wait,
-not the completion of an uninterruptible system call. Batch restoration is not a global transaction.
-
-### 连接与执行
+### 一条连接如何完成智能选路？
 
 ```text
-Flutter Start intent
-  -> Android 系统 VPN 确认（仅需要时）
-  -> durable Host command
-  -> Core OP109 artifact
-  -> VpnService 创建并持有 TUN
-  -> Mihomo 借用 TUN fd 副本
-  -> committed underlay + DNS + route
-  -> Running / observation
+规则匹配（显式覆盖规则优先 -> 原 YAML 规则）
+  -> 核对硬约束与绑定当前配置的明确授权 (RuleConstraint / CandidateScope)
+  -> 结合当前网络 PathHealth 进行规范化排序 (Rank)
+  -> 生成带有效期的不可变 RoutePlanSnapshot
+  -> 新连接拨号器按主备候选执行有界建连与观测回传
 ```
 
-Host 只接受与当前 Profile、policy hash、StateVersion 和 capability 一致的 artifact。未知或迟到结果
-不得覆盖新 owner。
+| 阶段 | 执行机制 |
+| --- | --- |
+| **1. 匹配与权限边界** | 先执行 YAML `REJECT`、内网边界与手动锁定出口；单目标临时（5/15/30 分钟）或长期修复优先；普通流量仅在命中已明确授权的规则、策略组或目标时才进入智能选路，跨组切换与 `代理 ↔ 直连` 分别校验独立许可。 |
+| **2. 策略组默认节点** | 手选组内节点、「选最快」或「恢复默认」仅更新该策略组的默认出口（通过 `profile.store-selected: false` 由 Core 统一持久化），重连后保留，并在核验通过后保留原有智能选路授权。 |
+| **3. 无偏见实测评分** | 不内置任何厂商、地区或域名评分表。针对同一目标在**当前网络**下分别评估获准线路的首包响应、TLS 握手后等待时间与持续下载吞吐；单一代理转直连备选在原线完成正常小流量采样后，允许后续新连接对备选做受控采样。 |
+| **4. TCP / TLS 发包前竞速与回退** | 单次连接最多尝试 3 条合格路径，总换线预算上限 6 秒。符合条件的冷启动 TLS 连接可在两条路径上发起 `ClientHello` 握手竞速，最先返回有效握手响应的路径胜出并关闭其余候选；**一旦发送任何业务字节，绝不换路重放**。 |
+| **5. UDP 与 QUIC 边界** | 普通 UDP 建立单一关联（创建 `PacketConn` 前最多尝试 3 个获准候选）。仅对符合条件且未收到响应的 QUIC `Initial` 支持顺序换线重试（最多暂存 4 个数据包 / 8 KiB，先关旧 socket 再试，遇 `0-RTT` 即停用）。 |
+| **6. 样本学习与自动过期** | 将拨号失败、握手耗时与完整下载吞吐（剔除空闲保活时间）归档至 `目标 × 协议 × 网络 × 出口`。失败冷却按真实失败时刻计算，刷新页面不会延长冷却；换网、配置变更或证据到期后自动失效并重新观察。 |
 
-Android 通过 `VpnService.onRevoke()` 处理系统或另一 VPN App 抢占：先关闭新 ingress、持久化 recovery
-Stop，再清理当前 Service/TUN/Core owner。若清理结果在有界期限内仍不确定，Host 必须先确认独立的
-JobScheduler A/B 恢复接力，再替换已 poisoned 的 Linux 进程；新进程用新的 native proof epoch 从
-Detached 检查点结算原 Stop。没有已确认的后继接力时禁止直接结束进程。
+---
 
-### 自适应选路
+## 4. 状态所有权与数据安全边界
 
-```text
-compiled rule match (explicit NetPilot overlays, then imported YAML)
-  -> RuleConstraint
-  -> CandidateScope
-  -> canonical Rank
-  -> RoutePlan(primary, fallbacks, reason, expiry)
-  -> immutable RoutePlanSnapshot
-  -> new connection selector
-```
-
-- 原配置默认权威：未授权时保留导入规则、原出口和原生组算法。为兼容既有 policy hash 而保留的
-  `all_rules` / `enforce` 只描述规划参数；`migration_required` 不授予自动选路、探测或试用权限。
-- 增强执行须绑定本版明确审阅确认的规则、目标或组范围；跨组、DIRECT→代理与代理→DIRECT
-  分别检查许可。REJECT、用户锁定和本地访问边界优先，未知解析或目标身份不能据此获得权限；
-  真实覆盖与效果仍须同源验证。
-- fixed rule 缺少可解析路径时失败关闭，不退回全局智能选择。
-- PathHealth 和学习结果只更新 RoutePlanSnapshot，不编译成 DecisionCache YAML 规则。
-- TCP 仅在发送业务字节前尝试有限候选，合格的 TLS ClientHello 可在此阶段竞速。
-- 普通 UDP 保持单一关联。合格的 QUIC Initial 最多暂存 4 个初始数据报、合计 8 KiB，旧套接字关闭后才依次重试。遇到 0-RTT 即禁用重试。
-- Host 另以当前 artifact 的 `smart_routing` 控制执行总开关；开启本身不构成范围授权。关闭时清除
-  RoutePlanSnapshot，禁止旧快照或后续 telemetry 重新介入数据面。
-
-## 4. 状态所有权
-
-| 状态 | 唯一写入者 | 主要读者 |
+| 状态领域 | 唯一写入者 | 主要读取方 |
 | --- | --- | --- |
-| Profile、policy、RuleOverlay | Go Core mutation journal | Flutter、artifact compiler |
-| PathHealth、RoutePlan | Go Core | Flutter、Android Host、Mihomo selector |
-| UI draft、route、operation owner | Flutter | Flutter widgets/coordinators |
-| VPN permission、command/effect、TUN | Android Host | Flutter、diagnostics、Mihomo adapter |
-| 连接执行和数据面 observation | Mihomo/Host bridge | Core telemetry、diagnostics |
+| Profile、策略参数、覆盖规则、增强授权 | Go Core（SQLite `mutation journal`） | Flutter UI、配置编译器 |
+| `PathHealth`、`RoutePlanSnapshot`、临时/持久修复集合 | Go Core | Flutter UI、Host、Mihomo 选路器 |
+| 页面路由、未提交表单与本地规则草稿 | Flutter UI / `HostRuleDraftStore` | Flutter 组件与协调器 |
+| VPN 权限、TUN 句柄、通知、快捷磁贴与平台恢复状态 | Android Host / Desktop Daemon | Flutter UI、系统诊断、Mihomo 适配层 |
+| 实时连接执行与套接字观测指标 | Mihomo / Host 桥接层 | Core 遥测聚合、线路图与诊断页 |
 
-诊断中的选路总开关按 `Core routing policy -> legacy Host preference -> frozen UI snapshot` 解析，并显式
-记录 authority；active artifact 的开关另以 desired/applied artifact 字段报告，两者不能互相冒充。
+安全与资源约束：
 
-跨 Authority 的操作不是全局原子事务。每层使用版本、fingerprint、lease 和有界重读明确表达已提交、
-待应用、未知或失败。
+- **输入与规则容量上限**：YAML 解析设有严格体积、嵌套深度与节点数上限；主规则与子规则合计支持最多 **8,192** 条用户规则，原生规则目录上限 **9,216** 项（含最多 1,024 条编译生成条目）。
+- **连接归属核验**：Android 10+ 支持在 YAML 中使用 `UID` 与 `PROCESS-NAME` 规则分流，系统无法唯一确认连接归属包名时会安全拒绝依赖该归属的连接。
+- **凭据与控制器保护**：编译后的配置可能包含节点密钥，CLI 默认强制输出到私有权限文件；内部控制器仅绑定本机回环地址，外部明文 HTTP 默认由网络安全配置拦截；私有真机测试 YAML 仅能从仓库外通过 `NETPILOT_PRIVATE_YAML` 传入测试包，绝不进入生产 APK。
 
-## 5. 接口边界
+---
 
-- Flutter/Android/Go 业务操作使用 protobuf `control.v1` binary envelope。
-- `mobile/netpilot.ExecuteCoreControlV1` 是 Go Core 的生产 Go Mobile 入口。
-- `mobile/mihomo` 只暴露数据面需要的配置、TUN、socket route、RoutePlan 和 observation API。
-- 高频 telemetry 与用户 mutation 分开，不伪装成同一事务。
-- artifact preparation 是无副作用读取；实际 apply 属于 Android Host。
-
-短连接快照携带 Core 记录的明确 `closedAt` 和 Mihomo `network`，Android 不再把保留窗口中的已关闭
-连接临时解释为活跃。活跃连接“有上行、无下行”只表示尚未观察到响应；已关闭的 TCP 仅上行可作为
-可疑线索，明确的 UDP 仅上行仍可能是合法单向报文或竞速尝试，不能仅凭字节方向判为路径失败。
-`RuntimeObservation.network` 将这项采集证据从 Android 经 Core 原样带到 Flutter；诊断同时保留本次
-有界返回窗口中 scoped 与未归属历史的 TCP/UDP/未记录协议及流量形态聚合计数，不能把它扩张为完整
-历史，也不能用历史记录冒充当前会话结论。
-
-连接观察写入或并发 telemetry 可能推进 Core StateVersion。OP117 回执因此是后续 OP123 规划的最小
-版本栅栏；Android 只有在缓存覆盖该版本时才允许规划。规划遇到 Core 明确返回的 StateVersion 冲突时，
-必须在任何 Snapshot 安装或探测副作用前有界刷新整个目标集合；不能用同一过期请求制造无效重试和
-错误风暴。
-
-## 6. 数据与安全边界
-
-- YAML 输入有大小、深度、节点数、alias、集合和 scalar 预算。主规则和子规则合计最多 8,192 条用户规则。原生目录最多 9,216 项，含最多 1,024 条编译生成的规则。
-- 编译结果可能包含凭据；CLI 默认拒绝写到 stdout，文件使用私有权限。
-- Android 可按应用名单纳入或绕过 VPN。Android 10+ 可用 `UID` / `PROCESS-NAME` 按已核实的连接归属选择出口，无法确认归属时拒绝依赖它的连接。系统 Always-on VPN 可启动已保存配置，断网保护由 Android 管理，重启和断网行为须真机验收。
-- controller 只允许 loopback；外部明文 HTTP 由 Android 网络安全配置拒绝。
-- 诊断分摘要和完整证据；脱敏降低暴露，不等于匿名化。
-- 私有真机 YAML 是外部输入，只能显式进入 androidTest，生产 APK 必须保持 absent。
-
-## 7. 仓库结构
+## 5. 代码模块速览
 
 ```text
-cmd/netpilot/                 development CLI
-cmd/netpilot-desktopd/        desktop daemon entry point
-internal/desktophost/         desktop IPC, proxy, TUN and OS integration
-internal/appservice/          Core use cases and persistence
-internal/compiler/mihomo/     the only production config compiler
-internal/importer/clash/      bounded Clash/mihomo import
-internal/policycatalog/       versioned built-in policies
-internal/routing/             canonical constraints, rank and RoutePlan
-internal/controlv1/           typed binary application boundary
-mobile/netpilot/              Go Mobile Core bridge
-mobile/mihomo/                narrow Mihomo runtime bridge
-third_party/mihomo/           pinned embedded data-plane fork and patch contract
-ui/flutter/lib/               Flutter product UI
-ui/flutter/android/app/src/   Android Host and tests
-ui/flutter/linux/             Linux runner and per-user TUN launcher
-ui/flutter/windows/           Windows runner, tray and elevation
-contracts/                    protobuf schemas and fixtures
-scripts/                      build, evidence and hygiene gates
+cmd/netpilot/                 开发与配置编译 CLI
+cmd/netpilot-desktopd/        Linux / Windows 桌面守护进程入口
+internal/desktophost/         桌面端本地 IPC、HTTP/SOCKS5 代理、TUN 与系统代理集成
+internal/appservice/          Go Core 业务用例、事务编排与 SQLite 持久化
+internal/importer/clash/      有界 Clash / Mihomo YAML 导入与静态校验
+internal/compiler/mihomo/     确定性 Mihomo 运行配置编译器
+internal/policycatalog/       版本化内置选路策略模板
+internal/routing/             RuleConstraint、候选裁剪、Rank 评分与 RoutePlanSnapshot
+internal/rulerepair/          单目标临时与持久访问修复规则模型
+internal/targetverify/        独立目标连通性、SNI / TLS 证书与固定 IP 检查引擎
+internal/controlv1/           control.v1 Protobuf 二进制协议分发与校验层
+mobile/netpilot/              Go Mobile Core 控制面入口 (ExecuteCoreControlV1)
+mobile/mihomo/                窄边界 Mihomo 运行时与外部 TUN 适配层
+third_party/mihomo/           锁定版本的嵌入式 Mihomo 源码与 NetPilot 补丁
+contracts/netpilot/v1/        Protobuf 协议定义、指纹与跨语言标准测试夹具
+ui/flutter/lib/               跨平台 Flutter 界面（连接线路图、访问排障、配置工作区）
+ui/flutter/android/           Android VpnService Host、持久恢复与通知/磁贴集成
+ui/flutter/linux/             Ubuntu GTK 原生窗口与按用户授权 TUN 启动器
+ui/flutter/windows/           Windows Win32 原生窗口、系统托盘与提权启动支持
+scripts/                      构建打包、跨语言绑定检查、架构边界与仓库卫生脚本
 ```
-
-## 8. 预览版开放问题
-
-- 兼容性和长期稳定性证据不足；
-- IPv6、Private DNS、QUIC 和复杂 provider 行为仍需扩大验证；
-- Android 后台检查的系统调度、桌面权限提示及安装升级仍需扩大原生验证；
-- 正式签名、可重复构建、升级和合规未闭合；
-- 当前工作树可能包含未提交改动；最终候选必须用 canonical source manifest 绑定 source 与工件。
-
-具体代码入口见[当前实现](current-design.md)，发布缺口见[当前能力审计](current-capability-audit.md)。

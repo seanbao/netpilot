@@ -48,8 +48,8 @@ INVENTORY_SCHEMA = "netpilot.android-runtime-inventory.v1"
 MAX_BYTES = 512 * 1024 * 1024
 MAX_FILES = 50_000
 MAX_JSON = 16 * 1024 * 1024
-EXTRA_SOURCE = ("LICENSE", "LEGAL.md", "SOURCE.md", "PRIVACY.md", "THIRD_PARTY_NOTICES.md",
-                "CONTRIBUTING.md", "README.md", "README_EN.md", "docs", ".github",
+EXTRA_SOURCE = ("LICENSE", "SOURCE.md", "PRIVACY.md", "THIRD_PARTY_NOTICES.md",
+                "README.md", "README_EN.md", "docs", ".github",
                 "ui/flutter/README.md", "ui/flutter/test")
 OPTIONAL_SOURCE = (".gitignore", ".gitattributes", ".editorconfig", "ui/flutter/analysis_options.yaml",
                    "ui/flutter/l10n.yaml", "ui/flutter/tool")

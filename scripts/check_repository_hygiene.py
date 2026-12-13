@@ -15,18 +15,7 @@ EXPECTED_DOCS = frozenset(
     {
         "README.md",
         "architecture.md",
-        "current-capability-audit.md",
-        "current-design.md",
-        "daily-navigation-design.md",
-        "document-authority.md",
-        "experience-layout.md",
         "product-capabilities.md",
-        "product-daily-use-implementation.md",
-        "product-feedback-debugging.md",
-        "product-v2-prd.md",
-        "roadmap.md",
-        "third-party-release-gate.md",
-        "verification-contract.md",
     }
 )
 
@@ -249,8 +238,6 @@ def check(repository: Path = REPOSITORY) -> list[Violation]:
 
     root_markdown = {path.name for path in repository.glob("*.md")}
     expected_root_markdown = {
-        "CONTRIBUTING.md",
-        "LEGAL.md",
         "PRIVACY.md",
         "README.md",
         "README_EN.md",
@@ -265,11 +252,9 @@ def check(repository: Path = REPOSITORY) -> list[Violation]:
     current_markdown = [
         repository / "README.md",
         repository / "README_EN.md",
-        repository / "LEGAL.md",
         repository / "PRIVACY.md",
         repository / "SOURCE.md",
         repository / "THIRD_PARTY_NOTICES.md",
-        repository / "CONTRIBUTING.md",
         repository / "ui/flutter/README.md",
     ]
     current_markdown.extend((repository / "docs" / relative) for relative in EXPECTED_DOCS)
@@ -340,20 +325,16 @@ def check(repository: Path = REPOSITORY) -> list[Violation]:
     readme = _read(repository, "README.md")
     for required in (
         "[English](README_EN.md)",
-        "## 核心优势",
-        "## 典型场景",
-        "## 功能概览",
-        "## 产品体验",
-        "## Preview 状态与测试边界",
-        "## 架构",
-        "## 仓库结构",
-        "## 常用命令",
-        "## 真机测试与私有 YAML",
-        "## 数据与隐私",
-        "## 正式发布与法律状态",
-        "[GPL-3.0-only 正文](LICENSE)",
-        "测试覆盖尚不全面",
-        "不是正式 Release",
+        "## 为什么做 NetPilot？",
+        "## 核心优势与技术亮点",
+        "## 快速上手",
+        "## 功能一览",
+        "## 支持平台",
+        "## 系统架构",
+        "## 从源码构建",
+        "## 文档与开源许可",
+        "[GPL-3.0-only](LICENSE)",
+        "[隐私说明](PRIVACY.md)",
     ):
         if required not in readme:
             violations.append(Violation("README.md", f"missing product/Preview truth: {required}"))
@@ -361,20 +342,16 @@ def check(repository: Path = REPOSITORY) -> list[Violation]:
     readme_en = _read(repository, "README_EN.md")
     for required in (
         "[中文](README.md)",
-        "## Core advantages",
-        "## Typical scenarios",
-        "## Capability overview",
-        "## Product experience",
-        "## Preview status and test boundaries",
+        "## Why NetPilot?",
+        "## Key Highlights",
+        "## Quick Start",
+        "## Feature Overview",
+        "## Supported Platforms",
         "## Architecture",
-        "## Repository layout",
-        "## Common commands",
-        "## Physical testing and private YAML",
-        "## Data and privacy",
-        "## Formal release and legal status",
-        "[GPL-3.0-only license text](LICENSE)",
-        "test coverage is not yet",
-        "not a formal Release",
+        "## Building from Source",
+        "## Documentation & License",
+        "[GPL-3.0-only](LICENSE)",
+        "[PRIVACY.md](PRIVACY.md)",
     ):
         if required not in readme_en:
             violations.append(Violation("README_EN.md", f"missing product/Preview truth: {required}"))
