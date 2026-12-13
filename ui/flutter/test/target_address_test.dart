@@ -21,6 +21,24 @@ void main() {
   });
   TestWidgetsFlutterBinding.ensureInitialized();
   setUpAll(loadProductTestFonts);
+  testWidgets('domain marks are local decorative initials shared across views',
+      (tester) async {
+    await tester.pumpWidget(const MaterialApp(
+      home: Scaffold(
+        body: Row(children: [
+          TargetDomainMark(host: 'www.example.test'),
+          TargetDomainMark(host: 'example.test', size: 23),
+          TargetDomainMark(host: '测试.example'),
+        ]),
+      ),
+    ));
+    final marks = tester.widgetList<Text>(find.text('E')).toList();
+    expect(marks, hasLength(2));
+    expect(marks.first.style?.color, marks.last.style?.color);
+    expect(marks.last.style?.fontSize, 23);
+    expect(find.text('测'), findsOneWidget);
+    expect(find.bySemanticsLabel('E'), findsNothing);
+  });
   for (final language in AppLanguage.values) {
     for (final width in [240.0, 328.0]) {
       for (final scale in [1.0, 2.0]) {

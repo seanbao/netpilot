@@ -51,12 +51,31 @@ class AndroidVpnLiveSpeedThrottleTest {
     }
 
     @Test
+    fun `a failed queued rate after idle still flushes the last visible speed with one bounded retry`() {
+        val throttle = AndroidVpnLiveSpeedThrottle()
+        val active = checkNotNull(throttle.sample("old", AndroidVpnNotificationSpeed(12, 34), 0))
+        throttle.settle(active, true, 5)
+        val late = checkNotNull(throttle.sample("old", AndroidVpnNotificationSpeed(56, 78), 2_005))
+        assertNull(throttle.sample("new", AndroidVpnNotificationSpeed.Idle, 2_050))
+        assertNull(throttle.idleDelayMs(2_050))
+        assertTrue(throttle.settle(late, false, 2_100))
+        val idle = checkNotNull(throttle.sample("new", AndroidVpnNotificationSpeed.Idle, 4_005))
+        assertTrue(throttle.settle(idle, false, 4_100))
+        assertEquals(2_000L, throttle.idleDelayMs(4_100))
+        val retry = checkNotNull(throttle.sample("new", AndroidVpnNotificationSpeed.Idle, 6_100))
+        assertFalse(throttle.settle(retry, false, 6_200))
+        assertNull(throttle.idleDelayMs(9_000))
+    }
+
+    @Test
     fun `disabling clears a presentation or queued update only once`() {
         val throttle = AndroidVpnLiveSpeedThrottle()
         assertFalse(throttle.disable())
         val previous = checkNotNull(throttle.sample("owner", AndroidVpnNotificationSpeed(12, 40), 0))
+        assertTrue(throttle.isPending(previous))
         assertTrue(throttle.disable())
-        throttle.settle(previous, true, 1)
+        assertFalse(throttle.isPending(previous))
+        assertFalse(throttle.settle(previous, true, 1))
         assertFalse(throttle.disable())
         assertNull(throttle.sample("owner", AndroidVpnNotificationSpeed.Idle, 5_000))
     }

@@ -11,6 +11,14 @@ const diagnosticDetachedStoppingThresholdSeconds = 120;
 
 enum DiagnosticSeverity { error, warning, ok, info }
 
+enum DiagnosticIntent {
+  refresh,
+  exportLog,
+  reviewErrors,
+  openSettings,
+  inspectProbe
+}
+
 class DiagnosticFinding {
   const DiagnosticFinding({
     required this.key,
@@ -18,6 +26,7 @@ class DiagnosticFinding {
     required this.title,
     required this.detail,
     this.action = '',
+    this.intent,
   });
 
   final String key;
@@ -25,6 +34,7 @@ class DiagnosticFinding {
   final String title;
   final String detail;
   final String action;
+  final DiagnosticIntent? intent;
 }
 
 String diagnosticState(
@@ -181,6 +191,7 @@ List<DiagnosticFinding> diagnosticFindings({
       title: t.diagnosticConfigCheck,
       detail: t.diagnosticConfigWarnings(compileWarningCount),
       action: t.diagnosticExportAction,
+      intent: DiagnosticIntent.exportLog,
     ));
   } else {
     findings.add(DiagnosticFinding(
@@ -201,6 +212,7 @@ List<DiagnosticFinding> diagnosticFindings({
       title: t.notificationPermissionTitle,
       detail: t.diagnosticNotificationDenied,
       action: t.openSystemSettings,
+      intent: DiagnosticIntent.openSettings,
     ));
   }
 
@@ -244,20 +256,33 @@ List<DiagnosticFinding> diagnosticFindings({
       TunnelLifecycleStateView.awaitingAuthorization ||
       TunnelLifecycleStateView.starting =>
         DiagnosticSeverity.warning,
+      TunnelLifecycleStateView.running
+          when runtime.hostRuntimeActive != false &&
+              runtime.ingressActive != false &&
+              runtime.proxyEngineActive(desktopHost: t.isDesktop) != false =>
+        DiagnosticSeverity.warning,
       TunnelLifecycleStateView.running ||
       TunnelLifecycleStateView.failed =>
         DiagnosticSeverity.error,
     };
+    final monitorUnconfirmed =
+        lifecycle.state == TunnelLifecycleStateView.running &&
+            severity == DiagnosticSeverity.warning;
     findings.add(DiagnosticFinding(
       key: 'runtime_$state',
       severity: severity,
       title: t.diagnosticStatusCheck,
-      detail: t.diagnosticStatusProblem(
-        tunnelStopAwaitingReconciliation(tunnelStatus)
-            ? t.connectionStopAwaitingConfirmation
-            : t.statusLabel(_statusLabelKey(lifecycle.state)),
-      ),
-      action: action,
+      detail: monitorUnconfirmed
+          ? (t.isZh
+              ? '连接监测状态尚未确认。'
+              : 'Connection monitoring has not been confirmed yet.')
+          : t.diagnosticStatusProblem(
+              tunnelStopAwaitingReconciliation(tunnelStatus)
+                  ? t.connectionStopAwaitingConfirmation
+                  : t.statusLabel(_statusLabelKey(lifecycle.state)),
+            ),
+      action: monitorUnconfirmed ? t.refreshRuntimeData : action,
+      intent: monitorUnconfirmed ? DiagnosticIntent.refresh : null,
     ));
   }
 
@@ -272,6 +297,7 @@ List<DiagnosticFinding> diagnosticFindings({
           artifactApply.failure?.message ?? '',
         ),
         action: t.diagnosticExportAction,
+        intent: DiagnosticIntent.exportLog,
       ));
       break;
     case TunnelArtifactApplyStateView.failed:
@@ -281,6 +307,7 @@ List<DiagnosticFinding> diagnosticFindings({
         title: t.runtimeApplyStatusTitle,
         detail: t.runtimeApplyFailed(artifactApply.failure?.message ?? ''),
         action: t.diagnosticExportAction,
+        intent: DiagnosticIntent.exportLog,
       ));
       break;
     case TunnelArtifactApplyStateView.notRequired:
@@ -324,6 +351,7 @@ List<DiagnosticFinding> diagnosticFindings({
               : t.diagnosticAndroidMainThreadStalled(
                   effectiveStallCount, stallLag),
       action: t.diagnosticExportAction,
+      intent: DiagnosticIntent.exportLog,
     ));
   }
   // A retained historical stall cannot hide a new, still-unacknowledged ping.
@@ -334,6 +362,7 @@ List<DiagnosticFinding> diagnosticFindings({
       title: t.androidRuntime,
       detail: t.diagnosticAndroidMainThreadPending(mainLooper!.pendingLagMs!),
       action: t.diagnosticExportAction,
+      intent: DiagnosticIntent.exportLog,
     ));
   }
 
@@ -351,6 +380,7 @@ List<DiagnosticFinding> diagnosticFindings({
         platformCollectionIssues.map((issue) => issue.message).join('; '),
       ),
       action: t.diagnosticExportAction,
+      intent: DiagnosticIntent.exportLog,
     ));
   }
 
@@ -375,6 +405,7 @@ List<DiagnosticFinding> diagnosticFindings({
         processExit.description,
       ),
       action: t.diagnosticExportAction,
+      intent: DiagnosticIntent.exportLog,
     ));
   }
 
@@ -397,6 +428,7 @@ List<DiagnosticFinding> diagnosticFindings({
         monitor.lastError,
       ),
       action: t.diagnosticExportAction,
+      intent: DiagnosticIntent.exportLog,
     ));
   }
   if ((monitor?.droppedEventBatches ?? 0) > 0) {
@@ -408,6 +440,7 @@ List<DiagnosticFinding> diagnosticFindings({
         monitor!.droppedEventBatches,
       ),
       action: t.diagnosticExportAction,
+      intent: DiagnosticIntent.exportLog,
     ));
   }
   final config = runtimeConfig;
@@ -445,10 +478,12 @@ List<DiagnosticFinding> diagnosticFindings({
     final running = lifecycle.state == TunnelLifecycleStateView.running;
     findings.add(DiagnosticFinding(
       key: 'path_probe_not_run',
-      severity: running ? DiagnosticSeverity.info : DiagnosticSeverity.warning,
+      // A probe is optional. Not running one is not a failure or warning.
+      severity: DiagnosticSeverity.info,
       title: t.diagnosticPathCheck,
       detail: t.diagnosticPathNotRun,
       action: running ? t.probePaths : t.connect,
+      intent: running ? DiagnosticIntent.inspectProbe : null,
     ));
   } else {
     final coverage = PathProbeCoverage.fromResult(probe);
@@ -461,6 +496,7 @@ List<DiagnosticFinding> diagnosticFindings({
         title: t.diagnosticPathCheck,
         detail: t.diagnosticPathAllFailed(probe.results.length),
         action: t.diagnosticExportAction,
+        intent: DiagnosticIntent.exportLog,
       ));
     } else if (okCount < probe.results.length) {
       findings.add(DiagnosticFinding(
@@ -505,11 +541,13 @@ List<DiagnosticFinding> diagnosticFindings({
           severity: DiagnosticSeverity.warning,
           title: t.diagnosticRuntimeCheck,
           detail: t.diagnosticRuntimeDataStale(latestRuntimeAgeSeconds),
-          action: t.clearRuntimeDiagnostics,
+          action: t.refreshRuntimeData,
+          intent: DiagnosticIntent.refresh,
         ));
       }
     }
-    final suspectObservations = currentSessionConfig.suspectObservations;
+    final suspectObservations =
+        currentSessionConfig.observations.where((row) => row.actionableFailure);
     final suspectCount = suspectObservations.length;
     final suspectTargets = suspectObservations
         .map((observation) => observation.host.isNotEmpty
@@ -519,26 +557,21 @@ List<DiagnosticFinding> diagnosticFindings({
         .toSet();
     final suspectTargetCount =
         suspectTargets.isEmpty ? suspectCount : suspectTargets.length;
-    final suspectTcpCount = suspectObservations
-        .where((observation) => observation.network.toLowerCase() == 'tcp')
-        .length;
-    final suspectUnrecordedTransportCount = suspectCount - suspectTcpCount;
+    final uncertain = currentSessionConfig.observations.any((row) =>
+            row.downloadBytes == 0 && (row.uploadBytes > 0 || row.suspect)) ||
+        currentSessionConfig.metricSamples.any((sample) => sample.inconclusive);
     final activeCount = currentSessionConfig.activeObservations.length;
     final failedSamples = currentSessionConfig.metricSamples
-        .where((sample) => !sample.success || sample.failureReason.isNotEmpty)
+        .where((sample) => sample.actionableFailure)
         .length;
     if (suspectCount > 0) {
       findings.add(DiagnosticFinding(
         key: 'runtime_suspect',
         severity: DiagnosticSeverity.warning,
         title: t.diagnosticRuntimeCheck,
-        detail: t.diagnosticRuntimeSuspect(
-          suspectCount,
-          suspectTargetCount,
-          tcpCount: suspectTcpCount,
-          unrecordedTransportCount: suspectUnrecordedTransportCount,
-        ),
+        detail: t.diagnosticRuntimeSuspect(suspectCount, suspectTargetCount),
         action: t.diagnosticFilterSuspectAction,
+        intent: DiagnosticIntent.reviewErrors,
       ));
     } else if (failedSamples > 0) {
       findings.add(DiagnosticFinding(
@@ -553,6 +586,13 @@ List<DiagnosticFinding> diagnosticFindings({
         severity: DiagnosticSeverity.info,
         title: t.diagnosticRuntimeCheck,
         detail: t.diagnosticRuntimeActive(activeCount),
+      ));
+    } else if (uncertain) {
+      findings.add(DiagnosticFinding(
+        key: 'runtime_inconclusive',
+        severity: DiagnosticSeverity.info,
+        title: t.diagnosticRuntimeCheck,
+        detail: t.diagnosticRuntimeInconclusive,
       ));
     }
     if (!sessionScope.canConcludeHealthy) {
@@ -569,7 +609,10 @@ List<DiagnosticFinding> diagnosticFindings({
           metricSampleCoverage: sessionScope.metricSampleCoverage,
         ),
       ));
-    } else if (suspectCount == 0 && failedSamples == 0 && activeCount == 0) {
+    } else if (!uncertain &&
+        suspectCount == 0 &&
+        failedSamples == 0 &&
+        activeCount == 0) {
       findings.add(DiagnosticFinding(
         key: 'runtime_ok',
         severity: DiagnosticSeverity.ok,
@@ -706,6 +749,7 @@ void _addUiDiagnosticFindings({
         previousSession?.tunnelState?.wireName ?? '',
       ),
       action: t.diagnosticExportAction,
+      intent: DiagnosticIntent.exportLog,
     ));
     if ((previousInput?.pointerDownCount ?? 0) > 0 ||
         (previousInput?.pointerUpCount ?? 0) > 0) {
@@ -720,6 +764,7 @@ void _addUiDiagnosticFindings({
           previousInput?.lastPointerKind?.name ?? '',
         ),
         action: t.diagnosticExportAction,
+        intent: DiagnosticIntent.exportLog,
       ));
     }
     if ((previousNativeInput?.pointerDownCount ?? 0) > 0 ||
@@ -735,6 +780,7 @@ void _addUiDiagnosticFindings({
           previousNativeInput?.lastPointerKind?.name ?? '',
         ),
         action: t.diagnosticExportAction,
+        intent: DiagnosticIntent.exportLog,
       ));
     }
   } else if ((previousSession?.maxForegroundGapMs ?? 0) >= 10000 ||
@@ -749,6 +795,7 @@ void _addUiDiagnosticFindings({
         previousSession?.maxEventLoopLagMs ?? 0,
       ),
       action: t.diagnosticExportAction,
+      intent: DiagnosticIntent.exportLog,
     ));
   }
   if ((previousFrames?.frozenFrameCount ?? 0) > 0 ||
@@ -764,6 +811,7 @@ void _addUiDiagnosticFindings({
         previousFrames?.maxTotalMs ?? 0,
       ),
       action: t.diagnosticExportAction,
+      intent: DiagnosticIntent.exportLog,
     ));
   }
   final uiGap = currentSession?.maxForegroundGapMs ?? 0;
@@ -775,6 +823,7 @@ void _addUiDiagnosticFindings({
       title: t.diagnosticUiCheck,
       detail: t.diagnosticUiHeartbeatHistory(uiGap, uiLag),
       action: t.diagnosticExportAction,
+      intent: DiagnosticIntent.exportLog,
     ));
   } else if (!currentSessionAttributed) {
     findings.add(DiagnosticFinding(
@@ -790,6 +839,7 @@ void _addUiDiagnosticFindings({
       title: t.diagnosticUiCheck,
       detail: t.diagnosticUiHeartbeatStalled(uiGap, uiLag),
       action: t.diagnosticExportAction,
+      intent: DiagnosticIntent.exportLog,
     ));
   } else {
     findings.add(DiagnosticFinding(
@@ -838,6 +888,7 @@ void _addUiDiagnosticFindings({
               watchdog?.lastStallTunnelState?.wireName ?? '',
             ),
       action: t.diagnosticExportAction,
+      intent: DiagnosticIntent.exportLog,
     ));
   }
   final frames = ui?.currentFrames;
@@ -863,6 +914,7 @@ void _addUiDiagnosticFindings({
               frames?.maxTotalMs ?? 0,
             ),
       action: t.diagnosticExportAction,
+      intent: DiagnosticIntent.exportLog,
     ));
   }
 }

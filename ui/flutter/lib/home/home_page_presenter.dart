@@ -7,6 +7,7 @@ import '../app_strings.dart';
 import '../app_scope/app_vpn_scope_page.dart';
 import '../widgets/presentation.dart';
 import '../activity/target_evidence_page.dart';
+import '../activity/target_evidence_presentation.dart' show targetEndpoint;
 import '../activity/target_details_page.dart';
 import '../activity/target_verification_page.dart';
 import '../activity/runtime_dns_diagnostics_page.dart';
@@ -18,12 +19,13 @@ import '../bridge/daily_use_models.dart';
 import '../bridge/control_v1_transport.dart' show scanAndroidSubscriptionQr;
 import '../bridge/models.dart';
 import '../design/connection_controls.dart';
+import '../design/relief_background.dart';
 import '../design/experience_components.dart';
-import '../design/experience_navigation.dart' show homeNavigationRailWidth;
 import '../config/config_node_field.dart';
 import '../config/config_policy_presets.dart';
 import '../config/config_widgets.dart';
 import '../diagnostics/diagnostics_page.dart';
+import '../diagnostics/connection_readiness.dart';
 import '../diagnostics/runtime_session_scope.dart';
 import '../rules/rules_page.dart';
 import '../rules/smart_routing_status_banner.dart';
@@ -37,6 +39,7 @@ import '../profile/profile_source_sheet.dart';
 import '../profile/profile_hydration_state.dart';
 import 'advanced_workspace.dart';
 import 'app_settings_sheet.dart';
+import 'fastest_route_insights_card.dart';
 import 'home_controller.dart';
 import 'home_dialogs.dart';
 import 'home_shell.dart'
@@ -59,6 +62,7 @@ class HomePagePresenter {
     required this.dialogs,
     this.enableDevelopmentSampleProfile = false,
     this.activityBrowseStorage,
+    this.accessNavigation,
     this.onOpenRecentProblems,
     this.preferRecentProblems = false,
     this.spatialAccess = false,
@@ -72,6 +76,7 @@ class HomePagePresenter {
   final HomeDialogs dialogs;
   final bool enableDevelopmentSampleProfile;
   final PageStorageBucket? activityBrowseStorage;
+  final AccessNavigation? accessNavigation;
   final VoidCallback? onOpenRecentProblems;
   final bool preferRecentProblems;
   final bool spatialAccess;
@@ -235,13 +240,17 @@ class HomePagePresenter {
 
   // A secondary page opened from a sheet or a target lives above that caller.
   // The main destinations continue to use the controller's route history.
-  void openDetailDiagnostics(BuildContext context) {
-    Navigator.of(context).push<void>(MaterialPageRoute(
+  void _refreshDiagnostics() {
+    unawaited(controller.refreshRuntimeData(force: true, full: true));
+    unawaited(controller.syncHostDiagnostics());
+    unawaited(
+        controller.syncNotificationPermission(ensureFreshAfterActive: true));
+  }
+
+  Future<void> openDetailDiagnostics(BuildContext context) {
+    return Navigator.of(context).push<void>(MaterialPageRoute(
       builder: (routeContext) => AfterRouteTransition(
-          onReady: () {
-            unawaited(controller.refreshRuntimeData(force: true, full: true));
-            unawaited(controller.syncHostDiagnostics());
-          },
+          onReady: _refreshDiagnostics,
           child: ConnectionControlsScope(
             controlsBuilder: (context,
                     {required localOperationInProgress, required compact}) =>
@@ -256,8 +265,9 @@ class HomePagePresenter {
                     child: const BackButton()),
                 title: Text(routeContext.t.diagnostics),
               ),
-              body: SafeArea(
-                  child: ListenableBuilder(
+              body: AtlasWorkspaceBackdrop(
+                  child: SafeArea(
+                      child: ListenableBuilder(
                 listenable: controller.presentationChanges,
                 builder: (context, _) => LayoutBuilder(
                     builder: (context, constraints) => Column(
@@ -280,7 +290,7 @@ class HomePagePresenter {
                                               null))),
                           ],
                         )),
-              )),
+              ))),
             ),
           )),
     ));
@@ -290,13 +300,11 @@ class HomePagePresenter {
     final state = controller.state;
     if (state.route == HomeRoute.home && customPolicyOwner == null) {
       final home = LayoutBuilder(builder: (context, pane) {
-        // The shell supplies the actual safe-area pane. An unconstrained
-        // presenter uses the same rail width as the shell.
+        // Both toolbar and bottom navigation preserve the full pane width.
         final paneWidth = pane.hasBoundedWidth
             ? pane.maxWidth
             : MediaQuery.sizeOf(context).width -
-                MediaQuery.paddingOf(context).horizontal -
-                homeNavigationRailWidth(context);
+                MediaQuery.paddingOf(context).horizontal;
         return _buildPage(context, HomeRoute.home,
             inlineTargetDetail:
                 TargetEvidencePage.supportsInlineDetail(context, paneWidth));
@@ -316,6 +324,36 @@ class HomePagePresenter {
         customPolicyOwner: customPolicyOwner);
   }
 
+  RuntimeEvidenceOwner? liveNetworkOwner({bool requireConfirmed = true}) {
+    final latest = controller.state;
+    final activeProfile = latest.workspace.profile;
+    if (activeProfile == null ||
+        !latest.tunnelAuthorityReady ||
+        (requireConfirmed && latest.operation.tunnelReadWarning != null) ||
+        latest.tunnelStopInProgress ||
+        latest.tunnelStatus.lifecycle.state !=
+            TunnelLifecycleStateView.running) {
+      return null;
+    }
+    return currentRuntimeEvidenceOwner(
+        profileId: activeProfile.id, tunnelStatus: latest.tunnelStatus);
+  }
+
+  bool showsLiveAtlas(BuildContext context) {
+    final state = controller.state;
+    final profile = state.profile;
+    return state.route == HomeRoute.home &&
+        profile != null &&
+        state.runtimeConfig != null &&
+        liveNetworkOwner() != null &&
+        vpnReadiness(
+              desktopHost: context.t.isDesktop,
+              hasProfile: true,
+              tunnelStatus: state.tunnelStatus,
+            ).state ==
+            VpnReadinessState.runningHealthy;
+  }
+
   Widget _buildPage(BuildContext context, HomeRoute route,
       {bool inlineTargetDetail = false,
       bool stacked = false,
@@ -325,21 +363,6 @@ class HomePagePresenter {
     final profile = workspace.profile;
     final interactionsBlocked =
         state.operation.busy || state.tunnelMutationBlocked;
-
-    RuntimeEvidenceOwner? liveNetworkOwner({bool requireConfirmed = true}) {
-      final latest = controller.state;
-      final activeProfile = latest.workspace.profile;
-      if (activeProfile == null ||
-          !latest.tunnelAuthorityReady ||
-          (requireConfirmed && latest.operation.tunnelReadWarning != null) ||
-          latest.tunnelStopInProgress ||
-          latest.tunnelStatus.lifecycle.state !=
-              TunnelLifecycleStateView.running) {
-        return null;
-      }
-      return currentRuntimeEvidenceOwner(
-          profileId: activeProfile.id, tunnelStatus: latest.tunnelStatus);
-    }
 
     final liveOwner = liveNetworkOwner();
     final readTelemetry = controller.readLiveConnectionTelemetry;
@@ -419,13 +442,14 @@ class HomePagePresenter {
         ? null
         : openObservedTargetCheck;
 
-    void openDnsDiagnostics() {
+    void openDnsDiagnostics([String host = '']) {
       final client = controller.dnsDiagnosticsClient;
       if (client == null || profile == null) return;
       final owner = profile;
       final revision = workspace.runtimeConfig?.configurationRevision ?? '';
       Navigator.of(context).push<void>(MaterialPageRoute(
           builder: (_) => RuntimeDnsDiagnosticsPage(
+                initialSearch: host,
                 client: client,
                 profile: owner,
                 configurationRevision: revision,
@@ -500,6 +524,8 @@ class HomePagePresenter {
             !state.profileEditor.hasUnsavedChanges
         ? openAppScope
         : null;
+    final routingPaused =
+        isSmartRoutingPaused(state.smartRouting, workspace.runtimeConfig);
     void openSmartRouting() => controller.selectRoute(HomeRoute.advancedPolicy);
 
     Future<void> openEnhancementGrants(
@@ -570,6 +596,8 @@ class HomePagePresenter {
                             requireLiveScope: requireLiveScope)
                         : null,
                     authority: controller,
+                    observedRuntime:
+                        sameProfile ? latest.tunnelStatus.runtime : null,
                     authorityToken: () {
                       final current = controller.state;
                       return EnhancementGrantAuthorityToken.fromSnapshot(
@@ -746,6 +774,27 @@ class HomePagePresenter {
       await controller.exportDiagnostics(evidenceLevel: evidenceLevel);
     }
 
+    // These are exact-session decisions, independent of grouped access
+    // results. Never infer a route change from a matching destination name.
+    Widget? sessionRouteHistory() {
+      if (liveOwner == null || state.route != HomeRoute.activity) return null;
+      final wins = controller.routingWinsFor(liveOwner);
+      if (wins.recent.isEmpty ||
+          desktopOwnerEpoch != null &&
+              !wins.matchesProducer(desktopOwnerEpoch)) {
+        return null;
+      }
+      return FastestRouteInsightsCard(
+        key: ValueKey((wins, desktopOwnerEpoch)),
+        observations: wins.recent,
+        activityEntry: true,
+        reroutes: wins.reroutes,
+        trials: wins.trials,
+        peakDownloadBps: wins.peakDownloadBps,
+        onInspectTarget: openTarget,
+      );
+    }
+
     Widget targetPage({
       String initialSearch = '',
       PageStorageBucket? browseStorage,
@@ -756,8 +805,10 @@ class HomePagePresenter {
         TargetEvidencePage(
           key: browseStorage == null ? null : ValueKey(browseStorage),
           browseStorage: browseStorage,
+          navigation: browseStorage == null ? null : accessNavigation,
           initialSearch: initialSearch,
           inlineDetails: state.route == HomeRoute.activity,
+          sessionRouteHistory: sessionRouteHistory(),
           refreshRevision: accessRefresh,
           initialFocusedTarget:
               state.route == HomeRoute.activity ? focusedTarget : null,
@@ -797,8 +848,9 @@ class HomePagePresenter {
                   revision,
           connectionControlsBuilder: targetConnectionControls,
           onOpenDetailDiagnostics: () => openDetailDiagnostics(context),
-          onOpenDiagnostics: () =>
-              controller.selectRoute(HomeRoute.advancedDiagnostics),
+          onOpenDiagnostics: browseStorage == null
+              ? () => openDetailDiagnostics(context)
+              : () => controller.selectRoute(HomeRoute.advancedDiagnostics),
           onOpenConfiguration: () =>
               controller.selectRoute(HomeRoute.advancedProfiles),
         );
@@ -834,7 +886,23 @@ class HomePagePresenter {
           onRestoreBackup: canUseProfileSources ? restoreBackup : null);
     }
 
+    void selectPolicy(BuiltInPolicyResolutionView policy) =>
+        controller.reviewAndSelectBuiltInPolicy(policy,
+            confirmSelection: () =>
+                dialogs.confirmBuiltInPolicySelection(policy));
+
     if (route == HomeRoute.home) {
+      // Match the onboarding actions after the guide has been dismissed.
+      // Only the policy screen can resume a paused routing preference.
+      Future<void> openHomeRouting({bool requireLiveScope = false}) async {
+        if (routingPaused) {
+          if (!requireLiveScope || currentLiveScope()) openSmartRouting();
+          return;
+        }
+        await openEnhancementGrants(
+            ordinary: true, requireLiveScope: requireLiveScope);
+      }
+
       final introduceProfile =
           profile != null && controller.showsProfileIntroduction(profile);
       final canGuideRouting = profile != null &&
@@ -885,11 +953,6 @@ class HomePagePresenter {
                         return controller.setSelectorGroupSelection(action,
                             closeExistingConnections: closeExistingConnections);
                       },
-                hasSavedSelectorGroupGrant:
-                    profile == null || controller.enhancementGrants == null
-                        ? null
-                        : (groupName) => controller.hasSavedSelectorGroupGrant(
-                            profile.id, groupName),
                 probeInProgress: probeInProgress,
                 recentSelectorProbes: controller.recentSelectorProbes,
                 selectorProbeChanges: controller.selectorProbeChanges,
@@ -908,15 +971,13 @@ class HomePagePresenter {
                         if (currentLiveScope() &&
                             !latest.operation.busy &&
                             !latest.tunnelMutationBlocked) {
-                          controller.probePaths();
+                          controller.probeQuickPaths();
                         }
                       },
-                smartRoutingEnabled:
-                    canGuideRouting ? state.smartRouting : null,
+                smartRoutingEnabled: canGuideRouting ? !routingPaused : null,
                 onConfigureAdaptiveRouting:
                     liveOwner != null && canGuideRouting && !interactionsBlocked
-                        ? () => openEnhancementGrants(
-                            showPresetsFirst: true, requireLiveScope: true)
+                        ? () => openHomeRouting(requireLiveScope: true)
                         : null,
                 read: controller.readHomeTraffic,
                 readLiveConnectionTelemetry: readTelemetry == null
@@ -991,11 +1052,7 @@ class HomePagePresenter {
                     '',
                 network: state.tunnelStatus.runtime.monitor?.adaptiveRoutePlan
                     ?.networkContextId,
-                paused: !state.smartRouting ||
-                    workspace.runtimeConfig?.adaptiveRoutingPolicy?.optimizationEnabled ==
-                        false ||
-                    workspace.runtimeConfig?.routingPolicy?.dynamicRulesEnabled ==
-                        false,
+                paused: routingPaused,
                 profileId: profile.id,
                 configurationRevision:
                     workspace.runtimeConfig?.configurationRevision ?? '',
@@ -1004,7 +1061,8 @@ class HomePagePresenter {
                     state.tunnelStatus.lifecycle.profileId == profile.id,
                 onInspectTarget: openTarget,
                 onClearTargetMemory: clearTargetMemory,
-                onOpen: () => openEnhancementGrants(ordinary: true)),
+                onOpenSaved: () => openEnhancementGrants(),
+                onOpen: openHomeRouting),
         profile: profile,
         profiles: workspace.profiles,
         runtimeConfig: workspace.runtimeConfig,
@@ -1043,6 +1101,15 @@ class HomePagePresenter {
         runtimeRefreshInProgress: state.runtimeRefreshInProgress,
         onRefreshPolicy: () => controller.refreshRuntimeData(force: true),
         onOpenPolicy: openSmartRouting,
+        introductionRanking: introduceProfile
+            ? (
+                catalog: state.builtInPolicyCatalog,
+                loading: state.policyCatalogLoading,
+                error: state.policyCatalogError,
+                onRefresh: controller.refreshBuiltInPolicyCatalog,
+                onSelect: selectPolicy,
+              )
+            : null,
         onOpenIntroducedProfileAppScope: setupAppScope,
         onReviewRoutingMigration: () => controller.migrateAdaptiveRoutingPolicy(
           confirmPreview: dialogs.confirmAdaptiveRoutingMigration,
@@ -1062,19 +1129,11 @@ class HomePagePresenter {
       ));
     }
 
-    void selectPolicy(BuiltInPolicyResolutionView policy) =>
-        controller.reviewAndSelectBuiltInPolicy(policy,
-            confirmSelection: () =>
-                dialogs.confirmBuiltInPolicySelection(policy));
     final openGrants = profile != null &&
             controller.enhancementGrants != null &&
             controller.targetOperations != null
         ? () => openEnhancementGrants(showPresetsFirst: true)
         : null;
-    final routingPaused = !state.smartRouting ||
-        workspace.runtimeConfig?.routingPolicy?.dynamicRulesEnabled == false ||
-        workspace.runtimeConfig?.adaptiveRoutingPolicy?.optimizationEnabled ==
-            false;
     final routingConnected = !state.tunnelStatusUnconfirmed &&
         !state.tunnelStopInProgress &&
         state.tunnelStatus.lifecycle.state ==
@@ -1158,6 +1217,8 @@ class HomePagePresenter {
           busy: interactionsBlocked,
           profileMutationBlocked: !controller.canChangeProfiles,
           compiledHash: workspace.compiledPreview.hash,
+          previewExpanded: controller.profilePreviewExpanded,
+          onCollapsePreview: controller.collapseProfilePreview,
           compiledConfig: workspace.compiledPreview.config,
           compiledWarnings: workspace.compiledPreview.warnings,
           compiledRuntimeRules: workspace.compiledPreview.runtimeRules,
@@ -1209,6 +1270,7 @@ class HomePagePresenter {
                   profileName: profile?.sourceName ?? '',
                   paused: routingPaused,
                   connected: routingConnected,
+                  source: monitorSource,
                   execution:
                       state.tunnelStatus.runtime.monitor?.scopedEnhancement,
                   busy: interactionsBlocked ||
@@ -1340,8 +1402,47 @@ class HomePagePresenter {
           ),
           ruleDraftStore: controller.ruleDraftStore,
           onContinueRepairDraft: (draft) {
+            final target = draft.target;
+            final endpoint = targetEndpoint(TargetIdentityView(
+              kind: target.kind,
+              value: target.value,
+              port: target.port,
+              protocol: target.protocol,
+              family: target.family,
+            ));
             Navigator.of(context).push<void>(MaterialPageRoute(
-                builder: (_) => targetPage(initialSearch: draft.target.value)));
+              builder: (routeContext) => Scaffold(
+                appBar: AppBar(
+                    title:
+                        Text(routeContext.t.isZh ? '继续处理草稿' : 'Resume draft')),
+                body: SafeArea(
+                    child: ConnectionPageBody(
+                  controlsBuilder: targetConnectionControls,
+                  localOperationInProgress: false,
+                  child: ListenableBuilder(
+                    listenable: controller.presentationChanges,
+                    child: targetPage(initialSearch: endpoint),
+                    builder: (context, page) {
+                      final latest = controller.state.workspace;
+                      if (latest.profile?.id == draft.profileId &&
+                          latest.profile?.contentSha256 ==
+                              profile?.contentSha256 &&
+                          latest.runtimeConfig?.configurationRevision ==
+                              workspace.runtimeConfig?.configurationRevision) {
+                        return page!;
+                      }
+                      return Center(
+                          child: TextButton(
+                        onPressed: Navigator.of(context).pop,
+                        child: Text(context.t.isZh
+                            ? '配置已变更，返回草稿'
+                            : 'Profile changed. Return to drafts'),
+                      ));
+                    },
+                  ),
+                )),
+              ),
+            ));
           },
           onResumeRuleDraft: (draft) => controller.reviewAndAddRuleOverlay(
             draft,
@@ -1381,6 +1482,7 @@ class HomePagePresenter {
           spatialByDefault: spatialAccess,
           onSpatialChanged: onSpatialAccessChanged),
       HomeRoute.advancedDiagnostics => DiagnosticsPage(
+          onRefreshOverview: _refreshDiagnostics,
           onOpenDnsDiagnostics:
               controller.dnsDiagnosticsClient == null || profile == null
                   ? null

@@ -29,12 +29,14 @@ class AndroidSelectorOverrideValidationTest {
         var current = true
         fun run(): Map<String, Any>? {
             var reads = 0
+            var probes = 0
             val result = verifiedSelectorGroupProbe("profile", "Gateway", "owner", 2,
                 read = { profile ->
                     assertEquals("profile", profile)
                     if (++reads == 1) before else after
-                }, stillCurrent = { current }, probe = { mapOf("A" to 16) })
-            assertEquals(2, reads)
+                }, stillCurrent = { current }, probe = { probes++; mapOf("A" to 16) })
+            assertEquals(if (current) 2 else 1, reads)
+            assertEquals(if (current) 1 else 0, probes)
             return result
         }
         val result = checkNotNull(run())
@@ -43,6 +45,9 @@ class AndroidSelectorOverrideValidationTest {
         assertEquals(mapOf("A" to 16, "B" to null), result["delays"])
         current = false
         assertNull(run())
+        current = true
+        assertNull(verifiedSelectorGroupProbe("profile", "Gateway", "owner", 2,
+            read = { before }, stillCurrent = { current }, probe = { current = false; mapOf("A" to 16) }))
         current = true
         after = before.toBuilder().setGroups(0, updated.toBuilder().setNow("B")).build()
         assertNull(run())

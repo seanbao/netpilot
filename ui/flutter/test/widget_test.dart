@@ -2,9 +2,12 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:netpilot/widgets/presentation.dart'
+    show CompiledExecutionSummaryPanel;
 import 'package:netpilot/design/connection_choice_field.dart';
 import 'package:netpilot/bridge/gen/netpilot/v1/common.pb.dart' as common;
 
+import 'package:netpilot/app_route.dart';
 import 'package:netpilot/app_strings.dart';
 import 'package:netpilot/bridge/control_v1_client.dart';
 import 'package:netpilot/bridge/daily_use_models.dart';
@@ -690,7 +693,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(
           find.text(
-              mode == 'exclude' ? '应用分流 · 已绕过 1 个应用' : '应用分流 · 仅代理 1 个应用'),
+              mode == 'exclude' ? '应用分流 · 1 个应用绕过 VPN' : '应用分流 · 仅 1 个应用走 VPN'),
           findsOneWidget);
     }
   });
@@ -720,7 +723,26 @@ void main() {
 
     final grantsPage = find.byType(EnhancementGrantsPage);
     await tap(find.bySemanticsIdentifier(simpleHomeStartSemanticsIdentifier));
+    await tap(find.widgetWithText(TextButton, '暂按原配置'));
+    for (final key in [
+      'live-connections-enable-adaptive',
+      'home-ordinary-routing'
+    ]) {
+      final entry = find.byKey(Key(key));
+      await revealHome(tester, entry);
+      await tap(entry);
+      final page = tester.widget<EnhancementGrantsPage>(grantsPage);
+      expect(page.ordinaryTraffic, isTrue);
+      expect(page.openAdvanced, isNotNull);
+      expect(host.enhancementGrants.sends, 0);
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+    }
     await openAdvancedSection(tester, advancedProfilesSemanticsIdentifier);
+    final routingDetails =
+        find.byKey(const PageStorageKey('config-routing-details'));
+    await revealConfig(tester, routingDetails);
+    await tap(routingDetails);
     final zeroHint = find.byKey(const Key('config-policy-zero-grant-cta'));
     await revealConfig(tester, zeroHint);
     await tap(zeroHint);
@@ -753,7 +775,7 @@ void main() {
     host.enhancementGrants.saved = true;
     await tester.binding.handlePopRoute();
     await tester.pumpAndSettle();
-    expect(find.text('已保存 1 条换线授权 · 等待当前 VPN 会话加载'), findsOneWidget);
+    expect(find.text('已保存 1 条授权 · 加载状态待确认'), findsOneWidget);
     expect(find.text('握手竞速'), findsOneWidget);
     expect(find.byKey(const Key('smart-routing-mismatch')), findsOneWidget);
     final switchRanking =
@@ -785,6 +807,17 @@ void main() {
     expect(await currentPolicy(), 'low-latency-v1');
     expect(find.byKey(const Key('smart-routing-mismatch')), findsNothing);
     expect(authorize, findsNothing);
+    await openHome(tester);
+    final routing = find.byKey(const Key('home-ordinary-routing'));
+    await revealHome(tester, routing);
+    expect(find.text('已授权 1 个策略组'), findsOneWidget);
+    await tap(routing);
+    final management = tester.widget<EnhancementGrantsPage>(grantsPage);
+    expect(management.ordinaryTraffic, isFalse);
+    expect(management.showPresetsFirst, isFalse);
+    expect(find.text('已保存的授权'), findsOneWidget);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
     expect(host.enhancementGrants.sends, 0);
     expect((await bridge.listProfiles()).profiles.single.contentSha256,
         sourceHash);
@@ -892,7 +925,18 @@ void main() {
     await tester.pumpWidget(NetPilotApp(bridge: bridge));
     await tester.pumpAndSettle();
 
-    await openAdvancedRules(tester);
+    await openAdvancedSection(tester, advancedProfilesSemanticsIdentifier);
+    expect(find.bySemanticsIdentifier(configSourcesSemanticsIdentifier),
+        findsOneWidget);
+    expect(find.bySemanticsIdentifier(configRoutingSemanticsIdentifier),
+        findsNothing);
+    expect(find.bySemanticsIdentifier(configRulesSemanticsIdentifier),
+        findsNothing);
+
+    // A restored rules route must still recover if its profile is missing.
+    final home = tester.widget<HomeScreen>(find.byType(HomeScreen));
+    home.controller!.selectRoute(HomeRoute.advancedRules);
+    await tester.pumpAndSettle();
 
     expect(find.text('先导入一个配置'), findsWidgets);
     expect(find.widgetWithText(FilledButton, '选择 YAML 文件'), findsOneWidget);
@@ -932,7 +976,8 @@ void main() {
     },
   );
 
-  testWidgets('NetPilot keeps readiness out of advanced section content', (
+  testWidgets('NetPilot shows readiness once in diagnostics and never in rules',
+      (
     WidgetTester tester,
   ) async {
     await tester.pumpWidget(NetPilotApp(bridge: bridge));
@@ -950,7 +995,8 @@ void main() {
 
     await openAdvancedDiagnostics(tester);
 
-    expect(find.text('运行准备'), findsNothing);
+    // The diagnostics summary includes readiness even on the short viewport.
+    expect(find.text('运行准备'), findsOneWidget);
     expect(
       find.bySemanticsIdentifier(advancedConnectionBarSemanticsIdentifier),
       findsOneWidget,
@@ -1204,9 +1250,11 @@ void main() {
     expect(find.text('Android 严格路由'), findsOneWidget);
     expect(find.text('其余流量出口（MATCH）'), findsOneWidget);
     expect(find.text('AUTO'), findsWidgets);
-    expect(find.text('路由规则'), findsOneWidget);
-    expect(find.text('节点'), findsOneWidget);
-    expect(find.text('代理组'), findsOneWidget);
+    final preview = find.byType(CompiledExecutionSummaryPanel);
+    for (final label in ['路由规则', '节点', '代理组']) {
+      expect(find.descendant(of: preview, matching: find.text(label)),
+          findsOneWidget);
+    }
 
     await openHome(tester);
 
@@ -1465,10 +1513,14 @@ void main() {
 
     await openAdvancedProfiles(tester);
 
-    await revealConfig(tester, find.text('配置节点'));
-    expect(find.text('配置节点'), findsOneWidget);
+    final inventory = find.byKey(const Key('config-open-nodes'));
+    await revealConfig(tester, inventory);
+    await tester.tap(inventory);
+    await tester.pumpAndSettle();
     expect(find.text('demo-ss-1'), findsWidgets);
     expect(find.text('demo-vmess-1'), findsWidgets);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
 
     await openAdvancedRules(tester);
 
@@ -1646,7 +1698,7 @@ void main() {
       find.widgetWithText(FilledButton, '添加配置'),
     );
     final sourceButton = find.widgetWithText(FilledButton, '添加配置');
-    expect(find.text('断开 VPN 后可添加或修改配置。当前仍可预览配置。'), findsOneWidget);
+    expect(find.text('断开 VPN 后可添加或编辑，预览不受影响。'), findsOneWidget);
     expect(tester.widget<FilledButton>(sourceButton).onPressed, isNull);
 
     expect(find.text('已保存'), findsNothing);
@@ -1786,7 +1838,7 @@ void main() {
         ),
         findsOneWidget,
       );
-      expect(find.text('以后可从系统下拉启停'), findsOneWidget);
+      expect(find.text('从控制中心开关 VPN'), findsOneWidget);
       expect(
         find.bySemanticsIdentifier(
           simpleHomeQuickSettingsGuideSemanticsIdentifier,
@@ -1803,7 +1855,7 @@ void main() {
         find.bySemanticsIdentifier(homeSettingsSemanticsIdentifier),
       );
       await tester.pumpAndSettle();
-      expect(find.textContaining('进入“编辑磁贴”'), findsNothing);
+      expect(find.textContaining('点“编辑”或铅笔图标'), findsNothing);
       await tester.tap(find.byTooltip('关闭设置'));
       await tester.pumpAndSettle();
       expect(
@@ -1819,7 +1871,7 @@ void main() {
         ),
         findsOneWidget,
       );
-      expect(find.textContaining('进入“编辑磁贴”'), findsOneWidget);
+      expect(find.textContaining('点“编辑”或铅笔图标'), findsOneWidget);
       expect(
         find.bySemanticsIdentifier(appSettingsCloseSemanticsIdentifier),
         findsOneWidget,
@@ -1836,7 +1888,7 @@ void main() {
           findsOneWidget);
       await tester.tap(find.text('查看添加方法'));
       await tester.pumpAndSettle();
-      expect(find.textContaining('进入“编辑磁贴”'), findsOneWidget);
+      expect(find.textContaining('点“编辑”或铅笔图标'), findsOneWidget);
       await tester
           .tap(find.byKey(const Key('quick-settings-guide-acknowledge')));
       await tester.pumpAndSettle();
@@ -2346,7 +2398,9 @@ void main() {
       data,
       contains('diagnostic_finding_4_key=path_probe_partial_failure'),
     );
-    expect(data, contains('diagnostic_finding_5_key=runtime_suspect'));
+    expect(data, contains('diagnostic_finding_5_key=runtime_inconclusive'));
+    expectRedactedDiagnosticFinding(data, 'runtime_inconclusive',
+        severity: 'info');
     expect(data, contains('status=running'));
     expect(data, contains('clash_port=39100'));
     expect(
@@ -2469,8 +2523,10 @@ void main() {
       data,
       contains('runtime_host_summary_1_host=blocked.example.invalid'),
     );
-    expect(data, contains('runtime_host_summary_1_suspect=1'));
-    expect(data, contains('runtime_host_summary_1_failed_samples=1'));
+    expect(data, contains('runtime_host_summary_1_suspect=0'));
+    expect(data, contains('runtime_host_summary_1_failed_samples=0'));
+    expect(data, contains('runtime_actionable_observations=0'));
+    expect(data, contains('runtime_metric_sample_inconclusive_count=1'));
     expect(data, contains('runtime_connection_export_count=1'));
     expect(data, contains('runtime_connection_1_state=closed'));
     expect(data, contains('runtime_connection_1_host=blocked.example.invalid'));
@@ -3911,6 +3967,10 @@ void main() {
     expect(find.textContaining('{"message"'), findsNothing);
     expect(find.widgetWithText(OutlinedButton, '导出诊断'), findsWidgets);
     expect(find.text('实时连接'), findsWidgets);
+    final metrics = find.widgetWithText(ExpansionTile, '采样与选路设置');
+    await revealDiagnostics(tester, metrics);
+    await tester.tap(metrics);
+    await tester.pumpAndSettle();
     expect(find.text('自动学习'), findsOneWidget);
     expect(find.text('路径学习记录'), findsWidgets);
     expect(find.text('路径降级所需失败次数'), findsWidgets);
@@ -4020,7 +4080,7 @@ void main() {
     expect(find.text('运行配置已更新，将用于后续新连接'), findsNothing);
   });
 
-  testWidgets('NetPilot diagnostics summarizes and shortcuts problem domains', (
+  testWidgets('NetPilot diagnostics keeps one-way targets searchable', (
     WidgetTester tester,
   ) async {
     tester.view.physicalSize = const Size(1080, 2600);
@@ -4043,11 +4103,8 @@ void main() {
     expect(find.text('Cloudflare 204'), findsOneWidget);
     expect(find.text('百度'), findsOneWidget);
     expect(find.text('示例站点'), findsOneWidget);
-    expect(find.text('需关注目标'), findsOneWidget);
-    expect(
-      find.textContaining('blocked.example.invalid · 待核对1'),
-      findsOneWidget,
-    );
+    expect(find.text('需关注目标'), findsNothing);
+    expect(find.text('blocked.example.invalid'), findsWidgets);
 
     final examplePreset = find.widgetWithText(ActionChip, '示例站点');
     await tester.ensureVisible(examplePreset);
@@ -4060,15 +4117,16 @@ void main() {
     expect(find.text('https://example.com'), findsWidgets);
     expect(find.text('期望状态码: 200-599'), findsOneWidget);
 
-    final problemDomain = find.textContaining('blocked.example.invalid · 待核对1');
-    await tester.ensureVisible(problemDomain);
+    final filter = find.widgetWithText(TextField, '筛选运行数据');
+    await tester.ensureVisible(filter);
     await tester.pumpAndSettle();
-    await tester.tap(problemDomain);
+    await tester.enterText(filter, 'blocked.example.invalid');
     await tester.pumpAndSettle();
 
-    expect(find.text('访问问题摘要'), findsOneWidget);
+    expect(find.text('访问记录摘要'), findsOneWidget);
     expect(find.text('目标：blocked.example.invalid'), findsOneWidget);
-    expect(find.textContaining('运行观察显示连接有上行但没有下行'), findsOneWidget);
+    expect(find.textContaining('仅发送数据也可能是正常行为'), findsWidgets);
+    expect(find.text('需关注目标'), findsNothing);
   });
 
   testWidgets('NetPilot skips periodic runtime refresh while backgrounded', (
@@ -4156,8 +4214,8 @@ void main() {
     await tester.tap(find.widgetWithText(ChoiceChip, '待核对'));
     await tester.pumpAndSettle();
 
-    expect(find.text('筛选结果：1 条观察，1 条样本'), findsOneWidget);
-    expect(find.text('blocked.example.invalid'), findsWidgets);
+    expect(find.text('筛选结果：0 条观察，0 条样本'), findsOneWidget);
+    expect(find.text('blocked.example.invalid'), findsNothing);
     expect(find.text('ok.example.invalid'), findsNothing);
 
     await tester.ensureVisible(find.byTooltip('清除诊断数据'));
@@ -4172,7 +4230,7 @@ void main() {
     await tester.tap(find.widgetWithText(FilledButton, '清除诊断数据'));
     await tester.pumpAndSettle();
 
-    expect(find.text('暂无运行观察。启动 VPN 后会记录连接结果。'), findsOneWidget);
+    expect(find.text('本次连接暂无记录。打开目标应用后刷新。'), findsOneWidget);
     expect(find.text('blocked.example.invalid'), findsNothing);
   });
 
@@ -4415,6 +4473,19 @@ void main() {
       expect(
           find.descendant(of: ordinaryRouting, matching: find.text('自动换线已暂停')),
           findsOneWidget);
+
+      // Both shortcuts should lead to settings and leave the switch off.
+      for (final entry in [
+        find.byKey(const Key('live-connections-enable-adaptive')),
+        ordinaryRouting,
+      ]) {
+        await revealHome(tester, entry);
+        await tester.tap(entry);
+        await tester.pumpAndSettle();
+        expect(find.byType(EnhancementGrantsPage), findsNothing);
+        expect(find.text('开启智能选路'), findsOneWidget);
+        await openHome(tester);
+      }
 
       await exportFullDiagnostics(tester);
 

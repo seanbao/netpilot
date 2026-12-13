@@ -413,7 +413,15 @@ func (e *Executor) executeBuildRoutePlanSnapshot(
 			NetworkContext:                &observation,
 		}
 		if err := e.RefreshScopedEnhancements(ctx, e.Service, collectionRequest, result); err != nil {
-			return nil, runtimeTargetExecutionError(err, "build_route_plan_snapshot")
+			if errors.Is(err, appservice.ErrRuntimeEnhancementCollectionStateAdvanced) {
+				// Replaying the identical request cannot satisfy this CAS.
+				return nil, executionError{
+					code:    contractv1.ErrorCode_ERROR_CODE_CONFLICT,
+					message: "Core state advanced before scoped refresh. Read current state before retrying.",
+					field:   "build_route_plan_snapshot.context.expected_state_version",
+				}
+			}
+			return nil, runtimeTargetExecutionError(routePlanSnapshotHookError(err), "build_route_plan_snapshot")
 		}
 		if err := ctx.Err(); err != nil {
 			return nil, err
@@ -424,6 +432,17 @@ func (e *Executor) executeBuildRoutePlanSnapshot(
 			BuildRoutePlanSnapshot: response,
 		},
 	}, nil
+}
+
+// Label control contention only in OP133's two scoped hooks. Preserve all
+// other errors and the shared control-lane classification.
+func routePlanSnapshotHookError(err error) error {
+	if !errors.Is(err, appservice.ErrRuntimeEnhancementControlBusy) {
+		return err
+	}
+	failure := classifyExecutionError(appservice.ErrRuntimeEnhancementControlBusy)
+	failure.field = "build_route_plan_snapshot.scoped_control_busy"
+	return failure
 }
 
 func routePlanSnapshotBuildError(err error) error {

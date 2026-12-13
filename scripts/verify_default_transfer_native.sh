@@ -15,5 +15,5 @@ mkdir -p "$NETPILOT_TRANSFER_LAB_DIR"
 # Eight independent shaped downloads wait on wall-clock deadlines. Let them
 # overlap even when the build limits GOMAXPROCS to a few compiler workers.
 CGO_ENABLED=1 go test -race -parallel=8 -tags netpilot_transfer_lab ./mobile/mihomo \
-    -run '^Test(DefaultTransferNative(MeasuredDownload|AutomaticGroupChange)|ScopedNestedAutomaticGroupLearnsEachMember|ScopedTLSColdRefusedPrimary|ScopedTCPUnreachableAndResetLearnDirect|TemporaryScopedLargeGroupCanSelectLastPreparedCandidate|ScopedMatchLargeGroup(SerialFallbackToDirect|FindsLaterProxyAcrossConnections|QUICInitialFallsBackToDirect)|ScopedMatchFiveProxyGroup(LearnsDirect|QUICInitialFallsBackToDirect))$' -count=1 -timeout=6m -v
+    -run '^Test(DefaultTransferNative(MeasuredDownload|AutomaticGroupChange)|ScopedNestedAutomaticGroupLearnsEachMember|ScopedShort(RequestsLearnDistinctRoutesForTwoSites|RequestsMatchDirectPermissionOnly|HTTPSRaceWinnerStillExploresThirdRoute)|ScopedTLSColdRefusedPrimary|ScopedTCPUnreachableAndResetLearnDirect|TemporaryScopedLargeGroupCanSelectLastPreparedCandidate|ScopedMatchLargeGroup(SerialFallbackToDirect|FindsLaterProxyAcrossConnections|QUICInitialFallsBackToDirect)|ScopedMatchFiveProxyGroup(LearnsDirect|QUICInitialFallsBackToDirect))$' -count=1 -timeout=6m -v
 printf 'transfer_lab_evidence=%s\n' "$NETPILOT_TRANSFER_LAB_DIR"

@@ -60,8 +60,9 @@ class RuntimeReactiveConnectProbeDiagnosticTest {
             upload = 517L,
             download = 0L,
             createdAt = 1_000L,
-            closedAt = 3_000L,
+            closedAt = 6_000L,
             network = "tcp",
+            stallFallbackRecorded = true,
         )
         assertTrue(RuntimeConnectionEventMapper.isSuspect(snapshot))
         val sample = RuntimeConnectionEventMapper.metricSamples(

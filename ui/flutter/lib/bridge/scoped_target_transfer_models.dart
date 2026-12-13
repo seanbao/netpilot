@@ -19,19 +19,38 @@ void _require(bool value) {
   }
 }
 
-/// Resolves a native winner within one target, grant and publication. Candidate IDs
-/// stay opaque. A path direction can survive after the named exit has aged out.
-({List<String> chain, bool? direct}) scopedTlsWinnerRoute(
-    pb.RuntimeEnhancementTargetCacheEntry entry) {
+/// Only a known exit with two-way traffic counts as a used transfer path.
+/// A setup result or an upload alone stays visible in the detailed history.
+bool hasObservedRoute(pb.RuntimeEnhancementTargetTransferAdoption attempt) =>
+    (attempt.stage == 'transport_progress' ||
+        attempt.stage == 'transport_closed') &&
+    attempt.uploadBytes > Int64.ZERO &&
+    attempt.downloadBytes > Int64.ZERO &&
+    attempt.adapterChain.isNotEmpty &&
+    (attempt.adapterChain.length == 1 ||
+        !attempt.adapterChain.contains('DIRECT'));
+
+/// Resolve the handshake within one target, grant and publication. An absent
+/// receipt still permits a handshake result. A conflicting receipt invalidates
+/// the association, even when the same candidate has older path observations.
+({
+  List<String> chain,
+  bool? direct,
+  pb.RuntimeEnhancementTargetTransferAdoption? transfer,
+})? scopedTlsWinnerRoute(pb.RuntimeEnhancementTargetCacheEntry entry) {
+  if (!entry.hasLastTlsHelloRace()) return null;
   final race = entry.lastTlsHelloRace;
   final winner = race.winnerCandidateIdentity;
-  final adopted = entry.transfer.adoptions
-      .where((a) =>
-          a.attemptId == race.winnerAttemptId &&
-          a.candidateIdentity == winner &&
-          a.stage != 'adapter_error' &&
-          a.adapterChain.isNotEmpty)
-      .singleOrNull;
+  final matches = entry.transfer.adoptions
+      .where((a) => a.attemptId == race.winnerAttemptId);
+  final adopted = matches.singleOrNull;
+  if (matches.isNotEmpty &&
+      (adopted == null ||
+          adopted.candidateIdentity != winner ||
+          adopted.selection.actualAttemptLane != 'tls_hello_race' ||
+          adopted.stage == 'adapter_error')) {
+    return null;
+  }
   final path = entry.transfer.paths
       .where((p) => p.candidateIdentity == winner)
       .singleOrNull;
@@ -48,12 +67,17 @@ void _require(bool value) {
         _ => null
       },
   };
+  final chain = adopted != null && adopted.adapterChain.isNotEmpty
+      ? adopted.adapterChain
+      : path?.consistentIdentity == true
+          ? path!.adapterChain
+          : const <String>[];
+  final usable =
+      chain.isNotEmpty && (chain.length == 1 || !chain.contains('DIRECT'));
   return (
-    chain: adopted?.adapterChain ??
-        (path?.consistentIdentity == true
-            ? path!.adapterChain
-            : const <String>[]),
-    direct: direct
+    chain: usable ? chain : const <String>[],
+    direct: usable ? chain.singleOrNull == 'DIRECT' : direct,
+    transfer: adopted,
   );
 }
 

@@ -91,7 +91,8 @@ func TestShortExplorationReservationIsFiniteAndInertOnRestore(t *testing.T) {
 	}
 }
 
-func TestShortExplorationNoResponseSkipsSpentCandidateAndDownloadBlocksOffers(t *testing.T) {
+func shortExplorationFixture(t *testing.T) (*runtimeEnhancementTargetLearner, runtimeEnhancementTargetLearningEntry, *runtimeScopedTransferFlow, RuntimeEnhancementTargetOutcome) {
+	t.Helper()
 	f := newScopedFairRoundFixture(t, nil)
 	p := f.learner.private
 	yes := true
@@ -101,7 +102,7 @@ func TestShortExplorationNoResponseSkipsSpentCandidateAndDownloadBlocksOffers(t 
 	q.BindingOrdinal = 0
 	q.OriginalCandidateIdentity = "US"
 	q.Candidates = []routing.ScopedNativeRankCandidate{{Identity: "US", Direction: "proxy"}, {Identity: "HK", Direction: "proxy"}, {Identity: "DIRECT", Direction: "direct"}}
-	p.collection.private.catalog.NativeRules = []RuntimeCatalogNativeRule{{RuleSpace: q.RuleSpace, OriginalAdapter: q.OriginalAdapter, BindingOrdinal: q.BindingOrdinal, RuleFingerprint: q.RuleFingerprint,
+	p.collection.private.catalog.NativeRules = []RuntimeCatalogNativeRule{{RuleKind: "MATCH", RuleSpace: q.RuleSpace, OriginalAdapter: q.OriginalAdapter, BindingOrdinal: q.BindingOrdinal, RuleFingerprint: q.RuleFingerprint,
 		AdapterIsGroup: true, ResolutionKind: routing.RuleResolutionProfileFallback, Disposition: routing.RouteCatalogRoute}}
 	f.lease.private.binding.Scope = model.EnhancementGrantScope{Kind: "group", Group: &model.EnhancementGrantGroupBinding{Name: q.OriginalAdapter}}
 	f.lease.private.binding.Permissions.WithinOriginalGroup = &yes
@@ -119,6 +120,74 @@ func TestShortExplorationNoResponseSkipsSpentCandidateAndDownloadBlocksOffers(t 
 	input := RuntimeEnhancementTargetOutcome{Query: q, AttemptID: "c", CandidateIdentity: "US", Kind: "transport_closed", ObservedAtUnixMS: now, ObservedUnixNS: now * 1_000_000,
 		Selection: &RuntimeEnhancementTargetSelectionFacts{RankBasis: "highest_weighted_score", ActualAttemptLane: "rank_selected", SelectedCandidateIdentity: "US"},
 		Windows:   []RuntimeEnhancementTransferWindow{{Terminal: true, UploadEndBytes: 200, DownloadEndBytes: 4096}}}
+	return p, e, flow, input
+}
+
+func TestShortExplorationProxyToDirectOnly(t *testing.T) {
+	p, e, flow, input := shortExplorationFixture(t)
+	now := input.ObservedAtUnixMS
+	input.Query.Target.DNSValidUntilUnixMS = now + 60_000
+	q := input.Query
+	b := &flow.lease.private.binding
+	rule := &model.EnhancementGrantRuleBinding{RuleSpace: q.RuleSpace, BindingOrdinal: q.BindingOrdinal, Kind: "MATCH", RuleFingerprint: q.RuleFingerprint,
+		OriginalAdapter: q.OriginalAdapter, OriginalAdapterType: "group", OriginalGroup: b.Scope.Group, RuleProviderSemanticSHA256: q.RuleProviderSemanticSHA256}
+	b.Scope = model.EnhancementGrantScope{Kind: "rule", Rule: rule}
+	no, yes := false, true
+	b.Permissions = model.EnhancementGrantPermissions{WithinOriginalGroup: &no, ProxyToDirect: &no, DirectToProxy: &no, ActiveProbe: &no, Hedge: &no}
+	if p.stageShortExploration(e, flow, input, now).shortBudget != nil {
+		t.Fatal("denied directions spent an opportunity")
+	}
+	b.Permissions.ProxyToDirect = &yes
+	other := input
+	other.Query.OriginalCandidateIdentity = "HK"
+	if p.stageShortExploration(e, flow, other, now).shortBudget != nil {
+		t.Fatal("another proxy's samples supplied the original group's baseline")
+	}
+	two := e
+	two.responseStarts = two.responseStarts[1:]
+	if p.stageShortExploration(two, flow, input, now).shortBudget != nil {
+		t.Fatal("two response starts spent an opportunity")
+	}
+	rule.BindingOrdinal++
+	if p.stageShortExploration(e, flow, input, now).shortBudget != nil {
+		t.Fatal("another MATCH occurrence inherited permission")
+	}
+	rule.BindingOrdinal--
+	first := p.stageShortExploration(e, flow, input, now)
+	if first.shortOffer == nil || first.shortOffer.candidate != "DIRECT" || first.shortOffer.until != q.Target.DNSValidUntilUnixMS {
+		t.Fatal("direct-only MATCH grant did not offer the authorized, DNS-bounded comparison")
+	}
+	key := runtimeEnhancementLearningKey{Target: q.Target.Identity}
+	first.nativeAuthenticated = true
+	p.cache.view.Store(&runtimeEnhancementTargetLearningView{entries: map[runtimeEnhancementLearningKey]runtimeEnhancementTargetLearningEntry{key: first}})
+	claim := func(at int64) *runtimeShortExplorationOffer {
+		return p.claimShortExploration(t.Context(), flow.lease, key, q, []string{"US", "HK"}, RuntimeEnhancementTargetHealth{}, at)
+	}
+	if claim(first.shortOffer.until) != nil || claim(now) != first.shortOffer || claim(now) != nil {
+		t.Fatal("direct opportunity must be live and single use")
+	}
+	// Even a retained same-group candidate must not receive the next request
+	// when the authorized direct measurement has no receipt.
+	next := p.stageShortExploration(first, flow, input, now+30_001)
+	if next.shortBudget.Reserved[1] != 0 || next.shortBudget.Reserved[2] != 1 || next.shortOffer != first.shortOffer {
+		t.Fatal("unanswered direct attempt caused an unauthorized proxy trial or a duplicate")
+	}
+	first.shortOffer = &runtimeShortExplorationOffer{original: "US", candidate: "HK", issued: now, until: q.Target.DNSValidUntilUnixMS}
+	p.cache.view.Store(&runtimeEnhancementTargetLearningView{entries: map[runtimeEnhancementLearningKey]runtimeEnhancementTargetLearningEntry{key: first}})
+	if claim(now) != nil {
+		t.Fatal("same-group membership substituted for permission at claim")
+	}
+	b.Permissions.WithinOriginalGroup, b.Permissions.ProxyToDirect = &yes, &no
+	first.shortOffer = &runtimeShortExplorationOffer{original: "US", candidate: "DIRECT", issued: now, until: q.Target.DNSValidUntilUnixMS}
+	p.cache.view.Store(&runtimeEnhancementTargetLearningView{entries: map[runtimeEnhancementLearningKey]runtimeEnhancementTargetLearningEntry{key: first}})
+	if p.claimShortExploration(t.Context(), flow.lease, key, q, []string{"US", "DIRECT"}, RuntimeEnhancementTargetHealth{}, now) != nil {
+		t.Fatal("DIRECT group membership substituted for direction permission")
+	}
+}
+
+func TestShortExplorationNoResponseSkipsSpentCandidateAndDownloadBlocksOffers(t *testing.T) {
+	p, e, flow, input := shortExplorationFixture(t)
+	now, q := input.ObservedAtUnixMS, input.Query
 	activeDownload := e
 	activeDownload.transfer = &runtimeScopedTransferState{Decision: runtimeTransferDecision{ValidUntilUnixMS: now + 200_000}}
 	if p.stageShortExploration(activeDownload, flow, input, now).shortOffer != nil {
@@ -139,7 +208,7 @@ func TestShortExplorationNoResponseSkipsSpentCandidateAndDownloadBlocksOffers(t 
 	key := runtimeEnhancementLearningKey{Target: q.Target.Identity}
 	first.nativeAuthenticated = true
 	p.cache.view.Store(&runtimeEnhancementTargetLearningView{entries: map[runtimeEnhancementLearningKey]runtimeEnhancementTargetLearningEntry{key: first}})
-	if p.claimShortExploration(t.Context(), f.lease, key, q, nil, RuntimeEnhancementTargetHealth{}, first.shortOffer.until) != nil {
+	if p.claimShortExploration(t.Context(), flow.lease, key, q, nil, RuntimeEnhancementTargetHealth{}, first.shortOffer.until) != nil {
 		t.Fatal("expired offer was claimable")
 	}
 	// A visit after a normal reading interval must still claim the exact live
@@ -149,7 +218,7 @@ func TestShortExplorationNoResponseSkipsSpentCandidateAndDownloadBlocksOffers(t 
 	var group sync.WaitGroup
 	for range 16 {
 		group.Go(func() {
-			if got := p.claimShortExploration(t.Context(), f.lease, key, q, nil, RuntimeEnhancementTargetHealth{}, now); got == first.shortOffer {
+			if got := p.claimShortExploration(t.Context(), flow.lease, key, q, nil, RuntimeEnhancementTargetHealth{}, now); got == first.shortOffer {
 				claims.Add(1)
 			}
 		})
@@ -165,5 +234,122 @@ func TestShortExplorationNoResponseSkipsSpentCandidateAndDownloadBlocksOffers(t 
 	}
 	if again := p.stageShortExploration(second, flow, input, now+2); again.shortOffer != second.shortOffer || again.shortBudget.Reserved[1] != 1 {
 		t.Fatal("simultaneous receipts issued two pending offers")
+	}
+}
+
+func TestShortExplorationMatchSoleAlternative(t *testing.T) {
+	for _, direction := range []string{"direct", "proxy"} {
+		t.Run(direction, func(t *testing.T) {
+			p, e, flow, input := shortExplorationFixture(t)
+			now := input.ObservedAtUnixMS
+			within, direct := direction == "proxy", direction == "direct"
+			b := &flow.lease.private.binding
+			b.Permissions.WithinOriginalGroup, b.Permissions.ProxyToDirect = &within, &direct
+			alternate := e.candidates[1]
+			if direct {
+				alternate = e.candidates[2]
+			}
+			input.Query.Candidates = []routing.ScopedNativeRankCandidate{e.candidates[0], alternate}
+			e.candidates = input.Query.Candidates
+			baseline := e.responseStarts
+			e.responseStarts = baseline[2:]
+			e.responseStarts[0].ElapsedMS = 37
+			first := p.stageShortExploration(e, flow, input, now)
+			if within {
+				if first.shortOffer != nil || first.shortBudget != nil {
+					t.Fatal("single response displaced a healthy proxy group member")
+				}
+				e.responseStarts = baseline
+				if earned := p.stageShortExploration(e, flow, input, now).shortOffer; earned == nil || earned.candidate != alternate.Identity {
+					t.Fatal("three independent responses did not unlock the authorized member")
+				}
+				return
+			}
+			if first.shortOffer == nil || first.shortOffer.candidate != alternate.Identity ||
+				first.shortOffer.until != e.responseStarts[0].ValidUntilUnixMS || first.shortBudget.Reserved[1] != 1 {
+				t.Fatal("missing first measurement or its original evidence deadline")
+			}
+			first.shortOffer.claimedAt.Store(now)
+			second := p.stageShortExploration(first, flow, input, now+30_001)
+			if second.shortOffer != first.shortOffer || second.shortBudget.Reserved[1] != 1 {
+				t.Fatal("unanswered measurement spent another opportunity")
+			}
+			measured := e
+			measured.responseStarts = append(measured.responseStarts, runtimeScopedResponseStart{
+				AttemptID: "prior", CandidateIdentity: alternate.Identity, ElapsedMS: 5,
+				ObservedAtUnixMS: now - 2, ValidUntilUnixMS: now + 10_000, chain: e.responseStarts[0].chain,
+			})
+			if p.stageShortExploration(measured, flow, input, now).shortOffer != nil {
+				t.Fatal("early opportunity duplicated an existing measurement")
+			}
+			concurrent := p.stageShortExploration(e, flow, input, now)
+			concurrent.nativeAuthenticated = true
+			concurrent.responseStarts = measured.responseStarts
+			key := runtimeEnhancementLearningKey{Target: input.Query.Target.Identity}
+			p.cache.view.Store(&runtimeEnhancementTargetLearningView{entries: map[runtimeEnhancementLearningKey]runtimeEnhancementTargetLearningEntry{key: concurrent}})
+			if p.claimShortExploration(t.Context(), flow.lease, key, input.Query, []string{"US", "HK"}, RuntimeEnhancementTargetHealth{}, now) != nil ||
+				concurrent.shortOffer.claimedAt.Load() != -1 {
+				t.Fatal("concurrent measurement did not retire the early offer")
+			}
+			// A confirmed keepalive is useful for first-byte timing only.
+			flow.facts.StartedAtUnixMS = now - 45_000
+			e.responseStarts[0].ObservedAtUnixMS = now - 44_963
+			if qualifiesShortResponse(flow.facts.StartedAtUnixMS, e.responseStarts[0].ObservedAtUnixMS, input) ||
+				p.stageShortExploration(e, flow, input, now).shortOffer == nil {
+				t.Fatal("keepalive must stay distinct from a short response")
+			}
+			p.collection.private.catalog.NativeRules[0].ResolutionKind = routing.RuleResolutionConcreteRule
+			if p.stageShortExploration(e, flow, input, now).shortOffer != nil {
+				t.Fatal("an explicit rule inherited the MATCH opportunity")
+			}
+		})
+	}
+}
+
+func TestShortExplorationMatchRejectsInconclusiveOrUnsafeTrigger(t *testing.T) {
+	for _, scenario := range []string{"open", "failed", "bulk", "large", "upload-only", "download-only", "wrong-attempt", "no-timing", "already-trial", "race", "fallback", "expired", "no-direction", "multiple-alternatives"} {
+		t.Run(scenario, func(t *testing.T) {
+			p, e, flow, input := shortExplorationFixture(t)
+			now := input.ObservedAtUnixMS
+			no := false
+			flow.lease.private.binding.Permissions.WithinOriginalGroup = &no
+			e.responseStarts = e.responseStarts[2:]
+			e.responseStarts[0].ElapsedMS = 12
+			if scenario != "multiple-alternatives" {
+				e.candidates = []routing.ScopedNativeRankCandidate{e.candidates[0], e.candidates[2]}
+				input.Query.Candidates = e.candidates
+			}
+			switch scenario {
+			case "open":
+				input.Kind, input.Windows[0].Terminal = "transport_progress", false
+			case "failed":
+				input.CloseFailed = true
+			case "bulk":
+				input.ClosedBulkProgress = true
+			case "large":
+				input.Windows[0].UploadEndBytes = 256<<10 + 1
+			case "upload-only":
+				input.Windows[0].DownloadEndBytes = 0
+			case "download-only":
+				input.Windows[0].UploadEndBytes = 0
+			case "wrong-attempt":
+				input.AttemptID = "other"
+			case "no-timing":
+				e.responseStarts[0].ElapsedMS = 0
+			case "already-trial":
+				input.Selection.RankBasis = string(routing.RoutePlanReasonShortExploration)
+			case "race":
+				input.Selection.ActualAttemptLane = "tls_hello_race"
+			case "fallback":
+				input.Selection.SelectedCandidateIdentity = "DIRECT"
+			case "expired":
+				e.responseStarts[0].ValidUntilUnixMS = now
+			case "no-direction":
+				flow.lease.private.binding.Permissions.ProxyToDirect = &no
+			}
+			if got := p.stageShortExploration(e, flow, input, now); got.shortOffer != nil || got.shortBudget != nil {
+				t.Fatal("ineligible receipt spent a measurement slot")
+			}
+		})
 	}
 }

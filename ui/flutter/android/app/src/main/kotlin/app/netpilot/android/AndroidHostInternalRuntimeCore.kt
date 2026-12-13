@@ -126,7 +126,13 @@ internal class AndroidDefinitiveHostInternalCoreException(
     message: String,
     retryable: Boolean,
     violations: List<app.netpilot.contract.v1.FieldViolation>,
-) : AndroidControlV1OperationException(code, origin, message, retryable, violations)
+    reportedOrigin: ErrorOrigin = origin,
+) : AndroidControlV1OperationException(code, origin, message, retryable, violations) {
+    // Use the actual envelope, never a fallback origin or a localized message.
+    val scopedControlBusy = reportedOrigin == ErrorOrigin.ERROR_ORIGIN_CORE &&
+        code == ErrorCode.ERROR_CODE_UNAVAILABLE && retryable &&
+        violations.singleOrNull()?.field == "build_route_plan_snapshot.scoped_control_busy"
+}
 
 /**
  * Binary Core lane used only inside the Android Host process.
@@ -226,6 +232,11 @@ internal class AndroidHostInternalCoreClient(
             val response = parseResponse(envelope, raw)
             if (response.hasError()) {
                 val failure = response.error.toOperationException()
+                // This operation must re-read the current generation after contention.
+                // Let the publication owner apply its bounded backoff with fresh bytes.
+                if (operation == Operation.OPERATION_BUILD_ROUTE_PLAN_SNAPSHOT && failure.scopedControlBusy) {
+                    throw failure
+                }
                 if (!response.error.retryable || attempt + 1 >= maxAttempts) throw failure
                 lastFailure = failure
                 return@repeat
@@ -264,7 +275,7 @@ internal class AndroidHostInternalCoreClient(
         return response
     }
 
-    private fun StructuredError.toOperationException(): AndroidControlV1OperationException {
+    private fun StructuredError.toOperationException(): AndroidDefinitiveHostInternalCoreException {
         val safeCode = code.takeUnless { it == ErrorCode.ERROR_CODE_UNSPECIFIED || it == ErrorCode.UNRECOGNIZED }
             ?: ErrorCode.ERROR_CODE_INTERNAL
         val safeOrigin = origin.takeUnless {
@@ -273,6 +284,7 @@ internal class AndroidHostInternalCoreClient(
         return AndroidDefinitiveHostInternalCoreException(
             code = safeCode,
             origin = safeOrigin,
+            reportedOrigin = origin,
             message = message.takeIf(String::isNotBlank) ?: "Host-internal Core operation failed",
             retryable = retryable,
             violations = fieldViolationsList,

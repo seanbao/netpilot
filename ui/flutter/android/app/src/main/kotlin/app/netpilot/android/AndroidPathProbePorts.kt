@@ -60,6 +60,8 @@ internal fun durablePathProbeRuntimeAccess(
 
 /** Android/Core adapters for the public OP202 Host operation. */
 internal object AndroidPathProbeRuntimeAuthority : PathProbeRuntimeAuthority {
+    override fun currentNetwork(): AndroidRoutingNetworkContext? = AndroidRoutingNetworkContextAuthority.snapshot()
+
     override fun access(): PathProbeRuntimeAccess {
         val authority = AndroidNetpilotPlatformStateProcessRuntime.acquiredOrNull()
             ?.repository
@@ -80,6 +82,7 @@ internal object AndroidPathProbeRuntimeAuthority : PathProbeRuntimeAuthority {
             source = decision.selection.source.toPathProbeSource(),
             matchKey = decision.matchKey,
             policy = decision.probePolicy,
+            networkContext = decision.networkContext,
             routePlan = decision.routePlan,
         )
     }

@@ -1,6 +1,5 @@
 # NetPilot 当前能力与发布审计
 
-> 源码核对日期：2026-12-07，基线 `8322ea72`。本文包含基于该版本的 Preview 文档和界面修订。
 > 发布阶段：**Preview / 预览发布**  
 > 结论：核心产品链已经形成，但测试、签名、兼容性和合规仍不足以支持正式发布或生产承诺。
 
@@ -27,17 +26,22 @@ NetPilot 已经具备从配置导入、策略选择、Android VPN 执行、运�
 
 ## 2. 发布状态
 
+本次 GitHub Release 计划只附一个经签名的 Android `arm64-v8a` 标准版 APK。
+Release 构建仍处于 Preview 阶段。Debug、androidTest、其他 ABI、完整内核变体及桌面安装包
+不随本次发布。发布前需核对 APK 身份、签名及[对应源码](../SOURCE.md)，
+并按[第三方发布门禁](third-party-release-gate.md)检查分发材料。
+
 | 维度 | 当前状态 | 结论 |
 | --- | --- | --- |
 | 产品主流程 | 已实现 | 导入、策略、连接、观察、诊断和恢复均有生产入口 |
 | 产品体验 | 主要实现形成，完整旅程待闭合 | 三任务导航、共享品牌、授权独立审阅、目标主次动作及日常能力已有代码；正在按中英文默认字号补齐全页面与真机辅助技术验收 |
 | Android 数据面 | 已实现，证据有限 | Mihomo + `VpnService` 是唯一生产路径；每个候选 APK 仍需验证真实流量（L4a）和完整用户流程（L4b） |
-| 桌面 Preview | Ubuntu Linux amd64 与 Windows x64 | 均有本地 HTTP/SOCKS5、系统代理和托盘。Ubuntu `.deb` 提供按用户授权的 TUN，Windows ZIP 提供便携代理、Program Files 安装支持提权 Wintun。安装与真实流量须在目标系统验收 |
+| 桌面 Preview | 本次仅提供 Ubuntu Linux amd64 与 Windows x64 源码 | 均有本地 HTTP/SOCKS5、系统代理和托盘。自行构建的 Ubuntu `.deb` 提供按用户授权的 TUN，Windows ZIP 提供便携代理，Program Files 安装支持提权 Wintun。安装与真实流量须在目标系统验收 |
 | 主机质量门 | 已建立 | Go、race、coverage、fuzz、Flutter、Android JVM、contract、lint 等可执行；不等于真机可用 |
 | 真机覆盖 | 部分 | 当前候选尚未完成完整同工件矩阵，也不能代表其他设备 |
 | 兼容性矩阵 | 不全面 | API/OEM/蜂窝/Doze/重启/升级/IPv6/Private DNS/QUIC 仍有大量空白 |
 | 长期稳定性 | 不全面 | 缺少正式候选上的长期资源、电量、热状态和异常恢复矩阵 |
-| Release | 阻塞 | 正式签名、升级、可重复构建和发布制品流程未闭合 |
+| 正式发布 | 阻塞 | 已有签名构建和校验入口，密钥治理、升级、可重复构建和发布制品流程未闭合 |
 | 合规 | 部分完成，发布仍阻塞 | GPL-3.0-only、已知 notices、SOURCE 和 Preview 隐私说明已建立；版权归属、完整 SBOM，以及适用于 GitHub Releases 的正式隐私与支持资料未闭合 |
 | Git provenance | 可用 | branch、commit 和 diff 可读取；每轮重新记录工作树状态，最终候选必须以 canonical source manifest 绑定全部未提交内容和工件 |
 
@@ -49,8 +53,9 @@ NetPilot 已经具备从配置导入、策略选择、Android VPN 执行、运�
 - 日常维护：配置绑定的持久规则草稿和修订核对。主规则与子规则共享 8,192 条用户规则，原生目录最多 9,216 项，其中最多 1,024 项来自编译。
 - 策略：版本化内置策略、自定义策略、固定/候选路径约束、统一 CanonicalPolicySpec。
 - 路由：NetworkContext、PathHealth、RoutePlanSnapshot、Mihomo post-match 选择和有界 TCP fallback。
+- 组默认节点：手选成员、选最快和恢复默认只调整策略组的默认出口。已授权范围经重新核验后仍可智能选路。固定出口另由固定路径规则约束。
 - Android：VPN 权限、前台服务、外部 TUN、底层网络绑定、快捷设置和持久恢复。VPN 应用名单控制哪些应用进入隧道，Android 10+ 的 `UID` / `PROCESS-NAME` 规则按可核实归属选择出口。Always-on VPN 和 Android 管理的断网保护仍需真机验收。
-- 诊断：资源状态、路径探测、连接观察、问题筛选、规则建议、导出和数据清理。
+- 诊断：线路图和近期连接列表支持按智能选线或需关注筛选。可从列表定位线路，从目标详情查看选路记录，主动检查由用户确认后发起。
 - 产品体验：单一品牌主题（含 Android 启动窗口）、NetPilot Launcher/Quick Settings 品牌图标、设置内语言入口、语义状态反馈、渐进式设置、应用内帮助、当前状态解释、Profile 保存影响确认和放大字体布局。
 - 安全边界：敏感输出保护、危险 owner 规则失败关闭、私有 YAML 外置、生产 APK 私有 fixture 禁入。
 
@@ -71,7 +76,7 @@ NetPilot 已经具备从配置导入、策略选择、Android VPN 执行、运�
 - `.gitignore` 覆盖本地证据、诊断、测试二进制、Flutter/Gradle 产物和签名材料；
 - CI 执行仓库卫生门禁。
 
-## 5. 发布前必须关闭
+## 5. 正式发布前必须关闭
 
 1. 为一个冻结 Release 候选建立 source/AAR/App/Test/fixture/设备完整身份。
 2. 在至少一组正式支持矩阵上完成同工件 L4a 数据面与 L4b 用户旅程。
@@ -83,4 +88,4 @@ NetPilot 已经具备从配置导入、策略选择、Android VPN 执行、运�
 证据层级见[验证契约](verification-contract.md)，功能明细见[产品能力](product-capabilities.md)。
 
 日常使用扩展按[验收合同](product-daily-use-implementation.md)验证，具体结果保留在同源 evidence 制品中。
-正式签名环境仍是独立门槛；源码审计日期不表示同日已经完成全部主机、设备或发布验证。
+每次分发须单独核对候选包的签名和同源证据。主机测试和其他 APK 的设备记录不能替代这一步。

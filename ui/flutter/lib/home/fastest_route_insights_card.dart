@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../activity/target_evidence_presentation.dart';
+import '../app/netpilot_theme.dart';
 import '../app_strings.dart';
 import '../bridge/target_evidence_models.dart';
 import '../design/experience_components.dart';
@@ -24,15 +25,16 @@ class FastestRouteInsightsCard extends StatefulWidget {
     this.trials = 0,
     this.peakDownloadBps,
     this.linkOnly = false,
+    this.activityEntry = false,
     this.onInspectTarget,
     this.onClearTargetMemory,
     this.onInspectionChanged,
-  });
+  }) : assert(!activityEntry || reroutes != null);
 
   final List<FastestRouteObservation> observations;
   final int? reroutes, peakDownloadBps;
   final int trials;
-  final bool linkOnly;
+  final bool linkOnly, activityEntry;
   final ValueChanged<TargetIdentityView>? onInspectTarget;
   final ClearTargetMemory? onClearTargetMemory;
   final ValueChanged<bool>? onInspectionChanged;
@@ -165,13 +167,11 @@ class _FastestRouteInsightsCardState extends State<FastestRouteInsightsCard> {
   }
 
   String _reason(FastestRouteObservationKind kind, bool zh) => switch (kind) {
-        FastestRouteObservationKind.tlsHello =>
-          zh ? '冷启动竞速' : 'Cold-start race',
-        FastestRouteObservationKind.learned => zh ? '速度学习' : 'Speed learning',
-        FastestRouteObservationKind.fallback =>
-          zh ? '首包回退' : 'First-packet fallback',
+        FastestRouteObservationKind.tlsHello => zh ? '握手竞速' : 'Cold-start race',
+        FastestRouteObservationKind.learned => zh ? '传输优选' : 'Transfer history',
+        FastestRouteObservationKind.fallback => zh ? '备用接管' : 'Backup path',
         FastestRouteObservationKind.authorized =>
-          zh ? '授权换线' : 'Granted reroute',
+          zh ? '按授权选线' : 'Approved route',
       };
 
   String _routeName(String? name, bool zh) {
@@ -195,7 +195,23 @@ class _FastestRouteInsightsCardState extends State<FastestRouteInsightsCard> {
           crossAxisAlignment: CrossAxisAlignment.start,
           spacing: 2,
           children: [
-            Text(targetEndpoint(win.target), style: style.labelLarge),
+            if (expanded)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 5),
+                child: Wrap(
+                    spacing: 10,
+                    runSpacing: 4,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      Text(targetEndpoint(win.target), style: style.titleSmall),
+                      if (win.at > 0 && win.at <= 8640000000000000)
+                        Text(formatUnixTimestampMinute(win.at ~/ 1000),
+                            style: style.bodySmall
+                                ?.copyWith(color: NetPilotTheme.graphMuted)),
+                    ]),
+              )
+            else
+              Text(targetEndpoint(win.target), style: style.titleSmall),
             if (expanded || win.original?.isNotEmpty == true)
               Wrap(
                   spacing: 8,
@@ -209,7 +225,9 @@ class _FastestRouteInsightsCardState extends State<FastestRouteInsightsCard> {
                         '${_routeName(win.original, zh)} → ${_routeName(chosen, zh)}',
                         style: style.labelLarge),
                   ]),
-            Text(_summary(win, text), style: style.bodySmall),
+            Text(_summary(win, text),
+                style:
+                    style.bodySmall?.copyWith(color: NetPilotTheme.graphMuted)),
             Wrap(spacing: 4, children: [
               if (inspect != null)
                 TextButton.icon(
@@ -232,7 +250,7 @@ class _FastestRouteInsightsCardState extends State<FastestRouteInsightsCard> {
                     icon: const Icon(Icons.restart_alt_rounded, size: 18),
                     label: Text(expanded
                         ? text('清除该目标记忆', 'Clear target memory')
-                        : text('重置测速', 'Reset memory')),
+                        : text('清除选路记忆', 'Reset memory')),
                   )
                 else if (expanded)
                   Text(_cleared[win.target]!.$2.message(zh)),
@@ -240,6 +258,29 @@ class _FastestRouteInsightsCardState extends State<FastestRouteInsightsCard> {
           ]),
     );
   }
+
+  Widget _history(BuildContext context, List<FastestRouteObservation> rows,
+          bool live) =>
+      LayoutBuilder(builder: (context, box) {
+        final columns = rows.length > 1 &&
+            box.maxWidth >= 620 * MediaQuery.textScalerOf(context).scale(1);
+        return Wrap(spacing: 12, runSpacing: 10, children: [
+          for (final row in rows)
+            Container(
+              width: columns ? (box.maxWidth - 12) / 2 : box.maxWidth,
+              padding: const EdgeInsets.fromLTRB(14, 6, 14, 4),
+              decoration: BoxDecoration(
+                color: live ? const Color(0xfff8f7ff) : const Color(0xfff6f9ff),
+                border: Border.all(
+                    color: live
+                        ? const Color(0xffe7e2ff)
+                        : NetPilotTheme.graphBorder),
+                borderRadius: BorderRadius.circular(16),
+              ),
+              child: _row(context, row, expanded: true),
+            ),
+        ]);
+      });
 
   Future<void> _showAll() async {
     if (_sheetOpen) return;
@@ -268,19 +309,21 @@ class _FastestRouteInsightsCardState extends State<FastestRouteInsightsCard> {
               }
               return SafeArea(
                   top: false,
-                  child: SizedBox(
-                    height: MediaQuery.sizeOf(context).height * .72,
+                  child: ConstrainedBox(
+                    constraints: BoxConstraints(
+                        maxHeight: MediaQuery.sizeOf(context).height * .78),
                     child: ListView(
+                        shrinkWrap: true,
                         padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
                         children: [
                           HomeNetworkInspectionHeader(
                             icon: Icons.insights_rounded,
-                            title: zh ? '本次优选战绩' : 'Routing wins this session',
-                            closeLabel: zh ? '关闭优选战绩' : 'Close routing wins',
+                            title: zh ? '选路记录' : 'Route history',
+                            closeLabel: zh ? '关闭选路记录' : 'Close route history',
                           ),
                           if (count != null)
                             Text(zh
-                                ? '本次已观测换线 $count 次'
+                                ? 'NetPilot 已为 $count 条连接改选线路${count > rows.length ? '，最近 ${rows.length} 条如下' : ''}'
                                 : 'Verified reroutes this session: $count'),
                           if (mounted && widget.trials > 0)
                             Text(zh
@@ -292,10 +335,8 @@ class _FastestRouteInsightsCardState extends State<FastestRouteInsightsCard> {
                                 : 'Peak measured download: ${formatThroughputBps(peak)}'),
                           if (rows.isEmpty)
                             Text(zh ? '暂无已验证记录' : 'No verified observations'),
-                          for (final row in rows) ...[
-                            const Divider(),
-                            _row(context, row, expanded: true),
-                          ],
+                          const SizedBox(height: 12),
+                          _history(context, rows, count != null),
                         ]),
                   ));
             }),
@@ -316,24 +357,99 @@ class _FastestRouteInsightsCardState extends State<FastestRouteInsightsCard> {
     final link = TextButton(
       key: const Key('routing-wins-view-all'),
       onPressed: _showAll,
-      child:
-          Text(zh ? '查看全部 $count 条优选战绩 ›' : 'View all $count routing wins ›'),
+      child: Text(zh ? '查看全部 $count 条记录 ›' : 'View all $count decisions ›'),
     );
+    if (widget.activityEntry) {
+      final reroutes = widget.reroutes!;
+      return Material(
+        color: NetPilotTheme.selectedRouteSurface,
+        borderRadius: BorderRadius.circular(16),
+        child: InkWell(
+          key: const Key('activity-session-routes'),
+          borderRadius: BorderRadius.circular(16),
+          onTap: _showAll,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 13),
+            child: Row(children: [
+              const Icon(Icons.auto_awesome_rounded,
+                  size: 18, color: NetPilotTheme.selectedRoute),
+              const SizedBox(width: 9),
+              Expanded(
+                  child: Text(
+                      zh
+                          ? 'NetPilot 已为 $reroutes 条连接选线'
+                          : reroutes == 1
+                              ? '1 smart route this session'
+                              : '$reroutes smart routes this session',
+                      style: Theme.of(context).textTheme.labelLarge?.copyWith(
+                          fontWeight: FontWeight.w600,
+                          color: NetPilotTheme.selectedRoute))),
+              const Icon(Icons.chevron_right_rounded,
+                  size: 20, color: NetPilotTheme.selectedRoute),
+            ]),
+          ),
+        ),
+      );
+    }
     if (widget.linkOnly) return link;
+    // Live decisions and the target cache have different provenance. The
+    // latter can include successful races even without any actual reroute.
+    final live = widget.reroutes != null;
+    final title = live
+        ? (zh ? '本次选路记录' : 'Session route decisions')
+        : (zh ? '近期选路结果' : 'Recent route decisions');
+    final showLink = count > 2 || (widget.reroutes ?? 0) > 0;
+    final heading = Semantics(
+      header: true,
+      child: Row(children: [
+        Icon(live ? Icons.alt_route_rounded : Icons.insights_rounded,
+            color: NetPilotTheme.brand, size: 18),
+        const SizedBox(width: 8),
+        Expanded(
+            child: Text(title, style: Theme.of(context).textTheme.titleSmall)),
+      ]),
+    );
     return ExperienceSection(
       tone: ExperienceTone.action,
-      padding: const EdgeInsets.fromLTRB(12, 8, 12, 6),
-      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        Semantics(
-            header: true,
-            child: Text(zh ? '极速选路洞察' : 'Fastest-route insights',
-                style: Theme.of(context).textTheme.titleSmall)),
-        for (final (index, win) in visible.take(2).indexed) ...[
-          if (index > 0) const Divider(height: 10),
-          _row(context, win),
-        ],
-        if (count > 2 || (widget.reroutes ?? 0) > 0) link,
-      ]),
+      padding: const EdgeInsets.fromLTRB(14, 10, 14, 8),
+      child: LayoutBuilder(builder: (context, box) {
+        final scale = MediaQuery.textScalerOf(context).scale(14) / 14;
+        final width = box.maxWidth / (scale > 1 ? scale : 1);
+        final inlineLink = showLink && width >= (zh ? 400 : 520);
+        final columns = count > 1 && width >= (zh ? 620 : 680);
+        return Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            if (inlineLink)
+              Row(children: [Expanded(child: heading), link])
+            else
+              heading,
+            if (columns)
+              Table(
+                border: const TableBorder(
+                    verticalInside:
+                        BorderSide(color: NetPilotTheme.graphBorder)),
+                children: [
+                  TableRow(children: [
+                    Padding(
+                        padding: const EdgeInsets.only(right: 16),
+                        child: _row(context, visible.first)),
+                    Padding(
+                        padding: const EdgeInsets.only(left: 16),
+                        child: _row(context, visible[1])),
+                  ]),
+                ],
+              )
+            else
+              for (final (index, win) in visible.take(2).indexed) ...[
+                if (index > 0) const Divider(height: 10),
+                _row(context, win),
+              ],
+            if (showLink && !inlineLink) link,
+          ],
+        );
+      }),
     );
   }
 
@@ -356,16 +472,17 @@ class _FastestRouteInsightsCardState extends State<FastestRouteInsightsCard> {
     if (win.kind == FastestRouteObservationKind.tlsHello &&
         tlsElapsedUs != null) {
       final elapsed = (tlsElapsedUs / 1000).toStringAsFixed(2);
-      return text('TLS ClientHello 竞速由 $route 胜出，$elapsed ms 收到 ServerHello。',
+      return text('$route 最先收到 TLS 握手响应，用时 $elapsed ms。',
           '$route won the TLS ClientHello race. ServerHello arrived in $elapsed ms.');
     }
     if (win.kind == FastestRouteObservationKind.authorized) {
-      return text('此连接按授权改走 $route。',
+      return text('根据已授权的规则，改用$route。',
           'This connection used the approved route $route.');
     }
     final bytes = win.downloadBytesPerSec;
     final reason = win.kind == FastestRouteObservationKind.fallback
-        ? text('首包回退后选用 $route。', 'First-packet fallback used $route.')
+        ? text('首选线路未能连通，改用$route。',
+            'The first path could not connect. Switched to $route.')
         : text('根据下载记录选用 $route。', 'Download measurements favored $route.');
     if (bytes == null) return reason;
     final rate = formatThroughputBps(bytes * 8);

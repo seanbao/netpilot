@@ -45,6 +45,8 @@ class RuntimeObservationsPanel extends StatefulWidget {
     required this.onReviewAndAddRule,
     required this.onReviewAndEditRule,
     required this.onClearCacheEntry,
+    this.onBackToOverview,
+    this.reviewFailures,
   });
 
   final RuntimeConfigView config;
@@ -53,6 +55,8 @@ class RuntimeObservationsPanel extends StatefulWidget {
   final PathProbeResultView? pathProbeResult;
   final DateTime? refreshedAt;
   final bool refreshInProgress;
+  final VoidCallback? onBackToOverview;
+  final Listenable? reviewFailures;
   final VoidCallback onRefresh;
   final VoidCallback onClear;
   final ValueChanged<RuleOverlayDraft> onReviewAndAddRule;
@@ -67,6 +71,51 @@ class RuntimeObservationsPanel extends StatefulWidget {
 class _RuntimeObservationsPanelState extends State<RuntimeObservationsPanel>
     with AutomaticKeepAliveClientMixin<RuntimeObservationsPanel> {
   final _filterController = TextEditingController();
+  final _filterAnchor = GlobalKey();
+
+  @override
+  void initState() {
+    super.initState();
+    widget.reviewFailures?.addListener(_showFailures);
+  }
+
+  void _showFailures() => _applyQuery('', mode: 'suspect');
+
+  void _applyQuery(String query, {String mode = 'all'}) {
+    FocusManager.instance.primaryFocus?.unfocus();
+    _filterController.text = query;
+    setState(() {
+      _filterText = query;
+      _filterMode = mode;
+      _visibleItemLimit = defaultRuntimeObservationPanelLimit;
+    });
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final target = _filterAnchor.currentContext;
+      if (target == null) return;
+      Scrollable.ensureVisible(target,
+          alignment: .1,
+          duration: MediaQuery.disableAnimationsOf(target)
+              ? Duration.zero
+              : const Duration(milliseconds: 240),
+          curve: Curves.easeOutCubic);
+    });
+  }
+
+  @override
+  void didUpdateWidget(RuntimeObservationsPanel oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.reviewFailures != oldWidget.reviewFailures) {
+      oldWidget.reviewFailures?.removeListener(_showFailures);
+      widget.reviewFailures?.addListener(_showFailures);
+    }
+    if (widget.config.profileId != oldWidget.config.profileId) {
+      _filterController.clear();
+      _filterText = '';
+      _filterMode = 'all';
+      _visibleItemLimit = defaultRuntimeObservationPanelLimit;
+    }
+  }
+
   void _selectFilter(String mode) {
     FocusManager.instance.primaryFocus?.unfocus();
     setState(() {
@@ -88,6 +137,7 @@ class _RuntimeObservationsPanelState extends State<RuntimeObservationsPanel>
 
   @override
   void dispose() {
+    widget.reviewFailures?.removeListener(_showFailures);
     _filterController.dispose();
     super.dispose();
   }
@@ -106,6 +156,25 @@ class _RuntimeObservationsPanelState extends State<RuntimeObservationsPanel>
     final problemDomains = panelData.problemDomains;
     final insight = panelData.insight;
     final hasRuntimeData = panelData.hasRuntimeData;
+    final partial = observations.length != panelData.matchingObservationCount ||
+        samples.length != panelData.matchingMetricSampleCount;
+    final colors = Theme.of(context).colorScheme;
+    Widget filterChip(String mode, String title) => ChoiceChip(
+          selected: _filterMode == mode,
+          showCheckmark: false,
+          label: Text(title),
+          side: BorderSide.none,
+          shape: const StadiumBorder(),
+          backgroundColor: colors.surfaceContainerLow,
+          selectedColor: colors.onSurface,
+          labelStyle: Theme.of(context).textTheme.labelMedium?.copyWith(
+                color: _filterMode == mode
+                    ? colors.surface
+                    : colors.onSurfaceVariant,
+                fontWeight: FontWeight.w700,
+              ),
+          onSelected: (_) => _selectFilter(mode),
+        );
     final filterResultsSemanticsIdentifier =
         _runtimeFilterResultsSemanticsIdentity(
       filterMode: _filterMode,
@@ -121,31 +190,69 @@ class _RuntimeObservationsPanelState extends State<RuntimeObservationsPanel>
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Row(
+              OverflowBar(
+                alignment: MainAxisAlignment.spaceBetween,
+                overflowAlignment: OverflowBarAlignment.start,
+                spacing: 6,
                 children: [
-                  Expanded(
-                    child: ExperienceSectionHeading(t.runtimeConnections,
-                        compact: true),
-                  ),
-                  Semantics(
-                    identifier: runtimeObservationsRefreshSemanticsIdentifier,
-                    child: IconButton(
-                      tooltip: t.refreshRuntimeData,
-                      onPressed:
-                          widget.refreshInProgress ? null : widget.onRefresh,
-                      icon: widget.refreshInProgress
-                          ? const SizedBox.square(
-                              dimension: 18,
-                              child: CircularProgressIndicator(strokeWidth: 2),
-                            )
-                          : const Icon(Icons.refresh_outlined),
+                  Row(mainAxisSize: MainAxisSize.min, children: [
+                    const ExperienceIconTile(Icons.manage_search_rounded,
+                        tone: ExperienceTone.action, size: 30),
+                    const SizedBox(width: 8),
+                    Flexible(
+                        child: Semantics(
+                            header: true,
+                            child: Text(t.runtimeConnections,
+                                style:
+                                    Theme.of(context).textTheme.titleMedium))),
+                  ]),
+                  Wrap(children: [
+                    if (widget.onBackToOverview != null)
+                      Tooltip(
+                          message: t.isZh
+                              ? '返回诊断总览'
+                              : 'Back to diagnostics overview',
+                          child: TextButton.icon(
+                            key: const ValueKey(
+                                'diagnostics-connections-overview'),
+                            icon: const Icon(Icons.vertical_align_top_rounded,
+                                size: 18),
+                            onPressed: widget.onBackToOverview,
+                            label: Text(t.isZh ? '总览' : 'Overview'),
+                          )),
+                    Semantics(
+                      identifier: runtimeObservationsRefreshSemanticsIdentifier,
+                      child: Tooltip(
+                          message: t.refreshRuntimeData,
+                          child: TextButton.icon(
+                            onPressed: widget.refreshInProgress
+                                ? null
+                                : () {
+                                    FocusManager.instance.primaryFocus
+                                        ?.unfocus();
+                                    widget.onRefresh();
+                                  },
+                            icon: widget.refreshInProgress
+                                ? const SizedBox.square(
+                                    dimension: 18,
+                                    child: CircularProgressIndicator(
+                                        strokeWidth: 2))
+                                : const Icon(Icons.refresh_rounded, size: 18),
+                            label: Text(t.isZh ? '刷新' : 'Refresh'),
+                          )),
                     ),
-                  ),
-                  IconButton(
-                    tooltip: t.clearRuntimeDiagnostics,
-                    onPressed: widget.refreshInProgress ? null : widget.onClear,
-                    icon: const Icon(Icons.delete_sweep_outlined),
-                  ),
+                    Tooltip(
+                        message: t.clearRuntimeDiagnostics,
+                        child: TextButton.icon(
+                          style: TextButton.styleFrom(
+                              foregroundColor: colors.onSurfaceVariant),
+                          onPressed:
+                              widget.refreshInProgress ? null : widget.onClear,
+                          icon:
+                              const Icon(Icons.delete_sweep_outlined, size: 18),
+                          label: Text(t.isZh ? '清除' : 'Clear'),
+                        )),
+                  ]),
                 ],
               ),
               Text(
@@ -159,49 +266,63 @@ class _RuntimeObservationsPanelState extends State<RuntimeObservationsPanel>
                 style: Theme.of(context).textTheme.bodySmall,
               ),
               if (widget.evidenceScope case final scope?) ...[
-                const SizedBox(height: 4),
-                Text(
-                  t.runtimeEvidenceLoadedCoverage(
-                    scope.config.observations.length,
-                    scope.sourceObservationReturnedCount,
-                    scope.sourceObservationTotalCount,
-                    scope.config.metricSamples.length,
-                    scope.sourceMetricSampleReturnedCount,
-                    scope.sourceMetricSampleTotalCount,
-                    exactObservations: scope
-                        .observationCoverage.exactOwnerRetainedWindowComplete,
-                    exactMetricSamples: scope
-                        .metricSampleCoverage.exactOwnerRetainedWindowComplete,
-                  ),
-                  style: Theme.of(context).textTheme.bodySmall,
-                ),
-                if (scope.hasIndependentCoreSnapshots) ...[
-                  const SizedBox(height: 4),
+                if (scope.sourceObservationsTruncated ||
+                    scope.sourceMetricSamplesTruncated ||
+                    scope.hasUnscopedRecords ||
+                    scope.hasIndependentCoreSnapshots) ...[
+                  const SizedBox(height: 6),
                   Text(
-                    t.isZh
-                        ? '连接记录和测试样本已分别读取，但与配置不是同一快照；综合网络状态暂时未知。'
-                        : 'Connections and test samples were read independently from the configuration. Combined network health is currently unknown.',
-                    style: Theme.of(context).textTheme.bodySmall,
-                  ),
+                      scope.hasIndependentCoreSnapshots
+                          ? (t.isZh
+                              ? '记录来自不同时间，暂时无法判断整体网络状态。'
+                              : 'Records come from different times. Overall health is unknown.')
+                          : (t.isZh
+                              ? '部分记录未纳入，结果只包含本次连接。'
+                              : 'Only matching records for this session are shown.'),
+                      style: Theme.of(context)
+                          .textTheme
+                          .bodySmall
+                          ?.copyWith(color: NetPilotTheme.caution)),
                 ],
-                if (!scope.hasCurrentTunnelOwner ||
-                    scope.hasUnscopedRecords) ...[
-                  const SizedBox(height: 4),
-                  Text(
-                    t.runtimeEvidenceExcluded(
-                      scope.excludedObservationCount,
-                      scope.excludedMetricSampleCount,
-                      hasCurrentOwner: scope.hasCurrentTunnelOwner,
-                    ),
-                    style: Theme.of(context).textTheme.bodySmall,
-                  ),
-                ],
-                if (scope.sourceTrafficSummary.total > 0) ...[
-                  const SizedBox(height: 4),
-                  ExpansionTile(
-                    tilePadding: EdgeInsets.zero,
-                    title: Text(t.diagnosticProtocolDetails),
-                    children: [
+                ExpansionTile(
+                  key:
+                      PageStorageKey(('diagnostic-coverage', config.profileId)),
+                  title: Text(
+                      scope.sourceTrafficSummary.total > 0
+                          ? t.diagnosticProtocolDetails
+                          : (t.isZh ? '记录范围' : 'Record coverage'),
+                      style: Theme.of(context)
+                          .textTheme
+                          .labelLarge
+                          ?.copyWith(color: colors.onSurfaceVariant)),
+                  tilePadding: EdgeInsets.zero,
+                  collapsedShape: const Border(),
+                  shape: const Border(),
+                  expandedCrossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    _coverageSummary(context, scope),
+                    if (scope.hasIndependentCoreSnapshots) ...[
+                      const SizedBox(height: 4),
+                      Text(
+                        t.isZh
+                            ? '连接记录和测试样本已分别读取，但与配置不是同一快照；综合网络状态暂时未知。'
+                            : 'Connections and test samples were read independently from the configuration. Combined network health is currently unknown.',
+                        style: Theme.of(context).textTheme.bodySmall,
+                      ),
+                    ],
+                    if (!scope.hasCurrentTunnelOwner ||
+                        scope.hasUnscopedRecords) ...[
+                      const SizedBox(height: 4),
+                      Text(
+                        t.runtimeEvidenceExcluded(
+                          scope.excludedObservationCount,
+                          scope.excludedMetricSampleCount,
+                          hasCurrentOwner: scope.hasCurrentTunnelOwner,
+                        ),
+                        style: Theme.of(context).textTheme.bodySmall,
+                      ),
+                    ],
+                    if (scope.sourceTrafficSummary.total > 0)
                       Text(
                         t.runtimeReturnedTrafficSummary(
                           classified: scope.sourceTrafficSummary.total,
@@ -221,23 +342,29 @@ class _RuntimeObservationsPanelState extends State<RuntimeObservationsPanel>
                               scope.sourceTrafficSummary.unknownTransport,
                         ),
                         style: Theme.of(context).textTheme.bodySmall,
-                      )
-                    ],
-                  ),
-                ],
+                      ),
+                  ],
+                ),
               ],
               const SizedBox(height: 12),
               Semantics(
+                key: _filterAnchor,
                 identifier: runtimeObservationsFilterSemanticsIdentifier,
                 textField: true,
                 value: _filterText,
                 onSetText: _setFilterTextFromSemantics,
                 child: TextField(
                   controller: _filterController,
+                  keyboardType: TextInputType.url,
+                  textInputAction: TextInputAction.search,
+                  autocorrect: false,
+                  enableSuggestions: false,
+                  enableIMEPersonalizedLearning: false,
+                  onSubmitted: (_) =>
+                      FocusManager.instance.primaryFocus?.unfocus(),
                   decoration: InputDecoration(
                     labelText: t.runtimeDataFilter,
-                    helperText: t.runtimeDataFilterHint,
-                    helperMaxLines: 2,
+                    hintText: t.isZh ? '域名或出口' : 'Host or exit',
                     prefixIcon: const Icon(Icons.search_outlined),
                     suffixIcon: _filterText.isEmpty
                         ? null
@@ -276,31 +403,12 @@ class _RuntimeObservationsPanelState extends State<RuntimeObservationsPanel>
                         spacing: 8,
                         runSpacing: 8,
                         children: [
-                          ChoiceChip(
-                            selected: _filterMode == 'all',
-                            label: Text(t.runtimeFilterAll),
-                            onSelected: (_) => _selectFilter('all'),
-                          ),
-                          ChoiceChip(
-                            selected: _filterMode == 'suspect',
-                            label: Text(t.runtimeFilterSuspect),
-                            onSelected: (_) => _selectFilter('suspect'),
-                          ),
-                          ChoiceChip(
-                            selected: _filterMode == 'active',
-                            label: Text(t.runtimeFilterActive),
-                            onSelected: (_) => _selectFilter('active'),
-                          ),
-                          ChoiceChip(
-                            selected: _filterMode == 'observations',
-                            label: Text(t.runtimeFilterObservations),
-                            onSelected: (_) => _selectFilter('observations'),
-                          ),
-                          ChoiceChip(
-                            selected: _filterMode == 'samples',
-                            label: Text(t.runtimeFilterSamples),
-                            onSelected: (_) => _selectFilter('samples'),
-                          ),
+                          filterChip('all', t.runtimeFilterAll),
+                          filterChip('suspect', t.runtimeFilterSuspect),
+                          filterChip('active', t.runtimeFilterActive),
+                          filterChip(
+                              'observations', t.runtimeFilterObservations),
+                          filterChip('samples', t.runtimeFilterSamples),
                         ],
                       ),
                     ],
@@ -318,27 +426,26 @@ class _RuntimeObservationsPanelState extends State<RuntimeObservationsPanel>
                         panelData.matchingMetricSampleCount,
                       ),
                       child: hasRuntimeData
-                          ? Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  t.runtimeFilterResult(
-                                      observations.length, samples.length),
-                                  style: Theme.of(context).textTheme.bodySmall,
-                                ),
-                                const SizedBox(height: 2),
-                                Text(
-                                  t.runtimeFilterCoverage(
-                                    observations.length,
-                                    panelData.matchingObservationCount,
-                                    samples.length,
-                                    panelData.matchingMetricSampleCount,
-                                  ),
-                                  style: Theme.of(context).textTheme.bodySmall,
-                                ),
-                              ],
-                            )
-                          : Text(t.noRuntimeObservations),
+                          ? Text(
+                              partial
+                                  ? t.runtimeFilterCoverage(
+                                      observations.length,
+                                      panelData.matchingObservationCount,
+                                      samples.length,
+                                      panelData.matchingMetricSampleCount)
+                                  : t.runtimeFilterResult(
+                                      panelData.matchingObservationCount,
+                                      panelData.matchingMetricSampleCount),
+                              style: Theme.of(context)
+                                  .textTheme
+                                  .bodySmall
+                                  ?.copyWith(color: colors.onSurfaceVariant))
+                          : Text(widget.evidenceScope?.hasCurrentTunnelOwner ==
+                                  true
+                              ? (t.isZh
+                                  ? '本次连接暂无记录。打开目标应用后刷新。'
+                                  : 'No records yet. Open the app you want to check, then refresh.')
+                              : t.noRuntimeObservations),
                     ),
                     if (insight != null) ...[
                       const SizedBox(height: 8),
@@ -356,6 +463,14 @@ class _RuntimeObservationsPanelState extends State<RuntimeObservationsPanel>
                         (insight == null || insight.caches.isEmpty)) ...[
                       const SizedBox(height: 12),
                       Text(t.noFilteredRuntimeData),
+                      if (_filterText.isNotEmpty || _filterMode != 'all')
+                        TextButton.icon(
+                          key: const ValueKey('diagnostics-reset-filter'),
+                          onPressed: () => _applyQuery(''),
+                          icon: const Icon(Icons.filter_alt_off_outlined,
+                              size: 17),
+                          label: Text(t.isZh ? '显示全部' : 'Show all'),
+                        ),
                     ],
                     if (panelData.suspectObservations.isNotEmpty) ...[
                       const SizedBox(height: 12),
@@ -376,10 +491,11 @@ class _RuntimeObservationsPanelState extends State<RuntimeObservationsPanel>
                     ],
                     if (panelData.normalObservations.isNotEmpty) ...[
                       const SizedBox(height: 12),
-                      Text(
-                        t.runtimeConnections,
-                        style: Theme.of(context).textTheme.titleSmall,
-                      ),
+                      if (panelData.suspectObservations.isNotEmpty)
+                        Text(
+                          t.isZh ? '其他连接' : 'Other connections',
+                          style: Theme.of(context).textTheme.titleSmall,
+                        ),
                       const SizedBox(height: 4),
                       for (final observation in panelData.normalObservations)
                         _RuntimeObservationTile(
@@ -426,51 +542,63 @@ class _RuntimeObservationsPanelState extends State<RuntimeObservationsPanel>
                 ),
               ),
               const SizedBox(height: 12),
-              Wrap(
-                spacing: 8,
-                runSpacing: 8,
+              ExpansionTile(
+                key: PageStorageKey(('diagnostic-metrics', config.profileId)),
+                title: Text(
+                    t.isZh ? '采样与选路设置' : 'Collection and routing settings',
+                    style: Theme.of(context).textTheme.labelLarge),
+                tilePadding: EdgeInsets.zero,
+                collapsedShape: const Border(),
+                shape: const Border(),
                 children: [
-                  Metric(
-                    label: t.runtimeLearning,
-                    value:
-                        config.runtimePolicy.enabled ? t.enabled : t.disabled,
-                  ),
-                  Metric(
-                    label: t.runtimeLogLevel,
-                    wrapValue: true,
-                    value:
-                        t.runtimeLogLevelLabel(config.runtimePolicy.logLevel),
-                  ),
-                  Metric(
-                    label: t.decisionCache,
-                    value: '${config.decisionCache.length}',
-                  ),
-                  Metric(
-                    label: t.runtimeConnections,
-                    value: '${config.observations.length}',
-                  ),
-                  Metric(
-                    label: t.activeConnections,
-                    value: '${panelData.activeObservationCount}',
-                  ),
-                  Metric(
-                    label: t.suspectConnections,
-                    value: '${panelData.suspectObservationCount}',
-                  ),
-                  Metric(
-                    label: t.recentSamples,
-                    value: '${config.metricSamples.length}',
-                  ),
-                  Metric(
-                    label: t.suspectThreshold,
-                    value: t.suspectThresholdLabel(
-                      config.runtimePolicy.suspectThreshold,
-                    ),
-                  ),
-                  Metric(
-                    label: t.probeTimeout,
-                    value: t
-                        .probeTimeoutLabel(config.runtimePolicy.probeTimeoutMs),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      Metric(
+                        label: t.runtimeLearning,
+                        value: config.runtimePolicy.enabled
+                            ? t.enabled
+                            : t.disabled,
+                      ),
+                      Metric(
+                        label: t.runtimeLogLevel,
+                        wrapValue: true,
+                        value: t.runtimeLogLevelLabel(
+                            config.runtimePolicy.logLevel),
+                      ),
+                      Metric(
+                        label: t.decisionCache,
+                        value: '${config.decisionCache.length}',
+                      ),
+                      Metric(
+                        label: t.runtimeConnections,
+                        value: '${config.observations.length}',
+                      ),
+                      Metric(
+                        label: t.activeConnections,
+                        value: '${panelData.activeObservationCount}',
+                      ),
+                      Metric(
+                        label: t.suspectConnections,
+                        value: '${panelData.suspectObservationCount}',
+                      ),
+                      Metric(
+                        label: t.recentSamples,
+                        value: '${config.metricSamples.length}',
+                      ),
+                      Metric(
+                        label: t.suspectThreshold,
+                        value: t.suspectThresholdLabel(
+                          config.runtimePolicy.suspectThreshold,
+                        ),
+                      ),
+                      Metric(
+                        label: t.probeTimeout,
+                        value: t.probeTimeoutLabel(
+                            config.runtimePolicy.probeTimeoutMs),
+                      ),
+                    ],
                   ),
                 ],
               ),
@@ -500,15 +628,7 @@ class _RuntimeObservationsPanelState extends State<RuntimeObservationsPanel>
                           summary.failedSampleCount,
                           summary.activeCount,
                         )),
-                        onPressed: () {
-                          _filterController.text = summary.host;
-                          setState(() {
-                            _filterText = summary.host;
-                            _filterMode = 'all';
-                            _visibleItemLimit =
-                                defaultRuntimeObservationPanelLimit;
-                          });
-                        },
+                        onPressed: () => _applyQuery(summary.host),
                       ),
                   ],
                 ),
@@ -519,6 +639,27 @@ class _RuntimeObservationsPanelState extends State<RuntimeObservationsPanel>
       ),
     );
   }
+
+  Widget _coverageSummary(BuildContext context, RuntimeSessionScope scope) =>
+      Padding(
+          padding: const EdgeInsets.only(bottom: 6),
+          child: Semantics(
+              container: true,
+              child: Text(
+                context.t.runtimeEvidenceLoadedCoverage(
+                  scope.config.observations.length,
+                  scope.sourceObservationReturnedCount,
+                  scope.sourceObservationTotalCount,
+                  scope.config.metricSamples.length,
+                  scope.sourceMetricSampleReturnedCount,
+                  scope.sourceMetricSampleTotalCount,
+                  exactObservations: scope
+                      .observationCoverage.exactOwnerRetainedWindowComplete,
+                  exactMetricSamples: scope
+                      .metricSampleCoverage.exactOwnerRetainedWindowComplete,
+                ),
+                style: Theme.of(context).textTheme.bodySmall,
+              )));
 
   RuntimeObservationPanelModel _panelData(RuntimeConfigView config) {
     if (identical(_cachedPanelConfig, config) &&
@@ -613,7 +754,10 @@ class _DomainTroubleshootInsightPanel extends StatelessWidget {
               const SizedBox(width: 8),
               Expanded(
                 child: Text(
-                  t.domainInsightTitle,
+                  insight.severity == DomainTroubleshootSeverity.neutral ||
+                          insight.severity == DomainTroubleshootSeverity.success
+                      ? t.domainActivityTitle
+                      : t.domainInsightTitle,
                   style: Theme.of(context).textTheme.titleSmall,
                 ),
               ),
@@ -803,17 +947,20 @@ class _RuntimeObservationTileState extends State<_RuntimeObservationTile> {
         '${t.trafficAssessment}: '
             '${t.runtimeUploadOnlyAssessment(
           active: observation.active,
-          suspect: observation.suspect,
+          suspect: observation.actionableFailure,
           network: observation.network,
         )}',
-      if (observation.reason.isNotEmpty)
+      if (observation.recoveredReply)
+        t.runtimeReplyObserved
+      else if (observation.reason.isNotEmpty && !observation.noReplySignal)
         '${t.reason}: ${t.runtimeFailureReason(observation.reason)}',
       if (observation.lastEventAt > 0)
         '${t.observedAt}: ${formatUnixTimestampMinute(observation.lastEventAt)}',
     ];
     final stateAndProtocol = [
       t.runtimeConnectionState(observation.state),
-      t.runtimeTransportProtocol(observation.network),
+      if (observation.network.isNotEmpty)
+        t.runtimeTransportProtocol(observation.network),
     ].join(' · ');
     final upload = formatByteCount(observation.uploadBytes);
     final download = formatByteCount(observation.downloadBytes);
@@ -839,7 +986,7 @@ class _RuntimeObservationTileState extends State<_RuntimeObservationTile> {
           label: [
             title,
             summarySemantics,
-            if (observation.suspect) t.suspectConnections,
+            if (observation.actionableFailure) t.suspectConnections,
           ].join('\n'),
           onTap: _toggle,
           onTapHint: _expanded
@@ -852,12 +999,14 @@ class _RuntimeObservationTileState extends State<_RuntimeObservationTile> {
               minTileHeight: NetPilotLayout.minimumTouchTarget,
               onTap: _toggle,
               leading: Icon(
-                observation.suspect
+                observation.actionableFailure
                     ? Icons.warning_amber_outlined
                     : observation.active
                         ? Icons.radio_button_checked
-                        : Icons.check_circle_outline,
-                color: observation.suspect
+                        : observation.downloadBytes == 0
+                            ? Icons.info_outline
+                            : Icons.check_circle_outline,
+                color: observation.actionableFailure
                     ? Theme.of(context).colorScheme.error
                     : Theme.of(context).colorScheme.onSurfaceVariant,
               ),
@@ -983,7 +1132,11 @@ class _MetricSampleTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final t = context.t;
-    final status = sample.success ? t.succeeded : t.failed;
+    final status = sample.inconclusive
+        ? t.diagnosticUnknown
+        : sample.confirmedSuccess
+            ? t.succeeded
+            : t.failed;
     final details = <String>[
       sample.path.label,
       status,
@@ -1000,7 +1153,11 @@ class _MetricSampleTile extends StatelessWidget {
     return ListTile(
       contentPadding: EdgeInsets.zero,
       leading: Icon(
-        sample.success ? Icons.check_circle_outline : Icons.error_outline,
+        sample.inconclusive
+            ? Icons.info_outline
+            : sample.confirmedSuccess
+                ? Icons.check_circle_outline
+                : Icons.error_outline,
       ),
       title: Text(matchTitle(context, sample.matchKind, sample.matchValue)),
       subtitle: Text(details.join(' · ')),
@@ -1058,6 +1215,11 @@ String _domainInsightReason(
   }
   if (insight.successSampleCount > 0 || insight.pathProbeOkCount > 0) {
     return t.domainInsightReachableElsewhere;
+  }
+  if (insight.observations
+          .any((row) => row.uploadBytes > 0 && row.downloadBytes == 0) ||
+      insight.samples.any((sample) => sample.inconclusive)) {
+    return t.diagnosticRuntimeInconclusive;
   }
   return t.domainInsightNoClearFailure;
 }
@@ -1203,7 +1365,7 @@ String _ruleExplanationRollbackLabel(
 
 MetricSampleView? _firstFailedSample(List<MetricSampleView> samples) {
   for (final sample in samples) {
-    if (!sample.success || sample.failureReason.isNotEmpty) {
+    if (sample.actionableFailure) {
       return sample;
     }
   }

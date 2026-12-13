@@ -239,6 +239,7 @@ class AndroidActivityRequestFrameworkTest {
         val interrupted = notificationPermissionDecision(emptyArray(), intArrayOf())
         val cancelled = applied(activity.onRequestPermissionsResult(requestCode, interrupted))
         assertEquals(AndroidActivityRequestState.Cancelled, cancelled.state)
+        assertFalse(framework.notificationPromptAnswered())
         assertEquals(
             AndroidActivityRequestTerminalOutcome.Cancelled("permission_request_interrupted"),
             found(fixture.owner.broker.query(first.ref)).terminalOutcome,
@@ -267,51 +268,78 @@ class AndroidActivityRequestFrameworkTest {
     }
 
     @Test
-    fun `permission denial distinguishes rationale from permanent denial at one fixed request code`() {
+    fun `notification denial only prompts once and subsequent starts follow live settings`() {
         val fixture = fixture()
         val framework = FakeFrameworkPort()
         val activity = fixture.owner.attachActivity(framework)
-        assertEquals(
-            AndroidActivityRequestCallbackRejection.NoMatchingRequest,
-            rejected(activity.onResume()),
+        activity.onResume()
+        val requestCode = AndroidActivityRequestFrameworkLauncher.NOTIFICATION_PERMISSION_REQUEST_CODE
+        fun begin(index: Int) = accepted(
+            fixture.owner.broker.begin(intent(AndroidActivityRequestPayload.EnsureNotificationPermission, index)),
         )
 
-        fixture.owner.broker.begin(
-            intent(AndroidActivityRequestPayload.EnsureNotificationPermission, index = 1),
-        )
+        assertEquals(AndroidActivityRequestState.Pending, begin(1).state)
         assertEquals(
             AndroidActivityRequestCallbackRejection.NoMatchingRequest,
             rejected(activity.onRequestPermissionsResult(requestCode = 9_999, granted = false)),
         )
+        assertFalse(framework.notificationPromptAnswered())
         framework.showNotificationPermissionRationale = true
-        val denied = applied(
-            activity.onRequestPermissionsResult(
-                requestCode = AndroidActivityRequestFrameworkLauncher.NOTIFICATION_PERMISSION_REQUEST_CODE,
-                granted = false,
-            ),
-        ).permissionStatus()
+        val denied = applied(activity.onRequestPermissionsResult(requestCode, granted = false)).permissionStatus()
+        assertEquals(AndroidNotificationPermissionActivityResult(false, true, true), denied)
+        assertTrue(framework.notificationPromptAnswered())
 
         framework.showNotificationPermissionRationale = false
-        fixture.owner.broker.begin(
-            intent(AndroidActivityRequestPayload.EnsureNotificationPermission, index = 2),
-        )
-        val permanentlyDenied = applied(
-            activity.onRequestPermissionsResult(
-                requestCode = AndroidActivityRequestFrameworkLauncher.NOTIFICATION_PERMISSION_REQUEST_CODE,
-                granted = false,
-            ),
-        ).permissionStatus()
+        val silent = AndroidNotificationPermissionActivityResult(false, true, false)
+        assertEquals(silent, begin(2).permissionStatus())
+        activity.onPause()
+        framework.notificationPermissionGranted = true
+        activity.onResume()
+        assertEquals(AndroidNotificationPermissionActivityResult(true, true, false), begin(3).permissionStatus())
+        framework.notificationPermissionGranted = false
+        assertEquals(silent, begin(4).permissionStatus())
+        assertEquals(listOf(requestCode), framework.permissionRequestCodes)
+        assertTrue(framework.settingsLaunches.isEmpty())
+        fixture.owner.close()
+    }
 
-        assertFalse(denied.granted)
-        assertFalse(denied.permanentlyDenied)
-        assertTrue(permanentlyDenied.permanentlyDenied)
-        assertEquals(
-            listOf(
-                AndroidActivityRequestFrameworkLauncher.NOTIFICATION_PERMISSION_REQUEST_CODE,
-                AndroidActivityRequestFrameworkLauncher.NOTIFICATION_PERMISSION_REQUEST_CODE,
-            ),
-            framework.permissionRequestCodes,
+    @Test
+    fun `permanent denial belongs to the actual callback and does not launch on restart`() {
+        val fixture = fixture()
+        val framework = FakeFrameworkPort()
+        val activity = fixture.owner.attachActivity(framework)
+        activity.onResume()
+        val requestCode = AndroidActivityRequestFrameworkLauncher.NOTIFICATION_PERMISSION_REQUEST_CODE
+        fixture.owner.broker.begin(intent(AndroidActivityRequestPayload.EnsureNotificationPermission, index = 1))
+        val denied = applied(activity.onRequestPermissionsResult(requestCode, granted = false)).permissionStatus()
+        assertEquals(AndroidNotificationPermissionActivityResult(false, true, true, permanentlyDenied = true), denied)
+        assertEquals(listOf(requestCode), framework.permissionRequestCodes)
+        fixture.owner.close()
+
+        val restarted = fixture()
+        val newActivity = FakeFrameworkPort().apply { promptAnswered = framework.notificationPromptAnswered() }
+        restarted.owner.attachActivity(newActivity).onResume()
+        val receipt = accepted(
+            restarted.owner.broker.begin(intent(AndroidActivityRequestPayload.EnsureNotificationPermission, index = 2)),
         )
+        assertEquals(AndroidNotificationPermissionActivityResult(false, true, false), receipt.permissionStatus())
+        assertTrue(newActivity.permissionRequestCodes.isEmpty())
+        restarted.owner.close()
+    }
+
+    @Test
+    fun `previous Android denial on upgrade does not trigger a new prompt`() {
+        val fixture = fixture()
+        val framework = FakeFrameworkPort().apply { showNotificationPermissionRationale = true }
+        fixture.owner.attachActivity(framework).onResume()
+        val receipt = accepted(
+            fixture.owner.broker.begin(intent(AndroidActivityRequestPayload.EnsureNotificationPermission, index = 1)),
+        )
+        assertEquals(
+            AndroidNotificationPermissionActivityResult(granted = false, required = true, requested = false),
+            receipt.permissionStatus(),
+        )
+        assertTrue(framework.permissionRequestCodes.isEmpty())
         fixture.owner.close()
     }
 
@@ -537,6 +565,8 @@ class AndroidActivityRequestFrameworkTest {
         )
 
         assertEquals(2L, newActivity.activityGeneration)
+        assertFalse(oldFramework.notificationPromptAnswered())
+        assertTrue(newFramework.notificationPromptAnswered())
         assertEquals(
             listOf(AndroidActivityRequestFrameworkLauncher.NOTIFICATION_PERMISSION_REQUEST_CODE),
             oldFramework.permissionRequestCodes,
@@ -2149,7 +2179,8 @@ class AndroidActivityRequestFrameworkTest {
     private class FakeFrameworkPort : AndroidActivityRequestFrameworkPort {
         override var notificationPermissionRequired = true
         var notificationPermissionGranted = false
-        var showNotificationPermissionRationale = true
+        var showNotificationPermissionRationale = false
+        var promptAnswered = false
         var permissionRequestAvailable = true
         var permissionRequestFailure: RuntimeException? = null
         val permissionRequestCodes = mutableListOf<Int>()
@@ -2163,6 +2194,12 @@ class AndroidActivityRequestFrameworkTest {
         val profileFilePickerRequestCodes = mutableListOf<Int>()
 
         override fun hasNotificationPermission(): Boolean = notificationPermissionGranted
+
+        override fun notificationPromptAnswered(): Boolean = promptAnswered
+
+        override fun markNotificationPromptAnswered() {
+            promptAnswered = true
+        }
 
         override fun requestNotificationPermission(requestCode: Int): Boolean {
             permissionRequestCodes += requestCode

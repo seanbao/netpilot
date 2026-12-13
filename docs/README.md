@@ -7,6 +7,10 @@
 
 本文是 `docs/` 的唯一入口，覆盖当前产品合同、工程边界和发布门禁。
 
+本次 GitHub Release 计划只附一个 Android `arm64-v8a` 标准版 APK。Ubuntu 和 Windows
+桌面端保留源码与构建说明。发布范围和验证缺口见[当前能力与发布审计](current-capability-audit.md)，
+安装包对应的源码获取方式见[对应源码说明](../SOURCE.md)。
+
 ## 产品
 
 | 文档 | 回答的问题 |

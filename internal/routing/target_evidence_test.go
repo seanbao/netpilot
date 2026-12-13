@@ -80,15 +80,39 @@ func TestZeroDownloadStallOnlyAdmittedForPassiveBidirectionalTCP(t *testing.T) {
 		}
 		for _, level := range []TargetEvidenceLevel{TargetEvidenceDial, TargetEvidenceBidirectional} {
 			for _, source := range []TargetEvidenceSource{TargetEvidencePassive, TargetEvidenceActiveProbe} {
-				event := targetTestObservation(snapshot, d, snapshot.Paths[0], "stall", TargetEvidenceFailure, 6100)
-				event.Key.Level, event.FailureCode, event.ConfidenceBPS, event.Source = level, TargetFailureZeroDownloadStall, 8500, source
-				err := validateTargetObservation(snapshot, event, 6100)
-				valid := protocol == TargetTCP && level == TargetEvidenceBidirectional && source == TargetEvidencePassive
-				if (err == nil) != valid {
-					t.Fatal(protocol, level, source, err)
+				for _, code := range []string{TargetFailureZeroDownloadStall, TargetFailureTCPResponseTimeout} {
+					event := targetTestObservation(snapshot, d, snapshot.Paths[0], "stall", TargetEvidenceFailure, 6100)
+					event.Key.Level, event.FailureCode, event.ConfidenceBPS, event.Source = level, code, 8500, source
+					err := validateTargetObservation(snapshot, event, 6100)
+					valid := protocol == TargetTCP && level == TargetEvidenceBidirectional && source == TargetEvidencePassive
+					if (err == nil) != valid {
+						t.Fatal(code, protocol, level, source, err)
+					}
 				}
 			}
 		}
+	}
+}
+
+func TestLegacyUploadOnlyReceiptsCannotReopenCooldown(t *testing.T) {
+	base, target, _ := targetEvidenceFixture(t)
+	event := func(id, code string, at int64) TargetObservation {
+		e := targetTestObservation(base, target, base.Paths[0], id, TargetEvidenceFailure, at)
+		e.Key.Level, e.FailureCode, e.ConfidenceBPS = TargetEvidenceBidirectional, code, 8500
+		return e
+	}
+	old := event("old", TargetFailureZeroDownloadStall, 1100)
+	state := reduceTargetTest(t, base, 1200, old, event("old2", TargetFailureZeroDownloadStall, 1200))
+	// Simulate an old cache whose summary was populated by the prior code.
+	state.Records[0].Summary = TargetEvidenceSummary{FailureCount: 2, State: TargetEvidenceCooling, CooldownUntilUnixMS: 6000}
+	got := targetTestLookup(t, state, old.Key, 1200)
+	if got.Events[0] != old || got.Summary.UnknownCount != 2 || got.Summary.FailureCount != 0 || got.Summary.State != TargetEvidenceUnconfirmed {
+		t.Fatal("stale summary reused or raw receipt modified", got)
+	}
+	state = reduceTargetTest(t, state, 1300, event("new", TargetFailureTCPResponseTimeout, 1300))
+	summary := targetTestLookup(t, state, old.Key, 1300).Summary
+	if summary.UnknownCount != 2 || summary.FailureCount != 1 || summary.ConsecutiveFailures != 1 || summary.CooldownUntilUnixMS != 0 || summary.State != TargetEvidenceDegraded {
+		t.Fatal("old receipts contributed to cooldown", summary)
 	}
 }
 

@@ -16,6 +16,56 @@ class AndroidVpnStatusTrackerTest {
     }
 
     @Test
+    fun committedRunningWithoutStartupPublishesElapsedTimeAndKeepsItOnReload() {
+        val tracker = tracker()
+        tracker.setStatus(AndroidVpnLifecycleStatus.Running, "VPN running")
+        assertEquals(0L, tracker.snapshot().activeElapsedMs)
+        now += 1_200
+        tracker.setStatus(AndroidVpnLifecycleStatus.Running, "VPN running")
+        now += 1_500
+        val runtime = AndroidTunnelStatusProjector.runtime(
+            AndroidVpnStatusSnapshotBuilder.build(
+                tracker = tracker.snapshot(),
+                runtime = AndroidVpnServiceRuntimeSnapshot(
+                    serviceActive = true,
+                    tunActive = true,
+                    commandServerActive = true,
+                    runtimeMonitorActive = false,
+                    selfExcludedFromVpn = true,
+                    activeTunnelSnapshotSaved = true,
+                ),
+                runtimeMonitorStatus = null,
+            ),
+        )
+        assertTrue(runtime.hasActiveElapsedMs())
+        assertEquals(1_000L, runtime.activeSinceUnixMs)
+        assertEquals(2_700L, runtime.activeElapsedMs)
+    }
+
+    @Test
+    fun firstRunningExcludesPermissionAndStartupAndReconnectDoesNotInheritTime() {
+        val tracker = tracker()
+        tracker.waitingForPermission("profile", 39100)
+        now += 500
+        tracker.beginTunnelStart(SESSION_REF)
+        now += 2_000
+        tracker.setStatus(AndroidVpnLifecycleStatus.Running, "VPN running")
+        assertEquals(3_500L, tracker.snapshot().activeSinceUnixMs)
+        for (end in listOf(AndroidVpnLifecycleStatus.Stopped, AndroidVpnLifecycleStatus.Failed)) {
+            now += 20_000
+            tracker.setStatus(end, end.wireValue)
+            if (end == AndroidVpnLifecycleStatus.Stopped) {
+                assertEquals(null, tracker.snapshot().activeElapsedMs)
+            }
+            now += 500
+            tracker.setStatus(AndroidVpnLifecycleStatus.Running, "VPN running")
+            assertEquals(now, tracker.snapshot().activeSinceUnixMs)
+            now += 750
+            assertEquals(750L, tracker.snapshot().activeElapsedMs)
+        }
+    }
+
+    @Test
     fun beginStartRequestSetsStatusProfileAndGeneration() {
         val tracker = tracker()
 

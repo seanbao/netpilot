@@ -227,7 +227,7 @@ func currentScopedCohortIdleAndAtomicFailure(t *testing.T) {
 		facts := c.next(t, flow, seq, 16<<10)
 		base := c.entry()
 		stream := cloneScopedTransferStream(&flow.private.stream)
-		projected, accepted := c.f.learner.private.transferOutcome(base, facts, c.f.clock.Load(), stream)
+		projected, accepted := c.f.learner.private.transferOutcome(base, facts, c.f.clock.Load(), stream, nil)
 		if !accepted {
 			t.Fatal("valid original native segment failed detached pre-write projection")
 		}

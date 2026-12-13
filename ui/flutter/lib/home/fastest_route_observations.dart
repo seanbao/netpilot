@@ -139,7 +139,8 @@ List<VerifiedRouteInsight> latestFastestRouteInsights(
     final raceAt = race.observedAtUnixMs.toInt();
     final tlsUs = race.clientHelloToServerHelloUs.toInt();
     final winner = race.winnerCandidateIdentity;
-    if (entry.hasLastTlsHelloRace() &&
+    final route = scopedTlsWinnerRoute(entry);
+    if (route != null &&
         entry.target.protocol == 'tcp' &&
         race.primaryCandidateIdentity.isNotEmpty &&
         race.secondaryCandidateIdentity.isNotEmpty &&
@@ -151,7 +152,6 @@ List<VerifiedRouteInsight> latestFastestRouteInsights(
         tlsUs > 0 &&
         raceAt <= page.readUnixMs &&
         raceAt > 0) {
-      final route = scopedTlsWinnerRoute(entry);
       retain(
           FastestRouteObservation(
             at: raceAt,
@@ -187,23 +187,22 @@ List<VerifiedRouteInsight> latestFastestRouteInsights(
           at <= 0 ||
           at > page.readUnixMs ||
           at < transfer.createdAtUnixMs.toInt() ||
-          selection.rankBasis != 'target_transfer_preferred' ||
+          !const {'target_transfer_preferred', 'transfer_consistency_preferred'}
+              .contains(selection.rankBasis) ||
           selection.actualAttemptLane != 'rank_selected' ||
           selection.comparisonIdentitySha256 !=
               transfer.comparisonIdentitySha256 ||
           selection.selectedCandidateIdentity != adoption.candidateIdentity ||
-          !const {
-            'adapter_return',
-            'transport_opened',
-            'transport_progress',
-            'transport_closed'
-          }.contains(adoption.stage)) {
+          !hasObservedRoute(adoption)) {
         continue;
       }
       final path = transfer.paths
           .where((path) => path.candidateIdentity == adoption.candidateIdentity)
           .singleOrNull;
-      if (path == null || !const {'direct', 'proxy'}.contains(path.direction)) {
+      if (path == null ||
+          !const {'direct', 'proxy'}.contains(path.direction) ||
+          (path.direction == 'direct') !=
+              (adoption.adapterChain.singleOrNull == 'DIRECT')) {
         continue;
       }
       final lower = path.lowerBytesPerSecond.toInt();
@@ -216,10 +215,7 @@ List<VerifiedRouteInsight> latestFastestRouteInsights(
             kind: FastestRouteObservationKind.learned,
             target: enhancementCacheTargetView(entry.target),
             direct: path.direction == 'direct',
-            exit: adoption.adapterChain.firstOrNull ??
-                (path.consistentIdentity
-                    ? path.adapterChain.firstOrNull
-                    : null),
+            exit: adoption.adapterChain.first,
             tlsElapsedUs: null,
             backupWon: null,
             downloadBytesPerSec: lower > 0 ? lower : null,

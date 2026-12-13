@@ -682,6 +682,8 @@ func normalizeRuntimeObservation(
 	}
 	if hasPrevious {
 		observation = mergeRuntimeObservation(previous, observation)
+	} else if observation.DownloadBytes > 0 && provisionalNoReply(observation.Reason) {
+		observation.Suspect, observation.Reason = false, ""
 	}
 	if observation.ObservedAt == 0 {
 		observation.ObservedAt = firstNonZeroInt64(observation.ClosedAt, observation.CreatedAt, now)
@@ -875,11 +877,27 @@ func mergeRuntimeObservation(previous model.RuntimeObservation, next model.Runti
 	if next.ClosedAt == 0 && next.State == "closed" {
 		next.ClosedAt = previous.ClosedAt
 	}
-	if !next.Suspect {
-		next.Suspect = previous.Suspect
+	// An early no-reply observation is provisional. A later positive read
+	// on this exact connection supersedes it, as does a platform-reported
+	// clean Close during cancellation or shutdown.
+	// Never clear independent failures or a recorded fallback on that basis.
+	if provisionalNoReply(previous.Reason) && (next.DownloadBytes > 0 || next.State == "closed" && !next.Suspect) {
+		previous.Suspect, previous.Reason = false, ""
 	}
+	if provisionalNoReply(next.Reason) && (next.DownloadBytes > 0 || previous.Suspect && previous.Reason != "" && !provisionalNoReply(previous.Reason)) {
+		next.Suspect, next.Reason = false, ""
+	}
+	next.Suspect = next.Suspect || previous.Suspect
 	if next.Reason == "" {
 		next.Reason = previous.Reason
 	}
 	return next
+}
+
+func provisionalNoReply(reason string) bool {
+	switch strings.TrimSpace(reason) {
+	case "active_without_downstream_traffic", "closed_without_downstream_traffic", "closed without downstream traffic", "sustained_without_downstream_traffic":
+		return true
+	}
+	return false
 }

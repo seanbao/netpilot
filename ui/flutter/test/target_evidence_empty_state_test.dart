@@ -22,12 +22,46 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   setUpAll(loadProductTestFonts);
 
+  for (final size in const [Size(360, 780), Size(814, 898)]) {
+    testWidgets(
+        'no configuration offers setup and diagnostics without unusable record controls at $size',
+        (tester) async {
+      _size(tester, size);
+      var config = 0, diagnostics = 0;
+      await tester.pumpWidget(AppStringsScope(
+          language: AppLanguage.zh,
+          onLanguageChanged: (_) {},
+          child: MaterialApp(
+              theme: NetPilotTheme.data(),
+              home: Scaffold(
+                  body: TargetEvidencePage(
+                      profile: null,
+                      client: null,
+                      inlineDetails: true,
+                      connectionControlsBuilder: (_,
+                              {required compact,
+                              required localOperationInProgress}) =>
+                          const SizedBox.shrink(),
+                      onOpenDiagnostics: () => diagnostics++,
+                      onOpenConfiguration: () => config++)))));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('target-list-refresh')), findsNothing);
+      expect(find.text('按目标合并显示'), findsNothing);
+      expect(find.text('先选择配置'), findsOneWidget);
+      await tester.tap(find.text('查看配置').hitTestable());
+      await tester
+          .tap(find.byKey(const Key('target-open-diagnostics')).hitTestable());
+      expect((config, diagnostics), (1, 1));
+      expect(tester.takeException(), isNull);
+    });
+  }
   for (final language in AppLanguage.values) {
     for (final scale in [1.0, 2.0]) {
       testWidgets(
           'initial empty records stay concise and actionable ${language.name} $scale',
           (tester) async {
         _size(tester, Size(scale == 1 ? 393 : 360, scale == 1 ? 873 : 640));
+        await precacheReliefBackground(tester);
         final client = TargetEvidenceFixtureClient()
           ..firstList =
               targetFixturePage(items: [], scopeStatus: 'uninitialized');
@@ -357,6 +391,7 @@ Future<void> _preview(WidgetTester tester, String name) async {
     await File('$dir/$name.png').writeAsBytes(data!.buffer.asUint8List());
     image.dispose();
   });
+  await tester.pumpAndSettle();
 }
 
 class _VerificationClient extends Fake implements TargetVerificationClientPort {

@@ -470,6 +470,7 @@ Future<void> show(WidgetTester t, Grants client,
               isCurrent: current ?? () => true,
               nowMs: nowMs,
               authority: sourceAuthority ?? authority,
+              observedRuntime: sourceAuthority?.tunnel.runtime,
               authorityToken:
                   sourceAuthority == null ? null : () => sourceAuthority.token,
               connectionControlsBuilder: connectionControlsBuilder,
@@ -602,6 +603,20 @@ ScopedEnhancementExecutionStatusView status(int until,
 
 void main() {
   testWidgets(
+      'the full height of a wide custom permission card opens the editor',
+      (t) async {
+    final client = Grants();
+    await show(t, client);
+    final custom = find.byKey(const Key('grant-preset-custom'));
+    final preview = find.byKey(const Key('grant-quick-preview-safe'));
+    expect(t.getBottomLeft(custom).dy, closeTo(t.getBottomLeft(preview).dy, 1));
+    await t.tapAt(t.getRect(custom).bottomCenter - const Offset(0, 12));
+    await t.pumpAndSettle();
+    expect(find.byKey(const Key('grant-within')), findsOneWidget);
+    expect(client.sends, 0);
+  });
+
+  testWidgets(
       'closing a quick preset preview restores focus to its selected card',
       (t) async {
     final client = Grants();
@@ -628,7 +643,7 @@ void main() {
     for (final viewport in [const Size(360, 640), const Size(760, 900)]) {
       for (final scale in [1.2, 1.3]) {
         testWidgets(
-            'one tap renews the draft and the open sheet in ${language.name} at $viewport, ${scale}x',
+            'sample rollover keeps the editor and one tap refreshes only an expired preview in ${language.name} at $viewport, ${scale}x',
             (t) async {
           const scope = '日常代理';
           var now = 1800000000000;
@@ -674,11 +689,15 @@ void main() {
           expectInViewport(t, preview);
           expect(t.getSize(preview).height, greaterThanOrEqualTo(48));
           expect(t.widget<OutlinedButton>(preview).onPressed, isNotNull);
-          expect(find.text(zh ? '刷新并预览' : 'Refresh & preview'), findsOneWidget);
-          expectInViewport(t, find.byKey(const Key('grant-snapshot-stale')));
-          expect(
-              find.text(zh ? '“$scope”的范围已过期。' : 'Scope expired for $scope.'),
+          expect(find.text(zh ? '预览授权范围' : 'Preview permission scope'),
               findsOneWidget);
+          expect(find.byKey(const Key('grant-snapshot-stale')), findsNothing);
+          expect(t.widget<Semantics>(safe).properties.selected, isTrue);
+          expect(
+              t
+                  .widget<RadioGroup<String>>(find.byType(RadioGroup<String>))
+                  .groupValue,
+              scope);
           expect(find.byKey(const Key('grant-choices-status')), findsNothing);
           expect(find.byKey(const Key('grant-preview-reason')), findsNothing);
           expect(t.takeException(), isNull);
@@ -707,11 +726,11 @@ void main() {
           expect(confirm, findsNothing);
           expectInViewport(t, refreshPreview);
           expect(t.getSize(refreshPreview).height, greaterThanOrEqualTo(48));
-          expect(find.text(zh ? '刷新预览' : 'Refresh preview'), findsOneWidget);
+          expect(find.text(zh ? '重新预览' : 'Review again'), findsOneWidget);
           expect(
               find.text(zh
-                  ? '预览已过期，点下方重新获取最新预览。'
-                  : 'Preview expired — refresh to get a current preview.'),
+                  ? '已保留选择。请重新预览后确认。'
+                  : 'Choices kept. Review again before confirming.'),
               findsOneWidget);
           expect(c.choiceReads, 2);
           expect(c.previews, 1);
@@ -756,6 +775,92 @@ void main() {
   }
 
   testWidgets(
+      '17 seconds of runtime validity never lock a saved profile or its suggested group',
+      (t) async {
+    var now = 1800000000000;
+    final c = Grants()
+      ..saved = true
+      ..groupName = '日常代理';
+    final authority = GrantSourceAuthority()
+      ..tunnel = grantAuthorityTunnel(scoped: status(now + 17000));
+    addTearDown(authority.dispose);
+    await show(t, c,
+        nowMs: () => now,
+        sourceAuthority: authority,
+        viewport: const Size(860, 609),
+        theme: NetPilotTheme.data());
+    final safe = find.byKey(const Key('grant-preset-safe'));
+    expect(find.text('已授权'), findsOneWidget);
+    expect(find.byKey(const Key('grant-status-deadline')), findsNothing);
+    await t.scrollUntilVisible(safe, 180,
+        scrollable: find.byType(Scrollable).first);
+    await t.ensureVisible(safe);
+    await t.pumpAndSettle();
+    final y = t.getTopLeft(safe).dy;
+    now += 45000;
+    await t.pump(const Duration(seconds: 45));
+    await t.pumpAndSettle();
+    expect(t.getTopLeft(safe).dy, closeTo(y, 1));
+    expect(find.text('上次记录 · 仅 TCP'), findsOneWidget);
+    expect(find.byKey(const Key('grant-snapshot-stale')), findsNothing);
+    expect(t.widget<Semantics>(safe).properties.enabled, isTrue);
+    expect([authority.sourceReads, c.choiceReads, c.previews, c.sends],
+        [1, 1, 0, 0]);
+    await t.tap(safe);
+    await t.pumpAndSettle();
+    expect(t.widget<Semantics>(safe).properties.selected, isTrue);
+    c.reviewDeadlineUnixMs = now + 30000;
+    await t.tap(find.byKey(const Key('grant-preview')));
+    await t.pumpAndSettle();
+    expect(find.byKey(const Key('grant-confirm')), findsOneWidget);
+    expect([authority.sourceReads, c.choiceReads, c.previews, c.sends],
+        [2, 2, 1, 0]);
+    expect(c.lastPreview!.group.groupName, '日常代理');
+    expect(t.takeException(), isNull);
+  });
+
+  testWidgets('a changed group behind the same name requires a new selection',
+      (t) async {
+    var now = 1800000000000;
+    final c = Grants()..refreshedGroupSelection = 'different';
+    await show(t, c, nowMs: () => now, scoped: status(now + 17000));
+    await t.tap(find.byKey(const Key('grant-preset-safe')));
+    await t.pumpAndSettle();
+    now += 18000;
+    await t.pump(const Duration(seconds: 18));
+    await t.tap(find.byKey(const Key('grant-preview')));
+    await t.pumpAndSettle();
+    expect(find.text('原选范围已变化，请重新选择。'), findsOneWidget);
+    expect([c.choiceReads, c.previews, c.prepares, c.sends], [2, 0, 0, 0]);
+  });
+
+  testWidgets(
+      'runtime rollover while preview is pending keeps the original response and deadline',
+      (t) async {
+    var now = 1800000000000;
+    final gate = Completer<void>();
+    final c = Grants()
+      ..previewGate = gate
+      ..reviewDeadlineUnixMs = now + 24000;
+    await show(t, c, nowMs: () => now, scoped: status(now + 17000));
+    await t.tap(find.byKey(const Key('grant-preset-safe')));
+    await t.pumpAndSettle();
+    await t.tap(find.byKey(const Key('grant-preview')));
+    await t.pump();
+    now += 18000;
+    await t.pump(const Duration(seconds: 18));
+    gate.complete();
+    await t.pumpAndSettle();
+    expect(find.byKey(const Key('grant-confirm')), findsOneWidget);
+    expect([c.choiceReads, c.previews, c.sends], [1, 1, 0]);
+    now += 6000;
+    await t.pump(const Duration(seconds: 6));
+    expect(find.byKey(const Key('grant-confirm')), findsNothing);
+    expect(find.byKey(const Key('grant-refresh-preview')), findsOneWidget);
+    expect([c.choiceReads, c.previews, c.sends], [1, 1, 0]);
+  });
+
+  testWidgets(
       'manual scope refresh restores a draft and clears a removed group',
       (t) async {
     const scope = '日常代理';
@@ -774,13 +879,14 @@ void main() {
     await t.pumpAndSettle();
     final selection = find.byType(RadioGroup<String>);
     final preview = find.byKey(const Key('grant-preview'));
-    final refresh = find.byKey(const Key('grant-refresh-scope'));
+    final refresh = find.byTooltip('刷新');
     Future<void> refreshExpiredScope() async {
       now += 30000;
       await t.pump(const Duration(seconds: 30));
+      expect(find.byKey(const Key('grant-snapshot-stale')), findsNothing);
+      await t.ensureVisible(refresh);
+      await t.pumpAndSettle();
       expectInViewport(t, refresh);
-      expect(t.getSize(refresh).height, greaterThanOrEqualTo(48));
-      expect(find.text('刷新范围'), findsOneWidget);
       renewSource();
       await t.tap(refresh);
       await t.pumpAndSettle();
@@ -795,7 +901,7 @@ void main() {
     c.groupName = 'Replacement';
     await refreshExpiredScope();
     expect(t.widget<RadioGroup<String>>(selection).groupValue, isNull);
-    expect(find.text('未找到原选范围，请重新选择。'), findsOneWidget);
+    expect(find.text('原选范围已变化，请重新选择。'), findsOneWidget);
     expect(t.widget<OutlinedButton>(preview).onPressed, isNull);
     expect(c.choiceReads, 3);
     expect([c.previews, c.prepares, c.sends], [0, 0, 0]);
@@ -848,7 +954,7 @@ void main() {
     await t.tap(find.byTooltip('Refresh'));
     await t.pumpAndSettle();
     expect(c.offsets, [for (var page = 0; page <= 8; page++) page * 32]);
-    expect(find.text('Previous scope not found. Choose a scope again.'),
+    expect(find.text('The previous scope changed. Choose a scope again.'),
         findsOneWidget);
     expect([c.previews, c.prepares, c.sends], [0, 0, 0]);
   });
@@ -912,7 +1018,7 @@ void main() {
     await t.pumpAndSettle();
     now += 30000;
     await t.pump(const Duration(seconds: 30));
-    expect(find.text('刷新并预览'), findsOneWidget);
+    expect(find.text('预览授权范围'), findsOneWidget);
     authority.tunnel = grantAuthorityTunnel(scoped: status(now + 30000));
     c.afterChoiceRead = (_) {
       authority.stopInProgress = true;
@@ -933,8 +1039,7 @@ void main() {
     'changed descriptor',
     'new group'
   ]) {
-    testWidgets('expired cross-group selections with $change catalog',
-        (t) async {
+    testWidgets('aged cross-group selections with $change catalog', (t) async {
       var now = 1800000000000;
       final c = Grants()
         ..includeOtherGroup = true
@@ -1011,10 +1116,10 @@ void main() {
           scoped: status(now + 60000,
               udpEnabled: udp, udpSniffBlocked: sniffBlocked));
       final label = language == AppLanguage.zh
-          ? '上下文有效 · TCP 与 UDP/QUIC'
+          ? '已加载 · TCP 与 UDP/QUIC'
           : udp
-              ? 'Context valid · TCP & UDP/QUIC'
-              : 'Context valid · TCP only';
+              ? 'Loaded · TCP & UDP/QUIC'
+              : 'Loaded · TCP only';
       expect(find.text(label), findsOneWidget);
       final snapshot =
           tester.widget<Text>(find.byKey(const Key('grant-context-snapshot')));
@@ -1057,7 +1162,8 @@ void main() {
         now += 2100;
         await t.pump(const Duration(milliseconds: 2100));
       }
-      expect(find.byKey(const Key('grant-snapshot-stale')), findsOneWidget);
+      expect(find.byKey(const Key('grant-snapshot-stale')),
+          authority == null ? findsNothing : findsOneWidget);
       expect(c.choiceReads, 1);
       expect(c.previews, 0);
       expect(c.prepares, 0);
@@ -2071,15 +2177,11 @@ void main() {
     await t.pump(const Duration(milliseconds: 5001));
     await t.tap(find.byKey(const Key('grant-save-done')));
     await t.pumpAndSettle();
-    final scopeStatus = find.byKey(const Key('grant-draft-scope'));
-    final refreshScope = find.byKey(const Key('grant-refresh-scope'));
-    await t.scrollUntilVisible(refreshScope, 200,
+    expect(find.byKey(const Key('grant-snapshot-stale')), findsNothing);
+    final refreshScope = find.byTooltip('刷新');
+    await t.scrollUntilVisible(find.byKey(const Key('grant-within')), 200,
         scrollable: find.byType(Scrollable).first);
-    await Scrollable.ensureVisible(t.element(refreshScope), alignment: .4);
     await t.pumpAndSettle();
-    expectInViewport(t, scopeStatus);
-    expectInViewport(t, refreshScope);
-    expect(t.widget<Text>(scopeStatus).data, '“Proxy”的范围已过期。');
     expect(find.textContaining('连接此配置后'), findsNothing);
     expect(
         t.widget<CheckboxListTile>(find.byKey(const Key('grant-within'))).value,
@@ -2089,14 +2191,20 @@ void main() {
             .widget<OutlinedButton>(find.byKey(const Key('grant-preview')))
             .onPressed,
         isNotNull);
-    expect(find.text('刷新并预览'), findsOneWidget);
+    expect(find.text('预览授权范围'), findsOneWidget);
     expect(c.choiceReads, readsAfterSave);
     expect(c.previews, 1);
     expect(c.prepares, 1);
     expect(c.sends, 1);
     expect(c.queries, 0);
+    await t.scrollUntilVisible(refreshScope, -200,
+        scrollable: find.byType(Scrollable).first);
+    await t.ensureVisible(refreshScope);
+    await t.pumpAndSettle();
     await t.tap(refreshScope);
     await t.pumpAndSettle();
+    await t.scrollUntilVisible(find.byKey(const Key('grant-within')), 200,
+        scrollable: find.byType(Scrollable).first);
     expect(c.choiceReads, readsAfterSave + 1);
     expect(c.previews, 1);
     expect(c.prepares, 1);
@@ -2256,23 +2364,21 @@ void main() {
             .widget<OutlinedButton>(find.byKey(const Key('grant-preview')))
             .onPressed,
         isNotNull);
-    expect(find.text('刷新并预览'), findsOneWidget);
+    expect(find.text('预览授权范围'), findsOneWidget);
     expect(c.choiceReads, 1);
     expect(c.previews, 1);
     expect(c.queries, 0);
-    final scopeStatus = find.byKey(const Key('grant-draft-scope'));
-    final refreshScope = find.byKey(const Key('grant-refresh-scope'));
-    await t.scrollUntilVisible(refreshScope, -200,
+    expect(find.byKey(const Key('grant-snapshot-stale')), findsNothing);
+    expect(find.textContaining('范围已过期'), findsNothing);
+    final refreshScope = find.byTooltip('刷新');
+    await t.scrollUntilVisible(refreshScope, 200,
         scrollable: find.byType(Scrollable).first);
-    await Scrollable.ensureVisible(t.element(refreshScope), alignment: .4);
+    await t.ensureVisible(refreshScope);
     await t.pumpAndSettle();
-    expectInViewport(t, scopeStatus);
-    expectInViewport(
-        t, refreshScope); // Same local viewport; no trip to the list header.
-    expect(t.widget<Text>(scopeStatus).data, '“Proxy”的范围已过期。');
-    expect(find.textContaining('连接此配置后'), findsNothing);
     await t.tap(refreshScope);
     await t.pumpAndSettle();
+    await t.scrollUntilVisible(find.byKey(const Key('grant-within')), -200,
+        scrollable: find.byType(Scrollable).first);
     expect(c.choiceReads, 2);
     expect(c.previews, 1);
     expect(c.prepares, 0);
@@ -2300,17 +2406,20 @@ void main() {
     final c = Grants();
     const now = 1800000000000;
     await show(t, c, nowMs: () => now, scoped: status(now + 60000));
-    expect(find.textContaining('最近读取时增强集合上下文有效'), findsOneWidget);
+    expect(find.text('已加载 · 仅 TCP'), findsOneWidget);
+    expect(find.byKey(const Key('grant-last-read')), findsNothing);
+    await t.tap(find.byKey(const Key('grant-runtime-details')));
+    await t.pumpAndSettle();
     expect(find.byKey(const Key('grant-last-read')), findsOneWidget);
     expect(find.byKey(const Key('grant-status-deadline')), findsOneWidget);
-    expect(find.textContaining('不是实时执行证明'), findsOneWidget);
-    expect(find.textContaining('连接、网络或配置变化后请手动刷新'), findsOneWidget);
+    expect(find.textContaining('不会撤销已保存的授权'), findsOneWidget);
+    expect(find.textContaining('集合声明期限'), findsNothing);
     expect(c.previews, 0);
     expect(c.prepares, 0);
     expect(c.sends, 0);
   });
   testWidgets(
-      'collection deadline clears held review and choices without any automatic command',
+      'runtime sample elapses while the independent review remains confirmable',
       (t) async {
     var now = 1800000000000;
     final c = Grants()..reviewDeadlineUnixMs = now + 10000;
@@ -2321,21 +2430,18 @@ void main() {
     now += 5001;
     await t.pump(const Duration(milliseconds: 5001));
     expect(find.byKey(const Key('grant-snapshot-stale'), skipOffstage: false),
-        findsOneWidget);
-    expect(find.byKey(const Key('grant-confirm')), findsNothing);
-    expect(find.textContaining('最近读取时增强集合上下文有效'), findsNothing);
-    expect(find.byKey(const Key('grant-review-invalid')), findsOneWidget);
-    await closeReview(t);
-    await t.ensureVisible(find.byKey(const Key('grant-draft-scope')));
-    expect(find.byKey(const Key('grant-draft-scope')), findsOneWidget);
-    expect(
-        t.widget<CheckboxListTile>(find.byKey(const Key('grant-within'))).value,
-        true);
-    expect(c.choiceReads, 1);
-    expect(c.previews, 1);
-    expect(c.prepares, 0);
-    expect(c.sends, 0);
-    expect(c.queries, 0);
+        findsNothing);
+    expect(find.byKey(const Key('grant-confirm')), findsOneWidget);
+    expect(find.byKey(const Key('grant-review-invalid')), findsNothing);
+    expect(find.text('已加载 · 仅 TCP', skipOffstage: false), findsNothing);
+    expect([c.choiceReads, c.previews, c.prepares, c.sends, c.queries],
+        [1, 1, 0, 0, 0]);
+    final original = c.lastReview!;
+    await t.tap(find.byKey(const Key('grant-confirm')));
+    await t.pumpAndSettle();
+    expect([c.prepares, c.sends], [1, 1]);
+    expect(c.lastPreparedCommand!.confirmEnhancementGrant.reviewId,
+        original.reviewId);
     await t.pumpWidget(const SizedBox());
     await t.pump(const Duration(minutes: 6));
     expect(t.takeException(), isNull);
@@ -2346,8 +2452,8 @@ void main() {
     const now = 1800000000000;
     final c = Grants();
     await show(t, c, nowMs: () => now, scoped: status(now - 1));
-    expect(find.textContaining('集合声明已到期'), findsOneWidget);
-    expect(find.textContaining('最近读取时增强集合上下文有效'), findsNothing);
+    expect(find.text('上次记录 · 仅 TCP'), findsOneWidget);
+    expect(find.text('已加载 · 仅 TCP'), findsNothing);
     expect(c.choiceReads, 1);
     expect(c.previews, 0);
     expect(c.prepares, 0);
@@ -2363,8 +2469,9 @@ void main() {
     now += 5001;
     await t.pump(const Duration(milliseconds: 5001));
     expect(find.byKey(const Key('grant-confirm')), findsNothing);
+    expect(find.byKey(const Key('grant-review-invalid')), findsOneWidget);
     expect(find.byKey(const Key('grant-snapshot-stale'), skipOffstage: false),
-        findsOneWidget);
+        findsNothing);
     expect(c.previews, 1);
     expect(c.prepares, 0);
     expect(c.sends, 0);
@@ -2381,7 +2488,7 @@ void main() {
     current = false;
     await show(t, c,
         current: () => current, nowMs: () => now, scoped: status(now + 50000));
-    expect(find.textContaining('最近读取时增强集合上下文有效'), findsNothing);
+    expect(find.text('已加载 · 仅 TCP'), findsNothing);
     expect(find.byKey(const Key('grant-snapshot-stale'), skipOffstage: false),
         findsOneWidget);
     expect(find.byKey(const Key('grant-confirm')), findsNothing);
@@ -2402,8 +2509,9 @@ void main() {
     await t.tap(find.byKey(const Key('grant-confirm')));
     await t.pump();
     expect(find.byKey(const Key('grant-confirm')), findsNothing);
+    expect(find.byKey(const Key('grant-review-invalid')), findsOneWidget);
     expect(find.byKey(const Key('grant-snapshot-stale'), skipOffstage: false),
-        findsOneWidget);
+        findsNothing);
     expect(c.prepares, 0);
     expect(c.sends, 0);
   });
@@ -2670,7 +2778,12 @@ void main() {
     await t.pump(const Duration(milliseconds: 5001));
     await t.pumpAndSettle();
     expect(find.byKey(const Key('grant-review-sheet')), findsNothing);
-    expect(find.byKey(const Key('grant-snapshot-stale')), findsOneWidget);
+    expect(find.byKey(const Key('grant-snapshot-stale')), findsNothing);
+    expect(
+        t
+            .widget<RadioGroup<String>>(find.byType(RadioGroup<String>))
+            .groupValue,
+        'Proxy');
     expect(c.previews, 1);
     expect(c.choiceReads, 1);
     expect(c.prepares, 0);
@@ -3105,7 +3218,7 @@ void main() {
     expect(c.choiceReads, 1);
     expect(c.previews, 0);
     expect(c.sends, 0);
-    expect(find.text('当前执行上下文未确认'), findsOneWidget);
+    expect(find.text('暂无最新数据'), findsOneWidget);
     expect(find.byKey(const Key('grant-confirm')), findsNothing);
   });
   for (final language in AppLanguage.values) {
@@ -3145,12 +3258,19 @@ void main() {
       await review(t);
       now += 5001;
       await t.pump(const Duration(milliseconds: 5001));
+      expect(find.byKey(const Key('grant-confirm')), findsNothing);
+      expect(
+          find.text(language == AppLanguage.zh
+              ? '已保留选择。请重新预览后确认。'
+              : 'Choices kept. Review again before confirming.'),
+          findsOneWidget);
       await closeReview(t);
       expect(
-          t.widget<Text>(find.byKey(const Key('grant-draft-scope'))).data,
-          language == AppLanguage.zh
-              ? '“Proxy”的范围已过期。'
-              : 'Scope expired for Proxy.');
+          t
+              .widget<RadioGroup<String>>(find.byType(RadioGroup<String>))
+              .groupValue,
+          'Proxy');
+      expect(find.byKey(const Key('grant-snapshot-stale')), findsNothing);
       expect(client.sends, 0);
     });
   }
@@ -3166,8 +3286,15 @@ void main() {
             .widget<RadioGroup<String>>(find.byType(RadioGroup<String>))
             .groupValue,
         'Proxy');
+    expect(tester.getCenter(missing).dy, tester.getCenter(preview).dy);
+    expect(tester.getTopRight(missing).dx,
+        lessThan(tester.getTopLeft(preview).dx));
+    tester.view.physicalSize = const Size(360, 780);
+    await tester.pumpAndSettle();
     expect(tester.getBottomLeft(missing).dy,
         lessThanOrEqualTo(tester.getTopLeft(preview).dy));
+    tester.view.physicalSize = const Size(1100, 1800);
+    await tester.pumpAndSettle();
     await openGrantBoundaries(tester);
     expect(tester.widget<Text>(missing).data, '至少允许一项行为');
     await tester.ensureVisible(find.byKey(const Key('grant-within')));
@@ -3221,7 +3348,7 @@ void main() {
     expectInViewport(t, find.byKey(const Key('grant-save-outcome')));
     await t.tap(find.byKey(const Key('grant-save-done')));
     await t.pumpAndSettle();
-    expect(find.text('当前执行上下文未确认'), findsOneWidget);
+    expect(find.text('暂无最新数据'), findsOneWidget);
   });
   testWidgets('permission edit invalidates the old review without writing',
       (t) async {

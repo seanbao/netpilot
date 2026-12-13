@@ -8,6 +8,7 @@ import app.netpilot.contract.v1.RuntimeObservation
 import app.netpilot.contract.v1.RuntimeDNSBufferSnapshot
 import app.netpilot.contract.v1.RuntimeDNSBufferedEvent
 import app.netpilot.contract.v1.RuntimeDNSReportScope
+import app.netpilot.contract.v1.RuntimePathPlanSource
 import app.netpilot.contract.v1.SelectGroupMember
 import app.netpilot.contract.v1.SetSelectorGroupSelectionRequest
 import org.json.JSONObject
@@ -721,6 +722,88 @@ class RuntimeConnectionMonitorConfigurationRevocationTest {
     }
 
     @Test
+    fun `typed scoped contention defers publication and retries only from current state`() {
+        withRevocationFixture { f ->
+            f.commit(2, 'c')
+            f.onBuild = { throw scopedControlBusy() }
+            assertTrue(f.refresh(2))
+            f.awaitIdle()
+            awaitConfigurationCondition { f.deadlines.hasRetry() }
+            val retry = f.deadlines.retry()
+            assertEquals(250L, retry.delayMs)
+            assertEquals(0L, f.monitor.statusSnapshot().reportFailures)
+            assertEquals(1L, f.nativeGeneration())
+            assertEquals(0, f.clearCalls.get())
+            f.onBuild = {}
+            f.commit(3, 'c')
+            retry.fireEvenIfCancelled()
+            f.awaitInstalled(3)
+            assertEquals(listOf(1L, 2L, 3L), f.builds.toList())
+            assertEquals(0L, f.monitor.statusSnapshot().reportFailures)
+            assertFalse(f.deadlines.hasRetry())
+        }
+    }
+
+    @Test
+    fun `scoped control busy on connection close retries only the plan without replaying the observation`() {
+        withRevocationFixture { f ->
+            f.commit(2, 'c')
+            f.onBuild = { throw scopedControlBusy() }
+            val closed = custodyFlow(ref = null).copy(
+                state = "closed", closed = true, createdAt = 500L, closedAt = 1_000L, download = 2_048L,
+            )
+            f.monitor.writeConnectionSnapshots(listOf(closed))
+            f.awaitIdle()
+            awaitConfigurationCondition { f.deadlines.hasRetry() }
+            val observed = f.monitor.statusSnapshot()
+            assertEquals(observed.lastError, 0L, observed.reportFailures)
+            assertEquals(1L, observed.observationsReported)
+            assertEquals(0L, observed.pendingEventBatches)
+            assertEquals(0L, observed.droppedEventBatches)
+            assertEquals(1L, f.nativeGeneration())
+            f.commit(3, 'c')
+            f.onBuild = {}
+            f.deadlines.retry().fireEvenIfCancelled()
+            f.awaitInstalled(3)
+            assertEquals(listOf(1L, 2L, 3L), f.builds.toList())
+            assertEquals(1L, f.monitor.statusSnapshot().observationsReported)
+            assertEquals(0L, f.monitor.statusSnapshot().reportFailures)
+            assertEquals(0, f.clearCalls.get())
+        }
+    }
+
+    @Test
+    fun `continuous scoped contention reports one failure at retry exhaustion`() {
+        withRevocationFixture { f ->
+            f.commit(2, 'c')
+            f.onBuild = { throw scopedControlBusy() }
+            assertTrue(f.refresh(2))
+            f.awaitIdle()
+            repeat(AndroidRoutePlanSnapshotRetry.MAX_ATTEMPTS) { attempt ->
+                awaitConfigurationCondition { f.deadlines.hasRetry() }
+                assertEquals(0L, f.monitor.statusSnapshot().reportFailures)
+                val retry = f.deadlines.retry()
+                assertEquals(250L shl attempt, retry.delayMs)
+                retry.fireEvenIfCancelled()
+                f.awaitIdle()
+            }
+            awaitConfigurationCondition { f.monitor.statusSnapshot().reportFailures > 0 }
+            val status = f.monitor.statusSnapshot()
+            assertEquals(1L, status.reportFailures)
+            assertTrue(status.lastError.contains("retry budget or deadline capacity exhausted"))
+            assertEquals(AndroidRoutePlanRefreshState.Failed, f.refreshState())
+            assertFalse(f.deadlines.hasRetry())
+            assertEquals(1, f.installCalls.get())
+        }
+    }
+
+    private fun scopedControlBusy() = AndroidDefinitiveHostInternalCoreException(
+        ErrorCode.ERROR_CODE_UNAVAILABLE, ErrorOrigin.ERROR_ORIGIN_CORE,
+        "Typed control contention", retryable = true,
+        violations = listOf(FieldViolation.newBuilder().setField("build_route_plan_snapshot.scoped_control_busy").build()),
+    )
+
+    @Test
     fun `typed Core busy keeps safe same-source publication and existing retry rereads fresh generation`() {
         withRevocationFixture { f ->
             val oldDeadline = f.deadlines.expiry()
@@ -738,6 +821,9 @@ class RuntimeConnectionMonitorConfigurationRevocationTest {
             assertEquals(0, f.ownerClearCalls.get())
             assertTrue(oldDeadline.pending)
             assertEquals(AndroidRoutePlanRefreshState.Failed, f.refreshState())
+            // An unrelated UNAVAILABLE without the scoped-control field remains a failure.
+            awaitConfigurationCondition { f.monitor.statusSnapshot().reportFailures > 0 }
+            assertEquals(1L, f.monitor.statusSnapshot().reportFailures)
             assertEquals(0L, f.monitor.statusSnapshot().probeRun)
             val retry = f.deadlines.retry()
             assertEquals(250L, retry.delayMs)
@@ -881,6 +967,45 @@ class RuntimeConnectionMonitorConfigurationRevocationTest {
             f.deadlines.retry().fireEvenIfCancelled()
             f.awaitInstalled(3)
             assertEquals(2, f.installCalls.get())
+        }
+    }
+
+    @Test
+    fun `late close planning cannot revoke a queued same configuration grant refresh`() {
+        withRevocationFixture { f ->
+            val planned = CountDownLatch(1)
+            val release = CountDownLatch(1)
+            val closed = custodyFlow(ref = null).copy(
+                state = "closed", closed = true, createdAt = 500L, closedAt = 1_000L, download = 2_048L,
+            )
+            f.onPlan = { snapshot, host ->
+                // Hold only the last OP123 result. OP117 already accepted this closure.
+                if (host == closed.host && snapshot.stateVersion.generation == 1L) {
+                    planned.countDown()
+                    check(release.await(5, TimeUnit.SECONDS))
+                }
+            }
+            try {
+                f.monitor.writeConnectionSnapshots(listOf(closed))
+                assertTrue("close-time plan never reached OP123", planned.await(5, TimeUnit.SECONDS))
+                // The grant commit raises the floor outside the blocked telemetry lane.
+                // Its publication queues behind the older connection event.
+                f.commit(2, 'c')
+                assertTrue(f.refresh(2))
+                assertEquals(1L, f.nativeGeneration())
+            } finally {
+                release.countDown()
+            }
+            f.awaitIdle()
+            val status = f.monitor.statusSnapshot()
+            assertEquals(status.lastError, 0L, status.reportFailures)
+            assertEquals(1L, status.observationsReported)
+            assertEquals(0L, status.pendingEventBatches)
+            assertEquals(0L, status.droppedEventBatches)
+            assertEquals(0, f.clearCalls.get())
+            assertEquals(listOf(1L, 2L), f.builds.toList())
+            assertEquals(2L, f.nativeGeneration())
+            assertEquals(AndroidRoutePlanRefreshState.Ready, f.refreshState())
         }
     }
 
@@ -1065,6 +1190,7 @@ private class ConfigurationRevocationFixture(
     val boundArtifactHash = AtomicReference("")
     val builds: MutableList<Long> = Collections.synchronizedList(mutableListOf())
     @Volatile var onBuild: (AndroidRuntimeSnapshot) -> Unit = {}
+    @Volatile var onPlan: (AndroidRuntimeSnapshot, String) -> Unit = { _, _ -> }
     private val nativeInstalled = AtomicReference<AndroidCoreRoutePlanSnapshot?>(null)
     val deadlines = ConfigurationRevocationDeadlines()
     private val network = AtomicReference<AndroidRoutingNetworkContext?>(CUSTODY_WIFI)
@@ -1159,6 +1285,15 @@ private class ConfigurationRevocationFixture(
             sourceReads.incrementAndGet()
             if (readFailure.get()) error("Core snapshot read unavailable")
             source.get()
+        },
+        runtimePathPlanner = AndroidRuntimePathPlanningPort { runtime, host ->
+            val snapshot = checkNotNull(runtime)
+            onPlan(snapshot, host)
+            RuntimePathPlanDecision(
+                RuntimePathSelection(snapshot.availablePaths, RuntimePathPlanSource.RUNTIME_PATH_PLAN_SOURCE_RUNTIME_POLICY),
+                RuntimeMatchKey("MATCH", ""),
+                RuntimeProbePolicy(true, "error", 2, 5_000, "auto"),
+            )
         },
         commandClientFactory = RuntimeCommandClientFactory { error("manual connected JVM fixture") },
         connectionOwner = ConfigurationRevocationConnectionOwner,

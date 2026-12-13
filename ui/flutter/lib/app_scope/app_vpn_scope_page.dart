@@ -710,14 +710,24 @@ class _AppVpnScopePageState extends State<AppVpnScopePage>
                                             crossAxisAlignment:
                                                 CrossAxisAlignment.stretch,
                                             children: [
-                                              Text(
-                                                text(
-                                                    '选择哪些应用进入 VPN。VPN 内按当前配置选路。',
-                                                    'Choose which apps use the VPN. Routing follows the active profile.'),
-                                                style: Theme.of(context)
-                                                    .textTheme
-                                                    .bodyMedium,
-                                              ),
+                                              Row(children: [
+                                                const ExperienceIconTile(
+                                                    Icons.shield_outlined,
+                                                    tone:
+                                                        ExperienceTone.action),
+                                                const SizedBox(width: 10),
+                                                Expanded(
+                                                    child: Text(
+                                                        text(
+                                                            '选择哪些应用进入 VPN。VPN 内按当前配置选路。',
+                                                            'Choose which apps use the VPN. Routing follows the active profile.'),
+                                                        style: Theme.of(context)
+                                                            .textTheme
+                                                            .bodyMedium
+                                                            ?.copyWith(
+                                                                color: NetPilotTheme
+                                                                    .brandDeep))),
+                                              ]),
                                               if (_loading)
                                                 ExperienceLoadFeedback(
                                                     label: text(
@@ -886,7 +896,16 @@ class _AppVpnScopePageState extends State<AppVpnScopePage>
                                                         .toLowerCase()
                                                         .contains(query);
                                             return CheckboxListTile(
-                                              shape: outline,
+                                              tileColor:
+                                                  _selected.contains(package)
+                                                      ? NetPilotTheme.graphBlue
+                                                      : null,
+                                              shape: outline ??
+                                                  RoundedRectangleBorder(
+                                                      borderRadius:
+                                                          BorderRadius.circular(
+                                                              NetPilotRadii
+                                                                  .control)),
                                               key: ValueKey(
                                                   'app-scope-${app.packageName}'),
                                               dense: true,
@@ -1065,7 +1084,8 @@ class _AppVpnScopePageState extends State<AppVpnScopePage>
               child: Text(
                 text('已选 $selected / 共 $total',
                     '$selected selected / $total apps'),
-                style: theme.textTheme.bodyMedium,
+                style: theme.textTheme.titleSmall
+                    ?.copyWith(color: NetPilotTheme.navigation),
               ),
             ),
           if (visible != total && _mode != 'all')
@@ -1222,10 +1242,23 @@ class _AppVpnScopePageState extends State<AppVpnScopePage>
                     minTileHeight: NetPilotLayout.minimumTouchTarget,
                     minVerticalPadding: NetPilotSpacing.xs,
                     tileColor: _mode == mode ? colors.primaryContainer : null,
-                    leading: ExperienceIconTile(icon,
-                        tone: _mode == mode
-                            ? ExperienceTone.action
-                            : ExperienceTone.neutral),
+                    leading: Stack(clipBehavior: Clip.none, children: [
+                      ExperienceIconTile(icon,
+                          tone: _mode == mode
+                              ? ExperienceTone.action
+                              : ExperienceTone.neutral),
+                      if (horizontal && _mode == mode)
+                        const Positioned(
+                            right: -4,
+                            bottom: -4,
+                            child: DecoratedBox(
+                                decoration: BoxDecoration(
+                                    color: Colors.white,
+                                    shape: BoxShape.circle),
+                                child: Icon(Icons.check_circle_rounded,
+                                    size: 17,
+                                    color: NetPilotTheme.navigation))),
+                    ]),
                     trailing: horizontal
                         ? null
                         : Icon(
@@ -1237,8 +1270,17 @@ class _AppVpnScopePageState extends State<AppVpnScopePage>
                                 ? colors.primary
                                 : colors.onSurfaceVariant,
                           ),
-                    title: Text(title, style: theme.textTheme.titleSmall),
-                    subtitle: Text(description),
+                    title: Text(title,
+                        style: theme.textTheme.titleSmall?.copyWith(
+                            color: _mode == mode
+                                ? NetPilotTheme.navigation
+                                : NetPilotTheme.graphInk,
+                            fontWeight: FontWeight.w700)),
+                    subtitle: Padding(
+                        padding: const EdgeInsets.only(top: 4),
+                        child: Text(description,
+                            style: theme.textTheme.bodySmall
+                                ?.copyWith(color: NetPilotTheme.graphMuted))),
                     onTap: _editingBlocked ? null : () => _selectMode(mode),
                   ),
                 ),

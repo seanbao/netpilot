@@ -127,6 +127,33 @@ class AndroidProfileSubscriptionFetcherTest {
         assertTrue(directory.listFiles().orEmpty().isEmpty())
     }
 
+    @Test fun `query-only redirects keep the escaped resource and ambiguous locations send no second request`() {
+        for (location in listOf("?new=abc%2Bxyz", "", "duplicate")) {
+            val urls = mutableListOf<String>()
+            val transport = object : AndroidSubscriptionNetwork {
+                override fun resolve(host: String) = listOf(InetAddress.getByName("8.8.8.8"))
+                override fun execute(request: Request, checkedAddresses: List<InetAddress>, timeoutMs: Int): Response {
+                    urls += request.url.toString()
+                    if (urls.size > 1) return Connection(200, "proxies: []".toByteArray()).response(request)
+                    val redirect = Connection(302, byteArrayOf(), location).response(request)
+                    return if (location == "duplicate") redirect.newBuilder().addHeader("Location", "/other").build()
+                        else redirect
+                }
+            }
+            val endpoint = "https://example.com/sub%2Ftenant/feed"
+            val request = request("$endpoint?old=token")
+            AndroidProfileSubscriptionFetcher(Files.createTempDirectory("subscription-query").toFile(), { transport }, Upload()).use {
+                if (location.startsWith('?')) {
+                    it.fetch(request)
+                    assertEquals(listOf(request.url, endpoint + location), urls)
+                } else {
+                    assertThrows(IllegalStateException::class.java) { it.fetch(request) }
+                    assertEquals(listOf(request.url), urls)
+                }
+            }
+        }
+    }
+
     @Test fun `redirect is revalidated and private DNS answer never opens a connection`() {
         val first = Connection(302, byteArrayOf(), "https://private.example/next?secret=fixture")
         var opens = 0
@@ -362,7 +389,8 @@ class AndroidProfileSubscriptionFetcherTest {
     }
 
     @Test fun `public URL and IP policy rejects unsafe schemes credentials and address ranges`() {
-        listOf("http://example.com/a", "https://user:secret@example.com/a", "https://example.com/a#secret", "https://localhost/a", "https://example.com:444/a").forEach { raw ->
+        listOf("http://example.com/a", "https://user:secret@example.com/a", "https://example.com/a#secret", "https://localhost/a",
+            "https://example.com:444/a", "https://example.com:/a", "https://router.local./a", "https://localhost./a").forEach { raw ->
             val error = assertThrows(IllegalArgumentException::class.java) { publicSubscriptionUri(raw) }
             assertFalse(error.message.orEmpty().contains(raw))
         }

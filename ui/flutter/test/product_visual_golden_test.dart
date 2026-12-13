@@ -29,18 +29,74 @@ import 'support/product_test_fonts.dart';
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   setUpAll(loadProductTestFonts);
+
+  testWidgets('cached tabs pause grant reads and refresh on return',
+      (tester) async {
+    final grants = _EmptyVisualGrants();
+    Widget tab(bool active) => MaterialApp(
+            home: TickerMode(
+          enabled: active,
+          child: RoutingGrantReader(
+            client: grants,
+            profileId: 'fixture',
+            configurationRevision: 'fixture-revision',
+            child: const SizedBox.shrink(),
+          ),
+        ));
+    await tester.pumpWidget(tab(true));
+    await tester.pump();
+    expect(grants.reads, 1);
+    await tester.pumpWidget(tab(false));
+    await tester.pump(const Duration(seconds: 21));
+    expect(grants.reads, 1);
+    await tester.pumpWidget(tab(true));
+    await tester.pump();
+    expect(grants.reads, 2);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets(
+      'authorization shows each direction and distinguishes an unknown snapshot',
+      (tester) async {
+    final client = _EmptyVisualGrants();
+    for (final (toProxy, toDirect, label) in [
+      (null, null, '待确认'),
+      (false, false, '未授权'),
+      (true, false, '直连 → 代理'),
+      (false, true, '代理 → 直连'),
+      (true, true, '双向'),
+    ]) {
+      final record = pb.EnhancementGrantRecord();
+      record.ensurePermissions()
+        ..directToProxy = toProxy ?? false
+        ..proxyToDirect = toDirect ?? false;
+      await tester.pumpWidget(_productSurface(
+        RoutingGrantStatus(
+          active: toProxy == null ? null : [record],
+          child: OrdinaryTrafficEntry(
+            safetyFences: true,
+            client: client,
+            profileId: 'fixture',
+            configurationRevision: 'fixture-revision',
+            connected: true,
+            onOpen: () async {},
+          ),
+        ),
+        language: AppLanguage.zh,
+      ));
+      await tester.pumpAndSettle();
+      expect(find.text(label),
+          findsNWidgets(toProxy != true && toDirect != true ? 3 : 1));
+    }
+  });
   for (final language in AppLanguage.values) {
     testWidgets('authorization cards show complete titles in ${language.name}',
         (tester) async {
       tester.view.devicePixelRatio = 1;
       addTearDown(tester.view.reset);
       final titles = language == AppLanguage.zh
-          ? ['组内候选优选', '跨策略组选路', '直连与代理隔离']
-          : [
-              'Within-group ranking',
-              'Other groups',
-              'Direct and proxy boundary'
-            ];
+          ? ['组内选线', '跨策略组选路', '直连与代理互切']
+          : ['Within a group', 'Other groups', 'Direct / proxy switching'];
       final grants = _EmptyVisualGrants();
       for (final (viewport, column, scale) in [
         (360.0, 328.0, 1.0),
@@ -158,7 +214,7 @@ void main() {
         matchesGoldenFile('goldens/aerogrid_policy_wide.png'));
     await tester.pumpWidget(surface(1.3));
     await tester.pumpAndSettle();
-    for (final label in ['智能选路', '组内候选优选', '智能均衡', '稳定优先', '尚未授权换线范围，授权后生效']) {
+    for (final label in ['智能选路', '组内选线', '智能均衡', '稳定优先', '尚未授权换线范围，授权后生效']) {
       final text = tester.renderObject<RenderParagraph>(find.text(label));
       expect(text.didExceedMaxLines, isFalse, reason: label);
     }
@@ -172,6 +228,7 @@ void main() {
   for (final language in AppLanguage.values) {
     testWidgets('first-run Home import in ${language.name}', (tester) async {
       _useReferencePhone(tester);
+      await precacheReliefBackground(tester);
       var imports = 0;
       await tester.pumpWidget(
         _productSurface(
@@ -248,6 +305,7 @@ void main() {
 
   testWidgets('single-theme Settings summary visual contract', (tester) async {
     _useReferencePhone(tester);
+    await precacheReliefBackground(tester);
     var diagnostics = 0;
     await tester.pumpWidget(_productSurface(ConnectionControlsScope(
       controlsBuilder: (context,
@@ -596,12 +654,15 @@ Widget _productSurface(
 }
 
 class _EmptyVisualGrants extends Fake implements EnhancementGrantClientPort {
+  int reads = 0;
   @override
-  Future<pb.ReadEnhancementGrantsResponse> read(String profileId) async =>
-      pb.ReadEnhancementGrantsResponse(
-        profileId: profileId,
-        configurationRevision: 'fixture-revision',
-      );
+  Future<pb.ReadEnhancementGrantsResponse> read(String profileId) async {
+    reads++;
+    return pb.ReadEnhancementGrantsResponse(
+      profileId: profileId,
+      configurationRevision: 'fixture-revision',
+    );
+  }
 }
 
 SimpleHomePage _runningHome({

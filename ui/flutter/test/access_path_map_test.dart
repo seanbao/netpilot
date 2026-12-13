@@ -265,9 +265,9 @@ void main() {
     final initialCanvas = tester.getRect(canvas);
     expect(tester.getTopLeft(wideReadings).dx, initialCanvas.right);
     expect(find.text('按原配置'), findsOneWidget);
-    expect(find.text('NetPilot 已换线'), findsOneWidget);
+    expect(find.text('NetPilot 选线'), findsOneWidget);
     expect(find.text('原配置 · 经节点'), findsOneWidget);
-    expect(find.text('换线 · 经节点'), findsOneWidget);
+    expect(find.text('NetPilot 选线 · 经节点'), findsOneWidget);
     expect(find.byKey(const ValueKey('access-map-group-2')), findsOneWidget);
     expect(motion, findsOneWidget);
     expect(tester.hasRunningAnimations, isTrue);
@@ -302,7 +302,7 @@ void main() {
           .widget<Text>(
               find.byKey(const Key('access-map-selected-route-source')))
           .data,
-      'NetPilot 已换线',
+      'NetPilot 选线',
     );
     expect(find.text('已收发数据'), findsOneWidget);
     await tester.pumpWidget(const SizedBox.shrink());

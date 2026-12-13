@@ -11,6 +11,7 @@ import 'package:netpilot/rules/daily_rule_draft.dart';
 import 'package:netpilot/rules/ordinary_traffic_scope.dart';
 import 'enhancement_grants_page_test.dart'
     show Grants, GrantSourceAuthority, show, h, version;
+import 'target_enhancement_grant_test.dart' show record, savedSlot;
 
 const rules = pb.EnhancementGrantChoiceKind.ENHANCEMENT_GRANT_CHOICE_KIND_RULE;
 const groups =
@@ -132,6 +133,14 @@ class _GuidedMatchHost extends OrdinaryHost {
     }
     return response;
   }
+}
+
+class _HomeScopes extends Grants {
+  _HomeScopes(this.slots);
+  final List<pb.EnhancementGrantSlot> slots;
+  @override
+  Future<pb.ReadEnhancementGrantsResponse> read(String profile) async =>
+      (await super.read(profile))..slots.addAll(slots);
 }
 
 class _AdmissionHost extends OrdinaryHost {
@@ -306,6 +315,66 @@ void main() {
     await t.pumpWidget(const SizedBox());
     authority.dispose();
   });
+  testWidgets('home lists current scope types and opens the matching editor',
+      (t) async {
+    t.view.physicalSize = const Size(320, 640);
+    t.view.devicePixelRatio = 1;
+    addTearDown(t.view.reset);
+    pb.EnhancementGrantSlot grant(String kind) =>
+        savedSlot(record(kind)..source.configurationRevision = h(), 'active');
+    final ordinary = OrdinaryHost([rule(0, kind: 'Match')])..saved = true;
+    final simple = (await ordinary.read('p')).slots.single;
+    for (final (slots, subtitle, saved) in [
+      ([grant('group')], '已授权 1 个策略组', true),
+      ([grant('target')], '已授权 1 个目标', true),
+      ([grant('rule')], '已授权 1 条规则', true),
+      (
+        [simple, grant('group'), grant('target')],
+        '已授权 1 条规则、1 个策略组、1 个目标',
+        true
+      ),
+      ([grant('target')..desiredState = 'needs_review'], '有换线授权需要重新确认', true),
+      ([simple], '已授权 1 条规则 · 管理选线范围', false),
+      (
+        [
+          grant('group')..profileId = 'other',
+          grant('target')..record.source.profileId = 'other',
+          grant('group')..record.source.configurationRevision = 'old',
+          grant('target')..record.expiresAtUnixMs = Int64.ONE,
+          grant('group')..record.origin = 'import',
+          grant('target')..desiredState = 'revoked',
+        ],
+        '选择参与智能选线的规则',
+        false
+      ),
+    ]) {
+      var openedRules = false, openedSaved = false;
+      final host = _HomeScopes(slots);
+      await t.pumpWidget(AppStringsScope(
+          language: AppLanguage.zh,
+          onLanguageChanged: (_) {},
+          child: MaterialApp(
+              home: Scaffold(
+                  body: OrdinaryTrafficEntry(
+                      client: host,
+                      profileId: 'p',
+                      configurationRevision: h(),
+                      connected: true,
+                      onOpen: () async {
+                        openedRules = true;
+                      },
+                      onOpenSaved: () async {
+                        openedSaved = true;
+                      })))));
+      await t.pumpAndSettle();
+      expect(find.text(subtitle), findsOneWidget);
+      await t.tap(find.byKey(const Key('home-ordinary-routing')));
+      expect((openedSaved, openedRules), (saved, !saved));
+      expect(host.sends, 0);
+      expect(t.takeException(), isNull);
+    }
+  });
+
   testWidgets('home rereads the exact saved profile when returning from setup',
       (t) async {
     final host = OrdinaryHost([rule(0, kind: 'Match')]);
@@ -331,14 +400,40 @@ void main() {
                                       child: const Text('返回'))))),
                     ))))));
     await t.pumpAndSettle();
-    expect(find.text('可选择哪些规则允许自动换线'), findsOneWidget);
+    expect(find.text('选择参与智能选线的规则'), findsOneWidget);
     await t.tap(find.byKey(const Key('home-ordinary-routing')));
     await t.pumpAndSettle();
     await t.tap(find.text('返回'));
     await t.pumpAndSettle();
-    expect(find.text('已允许 1 条规则换线，暂无换线记录'), findsOneWidget);
+    expect(find.text('已授权 1 条规则 · 管理选线范围'), findsOneWidget);
+    expect(find.textContaining('暂无换线记录'), findsNothing);
     expect(host.sends, 0);
   });
+  testWidgets(
+      'ordinary review expiry keeps the form and requires explicit review before saving',
+      (t) async {
+    var now = 1800000000000;
+    final host = OrdinaryHost([rule(0, kind: 'Match')])
+      ..reviewDeadlineUnixMs = now + 30000;
+    await show(t, host, ordinaryTraffic: true, nowMs: () => now);
+    final confirm = find.byKey(const Key('ordinary-routing-enable'));
+    final old = t.widget<FilledButton>(confirm).onPressed!;
+    now += 45000;
+    await t.pump(const Duration(seconds: 45));
+    expect(confirm, findsNothing);
+    expect(find.text('重新预览'), findsOneWidget);
+    expect([host.previews, host.sends], [1, 0]);
+    host.reviewDeadlineUnixMs = now + 30000;
+    await t.tap(find.text('重新预览'));
+    await t.pumpAndSettle();
+    old();
+    await t.pump();
+    expect([host.previews, host.sends], [2, 0]);
+    await t.tap(confirm);
+    await t.pumpAndSettle();
+    expect(host.sends, 1);
+  });
+
   testWidgets(
       'one explicit confirmation covers only MATCH, reopens saved and disables precisely',
       (t) async {
@@ -470,7 +565,7 @@ void main() {
       expect(host.sends, 1);
       expect(finished, 1);
       expect(find.text('换线授权已保存'), findsOneWidget);
-      expect(find.text('✓ 排序偏好：稳定优先'), findsOneWidget);
+      expect(find.text('排序偏好 · 稳定优先'), findsOneWidget);
       for (final key in [
         'ordinary-guide-open-policy',
         'ordinary-guide-open-app-scope'

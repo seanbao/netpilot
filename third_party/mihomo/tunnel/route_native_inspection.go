@@ -54,6 +54,16 @@ type RouteNativeObject struct {
 	EmptyFallbackID     string                `json:"empty_fallback_id"`
 	EmptyFallbackUsed   bool                  `json:"empty_fallback_used"`
 	dialerNetwork       string
+	// Private to the native capture. Permission equality cannot by itself
+	// make passive measurements portable across different selector defaults.
+	selectionSHA256 string
+}
+
+func (row *RouteNativeObject) evidenceSemantic() string {
+	if row.selectionSHA256 != "" {
+		return row.selectionSHA256
+	}
+	return row.SemanticSHA256
 }
 
 type RouteNativeProvider struct {
@@ -311,6 +321,7 @@ func (b *routeNativeBuilder) visit(p C.Proxy, depth int) (string, error) {
 	if nativeKind == C.URLTest || nativeKind == C.Fallback {
 		b.capture.hasAutomaticGroups = true
 	}
+	selectionChanged := false
 	switch nativeKind {
 	case C.Selector, C.URLTest, C.Fallback, C.LoadBalance, C.Relay:
 		row.IsGroup, row.Complete, row.Direction = true, false, "unknown"
@@ -327,6 +338,13 @@ func (b *routeNativeBuilder) visit(p C.Proxy, depth int) (string, error) {
 				row.Complete = true
 				row.Strategy, row.SelectionMode, row.RawSelected, row.DisableUDP = facts.Strategy, facts.SelectionMode, facts.RawSelected, facts.DisableUDP
 				row.SettingsSHA256, row.EmptyFallbackUsed = facts.SemanticsSHA256, facts.EmptyFallbackUsed
+				if nativeKind == C.Selector {
+					selector, ok := actualAdapter.(interface{ RouteDefaultSelected() string })
+					if !ok {
+						return "", ErrRouteAuthorityUnknown
+					}
+					selectionChanged = row.RawSelected != selector.RouteDefaultSelected()
+				}
 				for _, provider := range facts.Providers {
 					if !routeNativeText(provider.Name, false) || !provider.AuthorityTracked {
 						row.Complete = false
@@ -360,6 +378,11 @@ func (b *routeNativeBuilder) visit(p C.Proxy, depth int) (string, error) {
 		}
 	}
 	memberSemantics := make([]string, 0, len(row.EffectiveMembers))
+	type changedSelection struct {
+		Member, Dependency int
+		Digest             string
+	}
+	var selectionChanges []changedSelection
 	maximumDepth := 0
 	for _, id := range row.EffectiveMembers {
 		childIndex, _ := strconv.Atoi(id[1:])
@@ -368,6 +391,9 @@ func (b *routeNativeBuilder) visit(p C.Proxy, depth int) (string, error) {
 			maximumDepth = b.depths[childIndex] + 1
 		}
 		memberSemantics = append(memberSemantics, child.SemanticSHA256)
+		if child.selectionSHA256 != "" {
+			selectionChanges = append(selectionChanges, changedSelection{Member: len(memberSemantics), Digest: child.selectionSHA256})
+		}
 		row.Complete = row.Complete && child.Complete
 	}
 	dependencySemantics := []string{}
@@ -381,6 +407,9 @@ func (b *routeNativeBuilder) visit(p C.Proxy, depth int) (string, error) {
 			maximumDepth = b.depths[childIndex] + 1
 		}
 		dependencySemantics = append(dependencySemantics, child.SemanticSHA256)
+		if child.selectionSHA256 != "" {
+			selectionChanges = append(selectionChanges, changedSelection{Dependency: len(dependencySemantics), Digest: child.selectionSHA256})
+		}
 		row.Complete = row.Complete && child.Complete
 	}
 	if depth+maximumDepth > MaxRouteNativeDepth {
@@ -398,6 +427,15 @@ func (b *routeNativeBuilder) visit(p C.Proxy, depth int) (string, error) {
 		Complete                                      bool
 		Dependencies                                  []string
 	}{"mihomo-route-object-v1", row.Name, row.Kind, row.ConfigurationSHA256, row.SettingsSHA256, row.MemberSetSHA256, row.Complete, dependencySemantics})
+	// Retain the exact preference of every reachable selector for historical
+	// branch evidence, even if the selected candidate bypasses that group.
+	// No override means existing baseline measurements remain comparable.
+	if selectionChanged || len(selectionChanges) != 0 {
+		row.selectionSHA256 = routeNativeDigest(struct {
+			Domain, Object, Selected string
+			Changes                  []changedSelection
+		}{"mihomo-route-selection-v1", row.SemanticSHA256, row.RawSelected, selectionChanges})
+	}
 	if !row.Complete {
 		b.capture.complete = false
 		b.capture.incomplete++

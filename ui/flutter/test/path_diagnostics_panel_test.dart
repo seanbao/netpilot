@@ -43,10 +43,32 @@ void main() {
     await tester.pumpWidget(panel(busy: false, running: true));
     await tester.ensureVisible(field);
     await tester.enterText(field, url);
+    await tester.pumpAndSettle();
+    expect(find.textContaining('仅用于手动探测'), findsOneWidget);
     expect(tester.widget<TextField>(field).textInputAction, TextInputAction.go);
     await tester.testTextInput.receiveAction(TextInputAction.go);
     expect(submitted, [url]);
 
+    await tester.enterText(field, 'wrong://missing');
+    await tester.pumpAndSettle();
+    expect(find.textContaining('HTTP 或 HTTPS'), findsOneWidget);
+    final invalidButton = find.ancestor(
+        of: find.text('探测路径'), matching: find.bySubtype<FilledButton>());
+    expect(tester.widget<FilledButton>(invalidButton).onPressed, isNull);
+    await tester.testTextInput.receiveAction(TextInputAction.go);
+    expect(submitted, [url]);
+    for (final port in [0, 65536]) {
+      await tester.enterText(field, 'https://probe.example:$port/path');
+      await tester.pumpAndSettle();
+      expect(find.textContaining('65535'), findsOneWidget);
+      expect(tester.widget<FilledButton>(invalidButton).onPressed, isNull);
+      await tester.testTextInput.receiveAction(TextInputAction.go);
+      expect(submitted, [url]);
+    }
+    await tester.enterText(field, 'https://[2001:db8::1]:65535/path');
+    await tester.pumpAndSettle();
+    expect(tester.widget<FilledButton>(invalidButton).onPressed, isNotNull);
+    await tester.enterText(field, url);
     await tester.pumpWidget(panel(busy: true, running: true));
     final button = find.ancestor(
         of: find.text('探测路径'), matching: find.bySubtype<FilledButton>());
@@ -151,9 +173,22 @@ void main() {
     expect(find.text('188 ms'), findsOneWidget);
     expect(find.text('探测超时'), findsOneWidget);
 
+    final changed = find.byKey(const Key('probe-previous-target'));
+    final restore = find.byKey(const Key('probe-restore-address'));
+    expect(changed, findsOneWidget);
+    await tester.ensureVisible(restore);
+    await tester.tap(restore);
+    await tester.pumpAndSettle();
+    expect(controller.text, 'https://www.google.com');
+    expect(changed, findsNothing);
+    expect(probeCount, 0);
     await tester.tap(find.text('示例站点'));
+    await tester.pumpAndSettle();
     expect(controller.text, 'https://example.com');
+    expect(changed, findsOneWidget);
 
+    await tester.ensureVisible(find.text('探测路径'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('探测路径'));
     expect(probeCount, 1);
 

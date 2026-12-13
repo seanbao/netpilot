@@ -2,6 +2,7 @@ package tunnel_test
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
 
@@ -20,6 +21,80 @@ type scopedSemanticWitness interface{ CandidateSemanticSHA256() string }
 type semanticBranchOptions struct {
 	port, password, provider, selected, family string
 	reversed, direct                           bool
+}
+
+func TestScopedSelectorPreferenceKeepsConsentAndSeparatesEvidence(t *testing.T) {
+	scopedTestConfig(t)
+	direct := adapter.NewProxy(outbound.NewDirect())
+	a, b := nativeInspectionLeaf(t, "proxy-a", ""), nativeInspectionLeaf(t, "proxy-b", "")
+	inner, via := nativeInspectionSelector(t, "inner", "proxy-a", direct, []C.Proxy{a, b})
+	outer, rootProxy := nativeInspectionSelector(t, "root", "inner", direct, []C.Proxy{via, direct})
+	UpdateProxies(map[string]C.Proxy{"root": rootProxy, "DIRECT": direct}, nil)
+	UpdateRules([]C.Rule{RC.NewMatch("root")}, nil, nil)
+
+	// Keep one physical candidate (DIRECT) constant while varying the
+	// baseline. That branch must never import another baseline's measurements.
+	type snapshot struct {
+		graph  *RouteNativeInspection
+		root   RouteNativeObject
+		direct *RouteScopedExecution
+	}
+	read := func() snapshot {
+		t.Helper()
+		graph, rows := nativeBindingCapture(t)
+		root := nativeInspectionNamed(t, rows, "root")
+		member := nativeInspectionNamed(t, rows, "DIRECT")
+		execution, _ := scopedTestPrepare(t, graph, root, member.ObjectID, C.TCP)
+		return snapshot{graph, root, execution}
+	}
+	original := read()
+	assertFresh := func(old snapshot, current snapshot) {
+		t.Helper()
+		if old.graph.Current() || old.direct.ReadObservationSource(context.Background()) == nil ||
+			old.graph.Source() == current.graph.Source() {
+			t.Fatal("a selector publication retained stale native execution")
+		}
+		if original.root.MemberSetSHA256 != current.root.MemberSetSHA256 ||
+			original.root.SemanticSHA256 != current.root.SemanticSHA256 || original.graph.SemanticSHA256() != current.graph.SemanticSHA256() {
+			t.Fatal("switching only a selector preference changed the authorized graph")
+		}
+		if old.direct.CandidateIdentity() != current.direct.CandidateIdentity() ||
+			requireScopedSemantic(t, old.direct) == requireScopedSemantic(t, current.direct) {
+			t.Fatal("baseline change reused stale evidence for a fixed alternative")
+		}
+	}
+	if err := inner.Set("proxy-b"); err != nil {
+		t.Fatal(err)
+	}
+	nested := read()
+	assertFresh(original, nested)
+	if nested.direct.Original() {
+		t.Fatal("nested proxy selection changed the baseline to DIRECT")
+	}
+	facts := scopedTestFacts(nested.graph, nested.root)
+	facts.ProxyToDirect = false
+	restricted := &scopedTestPermit{facts: facts}
+	restricted.live.Store(true)
+	if _, err := PrepareRouteScopedExecution(context.Background(), restricted, nested.graph,
+		RouteScopedExecutionRequest{RootObjectID: nested.root.ObjectID, RootMemberObjectID: nested.root.EffectiveMembers[1],
+			Network: C.TCP, AddressFamily: "any"}); !errors.Is(err, C.ErrScopedExecutionRevoked) {
+		t.Fatalf("selection bypassed proxy to direct permission: %v", err)
+	}
+	if err := outer.Set("DIRECT"); err != nil {
+		t.Fatal(err)
+	}
+	moved := read()
+	assertFresh(nested, moved)
+	if !moved.direct.Original() || moved.root.RawSelected != "DIRECT" {
+		t.Fatal("new selector preference did not become the actual baseline")
+	}
+	outer.ResetToDefault()
+	inner.ResetToDefault()
+	reset := read()
+	assertFresh(moved, reset)
+	if requireScopedSemantic(t, original.direct) != requireScopedSemantic(t, reset.direct) {
+		t.Fatal("restoring the original settings lost the baseline measurement identity")
+	}
 }
 
 func prepareSemanticBranch(t *testing.T, o semanticBranchOptions) (*RouteNativeInspection, *RouteScopedExecution) {

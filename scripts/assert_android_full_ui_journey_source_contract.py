@@ -338,7 +338,7 @@ def validate(repo_root: Path) -> list[str]:
     header, detail = headers[0], details[0]
     for scope, expected in (
         (header, {"identifier": "identifier", "container": "true", "button": "true", "expanded": "_expanded", "onTap": "_toggle",
-                  "label": "[title, summarySemantics, if (observation.suspect) t.suspectConnections,].join('\\n')",
+                  "label": "[title, summarySemantics, if (observation.actionableFailure) t.suspectConnections,].join('\\n')",
                   "onTapHint": "_expanded ? localizations.expansionTileExpandedTapHint : localizations.expansionTileCollapsedTapHint"}),
         (detail, {"identifier": "detailsIdentifier", "container": "true", "explicitChildNodes": "true"}),
     ):

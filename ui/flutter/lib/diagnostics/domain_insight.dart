@@ -142,15 +142,13 @@ class DomainTroubleshootInsight {
   bool get pathProbePartiallyFailed =>
       pathProbeMatches && pathProbeOkCount > 0 && pathProbeFailedCount > 0;
   int get suspectCount =>
-      observations.where((observation) => observation.suspect).length;
+      observations.where((observation) => observation.actionableFailure).length;
   int get activeCount =>
       observations.where((observation) => observation.active).length;
-  int get failedSampleCount => samples
-      .where((sample) => !sample.success || sample.failureReason.isNotEmpty)
-      .length;
-  int get successSampleCount => samples
-      .where((sample) => sample.success && sample.failureReason.isEmpty)
-      .length;
+  int get failedSampleCount =>
+      samples.where((sample) => sample.actionableFailure).length;
+  int get successSampleCount =>
+      samples.where((sample) => sample.confirmedSuccess).length;
 
   bool get cachedPathHasRecentFailure {
     if (caches.isEmpty || samples.isEmpty) {
@@ -158,9 +156,7 @@ class DomainTroubleshootInsight {
     }
     final selected = caches.first.selectedPath.key;
     return samples.any(
-      (sample) =>
-          sample.path.key == selected &&
-          (!sample.success || sample.failureReason.isNotEmpty),
+      (sample) => sample.path.key == selected && sample.actionableFailure,
     );
   }
 
@@ -174,9 +170,6 @@ class DomainTroubleshootInsight {
     if (pathProbeCoverageIncomplete ||
         pathProbePartiallyFailed ||
         failedSampleCount > 0) {
-      return DomainTroubleshootSeverity.warning;
-    }
-    if (activeCount > 0) {
       return DomainTroubleshootSeverity.warning;
     }
     if (successSampleCount > 0 || pathProbeOkCount > 0) {

@@ -254,9 +254,12 @@ internal class AndroidVpnStatusTracker(
     ) {
         val now = clock()
         mutationRevision += 1
+        // The durable service can publish Running directly. Start its clock at the
+        // first committed Running, preserving it across live reloads and rollbacks.
         if (
             lifecycle == AndroidVpnLifecycleStatus.Starting ||
-            lifecycle == AndroidVpnLifecycleStatus.AwaitingAuthorization
+            lifecycle == AndroidVpnLifecycleStatus.AwaitingAuthorization ||
+            (lifecycle == AndroidVpnLifecycleStatus.Running && currentLifecycle != lifecycle)
         ) {
             currentStartedAt = now
         }

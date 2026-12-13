@@ -216,7 +216,7 @@ rules: ['MATCH,ProviderOnly']
 	}
 }
 
-func TestSelectorOverridesPauseOnlyTheManuallySelectedGroupGrant(t *testing.T) {
+func TestSelectorOverridesPreserveAllGrantRecords(t *testing.T) {
 	svc := New()
 	t.Cleanup(func() { _ = svc.Close() })
 	profile := saveTunnelArtifactProfile(t, svc, selectorProfileYAML)
@@ -265,9 +265,8 @@ func TestSelectorOverridesPauseOnlyTheManuallySelectedGroupGrant(t *testing.T) {
 		t.Fatalf("manual choice did not commit: %+v", outcome)
 	}
 	after := read()
-	if after["Z"].State != model.EnhancementGrantNeedsReview || after["Z"].Revision <= before["Z"].Revision ||
-		!reflect.DeepEqual(after["Z"].Record, before["Z"].Record) || !reflect.DeepEqual(after["A"], before["A"]) {
-		t.Fatal("selection did not preserve the matching record and pause only its grant")
+	if !reflect.DeepEqual(after, before) {
+		t.Fatal("changing a default member modified the stored consent")
 	}
 	revision++
 	command.Select, command.ResetGroup = nil, &selectorGroupReset{GroupName: "Z"}
@@ -279,7 +278,7 @@ func TestSelectorOverridesPauseOnlyTheManuallySelectedGroupGrant(t *testing.T) {
 	}
 }
 
-func TestSelectorOverrideResetsPauseOnlyGrantsForClearedGroups(t *testing.T) {
+func TestSelectorOverrideResetsPreserveAllGrantRecords(t *testing.T) {
 	for _, resetAll := range []bool{false, true} {
 		name := "group"
 		if resetAll {
@@ -315,6 +314,7 @@ func TestSelectorOverrideResetsPauseOnlyGrantsForClearedGroups(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			before := cloneEnhancementGrants(store.state.EnhancementGrants)
 			config := runtimeConfigForMutationTest(t, svc, profile.ID)
 			revision := uint64(1)
 			command := setSelectorGroupSelectionPayload{ProfileID: profile.ID, ExpectedConfigurationRevision: config.ConfigurationRevision,
@@ -326,16 +326,8 @@ func TestSelectorOverrideResetsPauseOnlyGrantsForClearedGroups(t *testing.T) {
 			if outcome := executeMutationForTest(t, svc, mutationRequestForTest(t, now, 16652, CoreMutationSetSelectorGroupSelection, command), now); outcome.State != MutationStateCommitted {
 				t.Fatalf("reset did not commit: %+v", outcome)
 			}
-			grants, err := svc.ReadEnhancementGrants(t.Context(), profile.ID)
-			if err != nil || len(grants.Slots) != 2 {
-				t.Fatalf("reset lost saved grants: %+v, %v", grants, err)
-			}
-			for _, slot := range grants.Slots {
-				name := slot.Record.Scope.Group.Name
-				if name == "Z" && (slot.State != model.EnhancementGrantNeedsReview || slot.Reason != "selector_selection_changed") ||
-					name == "A" && slot.State != model.EnhancementGrantActive {
-					t.Fatalf("reset affected the wrong grant: %+v", slot)
-				}
+			if !reflect.DeepEqual(store.state.EnhancementGrants, before) {
+				t.Fatal("reset changed the stored grant collection")
 			}
 		})
 	}
@@ -375,7 +367,7 @@ func TestSelectorOverrideSQLiteFailureLeavesNoPartialUpdate(t *testing.T) {
 	stored := candidate.Profiles[profile.ID]
 	stored.SelectorOverrides.Revision = math.MaxUint64
 	revision = math.MaxUint64
-	if _, rejection := applySetSelectorGroupSelection(&candidate, payload, store.version, time.Now()); rejection == nil || rejection.code != "failed_precondition" {
+	if _, rejection := applySetSelectorGroupSelection(&candidate, payload, store.version); rejection == nil || rejection.code != "failed_precondition" {
 		t.Fatalf("exhausted revision wrapped: %+v", rejection)
 	}
 }

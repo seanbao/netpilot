@@ -1,4 +1,10 @@
 import 'dart:async';
+import 'dart:io';
+import 'dart:ui' as ui;
+
+import 'package:flutter/rendering.dart' show RenderRepaintBoundary;
+import 'package:netpilot/design/connection_controls.dart';
+import 'support/tunnel_status_fixtures.dart';
 import 'package:fixnum/fixnum.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -197,6 +203,7 @@ class DnsHost implements DnsDiagnosticsClientPort {
 
 Widget app(DnsHost host,
         {AppLanguage language = AppLanguage.en,
+        String initialSearch = '',
         bool Function()? owner,
         ValueNotifier<int>? authority,
         ProfileView? selected,
@@ -213,6 +220,7 @@ Widget app(DnsHost host,
                             MaterialPageRoute(
                                 builder: (_) => RuntimeDnsDiagnosticsPage(
                                     client: host,
+                                    initialSearch: initialSearch,
                                     profile: selected ?? profile(),
                                     configurationRevision: revision,
                                     isCurrentOwner: owner ?? () => true,
@@ -227,6 +235,7 @@ Widget app(DnsHost host,
                         child: const Text('Open DNS'))))));
 Future<void> open(WidgetTester tester, DnsHost host,
     {AppLanguage language = AppLanguage.en,
+    String initialSearch = '',
     bool Function()? owner,
     ValueNotifier<int>? authority,
     VoidCallback? stop}) async {
@@ -234,7 +243,11 @@ Future<void> open(WidgetTester tester, DnsHost host,
     await tester.pumpWidget(const SizedBox.shrink());
   });
   await tester.pumpWidget(app(host,
-      language: language, owner: owner, authority: authority, stop: stop));
+      language: language,
+      initialSearch: initialSearch,
+      owner: owner,
+      authority: authority,
+      stop: stop));
   await tester.tap(find.text('Open DNS'));
   await tester.pumpAndSettle();
 }
@@ -278,6 +291,32 @@ List<pb.RuntimeDNSRetainedRecord> recordsWithObscuredFailure(DnsHost host) => [
     ];
 
 void main() {
+  testWidgets('DNS cards reflow on folding without starting a recheck',
+      (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(814, 898);
+    addTearDown(tester.view.reset);
+    final host = DnsHost();
+    host.records = [
+      record(host.now, host: 'one.example', operation: 'dns:1'),
+      record(host.now, host: 'two.example', operation: 'dns:2'),
+    ];
+    await open(tester, host, language: AppLanguage.zh);
+    final first = find.byKey(const ValueKey('dns-record-0'));
+    final second = find.byKey(const ValueKey('dns-record-1'));
+    expect(tester.getRect(first).right, lessThan(tester.getRect(second).left));
+    tester.view.physicalSize = const Size(393, 873);
+    await tester.pumpAndSettle();
+    expect(tester.getRect(first).bottom,
+        lessThanOrEqualTo(tester.getRect(second).top));
+    expect(
+        find.byKey(const Key('dns-test-stop')).hitTestable(), findsOneWidget);
+    expect(host.reads, [null]);
+    expect(host.begins, 0);
+    expect(host.prepares, 0);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets(
       'DNS waits for the push and shows an empty state only after an empty reply',
       (tester) async {
@@ -287,7 +326,7 @@ void main() {
     await tester.pumpWidget(app(host));
     await tester.tap(find.text('Open DNS'));
     await tester.pump();
-    final empty = find.text('No retained DNS records');
+    final empty = find.text('No DNS records yet');
     expect(host.reads, isEmpty);
     expect(empty, findsNothing);
     await tester.pump(const Duration(milliseconds: 350));
@@ -389,7 +428,7 @@ void main() {
             ('aaaa', 1),
             ('TimeOut', 0),
             ('RESOLVED', 1),
-            (zh ? '未在期限内' : 'within its deadline', 0),
+            (zh ? '解析超时' : 'Timed out', 0),
           ]) {
             await tester.enterText(field, term);
             await tester.pumpAndSettle();
@@ -456,10 +495,7 @@ void main() {
       final button = find.byKey(const ValueKey('dns-review-3'));
       expect(button.hitTestable(), findsOneWidget);
       expect(tester.widget<TextButton>(button).onPressed, isNotNull);
-      expect(
-          find.text(language == AppLanguage.en
-              ? 'Recent failures available for review'
-              : '可审阅的近期失败'),
+      expect(find.text(language == AppLanguage.en ? 'Recheck' : '重新解析'),
           findsOneWidget);
       expect(h.reads, [null]);
       expect(h.prepares, 0);
@@ -473,13 +509,7 @@ void main() {
       await tester.tap(find.text(language == AppLanguage.en ? 'Cancel' : '取消'));
       await tester.pumpAndSettle();
       await tap(tester, const ValueKey('dns-record-details-3'));
-      final original = find.byKey(const ValueKey('dns-record-3'));
-      expect(
-          find.descendant(
-              of: original,
-              matching: find.text(language == AppLanguage.en
-                  ? 'Cache miss at capture'
-                  : '采集时未命中缓存')),
+      expect(find.text(language == AppLanguage.en ? 'Cache miss' : '未命中缓存'),
           findsOneWidget);
       expect(h.prepares, 0);
       expect(h.begins, 0);
@@ -528,15 +558,12 @@ void main() {
     h.now += 24001;
     await tester.pump(const Duration(milliseconds: 24002));
     await tester.pumpAndSettle();
-    expect(find.text('Recent failures available for review'), findsNothing);
+    expect(find.text('Recheck'), findsNothing);
     await tester.scrollUntilVisible(
-        find.byKey(const ValueKey('dns-review-3')), 200,
+        find.byKey(const ValueKey('dns-record-3')), 200,
         scrollable: find.byType(Scrollable).first);
-    expect(
-        tester
-            .widget<TextButton>(find.byKey(const ValueKey('dns-review-3')))
-            .onPressed,
-        isNull);
+    expect(find.byKey(const ValueKey('dns-record-3')), findsOneWidget);
+    expect(find.byKey(const ValueKey('dns-review-3')), findsNothing);
     expect(h.reads, [null]);
     expect(h.prepares, 0);
     expect(h.begins, 0);
@@ -556,16 +583,13 @@ void main() {
     current = false;
     authority.value++;
     await tester.pumpAndSettle();
-    expect(find.text('Recent failures available for review'), findsNothing);
-    expect(find.text('Current connection not confirmed'), findsOneWidget);
+    expect(find.text('Recheck'), findsNothing);
+    expect(find.text('History only'), findsOneWidget);
     await tester.scrollUntilVisible(
-        find.byKey(const ValueKey('dns-review-3')), 200,
+        find.byKey(const ValueKey('dns-record-3')), 200,
         scrollable: find.byType(Scrollable).first);
-    expect(
-        tester
-            .widget<TextButton>(find.byKey(const ValueKey('dns-review-3')))
-            .onPressed,
-        isNull);
+    expect(find.byKey(const ValueKey('dns-record-3')), findsOneWidget);
+    expect(find.byKey(const ValueKey('dns-review-3')), findsNothing);
     expect(h.reads, [null]);
     expect(h.prepares, 0);
     expect(h.begins, 0);
@@ -586,20 +610,19 @@ void main() {
           operation: 'dns:3', context: 'network_changed', cache: 'fresh')
     ];
     await open(tester, h);
-    expect(find.text('This lookup did not finish within its deadline'),
-        findsOneWidget);
+    expect(find.text('Timed out'), findsOneWidget);
     await tester.scrollUntilVisible(
-        find.text('Synthetic address has no valid domain mapping'), 200,
+        find.text('Missing virtual IP mapping'), 200,
         scrollable: find.byType(Scrollable).first);
     await tester.pumpAndSettle();
-    expect(find.text('Synthetic address has no valid domain mapping'),
-        findsOneWidget);
+    expect(find.text('Missing virtual IP mapping'), findsOneWidget);
     expect(find.text('Domain not recorded'), findsOneWidget);
-    expect(find.text('Cache expired at capture'), findsOneWidget);
-    await tester.scrollUntilVisible(find.text('Captured context changed'), 200,
+    await tap(tester, const ValueKey('dns-record-details-1'));
+    expect(find.text('Cache expired'), findsOneWidget);
+    await tester.scrollUntilVisible(find.text('Source changed'), 200,
         scrollable: find.byType(Scrollable).first);
     await tester.pumpAndSettle();
-    expect(find.text('Captured context changed'), findsOneWidget);
+    expect(find.text('Source changed'), findsOneWidget);
     expect(h.begins, 0);
     expect(h.reads, [null]);
   });
@@ -608,7 +631,7 @@ void main() {
       (tester) async {
     final h = DnsHost()..records = [];
     await open(tester, h);
-    expect(find.text('No retained DNS records'), findsOneWidget);
+    expect(find.text('No DNS records yet'), findsOneWidget);
     await tester.tap(find.byKey(const Key('dns-records-reload')));
     await tester.pumpAndSettle();
     expect(h.reads, [null, null]);
@@ -625,23 +648,15 @@ void main() {
     ];
     await open(tester, h);
     await tester.scrollUntilVisible(
-        find.byKey(const ValueKey('dns-review-0')), 200,
+        find.byKey(const ValueKey('dns-record-0')), 200,
         scrollable: find.byType(Scrollable).first);
-    expect(find.byKey(const ValueKey('dns-review-0')), findsOneWidget);
-    expect(
-        tester
-            .widget<TextButton>(find.byKey(const ValueKey('dns-review-0')))
-            .onPressed,
-        isNull);
+    expect(find.byKey(const ValueKey('dns-record-0')), findsOneWidget);
+    expect(find.byKey(const ValueKey('dns-review-0')), findsNothing);
     await tester.scrollUntilVisible(
-        find.byKey(const ValueKey('dns-review-1')), 200,
+        find.byKey(const ValueKey('dns-record-1')), 200,
         scrollable: find.byType(Scrollable).first);
-    expect(find.byKey(const ValueKey('dns-review-1')), findsOneWidget);
-    expect(
-        tester
-            .widget<TextButton>(find.byKey(const ValueKey('dns-review-1')))
-            .onPressed,
-        isNull);
+    expect(find.byKey(const ValueKey('dns-record-1')), findsOneWidget);
+    expect(find.byKey(const ValueKey('dns-review-1')), findsNothing);
     expect(h.prepares, 0);
     expect(h.begins, 0);
   });
@@ -655,7 +670,7 @@ void main() {
     await tap(tester, const Key('dns-recovery-confirm'));
     expect(h.prepares, 0);
     expect(h.begins, 0);
-    expect(find.text('This review is no longer valid'), findsOneWidget);
+    expect(find.text('Recheck no longer available'), findsOneWidget);
   });
   testWidgets('owner loss during review blocks Begin but retains safe Stop',
       (tester) async {
@@ -671,7 +686,7 @@ void main() {
     await tap(tester, const Key('dns-recovery-confirm'));
     expect(h.begins, 0);
     expect(h.prepares, 0);
-    expect(find.text('Current connection not confirmed'), findsOneWidget);
+    expect(find.text('History only'), findsOneWidget);
     expect(find.byKey(const Key('dns-test-stop')), findsOneWidget);
   });
   testWidgets(
@@ -696,17 +711,15 @@ void main() {
     await tap(tester, const Key('dns-recovery-cancel'));
     expect(h.cancels, hasLength(1));
     expect(h.cancels.single, same(original));
-    expect(
-        find.text(
-            'Cancellation was requested but is not confirmed. Query the original receipt.'),
+    expect(find.text('Cancellation requested. Awaiting confirmation.'),
         findsOneWidget);
-    expect(find.text('This bounded recheck ended'), findsNothing);
+    expect(find.text('Recheck ended'), findsNothing);
     h.queryDisposition = 'cancelled';
     await tap(tester, const Key('dns-recovery-query'));
-    expect(find.text('This bounded recheck ended'), findsOneWidget);
+    expect(find.text('Recheck ended'), findsOneWidget);
     h.beginReply!.complete(h.result(original, 'running'));
     await tester.pumpAndSettle();
-    expect(find.text('This bounded recheck ended'), findsOneWidget);
+    expect(find.text('Recheck ended'), findsOneWidget);
     expect(h.begins, 1);
     await tap(tester, const Key('dns-recovery-finish'));
     expect(h.finishes, 1);
@@ -752,10 +765,8 @@ void main() {
     await begin(tester);
     h.queryDisposition = 'applied';
     await tap(tester, const Key('dns-recovery-query'));
-    expect(find.text('This recheck updated the cache'), findsOneWidget);
-    expect(
-        find.text(
-            'The original configuration cache was updated; later real requests still need verification.'),
+    expect(find.text('DNS cache updated'), findsOneWidget);
+    expect(find.text('Retry in the original app to check access.'),
         findsOneWidget);
     await tap(tester, const Key('dns-recovery-finish'));
     expect(h.finishes, 1);
@@ -783,11 +794,8 @@ void main() {
     expect(h.closes, 1);
     expect(h.cancels, isEmpty);
     expect(h.begins, 1);
-    expect(
-        tester
-            .widget<TextButton>(find.byKey(const ValueKey('dns-review-0')))
-            .onPressed,
-        isNull);
+    expect(find.byKey(const ValueKey('dns-record-0')), findsOneWidget);
+    expect(find.byKey(const ValueKey('dns-review-0')), findsNothing);
     h.records = [record(h.now, operation: 'dns:new')];
     await tester.tap(find.byKey(const Key('dns-records-reload')));
     await tester.pumpAndSettle();
@@ -835,10 +843,10 @@ void main() {
     await tap(tester, const Key('dns-records-more'));
     expect(h.reads, [null, 'dns-next']);
     expect(find.text('foreign.example'), findsNothing);
-    await tester.drag(
-        find.byKey(const Key('dns-records-scroll')), const Offset(0, 1000));
-    await tester.pumpAndSettle();
-    expect(find.text('DNS records could not be fully read'), findsOneWidget);
+    await tester.scrollUntilVisible(
+        find.text('Could not load more records'), 150,
+        scrollable: find.byType(Scrollable).first);
+    expect(find.text('Could not load more records'), findsOneWidget);
     expect(h.begins, 0);
   });
   testWidgets(
@@ -868,17 +876,267 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('profile-a.yaml'), findsOneWidget);
     expect(find.text('profile-b.yaml'), findsNothing);
-    expect(find.text('Current connection not confirmed'), findsOneWidget);
+    expect(find.text('History only'), findsOneWidget);
     await tester.scrollUntilVisible(
-        find.byKey(const ValueKey('dns-review-0')), 200,
+        find.byKey(const ValueKey('dns-record-0')), 200,
         scrollable: find.byType(Scrollable).first);
-    expect(
-        tester
-            .widget<TextButton>(find.byKey(const ValueKey('dns-review-0')))
-            .onPressed,
-        isNull);
+    expect(find.byKey(const ValueKey('dns-record-0')), findsOneWidget);
+    expect(find.byKey(const ValueKey('dns-review-0')), findsNothing);
     expect(h.reads, [null]);
     expect(h.prepares, 0);
     expect(h.begins, 0);
   });
+  testWidgets(
+      'Access prefill matches exact visible host, never a suffix or withheld identity',
+      (tester) async {
+    viewport(tester);
+    final h = DnsHost();
+    final hidden = record(h.now, host: 'example.com', operation: 'dns:hidden')
+      ..event.identityOmitted = true;
+    final address = record(h.now,
+        operation: 'dns:answer',
+        host: 'example.com',
+        outcome: 'response',
+        failure: '')
+      ..event.addresses.add('192.0.2.47');
+    h.records = [
+      record(h.now, host: 'badexample.com'),
+      hidden,
+      address,
+      record(h.now, operation: 'dns:other', host: 'sub.example.com')
+    ];
+    await open(tester, h, initialSearch: ' Example.COM. ');
+    expect(find.text('Showing 1 of 4 records'), findsOneWidget);
+    expect(find.text('Exact match'), findsOneWidget);
+    expect(find.text('Resolved'), findsOneWidget);
+    expect(find.text('192.0.2.47'), findsOneWidget);
+    expect(find.byKey(const ValueKey('dns-review-0')), findsNothing);
+    expect(find.byKey(const ValueKey('dns-record-1')), findsNothing);
+    await tester.tap(find.byTooltip('Clear filter'));
+    await tester.pumpAndSettle();
+    expect(find.text('Showing 4 of 4 records'), findsOneWidget);
+    expect(find.text('Domain not recorded'), findsOneWidget);
+    expect(
+        find.descendant(
+            of: find.byKey(const ValueKey('dns-record-1')),
+            matching: find.byTooltip('Copy hostname')),
+        findsNothing);
+    expect(h.reads, [null]);
+    expect(h.begins, 0);
+  });
+
+  testWidgets(
+      'Refreshing a filtered list resets expansion and keeps the query after an error',
+      (tester) async {
+    final h = DnsHost();
+    await open(tester, h, initialSearch: 'example.com');
+    await tap(tester, const ValueKey('dns-record-details-0'));
+    expect(find.text('Technical details'), findsOneWidget);
+    h.readReply = Completer();
+    await tester.tap(find.byKey(const Key('dns-records-reload')));
+    await tester.pump();
+    h.readReply!.completeError(TimeoutException('DNS snapshot unavailable'));
+    await tester.pumpAndSettle();
+    expect(find.text('Could not refresh records'), findsOneWidget);
+    expect(find.text('Showing 1 of 1 records'), findsOneWidget);
+    h.readReply = null;
+    h.records = [record(h.now, operation: 'dns:2', query: 28)];
+    await tap(tester, const Key('dns-records-retry'));
+    expect(find.text('Exact match'), findsOneWidget);
+    expect(find.text('Technical details'), findsNothing);
+    expect(find.textContaining('AAAA · IPv6'), findsOneWidget);
+    expect(h.reads, [null, null, null]);
+    expect(h.prepares, 0);
+  });
+
+  testWidgets('History without a VPN offers a way back and never sends a query',
+      (tester) async {
+    final h = DnsHost()..records = [];
+    await open(tester, h, owner: () => false);
+    await tap(tester, const Key('dns-back-when-inactive'));
+    expect(find.text('Open DNS'), findsOneWidget);
+    expect(h.begins, 0);
+    expect(h.reads, [null]);
+  });
+
+  testWidgets(
+      'A final Begin reply beats an earlier pending status without reviving its ticket',
+      (tester) async {
+    final h = DnsHost()..beginReply = Completer();
+    await open(tester, h);
+    await begin(tester);
+    await tap(tester, const Key('dns-recovery-query'));
+    final c = h.command!;
+    h.beginReply!.complete(h.result(c, 'applied'));
+    await tester.pumpAndSettle();
+    expect(find.text('DNS cache updated'), findsOneWidget);
+    expect(find.byKey(const Key('dns-recovery-query')), findsNothing);
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Open DNS'));
+    await tester.pumpAndSettle();
+    expect(find.text('DNS cache updated'), findsOneWidget);
+    expect(h.queries, [c]);
+    await tap(tester, const Key('dns-recovery-finish'));
+    expect(h.command, isNull);
+    expect(h.begins, 1);
+  });
+
+  testWidgets(
+      'A pending ticket checks the same job at most twice and stops when the page closes',
+      (tester) async {
+    final h = DnsHost();
+    await open(tester, h);
+    await begin(tester);
+    final c = h.command!;
+    for (final delay in [1000, 4200, 6000]) {
+      h.now += delay;
+      await tester.pump(Duration(milliseconds: delay));
+      await tester.pumpAndSettle();
+    }
+    expect(h.queries, [c, c]);
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    await tester.pump(const Duration(seconds: 10));
+    expect(h.queries, [c, c]);
+    expect(h.begins, 1);
+  });
+  for (final (mode, size) in const [
+    ('slab', Size(393, 873)),
+    ('outer', Size(408, 598)),
+    ('book', Size(814, 898)),
+    ('wide', Size(852, 602)),
+    ('short', Size(844, 390)),
+  ]) {
+    testWidgets('Lookup cards, filters and review remain reachable on $mode',
+        (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = size;
+      addTearDown(tester.view.reset);
+      addTearDown(() => tester.pumpWidget(const SizedBox.shrink()));
+      final host = DnsHost()
+        ..now = DateTime(2026, 12, 12, 21, 51, 40).millisecondsSinceEpoch;
+      final profile = ProfileView.fromJson({
+        'id': 'profile-a',
+        'content_sha256': revision,
+        'source_name': '日常网络.yaml',
+        'engine': 'mihomo'
+      });
+      final session = tunnelStatusFixture(
+          state: TunnelLifecycleStateView.running,
+          profileId: profile.id,
+          hostRuntimeActive: true,
+          ingressActive: true,
+          controlEndpointActive: true,
+          nativeOwnerConfirmed: true);
+      pb.RuntimeDNSRetainedRecord answer(String name, String address, int i) {
+        final r = record(host.now,
+            host: name,
+            operation: 'dns:$i',
+            outcome: 'response',
+            query: address.contains(':') ? 28 : 1,
+            failure: '',
+            cache: 'fresh',
+            age: i * 1300);
+        r.event
+          ..addresses.add(address)
+          ..elapsedNs = Int64(12300000)
+          ..responseTtlKnown = true
+          ..responseMinTtlSeconds = 60;
+        return r;
+      }
+
+      host.records = [
+        record(host.now, host: 'sync.example.net', cache: 'miss'),
+        answer('assets.example.com', '192.0.2.36', 2),
+        answer('sync.example.net', '2001:db8::20', 3),
+        answer('news.example.org', '198.51.100.23', 4),
+        answer('docs.example.org', '203.0.113.25', 5),
+        answer('media.example.org', '203.0.113.66', 6),
+      ];
+      const frame = Key('dns-preview');
+      await tester.pumpWidget(AppStringsScope(
+          language: AppLanguage.zh,
+          onLanguageChanged: (_) {},
+          child: MaterialApp(
+              theme: NetPilotTheme.data(),
+              debugShowCheckedModeBanner: false,
+              builder: (context, child) =>
+                  RepaintBoundary(key: frame, child: child),
+              home: Builder(
+                  builder: (context) => Scaffold(
+                        body: TextButton(
+                            onPressed: () => Navigator.of(context).push<void>(
+                                MaterialPageRoute(
+                                    builder: (_) => RuntimeDnsDiagnosticsPage(
+                                        client: host,
+                                        profile: profile,
+                                        configurationRevision: revision,
+                                        isCurrentOwner: () => true,
+                                        nowMs: () => host.now,
+                                        initialSearch: 'sync.example.net',
+                                        connectionControlsBuilder: (context,
+                                                {required localOperationInProgress,
+                                                required compact}) =>
+                                            ConnectionControlBar(
+                                              profile: profile,
+                                              tunnelStatus: session,
+                                              busy: localOperationInProgress,
+                                              compact: compact,
+                                              stopInProgress: false,
+                                              failureResolutionInProgress:
+                                                  false,
+                                              onStartTunnel: () {},
+                                              onRunSecondaryTunnelAction: () {},
+                                            )))),
+                            child: const Text('DNS')),
+                      )))));
+      Future<void> capture(String name) async {
+        expect(tester.takeException(), isNull);
+        const output = String.fromEnvironment('NETPILOT_DNS_PREVIEW_DIR');
+        if (output.isEmpty) return;
+        final boundary =
+            tester.renderObject<RenderRepaintBoundary>(find.byKey(frame));
+        await tester.runAsync(() async {
+          final image = await boundary.toImage(pixelRatio: 2);
+          try {
+            final bytes =
+                await image.toByteData(format: ui.ImageByteFormat.png);
+            final file = File('$output/$mode/$name.png');
+            await file.parent.create(recursive: true);
+            await file.writeAsBytes(bytes!.buffer.asUint8List());
+          } finally {
+            image.dispose();
+          }
+        });
+      }
+
+      await tester.tap(find.text('DNS'));
+      await tester.pumpAndSettle();
+      expect(find.text('显示 2 / 共 6 条'), findsOneWidget);
+      await capture('selected');
+      await tester.tap(find.byTooltip('清除筛选'));
+      await tester.pumpAndSettle();
+      expect(find.text('显示 6 / 共 6 条'), findsOneWidget);
+      await capture('records');
+      await tap(tester, const ValueKey('dns-filter-resolved'));
+      expect(find.byKey(const ValueKey('dns-review-0')), findsNothing);
+      await tap(tester, const ValueKey('dns-record-details-1'));
+      await capture('detail');
+      await tester.drag(
+          find.byKey(const Key('dns-records-scroll')), const Offset(0, 1400));
+      await tester.pumpAndSettle();
+      await tap(tester, const ValueKey('dns-filter-all'));
+      await review(tester);
+      await capture('confirm');
+      await tap(tester, const Key('dns-recovery-confirm'));
+      host.queryDisposition = 'applied';
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pumpAndSettle();
+      expect(host.begins, 1);
+      expect(host.queries, hasLength(1));
+      expect(find.text('DNS 缓存已更新'), findsOneWidget);
+      await capture('result');
+    });
+  }
 }

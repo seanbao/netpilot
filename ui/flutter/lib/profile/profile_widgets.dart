@@ -4,9 +4,11 @@ import '../app/netpilot_theme.dart';
 import '../app_strings.dart';
 import '../bridge/models.dart';
 import '../design/experience_components.dart';
+import '../design/atlas_sections.dart';
 import '../diagnostics/tunnel_lifecycle.dart';
 import '../diagnostics/value_formatters.dart';
 import 'profile_hydration_state.dart';
+import 'profile_name_presentation.dart';
 import '../widgets/presentation.dart';
 
 /// Human-readable context for the exact saved record. List positions are only
@@ -132,6 +134,10 @@ class ProfileManagerCard extends StatefulWidget {
     required this.profiles,
     required this.currentProfile,
     this.currentProfileActions,
+    this.onInspectNodes,
+    this.onInspectGroups,
+    this.onInspectRules,
+    this.featureLayout,
     required this.busy,
     required this.tunnelStatus,
     this.editorHasUnsavedChanges = false,
@@ -144,6 +150,8 @@ class ProfileManagerCard extends StatefulWidget {
   final List<ProfileSummaryView> profiles;
   final ProfileView? currentProfile;
   final Widget? currentProfileActions;
+  final VoidCallback? onInspectNodes, onInspectGroups, onInspectRules;
+  final AtlasPageLayout? featureLayout;
   final bool busy;
   final TunnelStatusView tunnelStatus;
   final bool editorHasUnsavedChanges;
@@ -245,6 +253,32 @@ class _ProfileManagerCardState extends State<ProfileManagerCard> {
                 itemBuilder: (_, index) => row(_others[index]),
                 separatorBuilder: (_, __) => const SizedBox(height: 8),
               ));
+    }
+    // One unambiguous current profile needs no second inventory frame.
+    // Keep the full catalogue and switch warnings when another record exists.
+    final layout = widget.featureLayout;
+    if (layout != null &&
+        count == 1 &&
+        _loaded?.active == true &&
+        !editorHasUnsavedChanges) {
+      final running =
+          tunnelStatus.lifecycle.state == TunnelLifecycleStateView.running &&
+              tunnelStatus.lifecycle.profileId == _loaded!.id;
+      return _ProfileSummaryTile(
+        summary: _loaded!,
+        active: true,
+        loaded: true,
+        enabled: !blocked,
+        onSelect: () => widget.onSelectProfile(_loaded!),
+        onRename: () => widget.onRenameProfile(_loaded!),
+        onDelete: () => widget.onDeleteProfile(_loaded!),
+        layout: layout,
+        running: running,
+        actions: widget.currentProfileActions,
+        onInspectNodes: widget.onInspectNodes,
+        onInspectGroups: widget.onInspectGroups,
+        onInspectRules: widget.onInspectRules,
+      );
     }
     return ExperienceSection(
       child: Padding(
@@ -389,6 +423,12 @@ enum _ProfileAction { rename, delete }
 class _ProfileSummaryTile extends StatelessWidget {
   const _ProfileSummaryTile({
     required this.summary,
+    this.layout,
+    this.running = false,
+    this.actions,
+    this.onInspectNodes,
+    this.onInspectGroups,
+    this.onInspectRules,
     required this.active,
     required this.loaded,
     required this.enabled,
@@ -400,6 +440,10 @@ class _ProfileSummaryTile extends StatelessWidget {
   });
 
   final ProfileSummaryView summary;
+  final AtlasPageLayout? layout;
+  final bool running;
+  final Widget? actions;
+  final VoidCallback? onInspectNodes, onInspectGroups, onInspectRules;
   final bool active;
   final bool loaded;
   final bool enabled;
@@ -409,163 +453,369 @@ class _ProfileSummaryTile extends StatelessWidget {
   final VoidCallback onRename;
   final VoidCallback onDelete;
 
+  Widget _inventory(BuildContext context) {
+    final t = context.t;
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final compact = layout != null &&
+        NetPilotLayout.compactControlsOf(MediaQuery.sizeOf(context));
+    final actions = [onInspectNodes, onInspectGroups, onInspectRules];
+    final values = [
+      (summary.nodeCount, layout != null && t.isZh ? '代理节点' : t.nodes),
+      (summary.proxyGroupCount, layout != null && t.isZh ? '策略组' : t.groups),
+      (summary.ruleCount, layout != null && t.isZh ? '规则' : t.staticRules),
+    ];
+    Widget metric(int index, (int, String) value) {
+      final inspect = actions[index];
+      final interactive = inspect != null && value.$1 > 0;
+      final stat = Column(mainAxisSize: MainAxisSize.min, children: [
+        Text('${value.$1}',
+            style: theme.textTheme.headlineSmall?.copyWith(
+                fontSize: layout == null
+                    ? null
+                    : compact
+                        ? 20
+                        : 24,
+                height: 1.25,
+                color: value.$1 == 0
+                    ? colors.onSurfaceVariant
+                    : colors.onSurface)),
+        const SizedBox(height: 3),
+        Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+          Flexible(
+              child: Text(value.$2,
+                  textAlign: TextAlign.center,
+                  style: theme.textTheme.bodySmall?.copyWith(
+                      fontWeight: interactive ? FontWeight.w600 : null,
+                      color: interactive
+                          ? colors.primary
+                          : colors.onSurfaceVariant))),
+          if (interactive)
+            Icon(Icons.chevron_right_rounded, size: 14, color: colors.primary),
+        ]),
+      ]);
+      if (!interactive) return stat;
+      return Material(
+          type: MaterialType.transparency,
+          child: InkWell(
+              key: ValueKey('config-inventory-$index'),
+              onTap: inspect,
+              borderRadius: BorderRadius.circular(14),
+              child: ConstrainedBox(
+                  constraints: const BoxConstraints(minHeight: 48),
+                  child: Center(child: stat))));
+    }
+
+    return LayoutBuilder(builder: (context, constraints) {
+      if (!active ||
+          !loaded ||
+          constraints.maxWidth <
+              210 * MediaQuery.textScalerOf(context).scale(1)) {
+        return Text(
+          values.map((v) => '${v.$1} ${v.$2}').join(' · '),
+          style: theme.textTheme.bodySmall
+              ?.copyWith(color: colors.onSurfaceVariant),
+        );
+      }
+      return Row(
+        key: const Key('config-selected-inventory'),
+        children: [
+          for (final (index, item) in values.indexed) ...[
+            if (index > 0)
+              SizedBox(
+                  height: layout == null
+                      ? 36
+                      : compact
+                          ? 36
+                          : 54,
+                  child:
+                      VerticalDivider(width: 1, color: colors.outlineVariant)),
+            Expanded(child: metric(index, item)),
+          ]
+        ],
+      );
+    });
+  }
+
   @override
   Widget build(BuildContext context) {
     final t = context.t;
     final colors = Theme.of(context).colorScheme;
-    final tile = Semantics(
-      selected: active,
-      child: DecoratedBox(
-        decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(NetPilotRadii.control),
-          border: Border.all(
-            color: active ? colors.primary : colors.outlineVariant,
-            width: active ? 1.5 : 1.0,
+    final menu = PopupMenuButton<_ProfileAction>(
+      tooltip: recordContext == null
+          ? t.profileActions(summary.sourceName)
+          : '${t.profileActions(summary.sourceName)}\n$recordContext',
+      enabled: enabled,
+      onSelected: (action) {
+        switch (action) {
+          case _ProfileAction.rename:
+            onRename();
+          case _ProfileAction.delete:
+            onDelete();
+        }
+      },
+      itemBuilder: (context) => [
+        PopupMenuItem(
+          value: _ProfileAction.rename,
+          child: Row(
+            children: [
+              const Icon(Icons.edit_outlined),
+              const SizedBox(width: 10),
+              Text(t.renameProfile),
+            ],
           ),
         ),
-        child: Material(
-          color: active
-              ? Color.lerp(Colors.white, colors.primaryContainer, .55)!
-              : colors.surfaceContainerLowest,
-          borderRadius: BorderRadius.circular(NetPilotRadii.control),
-          clipBehavior: Clip.antiAlias,
-          child: ListTile(
-            enabled: enabled || onSwitchConnected != null,
-            onTap: !active
-                ? (onSwitchConnected ?? (enabled ? onSelect : null))
-                : null,
-            leading: Icon(
-                active
-                    ? Icons.check_circle_rounded
-                    : Icons.description_outlined,
-                color: active ? colors.primary : colors.onSurfaceVariant,
-                size: 20),
-            contentPadding:
-                const EdgeInsets.only(left: 12, right: 4, top: 2, bottom: 2),
-            title: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                if (active || loaded) ...[
-                  DecoratedBox(
-                    decoration: BoxDecoration(
-                      color: active ? colors.primary : colors.surfaceContainer,
-                      borderRadius: BorderRadius.circular(5),
-                    ),
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(
-                          horizontal: 6, vertical: 1.5),
-                      child: Text(
-                        active
-                            ? context.appLanguage == AppLanguage.zh
-                                ? '当前选择'
-                                : 'Selected'
-                            : context.appLanguage == AppLanguage.zh
-                                ? '编辑器已载入'
-                                : 'Loaded in editor',
-                        style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                              fontSize: 10,
-                              color: active
-                                  ? Colors.white
-                                  : colors.onSurfaceVariant,
-                              fontWeight: FontWeight.w700,
-                            ),
-                      ),
-                    ),
-                  ),
-                  const SizedBox(height: 3),
-                ],
-                Text(
-                  summary.sourceName,
-                  style: active
-                      ? Theme.of(context).textTheme.titleMedium
-                      : Theme.of(context).textTheme.titleSmall,
+        PopupMenuItem(
+          value: _ProfileAction.delete,
+          child: Row(
+            children: [
+              Icon(
+                Icons.delete_outline,
+                color: Theme.of(context).colorScheme.error,
+              ),
+              const SizedBox(width: 10),
+              Text(
+                t.deleteProfile,
+                style: TextStyle(
+                  color: Theme.of(context).colorScheme.error,
                 ),
-              ],
-            ),
-            subtitle: Padding(
-              padding: const EdgeInsets.only(top: 3),
-              child: Column(
+              ),
+            ],
+          ),
+        ),
+      ],
+      icon: const Icon(Icons.more_horiz, size: 20),
+    );
+    if (layout case final spec?) {
+      final theme = Theme.of(context);
+      final compact =
+          NetPilotLayout.compactControlsOf(MediaQuery.sizeOf(context));
+      final selected = Text(
+        running ? (t.isZh ? '生效中' : 'In use') : (t.isZh ? '已选择' : 'Selected'),
+        style: theme.textTheme.labelSmall?.copyWith(
+            color: running ? const Color(0xff008269) : colors.primary,
+            fontWeight: FontWeight.w700),
+      );
+      final tag = DecoratedBox(
+        decoration: BoxDecoration(
+          color: running ? const Color(0x1400b78d) : colors.primaryContainer,
+          borderRadius: BorderRadius.circular(8),
+        ),
+        child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+            child: selected),
+      );
+      final hash = summary.contentSha256;
+      return Semantics(
+        selected: true,
+        child: Container(
+          padding: EdgeInsets.symmetric(
+              horizontal: spec.cardInset,
+              vertical: compact ? 12 : spec.cardVertical),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(spec.radius),
+            border: Border.all(color: colors.surfaceContainerLowest),
+            gradient: const LinearGradient(
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
+                colors: [Colors.white, Color(0xfff8fbff), Color(0xffdeedff)]),
+          ),
+          child:
+              Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            Row(children: [
+              Container(
+                  width: compact ? 32 : 38,
+                  height: compact ? 32 : 38,
+                  decoration: BoxDecoration(
+                      gradient: const LinearGradient(
+                          begin: Alignment.topLeft,
+                          end: Alignment.bottomRight,
+                          colors: [
+                            Color(0xff428fff),
+                            NetPilotTheme.navigation
+                          ]),
+                      boxShadow: const [
+                        BoxShadow(
+                            color: Color(0x251762f5),
+                            blurRadius: 9,
+                            offset: Offset(0, 3))
+                      ],
+                      borderRadius: BorderRadius.circular(13)),
+                  child: Icon(Icons.folder_open_rounded,
+                      color: Colors.white, size: compact ? 19 : 22)),
+              SizedBox(width: compact ? 10 : 14),
+              Expanded(
+                  child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                    Tooltip(
+                        message: [summary.sourceName, if (hash.isNotEmpty) hash]
+                            .join('\n'),
+                        child: Text(profilePresentationName(summary.sourceName),
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: (compact
+                                    ? theme.textTheme.titleMedium
+                                    : theme.textTheme.titleLarge)
+                                ?.copyWith(height: 1.35))),
+                    const SizedBox(height: 3),
+                    DefaultTextStyle(
+                      style: theme.textTheme.bodySmall!
+                          .copyWith(color: colors.onSurfaceVariant),
+                      child: Wrap(spacing: 8, children: [
+                        Text(t.savedProfiles),
+                        if (summary.updatedAt > 0)
+                          Text(formatUnixTimestampMinute(summary.updatedAt)),
+                      ]),
+                    ),
+                  ])),
+              const SizedBox(width: 6),
+              if (enabled) menu else tag,
+            ]),
+            if (enabled)
+              Align(alignment: AlignmentDirectional.centerEnd, child: tag),
+            SizedBox(height: compact ? 8 : 16),
+            _inventory(context),
+            if (actions case final controls?) ...[
+              SizedBox(height: compact ? 6 : 12),
+              controls
+            ],
+          ]),
+        ),
+      );
+    }
+    final tile = Semantics(
+      selected: active,
+      child: Material(
+        color: colors.surfaceContainerLowest,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(NetPilotRadii.control),
+          side: BorderSide(
+              color: active
+                  ? colors.primary.withValues(alpha: .18)
+                  : colors.outlineVariant),
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: Ink(
+          decoration: BoxDecoration(
+            gradient: active
+                ? LinearGradient(
+                    begin: Alignment.topLeft,
+                    end: Alignment.bottomRight,
+                    colors: [
+                      colors.surfaceContainerLowest,
+                      colors.primaryContainer
+                    ],
+                  )
+                : null,
+          ),
+          child:
+              Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            ListTile(
+              enabled: enabled || onSwitchConnected != null,
+              onTap: !active
+                  ? (onSwitchConnected ?? (enabled ? onSelect : null))
+                  : null,
+              horizontalTitleGap: 10,
+              leading: active
+                  ? const ExperienceIconTile(Icons.folder_open_rounded,
+                      tone: ExperienceTone.action, size: 36)
+                  : Icon(Icons.description_outlined,
+                      color: colors.onSurfaceVariant, size: 20),
+              contentPadding:
+                  const EdgeInsets.only(left: 12, right: 4, top: 2, bottom: 2),
+              title: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(
-                    '${summary.nodeCount} ${t.nodes} · ${summary.proxyGroupCount} ${t.groups} · ${summary.ruleCount} ${t.staticRules}',
-                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                          color: colors.onSurfaceVariant,
+                  if (active || loaded) ...[
+                    DecoratedBox(
+                      decoration: BoxDecoration(
+                        color: active
+                            ? colors.primaryContainer
+                            : colors.surfaceContainer,
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 6, vertical: 1.5),
+                        child: Text(
+                          active
+                              ? context.appLanguage == AppLanguage.zh
+                                  ? '当前选择'
+                                  : 'Selected'
+                              : context.appLanguage == AppLanguage.zh
+                                  ? '编辑器已载入'
+                                  : 'Loaded in editor',
+                          style:
+                              Theme.of(context).textTheme.labelSmall?.copyWith(
+                                    color: active
+                                        ? colors.onPrimaryContainer
+                                        : colors.onSurfaceVariant,
+                                    fontWeight: FontWeight.w700,
+                                  ),
                         ),
-                  ),
-                  if (loaded && summary.contentSha256.isNotEmpty)
-                    Text(
-                        "${t.isZh ? '内容指纹' : 'Content fingerprint'} · ${shortHash(summary.contentSha256.split(':').last)}",
-                        style: Theme.of(context)
-                            .textTheme
-                            .bodySmall
-                            ?.copyWith(color: colors.onSurfaceVariant)),
-                  if (recordContext != null) ...[
+                      ),
+                    ),
                     const SizedBox(height: 3),
-                    Text(recordContext!,
-                        key: ValueKey('profile-record-context-${summary.id}'),
-                        style: Theme.of(context).textTheme.bodySmall),
                   ],
-                  if (onSwitchConnected != null)
-                    Text(t.isZh ? '切换并连接' : 'Switch and connect',
-                        style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                              color: colors.primary,
-                              fontWeight: FontWeight.w600,
-                            )),
+                  Text(
+                    summary.sourceName,
+                    style: active
+                        ? Theme.of(context).textTheme.titleMedium
+                        : Theme.of(context).textTheme.titleSmall,
+                  ),
                 ],
               ),
-            ),
-            trailing: onSwitchConnected != null
-                ? const Padding(
-                    padding: EdgeInsets.all(10),
-                    child: Icon(Icons.swap_horiz, size: 20),
-                  )
-                : PopupMenuButton<_ProfileAction>(
-                    tooltip: recordContext == null
-                        ? t.profileActions(summary.sourceName)
-                        : '${t.profileActions(summary.sourceName)}\n$recordContext',
-                    enabled: enabled,
-                    onSelected: (action) {
-                      switch (action) {
-                        case _ProfileAction.rename:
-                          onRename();
-                        case _ProfileAction.delete:
-                          onDelete();
-                      }
-                    },
-                    itemBuilder: (context) => [
-                      PopupMenuItem(
-                        value: _ProfileAction.rename,
-                        child: Row(
-                          children: [
-                            const Icon(Icons.edit_outlined),
-                            const SizedBox(width: 10),
-                            Text(t.renameProfile),
-                          ],
-                        ),
-                      ),
-                      PopupMenuItem(
-                        value: _ProfileAction.delete,
-                        child: Row(
-                          children: [
-                            Icon(
-                              Icons.delete_outline,
-                              color: Theme.of(context).colorScheme.error,
-                            ),
-                            const SizedBox(width: 10),
+              subtitle: active &&
+                      loaded &&
+                      summary.contentSha256.isEmpty &&
+                      recordContext == null
+                  ? null
+                  : Padding(
+                      padding: const EdgeInsets.only(top: 3),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          if (!active || !loaded) _inventory(context),
+                          if (loaded && summary.contentSha256.isNotEmpty)
                             Text(
-                              t.deleteProfile,
-                              style: TextStyle(
-                                color: Theme.of(context).colorScheme.error,
-                              ),
-                            ),
+                                "${t.isZh ? '内容指纹' : 'Content fingerprint'} · ${shortHash(summary.contentSha256.split(':').last)}",
+                                style: Theme.of(context)
+                                    .textTheme
+                                    .bodySmall
+                                    ?.copyWith(color: colors.onSurfaceVariant)),
+                          if (recordContext != null) ...[
+                            const SizedBox(height: 3),
+                            Text(recordContext!,
+                                key: ValueKey(
+                                    'profile-record-context-${summary.id}'),
+                                style: Theme.of(context).textTheme.bodySmall),
                           ],
-                        ),
+                          if (onSwitchConnected != null)
+                            Text(t.isZh ? '切换并连接' : 'Switch and connect',
+                                style: Theme.of(context)
+                                    .textTheme
+                                    .bodySmall
+                                    ?.copyWith(
+                                      color: colors.primary,
+                                      fontWeight: FontWeight.w600,
+                                    )),
+                        ],
                       ),
-                    ],
-                    icon: const Icon(Icons.more_horiz, size: 20),
-                  ),
-          ),
+                    ),
+              trailing: onSwitchConnected != null
+                  ? const Padding(
+                      padding: EdgeInsets.all(10),
+                      child: Icon(Icons.swap_horiz, size: 20),
+                    )
+                  : menu,
+            ),
+            if (active && loaded)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(10, 4, 10, 14),
+                child: _inventory(context),
+              ),
+          ]),
         ),
       ),
     );

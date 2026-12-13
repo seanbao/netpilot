@@ -75,20 +75,20 @@ class RuntimeConnectionEventMapperTest {
         val snapshot = snapshot(
             upload = 517,
             download = 0,
-            closedAt = 4_000,
-        )
+            closedAt = 7_000,
+        ).withMeasuredWait()
 
         val observation = RuntimeConnectionEventMapper.observation(
             profileID = "profile-1",
             snapshot = snapshot,
             suspect = RuntimeConnectionEventMapper.isSuspect(snapshot),
             logLevel = "error",
-            nowMs = 5_000,
+            nowMs = 7_000,
         )!!
 
         assertTrue(observation.suspect)
-        assertEquals(CLOSED_WITHOUT_DOWNSTREAM_TRAFFIC, observation.reason)
-        assertEquals(5L, observation.closedUnixSeconds)
+        assertEquals(SUSTAINED_WITHOUT_DOWNSTREAM_TRAFFIC, observation.reason)
+        assertEquals(7L, observation.closedUnixSeconds)
         assertEquals("tcp", observation.network)
         assertEquals("example.com", observation.host)
         assertEquals("Proxy", observation.outbound)
@@ -287,17 +287,64 @@ class RuntimeConnectionEventMapperTest {
     }
 
     @Test
-    fun `only sustained unanswered TCP with demand can emit a stall`() {
-        val flow = snapshot(state = "active", closed = false, createdAt = 1000, closedAt = 0)
+    fun `only measured idle windows after sending can suggest a stalled connection`() {
+        val raw = snapshot(state = "active", closed = false, createdAt = 1000, closedAt = 0, upload = 392)
+        assertFalse(RuntimeConnectionEventMapper.isSuspect(raw, 60_000))
+        val flow = raw.withMeasuredWait()
         assertFalse(RuntimeConnectionEventMapper.isSuspect(flow, 6999))
         assertTrue(RuntimeConnectionEventMapper.isSuspect(flow, 7000))
+        val window = flow.transferWindows.single()
+        for (invalid in listOf(
+            window.copy(uploadStartBytes = 0), window.copy(uploadEndBytes = 393),
+            window.copy(elapsedNS = 5_999_999_999L), window.copy(terminal = true),
+        )) assertFalse(RuntimeConnectionEventMapper.isSuspect(flow.copy(transferWindows = listOf(invalid)), 90_000))
         for (quiet in listOf(flow.copy(upload = 0), flow.copy(download = 1), flow.copy(host = ""),
             flow.copy(network = "udp"), flow.copy(chain = listOf("REJECT-DROP", "Group")),
             flow.copy(outbound = "reject"))) {
             assertFalse(RuntimeConnectionEventMapper.isSuspect(quiet, 9000))
         }
-        assertFalse(RuntimeConnectionEventMapper.isSuspect(flow.copy(closed = true, closedAt = 2999)))
-        assertTrue(RuntimeConnectionEventMapper.isSuspect(flow.copy(closed = true, closedAt = 3000)))
+        assertFalse(RuntimeConnectionEventMapper.isSuspect(snapshot(upload = 392, closedAt = 3_100)))
+        val closed = snapshot(upload = 392, closedAt = 7_000).withMeasuredWait()
+        assertTrue(RuntimeConnectionEventMapper.isSuspect(closed))
+        assertFalse(RuntimeConnectionEventMapper.isSuspect(closed.copy(download = 3686)))
+        assertFalse(RuntimeConnectionEventMapper.isSuspect(closed.copy(transferWindowIssue = "invalid")))
+    }
+
+    @Test
+    fun `sliding windows count only the full contiguous tail after the last write`() {
+        val flow = snapshot(upload = 392, closedAt = 21_000)
+        val windows = (13L..20L).map { second ->
+            RuntimeTransferWindow(second, second * 1_000_000_000L, (second + 1) * 1_000_000_000L,
+                1_000_000_000L, 392, 392, 0, 0, second == 20L)
+        }
+        fun suspect(rows: List<RuntimeTransferWindow>) =
+            RuntimeConnectionEventMapper.isSuspect(flow.copy(transferWindows = rows))
+        assertTrue(suspect(windows))
+        assertTrue(suspect(windows.takeLast(6)))
+        assertFalse(suspect(windows.takeLast(5)))
+        assertFalse(suspect(windows.filterNot { it.sequence == 17L }))
+        assertFalse(suspect(windows.takeLast(6).map { if (it.sequence == 15L) it.copy(uploadStartBytes = 0) else it }))
+    }
+
+    @Test
+    fun `native fallback survives missing optional windows but requires a terminal unanswered TCP`() {
+        val fallback = snapshot(upload = 392, closedAt = 6_000).copy(stallFallbackRecorded = true)
+        assertTrue(RuntimeConnectionEventMapper.isSuspect(fallback))
+        val row = RuntimeConnectionEventMapper.lifecycleObservation("profile-1", fallback, true, 6000)
+        assertEquals(STALL_FALLBACK_RECORDED, row.reason)
+        assertFalse(RuntimeConnectionEventMapper.isSuspect(fallback.copy(closed = false), 9000))
+        assertFalse(RuntimeConnectionEventMapper.isSuspect(fallback.copy(closedAt = 5_999)))
+        assertFalse(RuntimeConnectionEventMapper.isSuspect(fallback.copy(download = 1)))
+    }
+
+    @Test
+    fun `pre-connect failure does not count the winning one-way connection as failed`() {
+        val row = snapshot(upload = 392, closedAt = 7_000, routePlanWinnerAdapter = "Winner",
+            routePlanFailedAdapters = listOf("Failed"), routePlanGeneration = 7).withMeasuredWait()
+        val sample = RuntimeConnectionEventMapper.metricSamples("profile-1", row, emptyMap(),
+            RuntimeMatchKey("DOMAIN", "example.com"), confirmedSuspect = false, logLevel = "debug").samples.single()
+        assertEquals("Failed", sample.path.name)
+        assertEquals(PRECONNECT_CANDIDATE_FAILED, sample.failureReason)
     }
 
     @Test
@@ -308,8 +355,8 @@ class RuntimeConnectionEventMapperTest {
         assertTrue(throttle.admit("two.test", 443, 10100))
         assertFalse(throttle.admit("One.Test.", 443, 60099))
         assertTrue(throttle.admit("one.test", 443, 60100))
-        assertTrue(stallHintText(true, true).contains("已记录此次异常"))
-        assertFalse(stallHintText(false, true).contains("已记录"))
+        assertTrue(stallHintText(true).contains("按授权"))
+        assertTrue(stallHintText(false).contains("if your rules allow it"))
         assertEquals(4000L, AndroidStallHints.DURATION_MS)
     }
 
@@ -354,4 +401,13 @@ class RuntimeConnectionEventMapperTest {
             network = network,
         )
     }
+}
+
+/** A single native sample with a stable upload count throughout the last six seconds. */
+internal fun RuntimeConnectionSnapshot.withMeasuredWait(): RuntimeConnectionSnapshot {
+    val end = if (closed) closedAt else createdAt + 6_000L
+    return copy(transferWindows = listOf(RuntimeTransferWindow(
+        1L, (end - 6_000L) * 1_000_000L, end * 1_000_000L, 6_000_000_000L,
+        upload, upload, 0L, 0L, closed,
+    )))
 }

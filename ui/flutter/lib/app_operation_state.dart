@@ -30,6 +30,7 @@ enum UiMessageKind {
   profileSwitchBlocked,
   profileSwitchTargetUnavailable,
   profileSwitchInterrupted,
+  profileSwitchDisconnected,
   profileSwitchConnected,
   frameworkAlwaysOnStop,
   ruleReviewExpired,
@@ -37,6 +38,8 @@ enum UiMessageKind {
   tunnelStatusReadWarning,
   profileFileTooLarge,
   profileFilePickerUnavailable,
+  profileFilePickerTimedOut,
+  profileFilePickerExpired,
   profileFileSourceInvalid,
   profileFilePermissionDenied,
   profileFileReadFailed,
@@ -63,10 +66,17 @@ class UiMessage {
         error.activityRequestBrokerCode == 'PROFILE_FILE_TOO_LARGE') {
       return const UiMessage(UiMessageKind.profileFileTooLarge);
     }
+    if (pickingProfileFile && error is ProfileFilePickerTimedOut) {
+      return const UiMessage(UiMessageKind.profileFilePickerTimedOut);
+    }
+    if (pickingProfileFile && error is ProfileFilePickerExpired) {
+      return const UiMessage(UiMessageKind.profileFilePickerExpired);
+    }
     if (pickingProfileFile &&
         error is NetPilotControlV1Exception &&
         error.origin == common.ErrorOrigin.ERROR_ORIGIN_PLATFORM_HOST) {
       final kind = switch (error.activityRequestBrokerCode) {
+        'ACTIVITY_REF_EXPIRED' => UiMessageKind.profileFilePickerExpired,
         'ACTIVITY_NOT_RESUMED' ||
         'ACTIVITY_LAUNCH_FAILED' ||
         'PROFILE_FILE_PICKER_UNAVAILABLE' =>
@@ -155,6 +165,10 @@ class UiMessage {
         return t.isZh
             ? '切换未确认完成。请检查 VPN 状态，再选择配置并连接。'
             : 'The switch did not reach a confirmed connection. Check the VPN status before selecting a profile and connecting.';
+      case UiMessageKind.profileSwitchDisconnected:
+        return t.isZh
+            ? '配置切换中断，VPN 已断开。请选择配置后重新连接。'
+            : 'Profile switch interrupted. The VPN is disconnected. Choose a profile and reconnect.';
       case UiMessageKind.profileSwitchConnected:
         return t.isZh ? '已连接到所选配置。' : 'Connected using the selected profile.';
       case UiMessageKind.frameworkAlwaysOnStop:
@@ -169,6 +183,10 @@ class UiMessage {
         return t.profileFileTooLarge;
       case UiMessageKind.profileFilePickerUnavailable:
         return t.profileFilePickerUnavailable;
+      case UiMessageKind.profileFilePickerTimedOut:
+        return t.profileFilePickerTimedOut;
+      case UiMessageKind.profileFilePickerExpired:
+        return t.profileFilePickerExpired;
       case UiMessageKind.profileFileSourceInvalid:
         return t.profileFileSourceInvalid;
       case UiMessageKind.profileFilePermissionDenied:

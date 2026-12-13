@@ -34,6 +34,10 @@ fetch 与 health-check producer 结束。
 
 截至 2026-12-07，provider 和资源更新先写入候选文件，在发布前校验地理数据、MMDB 和编译规则提供者，失败时保留已发布资源。原生规则与组检查提供实际匹配位置、成员及作用范围，供固定路径、临时选路和持久修复使用。主规则与子规则合计最多 **8,192 条用户规则**。原生目录最多 **9,216 项**，含最多 **1,024 项编译生成条目**。
 
+### DNS filter defaults
+
+`config/config.go` 默认不按地区筛选备用 DNS 答案，也不预置 Fake-IP 例外域名。配置了 `dns.fallback` 时，只有明确启用 GeoIP 或填写非空 `geoip-code` 才按地区过滤。单独启用 GeoIP 时沿用上游的 `CN`，显式关闭 GeoIP 时忽略地区代码。配置中的域名、CIDR、GeoSite 和 Fake-IP 过滤规则仍按原逻辑生效。
+
 ### Android DNS publication
 
 `dns/patch_android.go` 与 `dns/system_resolver_store.go` 使用带锁不可变快照同步 Android system DNS，
@@ -67,6 +71,13 @@ Core 仍须独立接纳对应的终态事件并校验目标、实际出口、网
 - `TrustTunnel` 的 `PoolClient.ResetConnections` 重置池内连接。网络或会话切换时退役旧活动跟踪器。关闭一条或全部连接须匹配会话，WebSocket 观察结束时释放相关资源。
 - 连接监控提供增量和每节点累计流量。传输窗口与速度证据绑定实际节点、目标和产生样本的网络，供下一次合格连接比较。嗅探结果和 UDP 的 NAT 身份参与归属核对。
 - 活动 selector 暴露当前组和成员选择，独立延迟探测与用户选择分开。受限的 LAN mixed listener 只在显式开启共享并通过接口与客户端检查时接受 HTTP/SOCKS5 连接。
+
+### Selector defaults and routing consent
+
+手选 `select` 成员只改变新连接的默认出口。授权校验仍绑定 YAML 默认值、组类型、成员及顺序、
+依赖与权限方向。手选或重置后，旧执行句柄立即失效。仅在应用内切换前后的原生版本可以连续验证时，
+Core 才可在同一会话重新核对原授权。历史路径证据另行绑定实际选择及嵌套选择。
+`url-test` 和 `fallback` 的手动覆盖会改变自动策略，仍参与授权校验。
 
 ### Scoped validation occurrence budget
 

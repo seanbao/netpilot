@@ -167,6 +167,7 @@ def verify_android_debug_apk(
     if not apk_path.is_file():
         raise AndroidDebugApkVerificationError(f"debug APK does not exist: {apk_path}")
 
+    apk_sha256 = sha256_file(apk_path)
     analyzer = apkanalyzer or find_apkanalyzer()
     debuggable = run_apkanalyzer(analyzer, apk_path, "manifest", "debuggable").lower()
     if debuggable != "true":
@@ -218,7 +219,6 @@ def verify_android_debug_apk(
     signer = apksigner or find_apksigner()
     verify_apk_signature(signer, apk_path)
 
-    apk_sha256 = sha256_file(apk_path)
     if matching_apk_path is not None:
         if not matching_apk_path.is_file():
             raise AndroidDebugApkVerificationError(
@@ -243,6 +243,8 @@ def verify_android_debug_apk(
                 f"{apk_path}={apk_sha256}, {matching_apk_path}={matching_sha256}"
             )
 
+    if sha256_file(apk_path) != apk_sha256:
+        raise AndroidDebugApkVerificationError("debug APK changed during verification")
     return AndroidDebugApkVerification(
         apk_sha256=apk_sha256,
         apk_size_bytes=apk_path.stat().st_size,
@@ -278,6 +280,10 @@ def main() -> int:
         verify_mihomo_geodata_apk(args.apk)
         verify_android_legal_assets(args.apk)
         verify_android_native_notices(args.apk, result.abi)
+        if sha256_file(args.apk) != result.apk_sha256:
+            raise AndroidDebugApkVerificationError("debug APK changed during asset verification")
+        if args.matching_apk and sha256_file(args.matching_apk) != result.apk_sha256:
+            raise AndroidDebugApkVerificationError("matching APK changed during asset verification")
     except (
         AndroidDebugApkVerificationError,
         AndroidLegalAssetVerificationError,

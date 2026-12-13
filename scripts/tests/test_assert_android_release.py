@@ -3,7 +3,8 @@ from pathlib import Path
 import stat
 import tempfile
 import unittest
-from zipfile import ZipFile
+from unittest.mock import patch
+from zipfile import ZIP_DEFLATED, ZIP_STORED, ZipFile
 
 from scripts.assert_android_release import (
     AndroidReleaseVerificationError,
@@ -118,6 +119,36 @@ class AndroidReleaseContractTest(unittest.TestCase):
         with self.assertRaisesRegex(AndroidReleaseVerificationError, "does not support"):
             flutter_split_version_code(1, "x86")
 
+    def test_arm64_download_requires_compression_and_explicit_split_version(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            apk = Path(directory) / "candidate.apk"
+            for compression in (ZIP_STORED, ZIP_DEFLATED):
+                with ZipFile(apk, "w", compression=compression) as archive:
+                    for library in ("libapp.so", "libflutter.so", "libgojni.so"):
+                        archive.writestr(f"lib/arm64-v8a/{library}", elf_for_abi("arm64-v8a"))
+                self.assertEqual("arm64-v8a", verify_native_libraries(apk, "arm64-v8a"))
+                if compression == ZIP_STORED:
+                    with self.assertRaisesRegex(AndroidReleaseVerificationError, "compressed native"):
+                        verify_native_libraries(apk, "arm64-v8a", require_compressed=True)
+
+            with patch(
+                "scripts.assert_android_release.verify_apk_release_signer",
+                return_value=(CERTIFICATE_SHA256, "CN=NetPilot Release"),
+            ), patch(
+                "scripts.assert_android_release.read_release_manifest_identity",
+                return_value=("app.netpilot.android", "0.1.1", 8010),
+            ), patch("scripts.assert_android_release.verify_not_debuggable"):
+                def verify(build_number: int) -> None:
+                    verify_android_release(
+                        apk, CERTIFICATE_SHA256, apkanalyzer=Path("unused"),
+                        expected_abi="arm64-v8a", flutter_split_per_abi=True,
+                        expected_version_code=build_number, require_compressed_native=True,
+                    )
+
+                verify(6010)
+                with self.assertRaisesRegex(AndroidReleaseVerificationError, "version mismatch"):
+                    verify(6009)
+
     def test_accepts_protobuf_fields_with_obfuscated_class_names(self) -> None:
         common = ("protocolVersion_", "schemaFingerprint_", "requestId_")
         output = dexdump_class("Lc1/sa;", common + ("requestCase_", "request_"))
@@ -188,6 +219,25 @@ class AndroidReleaseContractTest(unittest.TestCase):
             self.assertEqual("0.1.1", result.version_name)
             self.assertEqual(2, result.version_code)
             self.assertEqual("x86_64", result.abi)
+
+    def test_rejects_apk_replaced_during_manifest_inspection(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            apk = Path(directory) / "app-release.apk"
+            with ZipFile(apk, "w") as archive:
+                for library in ("libapp.so", "libflutter.so", "libgojni.so"):
+                    archive.writestr(f"lib/x86_64/{library}", elf_for_abi("x86_64"))
+
+            def inspect_manifest(*args):
+                apk.write_bytes(b"concurrent build")
+                return "app.netpilot.android", "0.1.1", 2
+
+            with patch(
+                "scripts.assert_android_release.verify_apk_release_signer",
+                return_value=(CERTIFICATE_SHA256, "CN=NetPilot Release"),
+            ), patch(
+                "scripts.assert_android_release.verify_manifest_contract", side_effect=inspect_manifest
+            ), self.assertRaisesRegex(AndroidReleaseVerificationError, "changed during verification"):
+                verify_android_release(apk, CERTIFICATE_SHA256, apkanalyzer=Path("fixture"))
 
     def test_rejects_debuggable_or_uninspectable_apk(self) -> None:
         with tempfile.TemporaryDirectory() as directory:

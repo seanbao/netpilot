@@ -3,6 +3,8 @@ import 'package:flutter/rendering.dart'
     show MatrixUtils, SemanticsAction, SemanticsNode;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:netpilot/design/connection_choice_field.dart';
+import 'package:netpilot/design/relief_background.dart';
+import 'package:netpilot/profile/profile_setup_card.dart';
 import 'package:netpilot/app_strings.dart';
 import 'package:netpilot/bridge/models.dart';
 import 'package:netpilot/config/config_node_field.dart';
@@ -17,6 +19,179 @@ import 'package:netpilot/bridge/gen/netpilot/v1/control.pb.dart' as pb;
 import 'support/tunnel_status_fixtures.dart';
 
 void main() {
+  for (final size in const [Size(360, 538), Size(814, 694), Size(1120, 472)]) {
+    testWidgets('offline welcome and first-use controls at $size',
+        (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = size;
+      addTearDown(tester.view.reset);
+      var skipped = false;
+      var imports = 0;
+      await tester.pumpWidget(_app(StatefulBuilder(
+        builder: (context, setState) => _home(
+          connectionInHeader: true,
+          introduceProfile: !skipped,
+          introducedProfileRoutingAvailable: true,
+          onDismissProfileIntroduction: () => setState(() => skipped = true),
+          onImport: () => imports++,
+          trafficOverview: const Text('Saved nodes'),
+          ordinaryTrafficEntry: const Text('Routing'),
+        ),
+      )));
+      await tester.pumpAndSettle();
+      expect(find.byType(ProfileImportOrbit), findsOneWidget);
+      expect(find.byKey(const Key('home-import-setup-policy')).hitTestable(),
+          findsOneWidget);
+      expect(find.textContaining('通知权限可跳过'), findsOneWidget);
+      await tester.tap(find.text('跳过引导'));
+      await tester.pumpAndSettle();
+      expect(skipped, isTrue);
+      expect(find.text('VPN 未连接'), findsOneWidget);
+      expect(find.byType(ReliefBackground), findsOneWidget);
+      expect(find.bySemanticsIdentifier(simpleHomeStartSemanticsIdentifier),
+          findsNothing);
+      await tester.tap(find.text('导入其他配置'));
+      expect(imports, 1);
+      await tester.ensureVisible(find.text('Routing'));
+      await tester.pumpAndSettle();
+      expect(find.text('Routing').hitTestable(), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+  }
+
+  testWidgets('first-use settings reflow beneath the single header action',
+      (tester) async {
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    var policies = 0, apps = 0;
+    for (final size in const [
+      Size(814, 684),
+      Size(854, 436),
+      Size(426, 375),
+      Size(640, 204)
+    ]) {
+      tester.view.physicalSize = size;
+      await tester.pumpWidget(_app(_home(
+        connectionInHeader: true,
+        introduceProfile: true,
+        introducedProfileRoutingAvailable: true,
+        onDismissProfileIntroduction: () {},
+        onOpenPolicy: () => policies++,
+        onOpenIntroducedProfileAppScope: () => apps++,
+        trafficOverview: const Text('Saved nodes'),
+      )));
+      await tester.pumpAndSettle();
+      final policy = find.byKey(const Key('home-import-setup-policy'));
+      final scope = find.byKey(const Key('home-import-setup-app-scope'));
+      expect(find.text('点右上角「连接」').hitTestable(), findsOneWidget);
+      expect(find.text('跳过引导').hitTestable(), findsOneWidget);
+      expect(find.bySemanticsIdentifier(simpleHomeStartSemanticsIdentifier),
+          findsNothing);
+      expect(policy.hitTestable(), findsOneWidget);
+      expect(scope.hitTestable(), findsOneWidget);
+      expect(tester.getRect(policy).overlaps(tester.getRect(scope)), isFalse);
+      if (size.width >= 800) {
+        expect(tester.getRect(policy).top, tester.getRect(scope).top);
+        expect(tester.getRect(find.byType(ProfileImportOrbit)).right,
+            lessThan(tester.getRect(policy).left));
+        expect(tester.getRect(find.text('Saved nodes')).top, lessThan(310));
+      } else if (size.width < 600) {
+        expect(tester.getRect(scope).top,
+            greaterThan(tester.getRect(policy).bottom));
+        expect(find.byType(ProfileImportOrbit), findsNothing);
+      }
+      await tester.tap(policy);
+      await tester.tap(scope);
+      expect(tester.takeException(), isNull);
+    }
+    expect((policies, apps), (4, 4));
+  });
+
+  testWidgets('home reminders align and keep independent targets when resized',
+      (tester) async {
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    var guides = 0, dismissals = 0, settings = 0;
+    for (final (width, scale, language, inline) in const [
+      (854.0, 1.0, AppLanguage.zh, true),
+      (360.0, 1.0, AppLanguage.zh, false),
+      (854.0, 1.0, AppLanguage.en, true),
+      (640.0, 1.6, AppLanguage.en, false),
+      (320.0, 2.0, AppLanguage.zh, false),
+    ]) {
+      tester.view.physicalSize = Size(width, 2400);
+      final t = AppStrings(language);
+      await tester.pumpWidget(_app(
+          _home(
+            connectionInHeader: true,
+            networkWorkspaceActive: true,
+            trafficOverview: const SizedBox(height: 20),
+            status: tunnelStatusFixture(
+              state: TunnelLifecycleStateView.running,
+              profileId: _profile.id,
+              ingressActive: true,
+              controlEndpointActive: true,
+            ),
+            onOpenQuickSettingsGuide: () => guides++,
+            onAcknowledgeQuickSettingsHint: () => dismissals++,
+            onOpenSystemSettings: () => settings++,
+            notificationPermission: NotificationPermissionView(
+              required: true,
+              granted: false,
+              requested: true,
+            ),
+          ),
+          language: language,
+          textScale: scale));
+      await tester.pumpAndSettle();
+      final guide = find.bySemanticsIdentifier(
+          simpleHomeQuickSettingsGuideSemanticsIdentifier);
+      final dismiss = find.bySemanticsIdentifier(
+          simpleHomeQuickSettingsAcknowledgeSemanticsIdentifier);
+      final open = find.widgetWithText(OutlinedButton, t.openSystemSettings);
+      final quick =
+          tester.getRect(find.byIcon(Icons.dashboard_customize_outlined));
+      final notify =
+          tester.getRect(find.byIcon(Icons.notifications_off_outlined));
+      expect(quick.left, notify.left);
+      expect(tester.getRect(guide).right,
+          closeTo(tester.getRect(open).right, 0.1));
+      expect(tester.getRect(guide).overlaps(tester.getRect(dismiss)), isFalse);
+      for (final (icon, button) in [
+        (quick, guide),
+        (quick, dismiss),
+        (notify, open)
+      ]) {
+        final rect = tester.getRect(button);
+        if (inline) {
+          expect(rect.center.dy, closeTo(icon.center.dy, 0.1));
+        } else {
+          expect(rect.top, greaterThan(icon.bottom));
+        }
+        expect(rect.height, greaterThanOrEqualTo(48));
+        expect(button.hitTestable(), findsOneWidget);
+        await tester.tap(button);
+      }
+      expect(tester.takeException(), isNull);
+    }
+    expect((guides, dismissals, settings), (5, 5, 5));
+  });
+
+  testWidgets('offline welcome yields to pending or unconfirmed session state',
+      (tester) async {
+    for (final state in [
+      _home(connectionInHeader: true, startInProgress: true),
+      _home(connectionInHeader: true, statusReadUnconfirmed: true),
+      _home(connectionInHeader: true, status: _runningStatus()),
+    ]) {
+      await tester.pumpWidget(_app(state));
+      await tester.pumpAndSettle();
+      expect(find.byType(ProfileImportOrbit), findsNothing);
+      expect(find.text('VPN 未连接'), findsNothing);
+      expect(find.text('导入其他配置'), findsNothing);
+    }
+  });
+
   testWidgets(
       'detached failed Stop readback restores Connect on its stopped successor',
       (tester) async {
@@ -299,7 +474,16 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.bySemanticsIdentifier('netpilot.config.node_details.close'),
         findsOneWidget);
-    expect(find.text('Test-Node-4096'), findsOneWidget);
+    expect(
+        find.descendant(
+            of: find.byType(BottomSheet).last,
+            matching: find.text('Test-Node-4096')),
+        findsOneWidget);
+    await tester
+        .tap(find.bySemanticsIdentifier('netpilot.config.node_details.close'));
+    await tester.pumpAndSettle();
+    expect(tester.widget<TextField>(search).controller!.text, 'Test-Node-4096');
+    expect(result.hitTestable(), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
@@ -386,6 +570,7 @@ void main() {
     var starts = 0;
     var routingOpens = 0;
     var dismissals = 0;
+    const strings = AppStrings(AppLanguage.zh);
     const chart = Key('guide-chart');
     const connectGuide = Key('home-import-connect-step');
     const routingGuide = Key('home-first-connection-next-step');
@@ -401,6 +586,9 @@ void main() {
             introducedProfileRoutingAvailable: true,
             networkWorkspaceActive: true,
             trafficOverview: const SizedBox(height: 160, key: chart),
+            ordinaryTrafficEntry: TextButton(
+                onPressed: () => routingOpens++,
+                child: Text(strings.automaticRerouting)),
             onStart: () => starts++,
             onConfigureIntroducedProfileRouting: () => routingOpens++,
             onDismissProfileIntroduction: () => dismissals++,
@@ -446,8 +634,10 @@ void main() {
     await tester.ensureVisible(find.byKey(chooseRouting));
     await tester.pump();
     expect(find.text('选择规则'), findsOneWidget);
-    expect(find.textContaining('新 TCP 连接换线。未授权的连接按原配置'), findsOneWidget);
-    expect(find.textContaining('可在首页「自动换线」中设置'), findsOneWidget);
+    expect(find.textContaining('为新 TCP 连接选线，仅限你授权的规则'), findsOneWidget);
+    expect(find.textContaining('可在首页「自动换线」中设置'), findsNothing);
+    expect(find.byTooltip(strings.reopenAutomaticRerouting), findsOneWidget);
+    expect(find.text(strings.automaticRerouting), findsNothing);
     await tester.tap(find.byKey(chooseRouting));
     expect(routingOpens, 1);
     await tester.ensureVisible(find.text('暂按原配置'));
@@ -456,8 +646,65 @@ void main() {
     expect(dismissals, 1);
     expect(routingOpens, 1);
     await tester.pumpWidget(page(running, introduce: false));
+    await tester.pumpAndSettle();
     expect(find.byKey(routingGuide), findsNothing);
+    expect(find.byType(SnackBar), findsNothing);
+    final reopen = find.text(strings.automaticRerouting);
+    await tester.ensureVisible(reopen);
+    await tester.pumpAndSettle();
+    await tester.tap(reopen);
+    expect(routingOpens, 2);
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('optional rerouting keeps independent choices across a fold',
+      (tester) async {
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    var dismissed = 0, opened = 0;
+    final rules = find.byKey(const Key('home-import-configure-routing'));
+    final keep = find.byKey(const Key('home-import-keep-routing'));
+    final guide = find.byKey(const Key('home-first-connection-next-step'));
+    for (final language in AppLanguage.values) {
+      for (final size in const [Size(426, 624), Size(854, 604)]) {
+        tester.view.physicalSize = size;
+        await tester.pumpWidget(_app(
+            _home(
+              connectionInHeader: true,
+              status: tunnelStatusFixture(
+                state: TunnelLifecycleStateView.running,
+                profileId: _profile.id,
+                ingressActive: true,
+                controlEndpointActive: true,
+              ),
+              introduceProfile: true,
+              introducedProfileRoutingAvailable: true,
+              onConfigureIntroducedProfileRouting: () => opened++,
+              onDismissProfileIntroduction: () => dismissed++,
+            ),
+            language: language));
+        await tester.pumpAndSettle();
+        expect(
+            find.textContaining(language == AppLanguage.zh ? '可选' : 'optional'),
+            findsOneWidget);
+        expect(
+            find.textContaining(AppStrings(language).reopenAutomaticRerouting),
+            findsNothing);
+        final box = tester.getRect(guide);
+        for (final choice in [rules, keep]) {
+          expect(choice.hitTestable(), findsOneWidget);
+          expect(tester.getSize(choice).height, greaterThanOrEqualTo(48));
+          expect(box.contains(tester.getCenter(choice)), isTrue);
+        }
+        expect(tester.getRect(keep).overlaps(tester.getRect(rules)), isFalse);
+        expect(tester.takeException(), isNull);
+      }
+    }
+    expect((opened, dismissed), (0, 0));
+    await tester.tap(keep);
+    expect((opened, dismissed), (0, 1));
+    await tester.tap(rules);
+    expect((opened, dismissed), (1, 1));
   });
 
   testWidgets('setup cannot open routing for a different running profile',
@@ -495,6 +742,164 @@ void main() {
     expect(
         find.byKey(const Key('home-import-configure-routing')), findsNothing);
     expect(find.text('回到常用应用试一次'), findsOneWidget);
+  });
+
+  testWidgets('a single target grant leaves daily routing setup available',
+      (tester) async {
+    final target = pb.EnhancementGrantRecord();
+    target.ensureScope().ensureTarget();
+    var opened = 0;
+    await tester.pumpWidget(_app(RoutingGrantStatus(
+        active: [target],
+        child: _home(
+            status: tunnelStatusFixture(
+                state: TunnelLifecycleStateView.running,
+                profileId: _profile.id,
+                ingressActive: true,
+                controlEndpointActive: true),
+            introduceProfile: true,
+            introducedProfileRoutingAvailable: true,
+            onConfigureIntroducedProfileRouting: () => opened++))));
+    await tester.pumpAndSettle();
+    final choose = find.byKey(const Key('home-import-configure-routing'));
+    await tester.ensureVisible(choose);
+    await tester.tap(choose);
+    expect(opened, 1);
+    expect(find.text('回到常用应用试一次'), findsNothing);
+  });
+
+  for (final connected in [false, true]) {
+    testWidgets(
+        'guide ranking opens the picker directly (connected: $connected)',
+        (tester) async {
+      final selected = <String>[];
+      await tester.pumpWidget(_app(_home(
+        connectionInHeader: true,
+        status: connected
+            ? tunnelStatusFixture(
+                state: TunnelLifecycleStateView.running,
+                profileId: _profile.id,
+                ingressActive: true,
+                controlEndpointActive: true,
+              )
+            : TunnelStatusView.stopped(),
+        introduceProfile: true,
+        introducedProfileRoutingAvailable: true,
+        onConfigureIntroducedProfileRouting: () =>
+            fail('Ranking must not start a rule grant'),
+        onDismissProfileIntroduction: () => fail('Keep the guide open'),
+        onOpenPolicy: () => fail('Unexpected navigation to routing settings'),
+        introductionRanking: _ranking((policy) => selected.add(policy.ref.id)),
+      )));
+      await tester.pumpAndSettle();
+      final shortcut = find.byKey(Key(
+          connected ? 'home-import-step2-policy' : 'home-import-setup-policy'));
+      final sheet =
+          find.bySemanticsIdentifier(simpleHomePolicySheetSemanticsIdentifier);
+      await tester.ensureVisible(shortcut);
+      await tester.tap(shortcut);
+      await tester.pumpAndSettle();
+      expect(sheet, findsOneWidget);
+      await tester.tap(find.byTooltip('关闭策略选择'));
+      await tester.pumpAndSettle();
+      expect(selected, isEmpty);
+      await tester.tap(shortcut);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('稳定优先'));
+      await tester.pumpAndSettle();
+      expect(sheet, findsNothing);
+      expect(selected, ['stable-v1']);
+      expect(shortcut, findsOneWidget);
+      if (connected) {
+        expect(find.byKey(const Key('home-import-configure-routing')),
+            findsOneWidget);
+      }
+    });
+  }
+
+  testWidgets('guide picker locks while busy or paused without granting access',
+      (tester) async {
+    var busy = false, paused = false, settings = 0;
+    late StateSetter update;
+    await tester.pumpWidget(_app(StatefulBuilder(builder: (context, setState) {
+      update = setState;
+      return _home(
+        busy: busy,
+        smartRouting: !paused,
+        introduceProfile: true,
+        introducedProfileRoutingAvailable: true,
+        onOpenPolicy: () => settings++,
+        introductionRanking: _ranking((_) => fail('Cannot change ranking')),
+      );
+    })));
+    await tester.pumpAndSettle();
+    final shortcut = find.byKey(const Key('home-import-setup-policy'));
+    await tester.ensureVisible(shortcut);
+    await tester.tap(shortcut);
+    await tester.pumpAndSettle();
+    final tile = find.descendant(
+      of: find.byKey(const ValueKey('simple-policy-stable-v1')),
+      matching: find.byType(ListTile),
+    );
+    expect(tester.widget<ListTile>(tile).onTap, isNotNull);
+    update(() => busy = true);
+    await tester.pumpAndSettle();
+    expect(tester.widget<ListTile>(tile).onTap, isNull);
+    update(() {
+      busy = false;
+      paused = true;
+    });
+    await tester.pumpAndSettle();
+    expect(tester.widget<ListTile>(tile).onTap, isNull);
+    await tester.tap(find.byTooltip('关闭策略选择'));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(shortcut);
+    await tester.tap(shortcut);
+    await tester.pumpAndSettle();
+    expect(settings, 1);
+    expect(tile, findsNothing);
+  });
+
+  testWidgets('all routing pauses lead to settings before asking for rules',
+      (tester) async {
+    var policies = 0;
+    for (final (enabled, config) in [
+      (false, _runtime),
+      (true, _runtime.copyWith(adaptiveRoutingPolicy: _adaptive(false))),
+      (
+        true,
+        _runtime.copyWith(
+            routingPolicy: _bundle('smart-balanced-v1', 'balanced',
+                dynamicRulesEnabled: false))
+      ),
+    ]) {
+      await tester.pumpWidget(_app(_home(
+        smartRouting: enabled,
+        runtimeConfig: config,
+        status: tunnelStatusFixture(
+          state: TunnelLifecycleStateView.running,
+          profileId: _profile.id,
+          ingressActive: true,
+          controlEndpointActive: true,
+        ),
+        introduceProfile: true,
+        introducedProfileRoutingAvailable: true,
+        onConfigureIntroducedProfileRouting: () =>
+            fail('cannot approve while paused'),
+        introductionRanking: _ranking((_) => fail('cannot rank while paused')),
+        onOpenPolicy: () => policies++,
+      )));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('恢复后可选择规则'), findsOneWidget);
+      expect(
+          find.byKey(const Key('home-import-configure-routing')), findsNothing);
+      expect(find.byKey(const Key('home-import-step2-policy')), findsNothing);
+      final settings =
+          find.byKey(const Key('home-import-open-routing-settings'));
+      await tester.ensureVisible(settings);
+      await tester.tap(settings);
+    }
+    expect(policies, 3);
   });
 
   testWidgets('setup waits for current routing information', (tester) async {
@@ -1752,7 +2157,28 @@ Widget _homeWithoutProfile({
       onOpenSystemSettings: () {},
     );
 
+IntroductionRanking _ranking(
+        ValueChanged<BuiltInPolicyResolutionView> review) =>
+    (
+      catalog: _catalog,
+      loading: false,
+      error: '',
+      onRefresh: () {},
+      onSelect: review,
+    );
+
 Widget _home({
+  bool connectionInHeader = false,
+  bool smartRouting = true,
+  RuntimeConfigView? runtimeConfig,
+  VoidCallback? onOpenQuickSettingsGuide,
+  VoidCallback? onAcknowledgeQuickSettingsHint,
+  VoidCallback? onOpenSystemSettings,
+  NotificationPermissionView? notificationPermission,
+  VoidCallback? onImport,
+  VoidCallback? onOpenPolicy,
+  IntroductionRanking? introductionRanking,
+  VoidCallback? onOpenIntroducedProfileAppScope,
   ProfileView? profile,
   bool busy = false,
   bool startInProgress = false,
@@ -1772,10 +2198,14 @@ Widget _home({
 }) =>
     SimpleHomePage(
       profile: profile ?? _profile,
+      smartRouting: smartRouting,
       profiles: [_summary],
-      runtimeConfig: _runtime,
+      runtimeConfig: runtimeConfig ?? _runtime,
       tunnelStatus: status ?? TunnelStatusView.stopped(),
-      notificationPermission: null,
+      notificationPermission: notificationPermission,
+      showQuickSettingsHint: onOpenQuickSettingsGuide != null,
+      onOpenQuickSettingsGuide: onOpenQuickSettingsGuide,
+      onAcknowledgeQuickSettingsHint: onAcknowledgeQuickSettingsHint,
       busy: busy,
       startInProgress: startInProgress,
       statusReadUnconfirmed: statusReadUnconfirmed,
@@ -1790,14 +2220,17 @@ Widget _home({
       onOpenConnectionDetails: onOpenConnectionDetails,
       stopInProgress: false,
       failureResolutionInProgress: false,
-      onImport: () {},
+      connectionInHeader: connectionInHeader,
+      onImport: onImport ?? () {},
       onSelectProfile: (_) {},
-      onOpenPolicy: () {},
+      onOpenPolicy: onOpenPolicy ?? () {},
+      introductionRanking: introductionRanking,
+      onOpenIntroducedProfileAppScope: onOpenIntroducedProfileAppScope,
       onOpenProfiles: () {},
       onOpenDiagnostics: () {},
       onStart: onStart ?? () {},
       onStop: onStop ?? () {},
-      onOpenSystemSettings: () {},
+      onOpenSystemSettings: onOpenSystemSettings ?? () {},
     );
 
 Widget _policySettingsControl({
@@ -1887,18 +2320,34 @@ final _policy = RuntimePolicyView(
   bandwidthBytes: 524288,
 );
 
-RoutingPolicyBundleView _bundle(String id, String strategy) =>
+RoutingPolicyBundleView _bundle(String id, String strategy,
+        {bool dynamicRulesEnabled = true}) =>
     RoutingPolicyBundleView(
       profileId: 'profile-a',
       mode: RoutingPolicyModeView.builtIn,
       builtIn: BuiltInPolicyRefView(id: id, version: 1),
       runtimePolicy: _policy.copyWith(strategy: strategy),
-      dynamicRulesEnabled: true,
+      dynamicRulesEnabled: dynamicRulesEnabled,
       policySha256: _policyHash,
       resolvedProfileContentSha256: _profileHash,
       compatibility: RoutingPolicyCompatibilityView.applicable,
       issues: const [],
       migrationState: RoutingPolicyMigrationStateView.adopted,
+    );
+
+AdaptiveRoutingPolicySummaryView _adaptive(bool enabled) =>
+    AdaptiveRoutingPolicySummaryView(
+      schemaVersion: 1,
+      canonicalPolicySha256:
+          'sha256:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff',
+      adaptiveScope: AdaptiveRoutingScopeView.fallbackOnly,
+      enforcementMode: AdaptiveRoutingEnforcementModeView.enforce,
+      optimizationEnabled: enabled,
+      allowedPathCount: 1,
+      directAllowed: true,
+      proxyAllowed: false,
+      connectionFallbackEnabled: false,
+      maxParallelAttempts: 1,
     );
 
 final _runtime = RuntimeConfigView(
@@ -1909,19 +2358,7 @@ final _runtime = RuntimeConfigView(
   ),
   runtimePolicy: _policy,
   routingPolicy: _bundle('smart-balanced-v1', 'balanced'),
-  adaptiveRoutingPolicy: AdaptiveRoutingPolicySummaryView(
-    schemaVersion: 1,
-    canonicalPolicySha256:
-        'sha256:ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff',
-    adaptiveScope: AdaptiveRoutingScopeView.fallbackOnly,
-    enforcementMode: AdaptiveRoutingEnforcementModeView.enforce,
-    optimizationEnabled: true,
-    allowedPathCount: 1,
-    directAllowed: true,
-    proxyAllowed: false,
-    connectionFallbackEnabled: false,
-    maxParallelAttempts: 1,
-  ),
+  adaptiveRoutingPolicy: _adaptive(true),
   adaptiveRoutingMigration: AdaptiveRoutingMigrationPreviewView(
     state: AdaptiveRoutingMigrationStateView.notRequired,
     sourceModelVersion: 2,

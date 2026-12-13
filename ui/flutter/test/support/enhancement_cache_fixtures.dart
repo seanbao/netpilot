@@ -24,6 +24,33 @@ const cacheOtherTarget = TargetIdentityView(
     family: 'ipv6');
 common.StateVersion cacheVersion() =>
     common.StateVersion(lineage: 's1:${'a' * 32}', generation: Int64(9));
+
+pb.RuntimeEnhancementTargetTransferEvidence sampledTransfer(
+    {String basis = 'short_connection_exploration',
+    bool originalProxy = false}) {
+  final selected = originalProxy ? 'actual-root/original-branch' : 'DIRECT';
+  return pb.RuntimeEnhancementTargetTransferEvidence(
+      state: 'no_qualified_samples',
+      historicalOnly: true,
+      createdAtUnixMs: Int64(cacheNow - 3000),
+      validUntilUnixMs: Int64(cacheNow + 60000),
+      adoptions: [
+        pb.RuntimeEnhancementTargetTransferAdoption(
+            attemptId: 'sample-1',
+            observedAtUnixMs: Int64(cacheNow),
+            candidateIdentity: selected,
+            stage: 'transport_closed',
+            adapterChain:
+                originalProxy ? ['Node 1', 'Original Proxy'] : ['DIRECT'],
+            uploadBytes: Int64(223),
+            downloadBytes: Int64(876),
+            selection: pb.RuntimeEnhancementTargetSelectionFacts(
+                rankBasis: basis,
+                selectedCandidateIdentity: selected,
+                actualAttemptLane: 'rank_selected'))
+      ]);
+}
+
 pb.RuntimeEnhancementTargetCacheEntry cacheEntry(
         [String id = 'b', TargetIdentityView endpoint = cacheTarget]) =>
     pb.RuntimeEnhancementTargetCacheEntry(

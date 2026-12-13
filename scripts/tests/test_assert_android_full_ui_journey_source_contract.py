@@ -591,7 +591,7 @@ class AndroidFullUiJourneySourceContractTest(unittest.TestCase):
         source = panel.read_text(encoding="utf-8")
         mutations = (
             ("final identifier = _runtimeObservationSemanticsIdentifier(observation);", "final identifier /* owner */ =\n _runtimeObservationSemanticsIdentifier ( observation );"),
-            ("label: [\n            title,\n            summarySemantics,\n            if (observation.suspect) t.suspectConnections,\n          ].join('\\n')", "label /* summary */ : [ title , summarySemantics , if ( observation.suspect ) t.suspectConnections , ]\n .join ( '\\n' )"),
+            ("label: [\n            title,\n            summarySemantics,\n            if (observation.actionableFailure) t.suspectConnections,\n          ].join('\\n')", "label /* summary */ : [ title , summarySemantics , if ( observation.actionableFailure ) t.suspectConnections , ]\n .join ( '\\n' )"),
             ("SelectableText(details.join('\\n'))", "SelectableText ( details . join ( '\\n' ) )"),
             ("final title = observation.host.isNotEmpty\n        ? observation.host", "final title = observation . host . isNotEmpty /* host first */\n ? observation . host"),
         )
@@ -651,8 +651,14 @@ class AndroidFullUiJourneySourceContractTest(unittest.TestCase):
             ),
             (
                 RUNTIME_OBSERVATIONS_PANEL_RELATIVE,
-                "label: [\n            title,\n            summarySemantics,\n            if (observation.suspect) t.suspectConnections,\n          ].join('\\n')",
+                "label: [\n            title,\n            summarySemantics,\n            if (observation.actionableFailure) t.suspectConnections,\n          ].join('\\n')",
                 "label: ([title, ...details]).join('\\n')",
+                "exact Android accessibility title boundary",
+            ),
+            (
+                RUNTIME_OBSERVATIONS_PANEL_RELATIVE,
+                "if (observation.actionableFailure) t.suspectConnections",
+                "if (observation.suspect) t.suspectConnections",
                 "exact Android accessibility title boundary",
             ),
             (

@@ -207,7 +207,7 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   setUpAll(loadProductTestFonts);
   for (final scale in [1.0, 1.2, 1.3]) {
-    testWidgets('English rail labels fit on one line at ${scale}x',
+    testWidgets('English toolbar labels fit on one line at ${scale}x',
         (tester) async {
       final screen =
           _Screen(tester, const Size(838, 840), AppLanguage.en, scale);
@@ -233,12 +233,13 @@ void main() {
         }
         final pane = _key('home-workspace-body');
         final paneWidth = tester.getSize(pane).width;
-        if (scale == 1) expect(paneWidth, screen.size.width - 68);
+        expect(paneWidth, screen.size.width);
         expect(
             TargetEvidencePage.supportsInlineDetail(
                 tester.element(pane), paneWidth),
-            scale == 1,
-            reason: 'The split decision must use the space beside the rail');
+            isTrue,
+            reason:
+                'The split decision must use the full width under the toolbar');
       }
     });
   }
@@ -343,21 +344,17 @@ Future<void> _home(_Screen m) async {
   await m.audit('Connected Home');
   final circuit = find.byType(AccessPathCircuit);
   await m.reveal(circuit);
-  for (final caption in [
-    m.s('本机应用', 'Device apps'),
-    m.s('分流引擎', 'Rules engine'),
-    m.s('已接管', 'In session')
-  ]) {
-    final label = find.descendant(of: circuit, matching: find.text(caption));
-    final paragraph = m.whole(label);
-    for (final word in RegExp(r'[A-Za-z]+').allMatches(caption)) {
-      expect(
-          paragraph.getBoxesForSelection(
-              TextSelection(baseOffset: word.start, extentOffset: word.end)),
-          hasLength(1),
-          reason: 'Split word in "$caption"');
-    }
-  }
+  final device = m.s('本机', 'Device');
+  final label = find.descendant(of: circuit, matching: find.text(device));
+  final paragraph = m.whole(label);
+  expect(
+      paragraph.getBoxesForSelection(
+          TextSelection(baseOffset: 0, extentOffset: device.length)),
+      hasLength(1));
+  // Keep the full session explanation available to assistive technology.
+  final explanation = m.s('本机 · 分流引擎 · 已接管 · 1 条活跃',
+      'Device · Rules engine · In session · 1 active');
+  expect(find.bySemanticsLabel(explanation), findsOneWidget);
 
   final filter = _key('live-connections-filter-attention');
   await m.tap(filter);
@@ -441,6 +438,31 @@ Future<void> _access(_Screen m) async {
     isCurrentOwner: () => true,
     connectionControlsBuilder: _controls,
   ));
+  // The editor and its trailing clear button are separate tap targets.
+  final host = _key('verification-host');
+  final clear = _key('verification-clear-address');
+  final endpoint = _key('verification-entered-endpoint');
+  final hostLabel = m.s('目标地址', 'Target address');
+  await m.reveal(host);
+  final input = m.action(host, label: hostLabel);
+  expect(input.flagsCollection.isTextField, isTrue);
+  expect(input.value, 'www.cloudflare.com');
+  expect(m.action(clear).flagsCollection.isButton, isTrue);
+  expect(find.byTooltip(m.s('清空地址', 'Clear address')), findsOneWidget);
+  await m.tap(clear);
+  expect(clear, findsNothing);
+  expect(endpoint, findsNothing);
+  expect(m.tester.widget<TextFormField>(host).controller!.text, isEmpty);
+  await m.audit('Empty verification address');
+  await m.tester.enterText(host, 'www.cloudflare.com:443');
+  await m.tester.testTextInput.receiveAction(TextInputAction.done);
+  await m.tester.pumpAndSettle();
+  expect(m.tester.widget<TextFormField>(host).controller!.text,
+      'www.cloudflare.com');
+  expect(m.tester.widget<Text>(endpoint).textSpan!.toPlainText(),
+      contains('www.cloudflare.com:443'));
+  expect(clear, findsOneWidget);
+  expect(quic.calls, isEmpty);
   await m.tap(_key('verification-protocol-quic'));
   await m.tap(find.text(m.s('检查选项', 'Check options')));
   await m.tap(
@@ -451,15 +473,19 @@ Future<void> _access(_Screen m) async {
   await m.tester.testTextInput.receiveAction(TextInputAction.done);
   await m.tester.pumpAndSettle();
   final start = _key('verification-start');
-  // Measure each control fully in view, including the six expanded option fields.
-  final fields = find.byType(TextFormField);
-  expect(fields, findsNWidgets(7));
+  // Measure each of the six expanded options independently of the editor.
+  final fields = find.descendant(
+      of: _key('verification-settings'), matching: find.byType(TextFormField));
+  expect(fields, findsNWidgets(6));
   for (var i = 0; i < fields.evaluate().length; i++) {
     final field = fields.at(i);
     await m.reveal(field);
-    m.action(field);
+    expect(m.action(field).flagsCollection.isTextField, isTrue);
   }
-  await m.reveal(_key('verification-host'));
+  await m.reveal(host);
+  expect(m.action(host, label: hostLabel).value, 'www.cloudflare.com');
+  expect(m.action(clear).flagsCollection.isButton, isTrue);
+  expect(quic.calls, isEmpty);
   await m.audit('Verification form');
   await m.reveal(start);
   m.action(start);
@@ -508,6 +534,12 @@ Future<void> _learning(_Screen m) async {
       nowMs: client.nowMs,
       connectionControlsBuilder: _controls));
   final scroll = find.byType(Scrollable).first;
+  final timing = find.text('1.6 ms');
+  await m.reveal(timing, scroll: scroll);
+  m.whole(timing);
+  expect(find.text('ServerHello'), findsOneWidget);
+  await m.audit('TCP compact history');
+  await m.tap(_key('cache-history-mode'), scroll: scroll);
   final race = find.text(m.s('最近一次 TLS 握手竞速 · ServerHello 耗时 1.6 ms',
       'Latest TLS handshake race · ServerHello 1.6 ms'));
   await m.reveal(race, scroll: scroll);
@@ -525,8 +557,9 @@ Future<void> _learning(_Screen m) async {
   await m.reveal(datagrams);
   m.whole(datagrams);
   await m.audit('UDP datagram evidence');
-  final peer =
-      find.descendant(of: details, matching: find.text('DIRECT')).first;
+  final peer = find
+      .descendant(of: details, matching: find.text(m.s('直连', 'Direct')))
+      .first;
   await m.reveal(peer);
   await m.tester.longPress(peer);
   await m.tester.pumpAndSettle();
@@ -748,7 +781,7 @@ Future<void> _configuration(_Screen m) async {
   final preview = _id(configPreviewProfileArtifactSemanticsIdentifier);
   await m.reveal(preview, scroll: scroll);
   m.action(preview, label: m.strings.previewProfileConfig);
-  final boundary = find.text(m.s('直连与代理隔离', 'Direct and proxy boundary'));
+  final boundary = find.text(m.s('直连与代理互切', 'Direct / proxy switching'));
   await m.reveal(boundary, scroll: scroll);
   expect(find.byType(OrdinaryTrafficEntry), findsOneWidget);
   m.whole(boundary);
@@ -785,10 +818,12 @@ Future<void> _configuration(_Screen m) async {
   m.action(backup);
   await m.audit('Profile backups');
   await m.tap(_key('profile-maintenance-tab-updates'));
-  final subscription =
-      find.widgetWithText(TextButton, m.s('添加订阅地址', 'Add subscription URL'));
+  final subscriptionLabel = m.s('添加订阅地址', 'Add subscription URL');
+  final subscription = find.widgetWithText(FilledButton, subscriptionLabel);
   await m.reveal(subscription, scroll: find.byType(Scrollable).first);
-  m.action(subscription);
+  m.action(subscription, label: subscriptionLabel);
+  m.whole(find.descendant(
+      of: subscription, matching: find.text(subscriptionLabel)));
   await m.audit('Profile subscription updates');
 
   await m.show(RuleOverlayDialog(

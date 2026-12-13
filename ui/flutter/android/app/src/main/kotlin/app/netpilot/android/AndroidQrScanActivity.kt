@@ -6,6 +6,7 @@ import android.content.ActivityNotFoundException
 import android.content.ContentResolver
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.res.ColorStateList
 import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
@@ -13,6 +14,9 @@ import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.SurfaceTexture
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.RippleDrawable
 import android.hardware.camera2.CameraManager
 import android.hardware.display.DisplayManager
 import android.net.Uri
@@ -62,6 +66,7 @@ class AndroidQrScanActivity : Activity(), TextureView.SurfaceTextureListener {
     private val frameWorker = lazy { HandlerThread("netpilot-qr-frames").apply { start() } }
     private lateinit var localized: android.content.Context
     private lateinit var texture: TextureView
+    private lateinit var finder: QrViewfinder
     private lateinit var hint: TextView
     private lateinit var pickImage: Button
     private lateinit var flashlight: ToggleButton
@@ -94,6 +99,8 @@ class AndroidQrScanActivity : Activity(), TextureView.SurfaceTextureListener {
     override fun onResume() {
         super.onResume()
         resumed = true
+        // A permission change in system settings also changes the empty state.
+        if (finder.placeholder != (cameraUnavailable || !hasPermission())) showCameraHint()
         if (!cameraUnavailable && !permissionAsked && !picking && !hasPermission()) {
             permissionAsked = true
             requestPermissions(arrayOf(Manifest.permission.CAMERA), CAMERA_PERMISSION)
@@ -287,15 +294,37 @@ class AndroidQrScanActivity : Activity(), TextureView.SurfaceTextureListener {
         finish()
     }
 
-    private fun showCameraHint() = setHint(when {
-        cameraUnavailable -> R.string.qr_scan_camera_unavailable
-        !hasPermission() -> R.string.qr_scan_camera_denied
-        else -> R.string.qr_scan_hint
-    })
+    private fun showCameraHint() {
+        val message = when {
+            cameraUnavailable -> R.string.qr_scan_camera_unavailable
+            !hasPermission() -> R.string.qr_scan_camera_denied
+            else -> R.string.qr_scan_hint
+        }
+        finder.placeholder = message != R.string.qr_scan_hint
+        finder.invalidate()
+        setHint(message)
+    }
 
     private fun setHint(message: Int) {
         val text = localized.getText(message)
         if (hint.text != text) hint.text = text
+    }
+
+    private fun rounded(color: Int, radius: Int) = GradientDrawable().apply {
+        setColor(color)
+        cornerRadius = dp(radius).toFloat()
+    }
+
+    private fun actionSurface(primary: Boolean): RippleDrawable {
+        val colors = ColorStateList(
+            arrayOf(intArrayOf(-android.R.attr.state_enabled), intArrayOf()),
+            intArrayOf(0xffa4bde8.toInt(), if (primary) ACCENT else Color.WHITE),
+        )
+        val surface = rounded(Color.WHITE, 16).apply { setColor(colors) }
+        return RippleDrawable(
+            ColorStateList.valueOf(if (primary) 0x38ffffff else 0x241762f5),
+            surface, null,
+        )
     }
 
     private fun scannerLayout(): View {
@@ -316,8 +345,9 @@ class AndroidQrScanActivity : Activity(), TextureView.SurfaceTextureListener {
             gravity = Gravity.CENTER_VERTICAL
             addView(TextView(localized).apply {
                 text = localized.getText(R.string.qr_scan_title)
-                textSize = 22f
-                setTextColor(brand)
+                textSize = 23f
+                setTypeface(typeface, Typeface.BOLD)
+                setTextColor(0xff0e213f.toInt())
             }, LinearLayout.LayoutParams(0, -2, 1f))
             flashlight = ToggleButton(localized).apply {
                 val label = localized.getText(R.string.qr_scan_flashlight)
@@ -327,6 +357,9 @@ class AndroidQrScanActivity : Activity(), TextureView.SurfaceTextureListener {
                 isAllCaps = false
                 minimumWidth = dp(48)
                 minimumHeight = dp(48)
+                background = actionSurface(primary = false)
+                setTextColor(ACCENT)
+                setPadding(dp(12), 0, dp(12), 0)
                 visibility = View.GONE
                 setOnClickListener {
                     if (camera?.setTorchEnabled(isChecked) != true) isChecked = !isChecked
@@ -334,8 +367,10 @@ class AndroidQrScanActivity : Activity(), TextureView.SurfaceTextureListener {
                         if (isChecked) R.string.qr_scan_torch_off else R.string.qr_scan_torch_on)
                 }
             }
-            addView(flashlight)
+            addView(flashlight, LinearLayout.LayoutParams(-2, -2).apply { marginEnd = dp(8) })
             addView(ImageButton(localized).apply {
+                background = actionSurface(primary = false)
+                setPadding(dp(10), dp(10), dp(10), dp(10))
                 setImageResource(android.R.drawable.ic_menu_close_clear_cancel)
                 setColorFilter(brand)
                 contentDescription = localized.getText(R.string.qr_scan_close)
@@ -354,29 +389,42 @@ class AndroidQrScanActivity : Activity(), TextureView.SurfaceTextureListener {
             })
             view.setOnTouchListener { _, event -> taps.onTouchEvent(event) }
         }
+        finder = QrViewfinder()
         val viewfinder = FrameLayout(localized).apply {
-            setBackgroundColor(0xffdce8f6.toInt())
+            background = rounded(0xffeaf2ff.toInt(), 22)
+            clipToOutline = true
             addView(texture, FrameLayout.LayoutParams(-1, -1))
-            addView(QrViewfinder(), FrameLayout.LayoutParams(-1, -1))
+            addView(finder, FrameLayout.LayoutParams(-1, -1))
         }
         hint = TextView(localized).apply {
             textSize = 15f
             setTextColor(brand)
-            gravity = Gravity.CENTER_VERTICAL
-            minimumHeight = dp(48)
-            setPadding(0, dp(8), 0, dp(8))
+            gravity = Gravity.CENTER
+            minimumHeight = dp(60)
+            setLineSpacing(0f, 1.18f)
+            setPadding(dp(12), dp(12), dp(12), dp(12))
             accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
         }
         pickImage = Button(localized).apply {
             text = localized.getText(R.string.qr_scan_pick)
             isAllCaps = false
-            minimumHeight = dp(48)
+            background = actionSurface(primary = true)
+            textSize = 16f
+            setTypeface(typeface, Typeface.BOLD)
+            setTextColor(Color.WHITE)
+            setPadding(dp(24), dp(10), dp(24), dp(10))
+            minimumHeight = dp(52)
+            minimumWidth = dp(360)
             setOnClickListener { pickQrImage() }
         }
         root.addView(header)
-        root.addView(viewfinder, LinearLayout.LayoutParams(-1, 0, 1f))
+        root.addView(viewfinder, LinearLayout.LayoutParams(-1, 0, 1f).apply {
+            topMargin = dp(14)
+        })
         root.addView(hint)
-        root.addView(pickImage, LinearLayout.LayoutParams(-1, -2))
+        root.addView(pickImage, LinearLayout.LayoutParams(-2, -2).apply {
+            gravity = Gravity.CENTER_HORIZONTAL
+        })
         return root
     }
 
@@ -384,8 +432,47 @@ class AndroidQrScanActivity : Activity(), TextureView.SurfaceTextureListener {
 
     private inner class QrViewfinder : View(localized) {
         private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+        var placeholder = false
+
+        // The camera grid implies a live preview. A gallery illustration is
+        // more useful when selecting an image is the only available action.
+        private fun drawGallery(canvas: Canvas) {
+            canvas.drawColor(0xffedf4ff.toInt())
+            val size = minOf(width, height, dp(320))
+            if (size == 0) return
+            val checkpoint = canvas.save()
+            canvas.translate(width / 2f, height / 2f)
+            canvas.scale(size / 240f, size / 240f)
+            paint.style = Paint.Style.FILL
+            paint.color = 0xffe0ecff.toInt()
+            canvas.drawCircle(0f, 0f, 96f, paint)
+            paint.color = Color.WHITE
+            canvas.drawCircle(0f, 0f, 64f, paint)
+            paint.color = ACCENT
+            paint.style = Paint.Style.STROKE
+            paint.strokeCap = Paint.Cap.ROUND
+            paint.strokeWidth = 4f
+            canvas.drawRoundRect(-29f, -26f, 29f, 26f, 9f, 9f, paint)
+            canvas.drawCircle(-13f, -10f, 5f, paint)
+            canvas.drawLine(-28f, 17f, -12f, 3f, paint)
+            canvas.drawLine(-12f, 3f, -4f, 10f, paint)
+            canvas.drawLine(-4f, 10f, 12f, -6f, paint)
+            canvas.drawLine(12f, -6f, 29f, 11f, paint)
+            paint.color = 0xff79a7ff.toInt()
+            paint.strokeWidth = 3f
+            repeat(4) {
+                canvas.drawLine(-75f, -55f, -75f, -65f, paint)
+                canvas.drawArc(-75f, -75f, -55f, -55f, 180f, 90f, false, paint)
+                canvas.drawLine(-65f, -75f, -55f, -75f, paint)
+                canvas.rotate(90f)
+            }
+            canvas.restoreToCount(checkpoint)
+            paint.style = Paint.Style.FILL
+            paint.strokeCap = Paint.Cap.BUTT
+        }
 
         override fun onDraw(canvas: Canvas) {
+            if (placeholder) return drawGallery(canvas)
             val size = minOf(width, height) * 0.78f
             val left = (width - size) / 2f
             val top = (height - size) / 2f
@@ -416,6 +503,7 @@ class AndroidQrScanActivity : Activity(), TextureView.SurfaceTextureListener {
     }
 
     internal companion object {
+        private const val ACCENT = 0xff1762f5.toInt()
         const val LANGUAGE = "qrScanChinese"
         const val URL = "qrSubscriptionUrl"
         const val NAME = "qrSubscriptionName"

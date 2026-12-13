@@ -171,8 +171,50 @@ void main() {
     }
   });
 
+  test('picker wait limits and confirmed expiry have distinct recovery', () {
+    const zh = AppStrings(AppLanguage.zh);
+    const en = AppStrings(AppLanguage.en);
+    for (final (error, kind, chinese, english) in const [
+      (
+        ProfileFilePickerTimedOut(),
+        UiMessageKind.profileFilePickerTimedOut,
+        '等待选择文件超时。请重新选择文件。',
+        'Timed out waiting for a file. Please select the file again.'
+      ),
+      (
+        ProfileFilePickerExpired(),
+        UiMessageKind.profileFilePickerExpired,
+        '本次文件选择已过期。请重新选择文件。',
+        'This file selection expired. Please select the file again.'
+      )
+    ]) {
+      final message = const UiOperationState.idle()
+          .begin(busyPhase: profileFilePickerBusyPhase)
+          .showBridgeError(error)
+          .complete()
+          .error!;
+      expect(message.kind, kind);
+      expect(message.text(zh), chinese);
+      expect(message.text(en), english);
+      expect(message.detail, isEmpty);
+      expect(UiMessage.bridgeError(error).kind, UiMessageKind.bridgeError);
+      expect(
+          UiMessage.bridgeError(NetPilotControlV1Exception(error.message),
+                  pickingProfileFile: true)
+              .kind,
+          UiMessageKind.bridgeError);
+    }
+    const unrelated = NetPilotControlV1Exception('ACTIVITY_REF_EXPIRED',
+        origin: common.ErrorOrigin.ERROR_ORIGIN_CORE,
+        code: common.ErrorCode.ERROR_CODE_DEADLINE_EXCEEDED,
+        activityRequestBrokerCode: 'ACTIVITY_REF_EXPIRED');
+    expect(UiMessage.bridgeError(unrelated, pickingProfileFile: true).kind,
+        UiMessageKind.bridgeError);
+  });
+
   test('YAML file import localizes typed picker and read failures', () {
     const cases = {
+      'ACTIVITY_REF_EXPIRED': UiMessageKind.profileFilePickerExpired,
       'ACTIVITY_NOT_RESUMED': UiMessageKind.profileFilePickerUnavailable,
       'ACTIVITY_LAUNCH_FAILED': UiMessageKind.profileFilePickerUnavailable,
       'PROFILE_FILE_PICKER_UNAVAILABLE':

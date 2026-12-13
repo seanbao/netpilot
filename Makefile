@@ -58,6 +58,8 @@ override ANDROID_BIND_STANDARD_TAGS := foss,with_gvisor,cmfa
 override ANDROID_BIND_FULL_TAGS := foss,with_gvisor,cmfa
 override ANDROID_BIND_LDFLAGS := -s -w
 ANDROID_RELEASE_APK ?= ui/flutter/build/app/outputs/flutter-apk/app-arm64-v8a-release.apk
+# The public ARM64 APK has its own upgrade sequence. Flutter adds the ABI offset.
+ANDROID_ARM64_RELEASE_BUILD_NUMBER := 6322
 ANDROID_RELEASE_X64_APK ?= ui/flutter/build/app/outputs/flutter-apk/app-release.apk
 ANDROID_DEBUG_X64_APK ?= ui/flutter/build/app/outputs/flutter-apk/app-debug.apk
 ANDROID_DEBUG_X64_GRADLE_APK ?= ui/flutter/build/app/outputs/apk/debug/app-debug.apk
@@ -339,6 +341,8 @@ verify-release-apk:
 	$(ENV) && python3 scripts/assert_android_release.py \
 		--apk "$(ANDROID_RELEASE_APK)" \
 		--expected-abi arm64-v8a \
+		--expected-build-number "$(ANDROID_ARM64_RELEASE_BUILD_NUMBER)" \
+		--require-compressed-native \
 		--flutter-split-per-abi
 	python3 scripts/verify_apk_elf_alignment.py "$(ANDROID_RELEASE_APK)"
 
@@ -347,7 +351,9 @@ release-apk-arm64: release-signing-env
 	$(ENV) && cd ui/flutter && \
 		NETPILOT_ANDROID_AAR_ABI=arm64-v8a \
 		NETPILOT_ANDROID_AAR_VARIANT=standard \
-		flutter build apk --release --split-per-abi --target-platform android-arm64
+		ORG_GRADLE_PROJECT_netpilotCompactApk=true \
+		flutter build apk --release --split-per-abi --target-platform android-arm64 \
+			--build-number="$(ANDROID_ARM64_RELEASE_BUILD_NUMBER)"
 	$(MAKE) verify-release-apk
 
 release-apk-full: release-signing-env

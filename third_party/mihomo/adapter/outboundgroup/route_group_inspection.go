@@ -232,15 +232,20 @@ func (gb *GroupBase) inspectRouteGroup(strategy, selectionMode, rawSelected stri
 	if out.EmptyFallbackUsed {
 		out.EffectiveMembers = []C.Proxy{gb.emptyFallback}
 	}
-	// Actual node/member semantics are deliberately composed by the enclosing
-	// tunnel capture. This digest covers only this group's read-only settings,
-	// raw manual override and ordered provider names/types, never health or
-	// publication versions. Versions/Source remain a separate freshness fence.
+	// A select preference changes the baseline, not the approved membership.
+	// Keep the configured default in the original digest format so existing
+	// grants on the YAML baseline still match. RawSelected and the publication
+	// token independently bind the live choice. A manual override of an
+	// automatic group changes its algorithm and remains part of its digest.
+	settingsSelection := rawSelected
+	if out.Kind == C.Selector {
+		settingsSelection = algorithm.DefaultSelected
+	}
 	// Preserve the original JSON bytes/hash without reflection or a second
 	// provider projection. Fresh member/version/source checks above and in the
 	// enclosing native custody remain unchanged. Larger settings grow locally.
 	var scratch [1024]byte
-	encoded := appendRouteGroupSettingsJSON(scratch[:0], gb, out, strategy, selectionMode, rawSelected, disableUDP, algorithm, emptyIdentity)
+	encoded := appendRouteGroupSettingsJSON(scratch[:0], gb, out, strategy, selectionMode, settingsSelection, disableUDP, algorithm, emptyIdentity)
 	sum := sha256.Sum256(encoded)
 	out.SemanticsSHA256 = "sha256:" + hex.EncodeToString(sum[:])
 	return out, nil

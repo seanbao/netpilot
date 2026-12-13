@@ -17,26 +17,34 @@ abstract final class NetPilotSpacing {
 }
 
 abstract final class NetPilotRadii {
-  static const double control = 8;
-  static const double card = 12;
-  static const double hero = 14;
+  static const double control = 14;
+  static const double card = 18;
+  static const double hero = 24;
   static const double pill = 999;
 }
 
 abstract final class NetPilotLayout {
   static const double minimumTouchTarget = 48;
+  // Status details and the active profile are separate tap targets.
+  static const double sessionHeaderHeight = 2 * minimumTouchTarget;
   static const double maximumContentWidth = 1280;
   static const double navigationRailMinWidth = 600;
   static const double bookFoldMinWidth = 640;
   static const double wideFoldMinWidth = 920;
+  static const double landscapeFoldMinWidth = 800;
   static const double extendedRailMinWidth = 1040;
   static const double dashboardColumnsMinWidth = 620;
   static const EdgeInsets pagePadding = EdgeInsets.fromLTRB(12, 8, 12, 16);
 
+  // Short cover screens and unfolded landscape windows have less vertical
+  // room per row. Compact the artwork, never the hit areas or text scaling.
+  static bool compactControlsOf(Size size) =>
+      size.height < 560 || (size.height <= 700 && size.aspectRatio >= .60);
+
   static NetPilotPosture postureOf(Size size) {
     final aspect = size.height > 0 ? size.width / size.height : 1.0;
     if (size.width >= wideFoldMinWidth ||
-        (size.width >= 820 && aspect >= 1.34)) {
+        (size.width >= landscapeFoldMinWidth && aspect >= 1.34)) {
       return NetPilotPosture.wideFold;
     }
     if (size.width >= navigationRailMinWidth) {
@@ -53,11 +61,16 @@ abstract final class NetPilotTheme {
   static const Color graphDeep = Color(0xfff8fafd);
   static const Color graphBlue = Color(0xffeff6ff);
   static const Color graphBorder = Color(0xffdce3ee);
-  static const Color hairline = Color(0xffe2e8f0);
-  static const Color fieldSurface = Color(0xfff8fafc);
-  static const Color graphInk = Color(0xff0b1324);
-  static const Color graphMuted = Color(0xff475569);
-  static const Color brand = Color(0xff1456f0);
+  static const Color hairline = Color(0xffe3ebf4);
+  static const Color fieldSurface = Color(0xfff0f5fb);
+  static const Color graphInk = Color(0xff0e213f);
+  static const Color graphMuted = Color(0xff526983);
+  static const Color brand = Color(0xff1762f5);
+  static const Color navigation = Color(0xff1059ed);
+  // Keep the exit type on the trunk. A violet branch identifies a choice
+  // NetPilot actually made for that destination, including a fallback.
+  static const Color selectedRoute = Color(0xff7045d6);
+  static const Color selectedRouteSurface = Color(0xfff1ecff);
   static const Color brandDeep = Color(0xff264871);
   static const Color engineNavy = Color(0xff0d254c);
   static const Color brandHighlight = Color(0xff9ed8ff);
@@ -104,9 +117,9 @@ abstract final class NetPilotTheme {
     ).copyWith(
       primary: brand,
       onPrimary: Colors.white,
-      primaryContainer: const Color(0xffeff4ff),
+      primaryContainer: const Color(0xffeaf2ff),
       onPrimaryContainer: const Color(0xff0f399e),
-      secondary: const Color(0xff475569),
+      secondary: graphMuted,
       onSecondary: Colors.white,
       secondaryContainer: const Color(0xffe9eef6),
       onSecondaryContainer: const Color(0xff1e293b),
@@ -129,8 +142,8 @@ abstract final class NetPilotTheme {
       outline: const Color(0xff64748b),
       outlineVariant: hairline,
       surfaceTint: brand,
-      shadow: const Color(0xff0b1324),
-      scrim: const Color(0xff0b1324),
+      shadow: ink,
+      scrim: ink,
     );
     final base = ThemeData(
       useMaterial3: true,
@@ -304,20 +317,23 @@ abstract final class NetPilotTheme {
         fillColor: fieldSurface,
         contentPadding: EdgeInsets.symmetric(horizontal: 12, vertical: 11),
         border: OutlineInputBorder(
-          borderRadius: BorderRadius.all(Radius.circular(10)),
+          borderRadius:
+              BorderRadius.all(Radius.circular(NetPilotRadii.control)),
           borderSide: BorderSide(color: graphBorder),
         ),
         enabledBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.all(Radius.circular(10)),
+          borderRadius:
+              BorderRadius.all(Radius.circular(NetPilotRadii.control)),
           borderSide: BorderSide(color: graphBorder),
         ),
         focusedBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.all(Radius.circular(10)),
+          borderRadius:
+              BorderRadius.all(Radius.circular(NetPilotRadii.control)),
           borderSide: BorderSide(color: brand, width: 1.5),
         ),
       ),
       navigationBarTheme: NavigationBarThemeData(
-        height: 58,
+        height: 62,
         elevation: 0,
         backgroundColor: colors.surfaceContainerLowest,
         surfaceTintColor: Colors.transparent,
@@ -365,7 +381,7 @@ abstract final class NetPilotTheme {
         dragHandleSize: Size(32, 4),
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.vertical(
-            top: Radius.circular(20),
+            top: Radius.circular(NetPilotRadii.hero),
           ),
           side: BorderSide(color: hairline),
         ),

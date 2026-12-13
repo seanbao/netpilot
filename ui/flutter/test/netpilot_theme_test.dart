@@ -18,7 +18,7 @@ void main() {
 
     expect(theme.brightness, Brightness.light);
     expect(theme.colorScheme.primary, NetPilotTheme.brand);
-    expect(theme.colorScheme.primaryContainer, const Color(0xffeff4ff));
+    expect(theme.colorScheme.primaryContainer, const Color(0xffeaf2ff));
     expect(theme.scaffoldBackgroundColor, NetPilotTheme.canvas);
     expect(theme.appBarTheme.toolbarHeight, 54);
     expect(theme.appBarTheme.shape,

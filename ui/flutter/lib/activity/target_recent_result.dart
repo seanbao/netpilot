@@ -36,7 +36,7 @@ String? targetRouteSourceLabel(
     switch (source) {
       RuntimeRouteSource.yaml => targetText(context, '按原配置', 'Original rules'),
       RuntimeRouteSource.netpilot =>
-        targetText(context, 'NetPilot 已换线', 'NetPilot rerouted'),
+        targetText(context, 'NetPilot 选线', 'Selected by NetPilot'),
       RuntimeRouteSource.unknown => null,
     };
 

@@ -7,6 +7,36 @@ import 'package:netpilot/app_strings.dart';
 import 'package:netpilot/bridge/gen/netpilot/v1/control.pb.dart' as pb;
 
 void main() {
+  for (final (outcome, reason, expected) in const [
+    (
+      'failed',
+      'certificate_invalid',
+      VerificationPathConclusion.identityFailed
+    ),
+    ('failed', 'transport_failed', VerificationPathConclusion.tlsIncomplete),
+    ('unknown', 'timeout', VerificationPathConclusion.tlsTimedOut),
+    ('unknown', 'canceled', VerificationPathConclusion.identityUnknown),
+    ('failed', '', VerificationPathConclusion.identityUnknown),
+    (
+      'unknown',
+      'certificate_invalid',
+      VerificationPathConclusion.identityUnknown
+    ),
+  ]) {
+    test('TLS $outcome / $reason only reports confirmed facts', () {
+      final row = _result()
+        ..layers.last.outcome = outcome
+        ..layers.last.failure = reason;
+      final conclusion = VerificationPathConclusion.from(row);
+      expect(conclusion, expected);
+      expect(conclusion.verified, isFalse);
+      expect(conclusion.failed, outcome == 'failed' && reason.isNotEmpty);
+      row.contextValid = false;
+      expect(VerificationPathConclusion.from(row),
+          VerificationPathConclusion.scopeChanged);
+    });
+  }
+
   for (final (layer, failure, conclusion) in const [
     ('quic_handshake', 'timeout', VerificationPathConclusion.quicFailed),
     ('adapter', 'udp_unsupported', VerificationPathConclusion.udpUnsupported),

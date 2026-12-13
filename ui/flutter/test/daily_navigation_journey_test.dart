@@ -30,6 +30,9 @@ void main() {
       final bridge = testNetPilotBridge();
       await bridge.saveProfile(sampleConfig, sourceName: 'Daily.yaml');
       final controller = HomeController(bridge: bridge);
+      if (Platform.environment['NETPILOT_NAVIGATION_PREVIEW'] != null) {
+        await precacheReliefBackground(tester);
+      }
       await tester.pumpWidget(AppStringsScope(
         language: language,
         onLanguageChanged: (_) {},
@@ -56,6 +59,12 @@ void main() {
                 of: find.byKey(configPageScrollKey),
                 matching: find.byType(Scrollable))
             .first;
+        // Closing a preview can shorten the list above the restored offset.
+        // Search from the beginning when the entry is outside the lazy viewport.
+        if (entry.evaluate().isEmpty) {
+          tester.state<ScrollableState>(scrollable).position.jumpTo(0);
+          await tester.pumpAndSettle();
+        }
         await tester.scrollUntilVisible(entry, 180, scrollable: scrollable);
         await tester.pumpAndSettle();
         await tap(identifier);
@@ -176,6 +185,9 @@ void main() {
                   .first)
               .onTap,
           isNull);
+      await tester.ensureVisible(policyCard);
+      await tester.pumpAndSettle();
+      expect(policyCard.hitTestable(), findsOneWidget);
       await tap('netpilot.home.policy.open');
       expect(find.bySemanticsIdentifier('netpilot.home.policy.sheet'),
           findsNothing,
@@ -189,6 +201,8 @@ void main() {
       await tester.tap(find.byKey(const Key('target-open-diagnostics')));
       await tester.pumpAndSettle();
       expect(controller.state.route, HomeRoute.advancedDiagnostics);
+      expect(find.bySemanticsIdentifier('netpilot.diagnostics.scroll'),
+          findsOneWidget);
       await tester.binding.handlePopRoute();
       await tester.pumpAndSettle();
       expect(controller.state.route, HomeRoute.activity);

@@ -159,7 +159,7 @@ func validateTargetObservation(snapshot TargetEvidenceSnapshot, event TargetObse
 		}
 	case TargetEvidenceFailure:
 		allowed := validTargetFailureCode(event.Key.Level, event.FailureCode)
-		if event.FailureCode == TargetFailureZeroDownloadStall {
+		if event.FailureCode == TargetFailureZeroDownloadStall || event.FailureCode == TargetFailureTCPResponseTimeout {
 			allowed = allowed && event.Key.Target.Protocol == TargetTCP && event.Source == TargetEvidencePassive
 		}
 		if event.FailureCode == TargetFailureQUICInitialTimeout {
@@ -266,7 +266,7 @@ func validTargetFailureCode(level TargetEvidenceLevel, code string) bool {
 	case TargetEvidenceDial:
 		return code == "dial_refused" || code == "dial_timeout" || code == "dial_error" || code == "proxy_connect_rejected"
 	case TargetEvidenceBidirectional:
-		return code == TargetFailureZeroDownloadStall
+		return code == TargetFailureZeroDownloadStall || code == TargetFailureTCPResponseTimeout
 	case TargetEvidenceTLS:
 		return code == "tls_handshake" || code == "tls_identity" || code == "tls_timeout"
 	case TargetEvidenceHTTP:

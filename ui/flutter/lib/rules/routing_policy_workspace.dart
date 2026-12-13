@@ -1,8 +1,9 @@
 import 'package:flutter/material.dart';
 
-import '../app/netpilot_theme.dart';
 import '../app_strings.dart';
+import '../design/atlas_sections.dart';
 import '../design/experience_components.dart';
+import 'routing_layout.dart';
 
 class RoutingPolicyWorkspace extends StatelessWidget {
   const RoutingPolicyWorkspace({
@@ -24,77 +25,134 @@ class RoutingPolicyWorkspace extends StatelessWidget {
   Widget build(BuildContext context) {
     final t = context.t;
     final zh = t.isZh;
-    Widget entry(Key key, IconData icon, String title, String subtitle,
-            VoidCallback? onTap) =>
-        Card(
-            margin: EdgeInsets.zero,
-            child: ListTile(
-                key: key,
-                leading: Icon(icon),
-                title: Text(title),
-                subtitle: Text(subtitle),
-                trailing: const Icon(Icons.chevron_right),
-                onTap: onTap));
-    final grants = entry(
-        const Key('original-rule-enhancement-entry'),
-        Icons.route_outlined,
-        t.reroutingPermissionsTitle,
-        zh
-            ? '选择允许换线的规则、策略组或目标'
-            : 'Choose rules, groups or targets that may reroute',
-        onOpenGrants);
-    final learning = entry(
-        const Key('rules-enhancement-learning'),
-        Icons.manage_history_rounded,
-        zh ? '选路学习记录' : 'Routing learning records',
-        zh ? '按目标查看或管理本机选路记录' : 'Inspect and manage local routing observations',
-        onOpenLearning);
+    final theme = Theme.of(context);
+    final grants = AtlasEntry(
+      buttonKey: const Key('original-rule-enhancement-entry'),
+      icon: Icons.verified_user_outlined,
+      title: t.reroutingPermissionsTitle,
+      description: zh
+          ? '选择允许换线的规则、策略组或目标'
+          : 'Choose rules, groups or targets that may reroute',
+      onPressed: onOpenGrants,
+    );
+    final learning = AtlasEntry(
+      buttonKey: const Key('rules-enhancement-learning'),
+      icon: Icons.manage_history_rounded,
+      title: zh ? '选路学习记录' : 'Routing learning records',
+      description: zh
+          ? '按目标查看或管理本机选路记录'
+          : 'Inspect and manage local routing observations',
+      onPressed: onOpenLearning,
+    );
+    final custom = AtlasEntry(
+      buttonKey: const Key('routing-custom-open'),
+      icon: Icons.tune_rounded,
+      title: zh ? '高级自定义' : 'Advanced customization',
+      description: zh
+          ? '候选线路、选择顺序与详细参数'
+          : 'Candidate paths, ordering and detailed parameters',
+      onPressed: onOpenCustom,
+    );
     return ExperiencePageContent(
-        child: SingleChildScrollView(
-      key: const Key('routing-overview'),
-      padding: NetPilotLayout.pagePadding,
-      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        if (status != null) status!,
-        ExperienceSectionHeading(
-            zh ? '换线授权与安全边界' : 'Rerouting permissions and boundaries'),
-        if (authorizationSummary != null) ...[
-          authorizationSummary!,
-          const SizedBox(height: 6)
-        ],
-        LayoutBuilder(builder: (context, box) {
-          if (box.maxWidth >= 620 * MediaQuery.textScalerOf(context).scale(1)) {
-            return Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Expanded(child: grants),
-              const SizedBox(width: 8),
-              Expanded(child: learning),
-            ]);
-          }
-          return Column(
-              children: [grants, const SizedBox(height: 6), learning]);
-        }),
-        ExperienceSectionHeading(t.rankingPreference),
-        Padding(
-            padding: const EdgeInsets.only(bottom: 6),
-            child: Text(
-                zh
-                    ? '仅作用于上方已授权的规则、策略组或目标，不会自动放权。'
-                    : 'Ranks candidates only for the rules, groups or targets authorized above. Selecting a preference grants no permission.',
-                style: Theme.of(context).textTheme.bodySmall)),
-        overview,
-        const SizedBox(height: 8),
-        entry(
-            const Key('routing-custom-open'),
-            Icons.tune,
-            zh ? '高级自定义' : 'Advanced customization',
-            zh
-                ? '候选线路、选择顺序与详细参数'
-                : 'Candidate paths, ordering and detailed parameters',
-            onOpenCustom),
-        if (appScopeEntry != null) ...[
-          const SizedBox(height: 8),
-          appScopeEntry!
-        ],
-      ]),
-    ));
+      child: LayoutBuilder(builder: (context, constraints) {
+        final layout = AtlasPageLayout(constraints.maxWidth);
+        final gap = SizedBox(height: layout.gap);
+        final ranking = Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            layout.group(context, [grants, learning],
+                title:
+                    zh ? '换线授权与安全边界' : 'Rerouting permissions and boundaries'),
+            gap,
+            Material(
+              color: theme.colorScheme.surfaceContainerLowest,
+              borderRadius: BorderRadius.circular(layout.radius),
+              clipBehavior: Clip.antiAlias,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Padding(
+                    padding: EdgeInsets.fromLTRB(layout.cardInset,
+                        layout.cardVertical, layout.cardInset, 0),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Semantics(
+                            header: true,
+                            child: Text(t.rankingPreference,
+                                style: theme.textTheme.titleMedium
+                                    ?.copyWith(fontSize: 16, height: 1.44))),
+                        const SizedBox(height: 6),
+                        Text(
+                          zh
+                              ? '仅作用于上方已授权的规则、策略组或目标，不会自动放权。'
+                              : 'Ranks candidates only for the rules, groups or targets authorized above. Selecting a preference grants no permission.',
+                          style: theme.textTheme.bodySmall?.copyWith(
+                              height: 1.5,
+                              color: theme.colorScheme.onSurfaceVariant),
+                        ),
+                      ],
+                    ),
+                  ),
+                  CardTheme(
+                    data: const CardThemeData(
+                      color: Colors.transparent,
+                      elevation: 0,
+                      shape: RoundedRectangleBorder(),
+                    ),
+                    child: overview,
+                  ),
+                  Padding(
+                    padding: EdgeInsets.fromLTRB(
+                        layout.cardInset, 0, layout.cardInset, 8),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [const Divider(height: 1), custom],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        );
+        final summary = Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            if (status != null) status!,
+            if (authorizationSummary != null) ...[
+              if (status != null) gap,
+              authorizationSummary!,
+            ],
+            if (appScopeEntry != null) ...[
+              gap,
+              CardTheme(
+                data: CardThemeData(
+                  color: theme.colorScheme.surfaceContainerLowest,
+                  elevation: 0,
+                  shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(layout.radius)),
+                ),
+                child: ListTileTheme.merge(
+                  iconColor: theme.colorScheme.primary,
+                  minTileHeight: 62,
+                  titleTextStyle:
+                      theme.textTheme.titleMedium?.copyWith(fontSize: 15),
+                  child: appScopeEntry!,
+                ),
+              ),
+            ],
+          ],
+        );
+        return SingleChildScrollView(
+          key: const Key('routing-overview'),
+          padding: layout.padding.copyWith(top: layout.gap),
+          child: status == null &&
+                  authorizationSummary == null &&
+                  appScopeEntry == null
+              ? ranking
+              : RoutingColumns(primary: summary, secondary: ranking),
+        );
+      }),
+    );
   }
 }

@@ -230,6 +230,15 @@ void main() {
           expect(request.hasGroup(), scope == _Scope.group);
           final scopeText =
               tester.widget<Text>(_key('grant-reviewed-scope')).data!;
+          final scopeCard = tester.getRect(_key('grant-scope-card'));
+          final permissionCard = tester.getRect(_key('grant-permissions-card'));
+          if (viewport.width > 1000) {
+            expect(scopeCard.right, lessThan(permissionCard.left));
+            expect(scopeCard.top, permissionCard.top);
+          } else {
+            expect(scopeCard.bottom, lessThan(permissionCard.top));
+            expect(scopeCard.left, permissionCard.left);
+          }
           if (target) {
             expect(request.target.target.value, cacheTarget.value);
             expect(request.target.observationRef, 'native-observation-a');
@@ -522,12 +531,12 @@ void main() {
                             dialogs: HomeDialogs(context))
                         .build(context))))));
     await t.pumpAndSettle();
-    for (final title in ['组内候选优选', '跨策略组选路', '直连与代理隔离', '审阅']) {
+    for (final title in ['组内选线', '跨策略组选路', '直连与代理互切', '管理授权']) {
       final card = find.text(title);
       await t.scrollUntilVisible(card, 180,
           scrollable: find.byType(Scrollable).first);
       await t.ensureVisible(card);
-      if (title != '审阅') {
+      if (title != '管理授权') {
         expect(t.getSemantics(card).flagsCollection.isButton, isTrue);
         expect(
             t

@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:netpilot/activity/access_path_map.dart';
@@ -145,6 +146,118 @@ void main() {
   setUpAll(loadProductTestFonts);
 
   testWidgets(
+      'dense live rows adapt to the evidence panel, retain readable owner and exit, and open the full projection',
+      (tester) async {
+    tester.view.devicePixelRatio = 1;
+    // Simulate a tablet with a narrow split, then a wide pane, without
+    // changing MediaQuery. Field widths must follow the pane.
+    tester.view.physicalSize = const Size(1440, 900);
+    addTearDown(tester.view.reset);
+    disableMotion(tester);
+    final owner = trafficOwner('7');
+    const oldExit = 'Edge South Hysteria2';
+    const newExit = 'Cloud Pacific';
+    const count = 10;
+    final profile = ProfileView.fromJson({
+      'id': owner.profileId,
+      'nodes': [
+        for (final name in [
+          newExit,
+          oldExit,
+          'Edge A',
+          'Edge B',
+          'Edge C',
+          'Edge D'
+        ])
+          {'display_name': name, 'type': 'ss'}
+      ]
+    });
+    final hosts = [
+      for (int i = 0; i < count; i++) 'accounts-$i.synchronization.example.test'
+    ];
+    final snapshot = trafficSnapshot(owner, [
+      for (final (i, host) in hosts.indexed)
+        (
+          host: host,
+          exit: newExit,
+          sent: 23000 + i,
+          received: 409600 + i,
+          concern: false,
+          probe: false
+        ),
+    ], observedNodes: {
+      newExit
+    }, rerouted: {
+      for (final host in hosts)
+        host: RuntimeRouteDecisionView(
+            originalAdapter: 'Preferred',
+            originalLeaf: oldExit,
+            reason: RuntimeRouteChangeReason.fallback,
+            grantSha256: 'sha256:${'a' * 64}'),
+    });
+    final scene = HomeNetworkScene.build(
+        profile: profile, snapshot: snapshot, owner: owner);
+    final row = find.byKey(ValueKey(scene.connections.first.id));
+    final telemetry = AndroidLiveConnectionTelemetry(
+        producerEpoch: _producer,
+        capturedMs: 1,
+        owners: {for (var i = 0; i < count; i++) 'activity-$i': _browser});
+    int opened = 0;
+    HomeNetworkConnection? selected;
+    for (final width in [350.0, 740.0, 850.0, 1070.0, 1320.0]) {
+      await tester.pumpWidget(_panel(
+          AppLanguage.en,
+          1,
+          Scaffold(
+              body: Align(
+                  alignment: Alignment.topLeft,
+                  child: SizedBox(
+                      width: width,
+                      child: SingleChildScrollView(
+                          child: HomeLiveConnections(
+                        scene: scene,
+                        sessionTraffic: null,
+                        telemetry: telemetry,
+                        loadAppIcon: (_, {uid}) async => null,
+                        onInspectNode: (_) {},
+                        onInspectLine: (line) => selected = line,
+                        onBrowseNodes: () {},
+                        onBrowseLines: () => opened++,
+                        onOpenMap: () {},
+                      )))))));
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      await tester.ensureVisible(row);
+      await tester.pumpAndSettle();
+      for (final label in [
+        '${hosts.first}:443',
+        _browser.label,
+        '$oldExit → $newExit',
+        'TCP',
+        'MATCH'
+      ]) {
+        final text = find.descendant(of: row, matching: find.text(label));
+        expect(text, findsOneWidget);
+        final paragraph = tester.renderObject<RenderParagraph>(text);
+        expect(paragraph.didExceedMaxLines, isFalse,
+            reason: '${width}dp · $label');
+      }
+      final address =
+          find.descendant(of: row, matching: find.text('${hosts.first}:443'));
+      expect(tester.getSize(address).width, greaterThan(184));
+      await tester.tap(address);
+      await tester.pumpAndSettle();
+      expect(selected, scene.connections.first);
+      selected = null;
+    }
+    final more = find.text('View all $count connections');
+    await tester.ensureVisible(more);
+    await tester.pumpAndSettle();
+    await tester.tap(more);
+    expect(opened, 1);
+  });
+
+  testWidgets(
       'inspecting a routing win dismisses both sheets and focuses Activity',
       (tester) async {
     tester.view.devicePixelRatio = 1;
@@ -162,6 +275,7 @@ void main() {
     controller.targetEvidenceClient.profile = controller.state.profile!;
     final browse = find.byTooltip('Browse all observations');
     await tester.ensureVisible(browse);
+    await tester.pumpAndSettle();
     await tester.tap(browse);
     await tester.pumpAndSettle();
     final wins = find.descendant(
@@ -335,6 +449,138 @@ void main() {
   }
 
   testWidgets(
+      'first live activity refreshes an empty map before the next scheduled read',
+      (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(854, 604);
+    addTearDown(tester.view.reset);
+    disableMotion(tester);
+    final owner = trafficOwner('7');
+    var reads = 0, tick = 0, active = 0;
+    await tester.pumpWidget(_panel(
+        AppLanguage.en,
+        1,
+        Scaffold(
+            body: ListView(children: [
+          HomeTrafficOverview(
+              owner: owner,
+              minimumStateVersion: targetFixtureVersion,
+              liveWorkspace: true,
+              read: (_) async {
+                reads++;
+                return active == 0
+                    ? trafficSnapshot(owner, const [])
+                    : _snapshot(owner);
+              },
+              readLiveConnectionTelemetry: (_) async =>
+                  AndroidLiveConnectionTelemetry(
+                      producerEpoch: _producer,
+                      capturedMs: ++tick,
+                      activeCount: active))
+        ]))));
+    await tester.pumpAndSettle();
+    expect(reads, 1);
+    expect(_row('stream.example:443'), findsNothing);
+    active = 1;
+    await tester.pump(const Duration(seconds: 2));
+    await tester.pumpAndSettle();
+    expect(reads, 2);
+    expect(_row('stream.example:443'), findsOneWidget);
+    active = 2;
+    await tester.pump(const Duration(seconds: 2));
+    await tester.pumpAndSettle();
+    expect(reads, 2);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets(
+      'live map and open sheet expire closed rows without a new snapshot',
+      (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(1070, 900);
+    addTearDown(tester.view.reset);
+    disableMotion(tester);
+    final owner = trafficOwner('7');
+    final wins = HomeSessionRoutingWins();
+    final snapshot = trafficSnapshot(
+        owner,
+        [
+          const (
+            host: 'media.test',
+            exit: 'DIRECT',
+            sent: 78,
+            received: 0,
+            concern: true,
+            probe: false
+          )
+        ],
+        retained: [_snapshot(owner).observations.last],
+        closed: true,
+        rerouted: {
+          'media.test': const RuntimeRouteDecisionView(
+            originalAdapter: 'Proxy',
+            originalLeaf: 'Proxy',
+            reason: RuntimeRouteChangeReason.transferComparison,
+            grantSha256: '',
+          )
+        });
+    var now = 1116;
+    var reads = 0;
+    await tester.pumpWidget(_panel(
+        AppLanguage.en,
+        1,
+        Scaffold(
+            body: ListView(children: [
+          HomeTrafficOverview(
+            owner: owner,
+            minimumStateVersion: targetFixtureVersion,
+            liveWorkspace: true,
+            sessionRoutingWins: wins,
+            observationClock: () =>
+                DateTime.fromMillisecondsSinceEpoch(now * 1000),
+            read: (_) async {
+              reads++;
+              return snapshot;
+            },
+          ),
+        ]))));
+    await tester.pumpAndSettle();
+    final workspace = find.byType(HomeLiveConnections);
+    HomeNetworkScene scene() =>
+        tester.widget<HomeLiveConnections>(workspace).scene;
+    expect(scene().connections, hasLength(2));
+    expect(wins.reroutes, 1);
+    final row = _row('media.test:443');
+    await tester.ensureVisible(row);
+    await tester.pumpAndSettle();
+    await tester.tap(row);
+    await tester.pumpAndSettle();
+    expect(find.byType(HomeLineDetails), findsOneWidget);
+    final before = reads;
+    now = 1120;
+    await tester.pump(const Duration(seconds: 4));
+    await tester.pumpAndSettle();
+    expect(reads, before);
+    expect(find.byType(HomeLineDetails), findsNothing);
+    expect(find.descendant(of: _sheet, matching: find.text('media.test:443')),
+        findsNothing);
+    expect(
+        find.descendant(of: _sheet, matching: find.text('stream.example:443')),
+        findsOneWidget);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(scene().connections.single.target.value, 'stream.example');
+    expect(scene().unresolvedSuspects, isEmpty);
+    expect(wins.reroutes, 1);
+    expect(snapshot.observations, hasLength(2));
+    await tester.pump(const Duration(seconds: 8));
+    await tester.pumpAndSettle();
+    expect(scene().connections.single.target.value, 'stream.example');
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets(
       'close all uses a fresh aggregate even when all forty displayed observations have closed',
       (tester) async {
     tester.view.devicePixelRatio = 1;
@@ -367,6 +613,8 @@ void main() {
               minimumStateVersion: targetFixtureVersion,
               liveWorkspace: true,
               read: (_) async => snapshot,
+              observationClock: () =>
+                  DateTime.fromMillisecondsSinceEpoch(999000),
               readLiveConnectionTelemetry: (_) async =>
                   LiveConnectionTelemetrySnapshot(
                       producerEpoch: _producer,
@@ -379,12 +627,14 @@ void main() {
               })
         ]))));
     await tester.pumpAndSettle();
-    final browse = find.text('View all');
+    final browse = find.byTooltip('Browse all observations');
     await tester.ensureVisible(browse);
+    await tester.pumpAndSettle();
     await tester.tap(browse);
     await tester.pumpAndSettle();
     final close = find.byKey(const Key('live-connections-close-all'));
     await tester.ensureVisible(close);
+    await tester.pumpAndSettle();
     await tester.tap(close);
     await tester.pumpAndSettle();
     await tester.tap(find.descendant(
@@ -437,9 +687,19 @@ void main() {
     await tester.pumpAndSettle();
     final row = _row('stream.example:443');
     await tester.ensureVisible(row);
+    await tester.pumpAndSettle();
     await tester.tap(row);
     await tester.pumpAndSettle();
     final button = find.byKey(const Key('live-connections-close-all'));
+    final search =
+        find.descendant(of: _sheet, matching: find.byType(TextField));
+    expect(button, findsOneWidget);
+    await tester.enterText(search, 'stream.example');
+    await tester.pumpAndSettle();
+    expect(button, findsNothing);
+    await tester.enterText(search, '');
+    await tester.pumpAndSettle();
+    expect(button, findsOneWidget);
     Future<void> openConfirmation() async {
       await tester.tap(button);
       await tester.pumpAndSettle();
@@ -548,6 +808,7 @@ void main() {
       await tester.pumpAndSettle();
       final row = _row('download.example:443');
       await tester.ensureVisible(row);
+      await tester.pumpAndSettle();
       await tester.tap(row);
       await tester.pumpAndSettle();
       final close = find.byKey(const Key('network-line-close-connection'));
@@ -875,6 +1136,7 @@ void main() {
       await tester.pumpAndSettle();
       final row = _row('download.example:443');
       await tester.ensureVisible(row);
+      await tester.pumpAndSettle();
       await tester.tap(row);
       await tester.pumpAndSettle();
       final manage = find.byKey(_manageKey);
@@ -978,6 +1240,7 @@ void main() {
       await tester.pumpAndSettle();
       final homeRow = _row('download.example:443');
       await tester.ensureVisible(homeRow);
+      await tester.pumpAndSettle();
       await tester.tap(homeRow);
       await tester.pumpAndSettle();
       expect(find.byKey(_detailKey), split ? findsOneWidget : findsNothing);
@@ -1005,6 +1268,7 @@ void main() {
       }
       final filter = find.text('Filter by this app');
       await tester.ensureVisible(filter);
+      await tester.pumpAndSettle();
       await tester.tap(filter);
       await tester.pumpAndSettle();
       expect(_sheet, findsNothing);
@@ -1014,6 +1278,7 @@ void main() {
       expect(_row('stream.example:443'), findsNothing);
       final browse = find.byTooltip('Browse all observations');
       await tester.ensureVisible(browse);
+      await tester.pumpAndSettle();
       await tester.tap(browse);
       await tester.pumpAndSettle();
       expect(find.descendant(of: _sheet, matching: chip), findsOneWidget);
@@ -1120,6 +1385,7 @@ void main() {
     await tester.pumpAndSettle();
     final browse = find.byTooltip('Browse all observations');
     await tester.ensureVisible(browse);
+    await tester.pumpAndSettle();
     await tester.tap(browse);
     await tester.pumpAndSettle();
     expect(tester.getSize(_sheet).width, 540);
@@ -1166,6 +1432,7 @@ void main() {
     await tester.pumpAndSettle();
     final browse = find.byTooltip('Browse all observations');
     await tester.ensureVisible(browse);
+    await tester.pumpAndSettle();
     await tester.tap(browse);
     await tester.pumpAndSettle();
     final route = ModalRoute.of(tester.element(_sheet));
@@ -1243,6 +1510,112 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
+  testWidgets(
+      'wide search offers a safe first result without retargeting actions',
+      (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(832, 752);
+    addTearDown(tester.view.reset);
+    disableMotion(tester);
+    final owner = trafficOwner('7');
+    RuntimeConfigView rows(List<String> hosts) => trafficSnapshot(owner, [
+          for (final host in hosts)
+            (
+              host: host,
+              exit: 'DIRECT',
+              sent: 120,
+              received: 250,
+              concern: false,
+              probe: false
+            ),
+        ]);
+    var snapshot = rows(['start.test', 'files.test', 'files.test']);
+    await tester.pumpWidget(_panel(
+        AppLanguage.zh,
+        1.3,
+        Scaffold(
+            body: ListView(children: [
+          HomeTrafficOverview(
+            owner: owner,
+            minimumStateVersion: targetFixtureVersion,
+            liveWorkspace: true,
+            read: (_) async => snapshot,
+            readLiveConnectionTelemetry: (_) async =>
+                AndroidLiveConnectionTelemetry(
+                    producerEpoch: _producer, capturedMs: 1),
+            closeConnection: (owner, epoch, id) =>
+                fail('search must never close a connection'),
+          ),
+        ]))));
+    await tester.pumpAndSettle();
+    final row = _row('start.test:443');
+    await tester.ensureVisible(row);
+    await tester.pumpAndSettle();
+    await tester.tap(row);
+    await tester.pumpAndSettle();
+
+    final detail = find.byType(HomeLineDetails);
+    final search =
+        find.descendant(of: _sheet, matching: find.byType(TextField));
+    final close = find.byKey(const Key('network-line-close-connection'));
+    final open = find.text('查看首条结果');
+    expect(close, findsOneWidget);
+    await tester.enterText(search, 'files');
+    await tester.pumpAndSettle();
+    expect(detail, findsNothing);
+    expect(close, findsNothing);
+    expect(find.text('找到 2 条线路'), findsOneWidget);
+    expect(open.hitTestable(), findsOneWidget);
+    await tester.tap(open);
+    await tester.pumpAndSettle();
+    expect(tester.widget<HomeLineDetails>(detail).line.observation.id,
+        'activity-1');
+    expect(close, findsOneWidget);
+    // Simulate a replaced observation while a search is active.
+    snapshot = rows(['start.test', 'files-new.test', 'files.test']);
+    await tester.pump(const Duration(seconds: 8));
+    await tester.pumpAndSettle();
+    expect(close, findsNothing);
+    expect(detail, findsNothing);
+    expect(open.hitTestable(), findsOneWidget);
+    // Don't deliver an in-flight tap to a replacement result.
+    final gesture = await tester.startGesture(tester.getCenter(open));
+    snapshot = rows(['start.test', 'files-later.test', 'files.test']);
+    await tester.pump(const Duration(seconds: 8));
+    await tester.pumpAndSettle();
+    await gesture.up();
+    await tester.pumpAndSettle();
+    expect(detail, findsNothing);
+    expect(close, findsNothing);
+    final tile = find.widgetWithText(ListTile, 'files-later.test:443');
+    await tester.ensureVisible(tile);
+    await tester.pumpAndSettle();
+    final rowGesture = await tester.startGesture(tester.getCenter(tile));
+    snapshot = rows(['start.test', 'files-different.test', 'files.test']);
+    await tester.pump(const Duration(seconds: 8));
+    await tester.pumpAndSettle();
+    await rowGesture.up();
+    await tester.pumpAndSettle();
+    expect(detail, findsNothing);
+    expect(close, findsNothing);
+    await tester.enterText(search, 'missing');
+    await tester.pumpAndSettle();
+    expect(open, findsNothing);
+    expect(find.text('没有匹配的记录'), findsOneWidget);
+    await tester.tap(find.text('清空搜索'));
+    await tester.pumpAndSettle();
+    expect(tester.widget<TextField>(search).controller!.text, isEmpty);
+    expect(detail, findsNothing);
+    expect(find.text('选择左侧的线路查看详情'), findsOneWidget);
+    snapshot = rows([]);
+    await tester.pump(const Duration(seconds: 8));
+    await tester.pumpAndSettle();
+    expect(open, findsNothing);
+    expect(find.text('暂无近期线路'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   testWidgets('wide connection inspector clears a removed selection in place',
       (tester) async {
     tester.view.devicePixelRatio = 1;
@@ -1273,6 +1646,7 @@ void main() {
     await tester.pumpAndSettle();
     final row = _row('stream.example:443');
     await tester.ensureVisible(row);
+    await tester.pumpAndSettle();
     await tester.tap(row);
     await tester.pumpAndSettle();
 
@@ -1321,7 +1695,8 @@ void main() {
     await tester.pumpAndSettle();
     await tester.enterText(search, 'stream.example');
     await tester.pumpAndSettle();
-    expect(find.text(ended), findsOneWidget);
+    expect(find.text(ended), findsNothing);
+    expect(find.text('1 matching connection'), findsOneWidget);
     expect(detail, findsNothing);
     await tester.testTextInput.receiveAction(TextInputAction.search);
     await tester.pumpAndSettle();
@@ -1368,33 +1743,83 @@ void main() {
     await tester.pumpAndSettle();
     final button = find.text('Full map');
     await tester.ensureVisible(button);
+    await tester.pumpAndSettle();
     await tester.tap(button);
     await tester.pumpAndSettle();
-    final sheet = find.byType(BottomSheet);
-    expect(
-        find.descendant(
-            of: sheet, matching: find.text('Waiting for access records')),
-        findsOneWidget);
+    final fullscreen = find.byKey(const Key('atlas-fullscreen'));
+    final route = tester.element(fullscreen);
+    final waiting = find.descendant(
+        of: fullscreen, matching: find.text('Waiting for access records'));
+    final graph = find.descendant(
+        of: fullscreen, matching: find.byType(AccessPathCircuit));
+    expect(waiting, findsOneWidget);
+    expect(graph, findsNothing);
     snapshot = _snapshot(owner);
     await tester.pump(const Duration(seconds: 8));
     await tester.pumpAndSettle();
-    final map = tester.widget<AccessPathMap>(
-        find.descendant(of: sheet, matching: find.byType(AccessPathMap)));
-    expect(map.targets.map((row) => row.identity.value),
-        unorderedEquals(['download.example', 'stream.example']));
-    expect(map.trafficTotals?.connections, 2);
-    expect(map.trafficTotals?.direct, 1);
+    expect(tester.element(fullscreen), same(route));
+    final map = tester.widget<AccessPathCircuit>(graph);
+    expect(map.paths, hasLength(2));
     expect(
-        find.descendant(
-            of: sheet, matching: find.text('Waiting for access records')),
-        findsNothing);
+        map.paths.map((path) => (path.destination, path.direct, path.relay)),
+        unorderedEquals([
+          ('download.example:443', false, 'Edge West'),
+          ('stream.example:443', true, 'Direct'),
+        ]));
+    expect(waiting, findsNothing);
     snapshot = trafficSnapshot(owner, const []);
     await tester.pump(const Duration(seconds: 8));
     await tester.pumpAndSettle();
-    expect(
-        find.descendant(
-            of: sheet, matching: find.text('Waiting for access records')),
-        findsOneWidget);
+    expect(tester.element(fullscreen), same(route));
+    expect(waiting, findsOneWidget);
+    expect(graph, findsNothing);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets(
+      'stalled and out-of-order telemetry cannot freeze or rewind the live map',
+      (tester) async {
+    disableMotion(tester);
+    final owner = trafficOwner('7');
+    final snapshot = _snapshot(owner);
+    final stalled = Completer<LiveConnectionTelemetrySnapshot?>();
+    var calls = 0;
+    AndroidLiveConnectionTelemetry sample(int tick) =>
+        AndroidLiveConnectionTelemetry(
+            producerEpoch: _producer,
+            capturedMs: tick,
+            throughput: (upBytesPerSec: tick, downBytesPerSec: 0),
+            owners: {'activity-0': tick < 10 ? _browser : _video});
+    await tester.pumpWidget(_panel(
+        AppLanguage.en,
+        1,
+        Scaffold(
+            body: ListView(children: [
+          HomeTrafficOverview(
+              owner: owner,
+              minimumStateVersion: targetFixtureVersion,
+              liveWorkspace: true,
+              read: (_) async => snapshot,
+              readLiveConnectionTelemetry: (_) {
+                calls++;
+                return calls == 1
+                    ? stalled.future
+                    : Future.value(sample(calls == 3 ? 9 : 12));
+              }),
+        ]))));
+    await tester.pumpAndSettle();
+    final panel =
+        tester.widget<HomeLiveConnections>(find.byType(HomeLiveConnections));
+    await tester.pump(const Duration(seconds: 9));
+    await tester.pump(const Duration(seconds: 2));
+    await tester.pumpAndSettle();
+    expect(calls, greaterThanOrEqualTo(2));
+    expect(panel.liveTelemetry!.value!.capturedMs, 12);
+    stalled.complete(sample(7));
+    await tester.pump(const Duration(seconds: 2));
+    await tester.pumpAndSettle();
+    expect(panel.liveTelemetry!.value!.owners['activity-0'], _video);
+    expect(panel.throughput!.value, hasLength(1));
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
@@ -1501,7 +1926,7 @@ void main() {
     final winsSheet = _sheet.last;
     expect(
         inside(winsSheet, 'Verified reroutes this session: 1'), findsOneWidget);
-    expect(inside(winsSheet, 'First-packet fallback'), findsOneWidget);
+    expect(inside(winsSheet, 'Backup path'), findsOneWidget);
     expect(inside(winsSheet, 'Gateway → Direct'), findsOneWidget);
     Navigator.of(tester.element(winsSheet)).pop();
     await tester.pumpAndSettle();
@@ -1509,11 +1934,12 @@ void main() {
     await tester.pumpAndSettle();
     final row = _row('app.example:443');
     await tester.ensureVisible(row);
+    await tester.pumpAndSettle();
     await tester.tap(row);
     await tester.pumpAndSettle();
     final detail = find.byType(HomeLineDetails);
-    expect(inside(detail, 'NetPilot rerouted'), findsOneWidget);
-    expect(inside(detail, 'First-packet fallback'), findsOneWidget);
+    expect(inside(detail, 'Selected by NetPilot'), findsOneWidget);
+    expect(inside(detail, 'Backup path'), findsOneWidget);
     expect(
         inside(detail,
             'The first path could not connect. This connection used a backup.'),
@@ -1549,22 +1975,25 @@ void main() {
     await tester.pump(const Duration(seconds: 8));
     await tester.pumpAndSettle();
     await tester.ensureVisible(wins);
+    await tester.pumpAndSettle();
+    expect(wins.hitTestable(), findsOneWidget);
     await tester.tap(wins);
     await tester.pumpAndSettle();
     expect(inside(_sheet, 'Verified reroutes this session: 2'), findsOneWidget);
-    expect(inside(_sheet, 'Granted reroute'), findsOneWidget);
-    expect(inside(_sheet, 'Speed learning'), findsNothing);
+    expect(inside(_sheet, 'Approved route'), findsOneWidget);
+    expect(inside(_sheet, 'Transfer history'), findsNothing);
     Navigator.of(tester.element(_sheet)).pop();
     await tester.pumpAndSettle();
     final warm = _row('warm.example:443');
     await tester.ensureVisible(warm);
+    await tester.pumpAndSettle();
     await tester.tap(warm);
     await tester.pumpAndSettle();
     expect(
         inside(detail,
             'NetPilot selected this path under the routing permission for this connection.'),
         findsOneWidget);
-    expect(inside(detail, 'First-packet fallback'), findsNothing);
+    expect(inside(detail, 'Backup path'), findsNothing);
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
@@ -1615,8 +2044,10 @@ void main() {
                       throughput: (upBytesPerSec: 0, downBytesPerSec: rate))),
         ]))));
     await tester.pumpAndSettle();
-    final link = find.text('View all 2 routing wins ›');
+    final link = find.text('View all 2 decisions ›');
     await tester.ensureVisible(link);
+    await tester.pumpAndSettle();
+    expect(link.hitTestable(), findsOneWidget);
     await tester.tap(link);
     await tester.pumpAndSettle();
     final sheet = find.byType(BottomSheet);
@@ -1627,7 +2058,7 @@ void main() {
     expect(inside('Approved trials: 1'), findsOneWidget);
     expect(inside('Exit A → Direct'), findsOneWidget);
     expect(inside('trial.example:443'), findsNothing);
-    expect(inside('First-packet fallback'), findsOneWidget);
+    expect(inside('Backup path'), findsOneWidget);
     snapshot = trafficSnapshot(owner, []);
     rate = 10;
     await tester.pump(const Duration(seconds: 8));
@@ -1637,15 +2068,18 @@ void main() {
     expect(inside('Approved trials: 1'), findsOneWidget);
     Navigator.of(tester.element(sheet)).pop();
     await tester.pumpAndSettle();
-    final reroutes = find.text('View reroutes');
+    final reroutes = find.text('View routes');
     await tester.ensureVisible(reroutes);
+    await tester.pumpAndSettle();
     await tester.tap(reroutes);
     await tester.pumpAndSettle();
-    expect(inside('Rerouting this session'), findsOneWidget);
-    expect(inside('View all 2 routing wins ›'), findsOneWidget);
+    expect(inside('NetPilot routes'), findsOneWidget);
+    expect(inside('View all 2 decisions ›'), findsOneWidget);
     Navigator.of(tester.element(sheet)).pop();
     await tester.pumpAndSettle();
     await tester.ensureVisible(link);
+    await tester.pumpAndSettle();
+    expect(link.hitTestable(), findsOneWidget);
     await tester.tap(link);
     await tester.pumpAndSettle();
     snapshot = first;
@@ -1730,7 +2164,8 @@ void main() {
             of: find.byType(HomeLiveConnections),
             matching: find.byType(IntrinsicHeight))),
         grids);
-    expect(find.text('22 active'), findsWidgets);
+    expect(
+        find.text('22 active now · 1 rerouted this session'), findsOneWidget);
     expect(find.text('↑ 200.0 KB'), findsOneWidget);
     expect(tester.widget<ThroughputSparkline>(graph).samples.length, 2);
     final home =

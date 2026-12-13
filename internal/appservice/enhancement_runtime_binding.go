@@ -88,9 +88,59 @@ type enhancementGrantCommittedAnchor struct {
 
 type enhancementGrantResumeCandidate struct {
 	ProfileID, OwnerEpoch, Lineage, ConfigurationRevision, RecordSHA256, SlotRevision string
+	// A same-session change may recheck consent only against the exact
+	// successor returned by the selector. An external change is not eligible.
+	SelectorPublication RuntimeCatalogPublication
 }
 
 const maxEnhancementConsentOwners = 256
+
+// Keep the durable user's intent separate from the old native execution
+// handles. Never scan saved grants to recreate a lost, revoked or blocked
+// anchor. Reuse the normal consent checks after a fresh catalog admission.
+func prepareSelectorConsentRecheckLocked(store *stateStore, accepted *runtimeCatalogAccepted, previous, next RuntimeCatalogPublication) {
+	reconcileRuntimeEnhancementAuthorityPoisonLocked(store)
+	valid := !store.durabilityUncertain && store.runtimeAuthority != nil && !store.runtimeAuthority.exhausted.Load() &&
+		previous.OwnerEpoch != "" && next.OwnerEpoch == previous.OwnerEpoch && next.ArtifactSHA256 == previous.ArtifactSHA256 &&
+		next.NativeEpoch > previous.NativeEpoch && next.RuleRevision == previous.RuleRevision &&
+		next.ProxyRevision != "" && next.ProxyRevision != previous.ProxyRevision
+	// Two choices can arrive before the first replacement catalog is built.
+	// Carry only an unbroken sequence of observed native changes.
+	for id, pending := range store.enhancementGrantResume {
+		if pending.OwnerEpoch != previous.OwnerEpoch {
+			continue
+		}
+		if !valid || pending.SelectorPublication.NativeEpoch != 0 && pending.SelectorPublication != previous {
+			delete(store.enhancementGrantResume, id)
+			continue
+		}
+		pending.SelectorPublication = next
+		store.enhancementGrantResume[id] = pending
+	}
+	if !valid || accepted == nil || accepted.admittedStore != store {
+		return
+	}
+	for id, anchor := range store.enhancementGrantCommitted {
+		if anchor.Publication != previous || anchor.ProfileID != accepted.Catalog.Source.Profile.ID ||
+			anchor.CatalogIdentitySHA256 != accepted.Catalog.IdentitySHA256 || id != anchor.RecordID {
+			continue
+		}
+		if _, blocked := store.enhancementGrantResumeBlocked[id]; blocked {
+			continue
+		}
+		if _, current := enhancementRuntimeAnchorCurrentLocked(store, anchor); !current {
+			continue
+		}
+		if store.enhancementGrantResume == nil {
+			store.enhancementGrantResume = make(map[string]enhancementGrantResumeCandidate)
+		}
+		store.enhancementGrantResume[id] = enhancementGrantResumeCandidate{
+			ProfileID: anchor.ProfileID, OwnerEpoch: previous.OwnerEpoch, Lineage: anchor.Lineage,
+			ConfigurationRevision: anchor.ConfigurationRevision, RecordSHA256: anchor.RecordSHA256,
+			SlotRevision: anchor.SlotRevision, SelectorPublication: next,
+		}
+	}
+}
 
 // A real successful Host/native admission is the only same-process session
 // recovery trigger. An unseen current owner is independently bound to loaded
@@ -205,6 +255,10 @@ func resumeLoadedEnhancementGrantLocked(ctx context.Context, store *stateStore, 
 	accepted := store.runtimeCatalogAccepted
 	if accepted == nil || accepted.admittedStore != store || accepted.Publication.OwnerEpoch != pending.OwnerEpoch || accepted.Catalog.IdentitySHA256 != req.CatalogIdentitySHA256 {
 		return ErrRuntimeEnhancementBinding // An absent/newly pending source is not changed consent.
+	}
+	if pending.SelectorPublication.NativeEpoch != 0 && accepted.Publication != pending.SelectorPublication {
+		delete(store.enhancementGrantResume, req.RecordID)
+		return ErrRuntimeEnhancementBinding
 	}
 	reject := func() error {
 		delete(store.enhancementGrantResume, req.RecordID)

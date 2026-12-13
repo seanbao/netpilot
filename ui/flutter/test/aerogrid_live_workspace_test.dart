@@ -145,7 +145,7 @@ void main() {
       await tester.tapAt(Offset(rect.center.dx, rect.top + 1));
       await tester.pumpAndSettle();
       expect(sheet, findsOneWidget);
-      expect(find.text('策略组切换'), findsOneWidget);
+      expect(find.text('选择默认成员'), findsOneWidget);
       expect(find.byType(ConnectionControlBar, skipOffstage: false),
           findsOneWidget);
       tester.view.viewInsets = const FakeViewPadding(bottom: 240);
@@ -399,6 +399,7 @@ void main() {
     expect(reads, 1);
     Future<void> tap(Finder finder) async {
       await tester.ensureVisible(finder);
+      await tester.pumpAndSettle();
       await tester.tap(finder);
       await tester.pumpAndSettle();
     }
@@ -478,7 +479,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(current('Provider Two'), findsOneWidget);
     if (!immediateBack) {
-      expect(find.text('已切换至 Provider Two · 作用于新连接'), findsOneWidget);
+      expect(find.text('新连接默认使用 Provider Two'), findsOneWidget);
     }
     await tap(find.byType(BackButton));
     expect(
@@ -519,8 +520,7 @@ void main() {
             verifySelectorReadback(tester, immediateBack: immediateBack));
   }
 
-  testWidgets(
-      'inline selector catches an immediate grant lookup error and keeps stale inventory during an authority check',
+  testWidgets('inline selector keeps stale inventory during an authority check',
       (tester) async {
     final owner = trafficOwner('8');
     final group = ProxyGroupView(name: 'Gateway', type: 'select');
@@ -536,7 +536,7 @@ void main() {
     final runtime = trafficSnapshot(owner, const []);
     final authority = ValueNotifier(true);
     addTearDown(authority.dispose);
-    var lookups = 0, rechecks = 0, writes = 0;
+    var rechecks = 0, writes = 0;
     await _showSelectorWorkspace(tester,
         size: const Size(393, 873),
         scale: 1,
@@ -569,11 +569,6 @@ void main() {
                                 'Provider Two'
                               ])
                         }),
-                hasSavedSelectorGroupGrant: (_) {
-                  lookups++;
-                  return Future<bool>.error(
-                      StateError('grant lookup failed immediately'));
-                },
                 onSelectGroupMember: (action,
                     {required closeExistingConnections}) async {
                   writes++;
@@ -588,9 +583,8 @@ void main() {
         matching: find.byKey(const Key('home-selector-switch:Gateway')));
     await tester.tap(open);
     await tester.pumpAndSettle();
-    expect(lookups, 1);
     expect(tester.takeException(), isNull);
-    expect(find.textContaining('自动换线授权将暂停生效'), findsNothing);
+    expect(find.textContaining('原授权范围'), findsOneWidget);
     expect(find.descendant(of: sheet, matching: find.text('当前成员')),
         findsOneWidget);
     authority.value = false;
@@ -680,7 +674,6 @@ void main() {
         smartRouting: true,
       ),
     );
-    var grantReads = 0;
     await _showSelectorWorkspace(
       tester,
       size: const Size(393, 873),
@@ -696,11 +689,6 @@ void main() {
           read: (id) => bridge.runtimeConfig(id, preview: true),
           runtimeConfig: controller.state.runtimeConfig,
           onSelectGroupMember: controller.setSelectorGroupSelection,
-          hasSavedSelectorGroupGrant: (name) async {
-            expect(name, 'Gateway');
-            grantReads++;
-            return true;
-          },
           pathProbeResult: selectorProbeFixture(owner: owner),
         ),
       ),
@@ -721,20 +709,22 @@ void main() {
         find.descendant(of: member(name), matching: find.text(source));
     Future<void> tap(Finder finder) async {
       await tester.ensureVisible(finder);
+      await tester.pumpAndSettle();
       await tester.tap(finder);
       await tester.pumpAndSettle();
     }
 
     expect(inCard('Edge Japan'), findsOneWidget);
     await tap(switchGroup);
-    expect(find.text('策略组切换'), findsOneWidget);
+    expect(find.text('选择默认成员'), findsOneWidget);
     expect(stop.hitTestable(), findsOneWidget);
     expect(close.hitTestable(), findsOneWidget);
     expect(badge('Edge Japan', '配置默认'), findsOneWidget);
     expect(find.text('34 ms'), findsOneWidget);
     expect(find.text('超时'), findsOneWidget);
     expect(find.text('失败'), findsOneWidget);
-    expect(find.textContaining('已保存的自动换线授权将暂停生效'), findsOneWidget);
+    final smart = find.text('智能选路仍可在原授权范围内改选。');
+    expect(smart.hitTestable(), findsOneWidget);
     expect(reset, findsNothing);
     expect(tester.widget<SwitchListTile>(closeConnections).value, isFalse);
 
@@ -758,7 +748,7 @@ void main() {
     expect(find.text('线路节点'), findsOneWidget);
     final rowSwitch = find.descendant(of: inventory, matching: switchGroup);
     await tap(rowSwitch);
-    expect(grantReads, 2);
+    expect(smart.hitTestable(), findsOneWidget);
     expect(badge('Edge West', '已保存选择'), findsOneWidget);
     expect(stop.hitTestable(), findsOneWidget);
     expect(tester.widget<SwitchListTile>(closeConnections).value, isFalse);
@@ -773,6 +763,8 @@ void main() {
         isA<ResetGroupSelectionAction>()
             .having((action) => action.groupName, 'group', 'Gateway'));
     expect(client.calls[2].closeExisting, isTrue);
+    expect(smart.hitTestable(), findsOneWidget);
+    expect(find.textContaining('暂停'), findsNothing);
     expect(badge('Edge Japan', '配置默认'), findsOneWidget);
     expect(find.text('选择已保存，实时切换待确认'), findsOneWidget);
     expect(reset, findsNothing);
@@ -850,6 +842,7 @@ void main() {
     );
     Future<void> tap(Finder target) async {
       await tester.ensureVisible(target);
+      await tester.pumpAndSettle();
       await tester.tap(target);
       await tester.pumpAndSettle();
     }
@@ -935,7 +928,6 @@ void main() {
             liveWorkspace: true,
             read: (_) async => runtime,
             pathProbeResult: selectorProbeFixture(owner: owner),
-            hasSavedSelectorGroupGrant: (_) async => true,
             onSelectGroupMember: (action,
                     {required closeExistingConnections}) async =>
                 HomeSelectorSelectionResult.confirmed(runtime),
@@ -944,6 +936,7 @@ void main() {
         final switchGroup =
             find.byKey(ValueKey('home-selector-switch:${group.name}'));
         await tester.ensureVisible(find.byTooltip('全部节点'));
+        await tester.pumpAndSettle();
         await tester.tap(find.byTooltip('全部节点'));
         await tester.pumpAndSettle();
         final row = find.descendant(
@@ -953,7 +946,7 @@ void main() {
         expect(row.hitTestable(), findsOneWidget);
         await tester.tap(row);
         await tester.pumpAndSettle();
-        expect(find.text('策略组切换').hitTestable(), findsOneWidget);
+        expect(find.text('选择默认成员').hitTestable(), findsOneWidget);
         expect(
             find
                 .bySemanticsIdentifier(
@@ -1085,8 +1078,14 @@ void main() {
             findsOneWidget);
         expect(current(first), findsOneWidget);
         expect(find.text('31 ms'), findsOneWidget);
-        final scrollable =
-            find.descendant(of: sheet, matching: find.byType(Scrollable)).last;
+        // Scroll the members, not the independently scrollable footer. The
+        // second row can be outside the build cache on short landscape screens.
+        final memberList = find.descendant(
+            of: find.byType(HomeSelectorMemberPicker),
+            matching: find.byType(CustomScrollView));
+        final scrollable = find
+            .descendant(of: memberList, matching: find.byType(Scrollable))
+            .first;
         await tester.scrollUntilVisible(member(second), 70,
             scrollable: scrollable);
         expect(find.text('143 ms'), findsOneWidget);
@@ -1121,6 +1120,7 @@ void main() {
       tester.view.physicalSize = size;
       addTearDown(tester.view.reset);
       disableMotion(tester);
+      await precacheReliefBackground(tester);
       final owner = trafficOwner('8');
       final profile = ProfileView(
         id: owner.profileId,
@@ -1235,35 +1235,27 @@ void main() {
 
       final map = tester.getRect(find.byType(AccessPathCircuit));
       final nodes = tester.getTopLeft(find.text('出口与策略组'));
-      final stream = tester.getTopLeft(find.text('实时连接证据流'));
+      final stream = tester.getTopLeft(find.text('连接明细'));
+      final metrics = tester.getTopLeft(find.text('实时流量'));
+      expect(nodes.dy, greaterThan(map.bottom));
+      expect(stream.dy, greaterThan(map.bottom));
       if (posture == 'wide') {
-        expect(nodes.dx, greaterThan(map.right));
-        expect(stream.dy, greaterThan(map.bottom));
-        final left = find
-            .ancestor(
-              of: find.byType(AccessPathCircuit),
-              matching: find.byType(ExperienceSection),
-            )
-            .first;
-        final right = find
-            .ancestor(
-              of: find.text('出口与策略组'),
-              matching: find.byType(ExperienceSection),
-            )
-            .first;
-        expect(tester.getRect(left).bottom, tester.getRect(right).bottom);
+        expect(metrics.dx, greaterThan(map.right));
+        expect(metrics.dy, lessThan(map.bottom));
       } else {
-        expect(nodes.dy, greaterThan(map.bottom));
-        if (posture == 'book') {
-          expect(stream.dx, greaterThan(nodes.dx));
-        } else {
-          expect(stream.dy, greaterThan(nodes.dy));
-        }
+        expect(metrics.dy, greaterThan(map.bottom));
+      }
+      if (posture == 'slab') {
+        expect(stream.dy, greaterThan(nodes.dy));
+      } else {
+        expect(stream.dx, greaterThan(nodes.dx));
+        expect(tester.getTopLeft(find.textContaining('近期连接')).dx,
+            greaterThan(metrics.dx - 1));
       }
       expect(tester.takeException(), isNull);
-      expect(find.text('发现 1 条异常/降速 · 已换线 1 条'), findsOneWidget);
-      expect(find.text('3 活跃 · 1 已换线'), findsOneWidget);
-      expect(find.text('首包回退'), findsOneWidget);
+      expect(find.text('1 条连接需关注 · 本次智能选线 1 条'), findsOneWidget);
+      expect(find.text('当前活跃 3 条 · 本次智能选线 1 条'), findsOneWidget);
+      expect(find.text('备用接管'), findsWidgets);
       expect(find.text('HY2'), findsWidgets);
       expect(find.text('策略组'), findsWidgets);
       expect(find.byKey(const Key('live-connections-probe')), findsOneWidget);
@@ -1297,12 +1289,15 @@ void main() {
       await expectLater(find.byKey(preview),
           matchesGoldenFile('goldens/aerogrid_live_$posture.png'));
 
-      await tester.tap(find.text('立即筛选'));
+      await tester.ensureVisible(find.text('查看详情'));
       await tester.pumpAndSettle();
-      expect(find.text('首包回退'), findsNothing);
+      await tester.tap(find.text('查看详情'));
+      await tester.pumpAndSettle();
+      expect(find.text('备用接管'), findsNothing);
       final filter =
           find.byKey(const ValueKey('live-connections-filter-rerouted'));
       await tester.ensureVisible(filter);
+      await tester.pumpAndSettle();
       await tester.tap(filter);
       await tester.pumpAndSettle();
       final rerouted = find.descendant(
@@ -1311,10 +1306,12 @@ void main() {
         matching: find.text('cdn.example:443'),
       );
       await tester.ensureVisible(rerouted);
+      await tester.pumpAndSettle();
       await tester.tap(rerouted);
       await tester.pumpAndSettle();
       final records = find.byKey(const Key('network-line-target'));
       await tester.ensureVisible(records);
+      await tester.pumpAndSettle();
       await tester.tap(records);
       await tester.pumpAndSettle();
       expect(opened.single.value, 'cdn.example');
@@ -1434,7 +1431,7 @@ void main() {
           expect(adaptive, findsNothing);
           expect(
               find
-                  .text(language == AppLanguage.zh ? '查看拓扑' : 'View topology')
+                  .text(language == AppLanguage.zh ? '展开线路图' : 'Expand map')
                   .hitTestable(),
               findsOneWidget);
           for (final id in [
@@ -1480,6 +1477,10 @@ void main() {
           tester.view.physicalSize = size;
           addTearDown(tester.view.reset);
           disableMotion(tester);
+          final captureImpact = size == const Size(1070, 760) &&
+              scale == 1 &&
+              language == AppLanguage.zh;
+          if (captureImpact) await precacheReliefBackground(tester);
           final owner = trafficOwner('8');
           final profile = _impactProfile(owner);
           final snapshot = _impactSnapshot(owner);
@@ -1555,16 +1556,17 @@ void main() {
           await tester.pump(const Duration(seconds: 8));
           await tester.pumpAndSettle();
           final action = find.byKey(_impactAction);
-          expect(find.text(text('首包回退 2 次', 'First-packet fallbacks: 2')),
-              findsOneWidget);
+          expect(
+              find.text(text('备用接管 2 次', 'Backup routes: 2')), findsOneWidget);
           expect(
               find.text(
                   text('根据传输记录选线 1 次', 'Selected using transfer history: 1')),
               findsOneWidget);
           expect(find.text(text('获准试用 1 条', 'Approved trials: 1')),
               findsOneWidget);
-          expect(find.text(text('查看换线', 'View reroutes')), findsOneWidget);
+          expect(find.text(text('查看选线', 'View routes')), findsOneWidget);
           await tester.ensureVisible(action);
+          await tester.pumpAndSettle();
           await tester.tap(action);
           await tester.pumpAndSettle();
 
@@ -1585,15 +1587,13 @@ void main() {
               of: inSheet(find.byType(ListView)),
               matching: find.byType(Scrollable));
           expect(
-              find.text(text('本次换线记录', 'Rerouting this session')).hitTestable(),
+              find.text(text('NetPilot 选线记录', 'NetPilot routes')).hitTestable(),
               findsOneWidget);
           expect(close.hitTestable(), findsOneWidget);
           expect(stop.hitTestable(), findsOneWidget);
           expect(tester.takeException(), isNull);
 
-          if (size == const Size(1070, 760) &&
-              scale == 1 &&
-              language == AppLanguage.zh) {
+          if (captureImpact) {
             await expectLater(
                 find.byKey(preview),
                 matchesGoldenFile(
@@ -1612,7 +1612,7 @@ void main() {
               expect(offsets[i], greaterThan(offsets[i - 1]));
             }
             final fallback = connection('fallback.example:443');
-            expect(find.descendant(of: fallback, matching: find.text('首包回退')),
+            expect(find.descendant(of: fallback, matching: find.text('备用接管')),
                 findsOneWidget);
             expect(find.descendant(of: fallback, matching: find.text('平均下载')),
                 findsNothing);
@@ -1624,8 +1624,8 @@ void main() {
           }
 
           for (final (label, value) in [
-            (text('已换线', 'Rerouted'), '4'),
-            (text('首包回退', 'First-packet fallbacks'), '2'),
+            (text('智能选线', 'Smart routes'), '4'),
+            (text('备用接管', 'Backup routes'), '2'),
             (text('根据传输记录选线', 'Selected using transfer history'), '1'),
           ]) {
             final title = inSheet(find.text(label)).first;
@@ -1665,7 +1665,7 @@ void main() {
           expect(download.hitTestable(), findsOneWidget);
           await tester.tap(download);
           await tester.pumpAndSettle();
-          expect(find.text(text('本次换线记录', 'Rerouting this session')),
+          expect(find.text(text('NetPilot 选线记录', 'NetPilot routes')),
               findsNothing);
           if (opensTarget) {
             expect(opened.single.value, 'download.example');
@@ -1772,9 +1772,11 @@ void main() {
           expect(traffic, findsNothing);
         }
         await tester.ensureVisible(enable);
+        await tester.pumpAndSettle();
         await tester.tap(enable);
         expect(opens, 1);
         await tester.ensureVisible(probe);
+        await tester.pumpAndSettle();
         await tester.tap(probe);
         expect(probes, 1);
         await tester.pumpWidget(app(sample, probing: true));
@@ -1804,7 +1806,7 @@ void main() {
           await tester.pumpAndSettle();
           await tester.tap(openMap);
           await tester.pumpAndSettle();
-          final sheet = find.byType(BottomSheet);
+          final sheet = find.byKey(const Key('atlas-fullscreen'));
           expect(
               find.descendant(
                 of: sheet,
@@ -1822,6 +1824,8 @@ void main() {
         tester.view.physicalSize = size;
         addTearDown(tester.view.reset);
         disableMotion(tester);
+        final captureMap = size.width == 1070 && scale == 1;
+        if (captureMap) await precacheReliefBackground(tester);
         final owner = trafficOwner('e');
         final profile = ProfileView(
           id: owner.profileId,
@@ -1916,8 +1920,10 @@ void main() {
           ),
         ));
         await tester.pumpAndSettle();
-        expect(find.text('原配置直通运行 · 暂无异常回退'), findsOneWidget);
-        await tester.tap(find.text('查看拓扑'));
+        expect(find.text('按原配置连接 · 暂无回退记录'), findsOneWidget);
+        await tester.ensureVisible(find.text('展开线路图'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('展开线路图'));
         await tester.pumpAndSettle();
 
         final sheet = find.byType(BottomSheet);
@@ -1925,7 +1931,11 @@ void main() {
             homeNetworkInspectionCloseSemanticsIdentifier);
         final overview = find.byKey(const Key('access-map-overview'));
         final select = find.byKey(const Key('access-map-overview-select'));
-        expect(tester.getTopLeft(find.text('近期连接')).dx,
+        expect(
+            tester
+                .getTopLeft(
+                    find.descendant(of: sheet, matching: find.text('近期连接')))
+                .dx,
             greaterThanOrEqualTo(tester.getTopLeft(sheet).dx + 16));
         expect(find.bySemanticsIdentifier('netpilot.stop_tunnel').hitTestable(),
             findsOneWidget);
@@ -1946,7 +1956,7 @@ void main() {
           expect(find.byKey(const Key('access-map-wide-readings')),
               findsOneWidget);
         }
-        if (size.width == 1070 && scale == 1) {
+        if (captureMap) {
           await expectLater(find.byKey(preview),
               matchesGoldenFile('goldens/aerogrid_live_full_map.png'));
         }

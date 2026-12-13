@@ -61,6 +61,26 @@ void main() {
     expect(denied.dismissNotice, isTrue);
   });
 
+  test('reconnecting after denial refreshes permission without a new notice',
+      () {
+    const current = UiOperationState(
+      busy: true,
+      busyPhase: 'connecting',
+      error: null,
+      notice: UiMessage(UiMessageKind.rawText, 'connecting'),
+    );
+    final permission = NotificationPermissionView(
+        granted: false, required: true, requested: false);
+    final update = tunnelNotificationPermissionUpdate(
+      permission: permission,
+      current: current,
+    );
+
+    expect(update.permission, same(permission));
+    expect(update.operation, same(current));
+    expect(update.dismissNotice, isFalse);
+  });
+
   test('preserved permission update keeps authority and current operation', () {
     const newerOperation = UiOperationState(
       busy: true,

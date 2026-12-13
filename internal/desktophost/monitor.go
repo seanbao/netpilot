@@ -60,23 +60,22 @@ func connectionObservation(profile string, event statistic.ConnectionMonitorEven
 			r.OutboundType = "direct"
 		}
 	}
-	end, minimumAge := now, 6*time.Second
+	end := now
 	if event.ClosedAt != nil {
-		end, minimumAge = *event.ClosedAt, 2*time.Second
+		end = *event.ClosedAt
 		r.ClosedUnixSeconds = end.Unix()
 	}
 	rejected := slices.ContainsFunc(event.Chain, func(adapter string) bool {
 		return strings.EqualFold(adapter, "REJECT") || strings.EqualFold(adapter, "REJECT-DROP")
 	})
-	r.Suspect = !rejected && m.RuleHost() != "" && r.Network == "tcp" && r.UploadBytes > 0 && r.DownloadBytes == 0 &&
-		!event.Start.IsZero() && end.Sub(event.Start) >= minimumAge
+	fallback := event.ClosedAt != nil && event.StallFallbackRecorded && end.Sub(event.Start) >= 5*time.Second
+	r.Suspect = !rejected && r.Host != "" && r.Network == "tcp" && r.UploadBytes > 0 && r.DownloadBytes == 0 &&
+		!event.Start.IsZero() && (fallback || end.Sub(event.Start) >= 6*time.Second &&
+		sustainedNoReply(event.TransferWindows, r.UploadBytes))
 	if r.Suspect {
-		r.Reason = "active_without_downstream_traffic"
-		if event.ClosedAt != nil {
-			r.Reason = "closed_without_downstream_traffic"
-			if event.StallFallbackRecorded {
-				r.Reason = "zero_download_stall_fallback_recorded"
-			}
+		r.Reason = "sustained_without_downstream_traffic"
+		if fallback {
+			r.Reason = "zero_download_stall_fallback_recorded"
 		}
 	}
 	switch m.RouteSource {
@@ -90,6 +89,29 @@ func connectionObservation(profile string, event statistic.ConnectionMonitorEven
 			GrantSha256: m.RouteGrantSHA256, Reason: pb.RuntimeRouteChangeReason(pb.RuntimeRouteChangeReason_value["RUNTIME_ROUTE_CHANGE_REASON_"+strings.ToUpper(m.RouteChangeReason)])}
 	}
 	return r
+}
+
+// A connection can sit unused before its first write. Count only complete,
+// contiguous windows after the last observed upload. This is a review clue,
+// never an assertion that the peer was expected to send an application reply.
+func sustainedNoReply(windows []statistic.TransferWindow, sent int64) bool {
+	remaining := int64(6 * time.Second)
+	for i := len(windows) - 1; i >= 0; i-- {
+		w := windows[i]
+		if w.Sequence <= 0 || w.ElapsedNS <= 0 || w.UploadStartBytes != sent ||
+			w.UploadEndBytes != sent || w.DownloadStartBytes != 0 || w.DownloadEndBytes != 0 {
+			return false
+		}
+		if i+1 < len(windows) && (w.Terminal || w.Sequence != windows[i+1].Sequence-1 ||
+			w.ObservedUnixNS != windows[i+1].StartedUnixNS) {
+			return false
+		}
+		if w.ElapsedNS >= remaining {
+			return true
+		}
+		remaining -= w.ElapsedNS
+	}
+	return false
 }
 
 // Reports retain their original batch boundaries and owner across Stop, retry

@@ -250,7 +250,8 @@ android {
 
     packaging {
         jniLibs {
-            useLegacyPackaging = false
+            // Compress native libraries for the downloadable ARM64 APK only.
+            useLegacyPackaging = providers.gradleProperty("netpilotCompactApk").orNull == "true"
         }
     }
 

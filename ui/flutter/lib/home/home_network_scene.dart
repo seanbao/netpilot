@@ -63,6 +63,18 @@ final class HomeNetworkConnection {
   final bool direct;
   final HomeNetworkConnectionQuality quality;
   final HomeNetworkTransfer? transfer;
+
+  HomeNetworkConnection _withAttention() => HomeNetworkConnection._(
+        id: id,
+        target: target,
+        observation: observation,
+        hops: hops,
+        nodeIds: nodeIds,
+        exitNodeId: exitNodeId,
+        direct: direct,
+        quality: HomeNetworkConnectionQuality.needsAttention,
+        transfer: transfer,
+      );
 }
 
 /// Rates of the adapter stream calculated over the retained native windows.
@@ -96,9 +108,12 @@ final class HomeNetworkTransfer {
 /// The configured inventory and the connections witnessed in this VPN session.
 final class HomeNetworkScene {
   const HomeNetworkScene._(this.nodes, this.connections,
-      [this.unresolvedSuspects = const {}]);
+      [this.unresolvedSuspects = const {}, this.nextAttentionExpiry]);
 
   final Set<String> unresolvedSuspects;
+
+  /// Unix second when the earliest time-limited signal should be re-evaluated.
+  final int? nextAttentionExpiry;
 
   final List<HomeNetworkNode> nodes;
   final List<HomeNetworkConnection> connections;
@@ -107,11 +122,46 @@ final class HomeNetworkScene {
       List.unmodifiable(connections
           .where((connection) => connection.nodeIds.contains(nodeId)));
 
+  /// The runtime response merges short-lived traffic with retained diagnostics.
+  /// Only the live workspace ages out closed rows. Keep the full session scene
+  /// for accounting and the original records for diagnosis.
+  HomeNetworkScene recentAt(int nowSeconds) {
+    var next = nextAttentionExpiry;
+    // Mirror Core's liveRuntimeObservationTTLSeconds. A row is still visible
+    // at age 120 and expires at the start of the following second.
+    const closedSeconds = 120;
+    final recent = <HomeNetworkConnection>[];
+    for (final line in connections) {
+      if (!line.observation.active) {
+        final at = line.evidenceAt;
+        final expires = at + closedSeconds + 1;
+        if (at <= 0 || nowSeconds >= expires) continue;
+        if (next == null || expires < next) next = expires;
+      }
+      recent.add(line);
+    }
+    if (recent.length == connections.length) {
+      return next == nextAttentionExpiry
+          ? this
+          : HomeNetworkScene._(nodes, connections, unresolvedSuspects, next);
+    }
+    final visibleNodes = {for (final line in recent) ...line.nodeIds};
+    return HomeNetworkScene._(
+      List.unmodifiable(nodes
+          .where((node) => node.configured || visibleNodes.contains(node.id))),
+      List.unmodifiable(recent),
+      Set.unmodifiable(
+          recent.map((line) => line.id).where(unresolvedSuspects.contains)),
+      next,
+    );
+  }
+
   factory HomeNetworkScene.build({
     ProfileView? profile,
     RuntimeConfigView? snapshot,
     RuntimeEvidenceOwner? owner,
     Set<String> closingObservationIds = const {},
+    int? nowSeconds,
   }) {
     final nodes = <String, HomeNetworkNode>{};
     final configuredByName = <String, HomeNetworkNode?>{};
@@ -146,6 +196,7 @@ final class HomeNetworkScene {
       return HomeNetworkScene._(List.unmodifiable(nodes.values), const []);
     }
 
+    final now = nowSeconds ?? DateTime.now().millisecondsSinceEpoch ~/ 1000;
     final sessionKey = '${_idSegment(owner.session.opaqueId)}'
         '${owner.session.generation}:${owner.session.revision}:'
         '${_idSegment(owner.artifact.configSha256)}';
@@ -177,12 +228,14 @@ final class HomeNetworkScene {
           '${provenance.producerGeneration}:${row.id}';
       final earlier = connections[id]?.observation;
       if (earlier != null && earlier.lastEventAt >= row.lastEventAt) {
-        final firstResponse = earlier.lastEventAt == row.lastEventAt &&
-            earlier.active &&
-            row.active &&
-            earlier.downloadBytes == 0 &&
-            row.downloadBytes > 0;
-        if (!firstResponse) continue;
+        // A close and the first downstream bytes can arrive in the same
+        // second. Prefer progress first, then the terminal state.
+        if (earlier.lastEventAt != row.lastEventAt ||
+            earlier.downloadBytes > row.downloadBytes ||
+            earlier.downloadBytes == row.downloadBytes &&
+                (!earlier.active || row.active)) {
+          continue;
+        }
       }
 
       final hops = runtimeResolvedPathHops(row);
@@ -219,46 +272,104 @@ final class HomeNetworkScene {
         nodeIds: List.unmodifiable(visited),
         exitNodeId: exitNodeId,
         direct: direct,
-        quality: row.suspect && !(row.active && row.downloadBytes > 0)
+        quality: row.actionableFailure
             ? HomeNetworkConnectionQuality.needsAttention
             : row.uploadBytes > 0 && row.downloadBytes > 0
                 ? HomeNetworkConnectionQuality.twoWay
                 : HomeNetworkConnectionQuality.unconfirmed,
-        transfer: _transferRates(row, provenance),
+        transfer: _transferRates(row, provenance, now),
       );
     }
 
-    final successes =
-        <(TargetIdentityView, String, String, String, int), int>{};
-    (TargetIdentityView, String, String, String, int) path(
-        HomeNetworkConnection line) {
-      final row = line.observation;
-      return (
-        line.target,
-        row.rule,
-        line.hops.map(_idSegment).join(),
-        row.provenance!.producerOpaqueId,
-        row.provenance!.producerGeneration
-      );
-    }
-
+    final successes = <_ObservedPath, int>{};
+    final waits = <_ObservedPath, List<HomeNetworkConnection>>{};
+    int? expiry;
+    void expireAt(int at) => expiry = math.min(expiry ?? at, at);
     for (final line in connections.values) {
+      final transfer = line.transfer;
+      if (transfer != null && transfer.recentDownloadRateDropped) {
+        expireAt(transfer.latestWindow.observedUnixNs ~/ _nanosecondsPerSecond +
+            _rateLifetimeSeconds);
+      }
       if (line.quality == HomeNetworkConnectionQuality.twoWay) {
-        successes.update(path(line), (at) => math.max(at, line.evidenceAt),
+        successes.update(_path(line), (at) => math.max(at, line.evidenceAt),
             ifAbsent: () => line.evidenceAt);
+      } else if (_closedWait(line, now)) {
+        waits.putIfAbsent(_path(line), () => []).add(line);
+      }
+    }
+
+    final unresolved = {
+      for (final line in connections.values)
+        if (line.quality == HomeNetworkConnectionQuality.needsAttention &&
+            (successes[_path(line)] ?? -1) <= line.evidenceAt)
+          line.id
+    };
+    // Parallel sockets can be a race, not retries. Count only a fresh
+    // sequential retry, once per path, after its latest recovery.
+    for (final entry in waits.entries) {
+      final candidates = entry.value;
+      if (candidates.length < 2) continue;
+      final recoveredAt = successes[entry.key] ?? 0;
+      candidates.sort((a, b) => b.evidenceAt.compareTo(a.evidenceAt));
+      final latest = candidates.first;
+      for (final previous in candidates.skip(1)) {
+        if (previous.observation.createdAt <= recoveredAt ||
+            previous.evidenceAt >= latest.observation.createdAt) {
+          continue;
+        }
+        final attempt = latest.observation.transfer?.attemptId;
+        if (attempt != null &&
+            attempt == previous.observation.transfer?.attemptId) {
+          continue;
+        }
+        unresolved.add(latest.id);
+        connections[latest.id] = latest._withAttention();
+        expireAt(previous.evidenceAt + _retryWindowSeconds);
+        break;
       }
     }
     return HomeNetworkScene._(
       List.unmodifiable(nodes.values),
       List.unmodifiable(connections.values),
-      {
-        for (final line in connections.values)
-          if (line.quality == HomeNetworkConnectionQuality.needsAttention &&
-              (successes[path(line)] ?? -1) <= line.evidenceAt)
-            line.id
-      },
+      Set.unmodifiable(unresolved),
+      expiry,
     );
   }
+}
+
+typedef _ObservedPath = (TargetIdentityView, String, String, String, int);
+_ObservedPath _path(HomeNetworkConnection line) {
+  final row = line.observation;
+  return (
+    line.target,
+    row.rule,
+    [row.outbound, ...row.chain].map(_idSegment).join(),
+    row.provenance!.producerOpaqueId,
+    row.provenance!.producerGeneration
+  );
+}
+
+const _retryWindowSeconds = 60;
+const _rateLifetimeSeconds = 12;
+
+bool _closedWait(HomeNetworkConnection line, int now) {
+  final row = line.observation;
+  // Legacy signals measured connection age, not the wait since a write.
+  // Never infer a stall solely from timestamps or byte direction here.
+  return row.suspect &&
+      row.noReplySignal &&
+      (row.reason == 'sustained_without_downstream_traffic' ||
+          row.reason == 'zero_download_stall_fallback_recorded') &&
+      row.network == 'tcp' &&
+      !row.active &&
+      row.uploadBytes > 0 &&
+      row.downloadBytes == 0 &&
+      row.createdAt > 0 &&
+      row.closedAt > row.createdAt &&
+      row.closedAt <= now &&
+      line.evidenceAt > now - _retryWindowSeconds &&
+      line.evidenceAt > row.createdAt;
 }
 
 // A length prefix allows arbitrary delimiters and Unicode in identity fields.
@@ -278,6 +389,7 @@ final _attemptIdPattern = RegExp(r'^[0-9a-f]{32}:[1-9][0-9]{0,19}$');
 HomeNetworkTransfer? _transferRates(
   RuntimeObservationView observation,
   RuntimeEvidenceProvenanceView provenance,
+  int now,
 ) {
   final capture = observation.transfer;
   if (capture == null ||
@@ -344,41 +456,39 @@ HomeNetworkTransfer? _transferRates(
     peakUploadBytesPerSecond: peakUpload,
     latestWindow: windows.last,
     windowCount: windows.length,
-    recentDownloadRateDropped: _showsDownloadDrop(observation, windows),
+    recentDownloadRateDropped: _showsDownloadDrop(observation, windows, now),
   );
 }
 
 bool _showsDownloadDrop(
   RuntimeObservationView observation,
   List<RuntimeTransferWindowView> windows,
+  int now,
 ) {
+  final measured = windows.last.observedUnixNs ~/ _nanosecondsPerSecond;
   if (!observation.active ||
       windows.length < 4 ||
-      observation.observedAt -
-              windows.last.observedUnixNs ~/ _nanosecondsPerSecond >
-          12) {
+      now < measured ||
+      now - measured >= _rateLifetimeSeconds ||
+      observation.downloadBytes != windows.last.downloadEndBytes) {
     return false;
   }
   final recent = windows.sublist(windows.length - 4);
   if (recent.any((window) => window.elapsedNs < _nanosecondsPerSecond)) {
     return false;
   }
-  final earlierBytes =
-      recent[1].downloadEndBytes - recent[0].downloadStartBytes;
-  if (earlierBytes < 64 * 1024) return false;
   double rate(RuntimeTransferWindowView w) =>
       (w.downloadEndBytes - w.downloadStartBytes) *
       _nanosecondsPerSecond /
       w.elapsedNs;
-  final earlier = earlierBytes *
-      _nanosecondsPerSecond /
-      (recent[0].elapsedNs + recent[1].elapsedNs);
-  // Both recent windows must stay slow. At zero/near-zero progress, ongoing
-  // upstream demand distinguishes a stalled transfer from an idle open socket.
+  // A single initial burst followed by an idle socket isn't a download
+  // slowdown. Require sustained traffic before and demand throughout the dip.
+  final earlier = math.min(rate(recent[0]), rate(recent[1]));
+  if (earlier < 32 * 1024) return false;
   return recent.skip(2).every((w) {
     final latest = rate(w);
     return latest < earlier * .5 &&
         latest < 512 * 1024 &&
-        (latest >= 1024 || w.uploadEndBytes > w.uploadStartBytes);
+        w.uploadEndBytes > w.uploadStartBytes;
   });
 }

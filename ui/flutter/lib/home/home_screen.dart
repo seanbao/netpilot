@@ -11,7 +11,9 @@ import '../bridge/control_v1_transport.dart'
 import '../bridge/netpilot_bridge.dart';
 import '../bridge/target_evidence_models.dart';
 import '../activity/target_operation_pending_card.dart';
+import '../activity/target_evidence_page.dart' show AccessNavigation;
 import '../design/connection_controls.dart';
+import '../design/atlas_viewport.dart';
 import '../design/experience_strings.dart';
 import '../diagnostics/tunnel_status_refresh_coordinator.dart'
     show tunnelAuthoritySyncBusyPhase;
@@ -67,6 +69,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   int _presentedLaunchId = 0;
   Future<void>? _yamlImport;
   final _activityBrowseStorage = PageStorageBucket();
+  final _accessNavigation = AccessNavigation();
   final _primaryPages = <HomeRoute, Widget>{};
   PageStorageBucket? _recentProblemsBrowseStorage;
   bool _spatialAccess = false;
@@ -320,6 +323,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
           final presenter = HomePagePresenter(
             controller: _controller,
             activityBrowseStorage: recentProblems ?? _activityBrowseStorage,
+            accessNavigation: _accessNavigation,
             preferRecentProblems: recentProblems != null,
             accessRefresh: _accessRefresh,
             spatialAccess: recentProblems == null && _spatialAccess,
@@ -362,17 +366,21 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
           final shell = PopScope<void>(
             canPop: _controller.backRoute == null,
             onPopInvokedWithResult: (didPop, _) {
-              if (!didPop) {
-                _controller.navigateBack();
+              if (didPop) return;
+              if (state.route == HomeRoute.activity &&
+                  _accessNavigation.closeCurrentView()) {
+                return;
               }
+              _controller.navigateBack();
             },
             child: HomeShell(
               route: state.route,
               page: page,
-              connectionIdentity: (previewBadge) => HomeConnectionIdentity(
+              hasProfile: state.workspace.profile != null,
+              liveAtlas: presenter.showsLiveAtlas(context),
+              connectionIdentity: HomeConnectionIdentity(
                 controller: _controller,
                 onShowEvidence: showConnectionEvidence,
-                previewBadge: previewBadge,
               ),
               connectionAction: state.route.isSecondary
                   ? null
@@ -380,8 +388,6 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                       controller: _controller,
                       actionOnly: true,
                     ),
-              onShowConnectionEvidence:
-                  state.route.isSecondary ? null : showConnectionEvidence,
               pendingTargetOperation: _controller.targetOperations == null
                   ? null
                   : TargetOperationPendingCard(
@@ -435,7 +441,13 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
             ),
           );
           return TickerMode(
-              enabled: state.lifecycleState == 'resumed', child: shell);
+            enabled: state.lifecycleState == 'resumed',
+            child: AtlasSessionAction(
+              action: HomeConnectionControls(
+                  controller: _controller, actionOnly: true, compact: true),
+              child: shell,
+            ),
+          );
         },
       ),
     );

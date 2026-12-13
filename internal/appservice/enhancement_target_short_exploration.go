@@ -20,6 +20,7 @@ type runtimeShortExplorationBudget struct {
 type runtimeShortExplorationOffer struct {
 	original, candidate string
 	issued, until       int64
+	firstMeasurement    bool
 	claimedAt           atomic.Int64
 }
 
@@ -37,7 +38,7 @@ func (p *runtimeEnhancementTargetLearner) stageShortExploration(e runtimeEnhance
 	q := facts.Query
 	selection := facts.Selection
 	if selection == nil || (selection.ActualAttemptLane != "rank_selected" && selection.ActualAttemptLane != "tls_hello_race") || selection.RankBasis == string(routing.RoutePlanReasonShortExploration) ||
-		facts.Kind != "transport_closed" || len(facts.Windows) == 0 ||
+		!smallCompletedExchange(facts) || facts.CloseFailed || facts.ClosedBulkProgress ||
 		q.Target.Identity.Protocol != routing.TargetTCP || len(e.candidates) < 2 || f.trial != nil ||
 		!p.collection.private.catalog.shortExplorationAllowed(f.lease, q) ||
 		e.transfer != nil && now < e.transfer.Decision.ValidUntilUnixMS || !scopedTransferControlEnabled(p.collection.private.store, p.profile.ID, q.Target.Identity) {
@@ -46,13 +47,32 @@ func (p *runtimeEnhancementTargetLearner) stageShortExploration(e runtimeEnhance
 	if previous := e.shortOffer; previous != nil && now < previous.until && previous.awaitingResult(e.adoptions, now) {
 		return e
 	}
-	// Require independent real response starts, including this exact ordinary
-	// flow. Neither dial speed nor the mere absence of failure is sufficient.
-	samples := scopedResponseStartSamples(e, facts.CandidateIdentity, now, true)
-	if len(samples) < shortExplorationSamples || !slices.ContainsFunc(samples, func(s runtimeScopedResponseStart) bool {
-		return s.AttemptID == facts.AttemptID && qualifiesShortResponse(f.facts.StartedAtUnixMS, s.ObservedAtUnixMS, facts)
-	}) {
+	binding := &f.lease.private.binding
+	if !binding.allowsShortDirection("proxy") && facts.CandidateIdentity != q.OriginalCandidateIdentity {
 		return e
+	}
+	// The trigger must be an authenticated response on this exact attempt.
+	// A dial result, a previous session or an upload alone cannot substitute.
+	samples := scopedResponseStartSamples(e, facts.CandidateIdentity, now, true)
+	sampleIndex := slices.IndexFunc(samples, func(s runtimeScopedResponseStart) bool { return s.AttemptID == facts.AttemptID })
+	if sampleIndex < 0 {
+		return e
+	}
+	sample := samples[sampleIndex]
+	early := len(samples) < shortExplorationSamples
+	short := qualifiesShortResponse(f.facts.StartedAtUnixMS, sample.ObservedAtUnixMS, facts)
+	if early || !short {
+		// Only a dedicated proxy-to-direct MATCH grant gets an early sample.
+		// A two-member group alone must never displace its working member on
+		// the second visit. A keepalive can supply a first byte here, never
+		// a short exchange duration or a single-sample latency preference.
+		if len(e.candidates) != 2 || binding.allowsShortDirection("proxy") || !binding.allowsShortDirection("direct") ||
+			!p.collection.private.catalog.matchedProfileFallback(q) ||
+			selection.ActualAttemptLane != "rank_selected" || facts.CandidateIdentity != q.OriginalCandidateIdentity ||
+			selection.SelectedCandidateIdentity != facts.CandidateIdentity || sample.ElapsedMS == 0 ||
+			f.facts.StartedAtUnixMS <= 0 || sample.ObservedAtUnixMS < f.facts.StartedAtUnixMS || sample.ObservedAtUnixMS > facts.ObservedAtUnixMS {
+			return e
+		}
 	}
 	b := e.shortBudget
 	if b == nil || now >= b.StartedUnixMS+defaultTransferDecisionTTLMS {
@@ -78,12 +98,11 @@ func (p *runtimeEnhancementTargetLearner) stageShortExploration(e runtimeEnhance
 			}
 			required-- // Count only prior reservations. This slot stays debited.
 		}
-		if c.Identity == facts.CandidateIdentity || required >= shortExplorationSamples ||
-			c.Direction == "direct" && (f.lease.private.binding.Permissions.ProxyToDirect == nil || !*f.lease.private.binding.Permissions.ProxyToDirect) {
+		if c.Identity == facts.CandidateIdentity || required >= shortExplorationSamples || !binding.allowsShortDirection(c.Direction) {
 			continue
 		}
 		n := len(scopedResponseStartSamples(e, c.Identity, now, true))
-		if n >= shortExplorationSamples || n < required {
+		if n >= shortExplorationSamples || n < required || early && (required != 0 || n != 0) {
 			continue
 		}
 		if index == -1 || c.Direction == "direct" && e.candidates[index].Direction != "direct" {
@@ -94,6 +113,9 @@ func (p *runtimeEnhancementTargetLearner) stageShortExploration(e runtimeEnhance
 		return e
 	}
 	until := b.StartedUnixMS + defaultTransferDecisionTTLMS
+	if early || !short {
+		until = min(until, sample.ValidUntilUnixMS)
+	}
 	if q.Target.DNSValidUntilUnixMS > 0 {
 		until = min(until, q.Target.DNSValidUntilUnixMS)
 	}
@@ -111,13 +133,31 @@ func (p *runtimeEnhancementTargetLearner) stageShortExploration(e runtimeEnhance
 	copyBudget.Reserved = slices.Clone(b.Reserved)
 	copyBudget.Reserved[index]++
 	e.shortBudget = &copyBudget
-	e.shortOffer = &runtimeShortExplorationOffer{candidate: e.candidates[index].Identity, original: q.OriginalCandidateIdentity, issued: now, until: until}
+	e.shortOffer = &runtimeShortExplorationOffer{candidate: e.candidates[index].Identity, original: q.OriginalCandidateIdentity, issued: now, until: until, firstMeasurement: early}
 	return e
 }
 
+// The separately retained DIRECT root does not require permission to switch
+// between group members. Conversely it cannot authorize a proxy measurement.
+func (b *RuntimeEnhancementBinding) allowsShortDirection(direction string) bool {
+	switch direction {
+	case "direct":
+		return b.Permissions.ProxyToDirect != nil && *b.Permissions.ProxyToDirect
+	case "proxy":
+		return b.Permissions.WithinOriginalGroup != nil && *b.Permissions.WithinOriginalGroup
+	default:
+		return false
+	}
+}
+
 func (c *runtimeCatalogAccepted) shortExplorationAllowed(lease *RuntimeEnhancementExecutionLease, q RuntimeEnhancementTargetQuery) bool {
-	b := lease.private.binding
-	if b.Permissions.WithinOriginalGroup == nil || !*b.Permissions.WithinOriginalGroup {
+	b := &lease.private.binding
+	if b.Permissions.WithinOriginalGroup == nil {
+		return false
+	}
+	if !*b.Permissions.WithinOriginalGroup && (!b.allowsShortDirection("direct") || !slices.ContainsFunc(q.Candidates, func(c routing.ScopedNativeRankCandidate) bool {
+		return c.Identity == q.OriginalCandidateIdentity && c.Direction == "proxy"
+	})) {
 		return false
 	}
 	r := c.matchedRouteOccurrence(q)
@@ -144,22 +184,26 @@ func (p *runtimeEnhancementTargetLearner) claimShortExploration(ctx context.Cont
 		!scopedTransferControlEnabled(p.collection.private.store, p.profile.ID, key.Target) || ctx.Err() != nil {
 		return nil
 	}
+	// A concurrent ordinary connection may have filled the gap before this
+	// claim. Do not sample twice or transfer a spent slot to another branch.
+	if offer.firstMeasurement && len(scopedResponseStartSamples(e, offer.candidate, now, true)) != 0 {
+		offer.claimedAt.CompareAndSwap(0, -1)
+		return nil
+	}
 	for _, row := range health.Health {
 		if row.Identity == q.OriginalCandidateIdentity && (row.Health.ConsecutiveFailures > 0 || row.Health.CircuitOpenUntilUnixMS > now ||
 			row.Health.State == routing.PathHealthUnhealthy || row.Health.State == routing.PathHealthQuarantined) {
 			return nil
 		}
 	}
-	if !slices.Contains(members, offer.candidate) {
-		allowedDirect := lease.private.binding.Permissions.ProxyToDirect
-		if allowedDirect == nil || !*allowedDirect || !slices.ContainsFunc(q.Candidates, func(c routing.ScopedNativeRankCandidate) bool {
-			return c.Identity == offer.candidate && c.Direction == "direct"
-		}) {
-			// An additional separately authorized root has its own branch. It
-			// cannot consume user traffic for this original group's comparison.
-			offer.claimedAt.CompareAndSwap(0, -1)
-			return nil
-		}
+	if !slices.ContainsFunc(q.Candidates, func(c routing.ScopedNativeRankCandidate) bool {
+		return c.Identity == offer.candidate && lease.private.binding.allowsShortDirection(c.Direction) &&
+			(c.Direction == "direct" || slices.Contains(members, c.Identity))
+	}) {
+		// A separately authorized proxy root cannot consume user traffic
+		// for this original group's comparison.
+		offer.claimedAt.CompareAndSwap(0, -1)
+		return nil
 	}
 	if !offer.claimedAt.CompareAndSwap(0, now) {
 		return nil
@@ -192,9 +236,12 @@ func (o *runtimeShortExplorationOffer) awaitingResult(adoptions []RuntimeEnhance
 // session or idle keepalive using its total life and the time after first
 // downstream bytes, without mistaking a slow origin for a bulk transfer.
 func qualifiesShortResponse(dialStartedMS, firstDownMS int64, f RuntimeEnhancementTargetOutcome) bool {
-	if f.Kind != "transport_closed" || len(f.Windows) == 0 || dialStartedMS <= 0 ||
-		f.ObservedAtUnixMS-dialStartedMS > (30*time.Second).Milliseconds() ||
-		firstDownMS < dialStartedMS || firstDownMS > f.ObservedAtUnixMS || f.ObservedAtUnixMS-firstDownMS > 3_000 {
+	return smallCompletedExchange(f) && dialStartedMS > 0 && f.ObservedAtUnixMS-dialStartedMS <= (30*time.Second).Milliseconds() &&
+		firstDownMS >= dialStartedMS && firstDownMS <= f.ObservedAtUnixMS && f.ObservedAtUnixMS-firstDownMS <= 3_000
+}
+
+func smallCompletedExchange(f RuntimeEnhancementTargetOutcome) bool {
+	if f.Kind != "transport_closed" || len(f.Windows) == 0 {
 		return false
 	}
 	tail := f.Windows[len(f.Windows)-1]

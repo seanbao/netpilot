@@ -90,7 +90,9 @@ internal class AndroidInstalledAppsProvider(
     private val query: () -> List<AndroidLauncherEntry>,
 ) {
     private data class Snapshot(val locale: String, val atMs: Long, val apps: List<AndroidInstalledApp>)
+    private class InventoryRead(val locale: String, val task: FutureTask<Snapshot>)
     private var snapshot: Snapshot? = null
+    private var inventoryRead: InventoryRead? = null
     val ownerPackages = AndroidUidPackageCache()
     val iconCache = AndroidPackageCache<ByteArray>(192)
     private var labels = AndroidPackageCache<String>(MAX_APPS)
@@ -126,20 +128,50 @@ internal class AndroidInstalledAppsProvider(
     @Synchronized
     fun clearCaches() {
         snapshot = null
+        inventoryRead = null
+        ownerPackages.clear()
         labels.clear()
         iconCache.clear()
     }
 
-    @Synchronized
     private fun installedApps(): List<AndroidInstalledApp> {
-        val language = locale()
-        val now = nowMs()
-        val cached = snapshot
-        if (cached != null && cached.locale == language && now - cached.atMs in 0 until SNAPSHOT_TTL_MS) {
-            return cached.apps
+        // Package broadcasts run on the main thread. Do not hold the provider's
+        // cache lock across Binder, sorting, or another worker's inventory scan.
+        repeat(2) {
+            val language = locale()
+            val now = nowMs()
+            val read = synchronized(this) {
+                val cached = snapshot
+                if (cached != null && cached.locale == language && now - cached.atMs in 0 until SNAPSHOT_TTL_MS) {
+                    return cached.apps
+                }
+                snapshot = null
+                inventoryRead?.takeIf { it.locale == language } ?: InventoryRead(language, FutureTask {
+                    val apps = scanApps()
+                    Snapshot(language, nowMs(), apps)
+                }).also { inventoryRead = it }
+            }
+            read.task.run()
+            val fresh = try {
+                read.task.get()
+            } catch (failure: ExecutionException) {
+                synchronized(this) { if (inventoryRead === read) inventoryRead = null }
+                throw failure.cause ?: failure
+            }
+            synchronized(this) {
+                if (inventoryRead === read) {
+                    inventoryRead = null
+                    snapshot = fresh
+                }
+                if (snapshot === fresh) return fresh.apps
+            }
+            // One bounded retry joins the replacement scan after an invalidation.
         }
-        snapshot = null
-        val apps = query().asSequence()
+        return emptyList()
+    }
+
+    private fun scanApps(): List<AndroidInstalledApp> =
+        query().asSequence()
             .filter { it.packageName != ownPackageName && validPackageName(it.packageName) }
             .distinctBy { it.packageName }
             .sortedBy { it.packageName }
@@ -147,9 +179,6 @@ internal class AndroidInstalledAppsProvider(
             .map { app -> AndroidInstalledApp(app.packageName, app.label(), app.isSystem) }
             .sortedWith(compareBy<AndroidInstalledApp> { it.label.lowercase(Locale.ROOT) }.thenBy { it.packageName })
             .toList()
-        snapshot = Snapshot(language, nowMs(), apps)
-        return apps
-    }
 
     companion object {
         const val MAX_APPS = 512
@@ -208,9 +237,8 @@ internal class AndroidInstalledAppsProvider(
             }
             application.registerInternalReceiver(object : BroadcastReceiver() {
                 override fun onReceive(context: Context, intent: Intent) {
-                    provider.ownerPackages.clear()
-                    NetpilotRuntime.clearConnectionOwnersIfLoaded()
                     provider.clearCaches()
+                    NetpilotRuntime.clearConnectionOwnersIfLoaded()
                 }
             }, filter)
             return provider

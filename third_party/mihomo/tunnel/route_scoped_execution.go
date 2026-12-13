@@ -520,14 +520,14 @@ func scopedCandidateSemantic(capture *RouteNativeInspection, original RouteNativ
 		if index == len(ids)-1 && (row.IsGroup || !routeNativeHash(row.ConfigurationSHA256) || capture.retained[i] != leaf) {
 			return "", ErrRouteNativeBranchUnsupported
 		}
-		branch = append(branch, objectSemantic{row.Kind, row.SemanticSHA256, row.ConfigurationSHA256})
+		branch = append(branch, objectSemantic{row.Kind, row.evidenceSemantic(), row.ConfigurationSHA256})
 		previous = row
 	}
 	return routeNativeDigest(struct {
 		Domain, OriginalRoot, CandidateRoot string
 		Branch                              []objectSemantic
 		Direction, Network, AddressFamily   string
-	}{"netpilot-scoped-candidate-semantic-v1", original.SemanticSHA256, branch[0].SemanticSHA256,
+	}{"netpilot-scoped-candidate-semantic-v1", original.evidenceSemantic(), branch[0].SemanticSHA256,
 		branch, direction, request.Network.String(), request.AddressFamily}), nil
 }
 

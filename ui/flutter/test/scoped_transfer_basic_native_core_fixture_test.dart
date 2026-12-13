@@ -388,12 +388,18 @@ void main() {
         await tester.pumpAndSettle();
         expect(tester.takeException(), isNull);
         expect(find.byType(ScopedTargetResultPanel), findsOneWidget);
+        final audit = find.byKey(const Key('cache-history-mode'));
+        await tester.ensureVisible(audit);
+        await tester.pumpAndSettle();
+        await tester.tap(audit);
+        await tester.pumpAndSettle();
         expect(port.reads, 1);
         expect(find.textContaining(record.facts.paths.first.path.name),
             findsNothing);
         expect(
-            find.textContaining(
-                record.transfer!.paths.single.adapterChain.join(' → ')),
+            find.textContaining(record
+                .transfer!.paths.single.adapterChain.reversed
+                .join(' → ')),
             findsNothing);
         expect(
             find.descendant(
@@ -464,7 +470,7 @@ void main() {
         expect(port.reads, 1, reason: 'Expanding history does not reread');
         expect(
             find.text(
-                '${language == AppLanguage.zh ? '观察到的出口链' : 'Observed egress chain'}: ${record.transfer!.paths.single.adapterChain.join(' → ')}'),
+                '${language == AppLanguage.zh ? '观察到的出口链' : 'Observed egress chain'}: ${record.transfer!.paths.single.adapterChain.reversed.join(' → ')}'),
             findsOneWidget);
         final identityTitle = language == AppLanguage.zh
             ? '路径身份（不是节点名称）'

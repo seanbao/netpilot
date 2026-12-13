@@ -49,6 +49,7 @@ internal class AndroidVpnLiveSpeedThrottle {
     private var pending: Update? = null
     private var lastAttemptMs: Long? = null
     private var lastTrafficReadMs: Long? = null
+    private var idleFailures = 0
 
     fun readTrafficIfDue(nowMs: Long, read: () -> AndroidVpnNotificationSpeed): AndroidVpnNotificationSpeed? {
         synchronized(this) {
@@ -66,6 +67,7 @@ internal class AndroidVpnLiveSpeedThrottle {
         if (pending != null || remainingMs(nowMs) > 0) return null
         val idle = speed == AndroidVpnNotificationSpeed.Idle
         if (idle && published?.idle != false) return null
+        if (!idle) idleFailures = 0
         val previous = published?.takeIf { it.owner == owner }
         val subtext = speed.subtext()
         if (previous?.subtext == subtext) return null
@@ -76,19 +78,28 @@ internal class AndroidVpnLiveSpeedThrottle {
     }
 
     @Synchronized
-    fun settle(update: Update, applied: Boolean, nowMs: Long) {
-        if (pending !== update) return
+    fun isPending(update: Update): Boolean = pending === update
+
+    /** The monitor may already be parked when this acknowledgement arrives. */
+    @Synchronized
+    fun settle(update: Update, applied: Boolean, nowMs: Long): Boolean {
+        if (pending !== update) return false
         pending = null
         if (applied) {
             published = update
             lastAttemptMs = nowMs
+            idleFailures = 0
+        } else if (update.idle) {
+            idleFailures = minOf(2, idleFailures + 1)
+            lastAttemptMs = nowMs
         }
+        return idleDelayMs(nowMs) != null
     }
 
-    // One final idle refresh may still be due when the native monitor parks.
+    // Allow one retry for a failed idle flush. Never poll indefinitely on a parked VPN.
     @Synchronized
     fun idleDelayMs(nowMs: Long): Long? =
-        if (pending == null && published?.idle == false) remainingMs(nowMs) else null
+        if (pending == null && published?.idle == false && idleFailures < 2) remainingMs(nowMs) else null
 
     private fun remainingMs(nowMs: Long): Long =
         lastAttemptMs?.let { (2_000 - (nowMs - it)).coerceAtLeast(0) } ?: 0
@@ -100,6 +111,7 @@ internal class AndroidVpnLiveSpeedThrottle {
         pending = null
         lastAttemptMs = null
         lastTrafficReadMs = null
+        idleFailures = 0
         return needsClear
     }
 }

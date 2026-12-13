@@ -260,6 +260,27 @@ type RawFallbackFilter struct {
 	GeoSite   []string `yaml:"geosite" json:"geosite"`
 }
 
+// A region is opt-in. Existing profiles may specify just the code, or
+// enable GeoIP without a code and rely on Mihomo's original CN default.
+func (f *RawFallbackFilter) UnmarshalYAML(unmarshal func(any) error) error {
+	var region struct {
+		Code *string `yaml:"geoip-code"`
+	}
+	if err := unmarshal(&region); err != nil {
+		return err
+	}
+	// Decode the explicit geoip flag over this default, including false.
+	f.GeoIP = region.Code != nil && *region.Code != ""
+	type plain RawFallbackFilter
+	if err := unmarshal((*plain)(f)); err != nil {
+		return err
+	}
+	if f.GeoIP && region.Code == nil {
+		f.GeoIPCode = "CN"
+	}
+	return nil
+}
+
 type RawClashForAndroid struct {
 	AppendSystemDNS   bool   `yaml:"append-system-dns" json:"append-system-dns"`
 	UiSubtitlePattern string `yaml:"ui-subtitle-pattern" json:"ui-subtitle-pattern"`
@@ -520,10 +541,8 @@ func DefaultRawConfig() *RawConfig {
 			FakeIPRange:    "198.18.0.1/16",
 			FakeIPTTL:      1,
 			FallbackFilter: RawFallbackFilter{
-				GeoIP:     true,
-				GeoIPCode: "CN",
-				IPCIDR:    []string{},
-				GeoSite:   []string{},
+				IPCIDR:  []string{},
+				GeoSite: []string{},
 			},
 			DefaultNameserver: []string{
 				"114.114.114.114",
@@ -534,11 +553,6 @@ func DefaultRawConfig() *RawConfig {
 			NameServer: []string{
 				"https://doh.pub/dns-query",
 				"tls://223.5.5.5:853",
-			},
-			FakeIPFilter: []string{
-				"dns.msftnsci.com",
-				"www.msftnsci.com",
-				"www.msftconnecttest.com",
 			},
 			FakeIPFilterMode: C.FilterBlackList,
 		},

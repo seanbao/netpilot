@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strconv"
 	"sync/atomic"
+	"time"
 
 	"github.com/seanbao/netpilot/internal/model"
 	"github.com/seanbao/netpilot/internal/routing"
@@ -570,7 +571,7 @@ func (p *runtimeEnhancementTargetLearner) projectScopedTransferWithContext(ctx c
 	}
 }
 
-func (p *runtimeEnhancementTargetLearner) transferOutcome(e runtimeEnhancementTargetLearningEntry, facts RuntimeEnhancementTargetOutcome, now int64, stream *runtimeTargetTransferStream) (runtimeEnhancementTargetLearningEntry, bool) {
+func (p *runtimeEnhancementTargetLearner) transferOutcome(e runtimeEnhancementTargetLearningEntry, facts RuntimeEnhancementTargetOutcome, now int64, stream *runtimeTargetTransferStream, witness RuntimeEnhancementTargetOutcomeWitness) (runtimeEnhancementTargetLearningEntry, bool) {
 	f := facts.Flow
 	if f == nil || f.private == nil || f.private.learner.cache != p.cache || !f.Current() || !observeScopedTransfer(f.private, stream, facts, now) {
 		return e, false
@@ -612,9 +613,15 @@ func (p *runtimeEnhancementTargetLearner) transferOutcome(e runtimeEnhancementTa
 	healthUntil := min(flow.positiveUntil, scopedPassiveFactDeadline(last.ObservedUnixNS/1_000_000,
 		e.snapshot.Limits.TTLMS, flow.facts.Query.Target.DNSValidUntilUnixMS))
 	if healthUntil > now {
-		elapsedMS := (last.ObservedUnixNS - flow.facts.StartedUnixNS) / 1_000_000
-		outcome, code, confidence := scopedBidirectionalOutcome(flow.key.Target.Protocol, last.Terminal,
-			uint64(last.UploadEndBytes), uint64(last.DownloadEndBytes), elapsedMS)
+		timedOut := false
+		if last.Terminal && flow.key.Target.Protocol == routing.TargetTCP && !facts.CloseFailed &&
+			last.UploadEndBytes > 0 && last.DownloadEndBytes == 0 {
+			if socket, ok := witness.(interface{ TargetTCPResponseTimeout() (time.Duration, bool) }); ok {
+				wait, valid := socket.TargetTCPResponseTimeout()
+				timedOut = valid && wait >= 5*time.Second && wait <= time.Duration(last.ObservedUnixNS-flow.facts.StartedUnixNS)
+			}
+		}
+		outcome, code, confidence := scopedBidirectionalOutcome(uint64(last.UploadEndBytes), uint64(last.DownloadEndBytes), timedOut)
 		event := routing.TargetObservation{Key: routing.TargetEvidenceKey{Target: flow.key.Target, Path: flow.stream.Admission.Path, Level: routing.TargetEvidenceBidirectional}, Target: flow.facts.Query.Target,
 			Scope: e.snapshot.Scope, ScopeEpoch: e.snapshot.ScopeEpoch, PlanGeneration: flow.learner.generation, PlanIdentitySHA256: flow.lease.private.binding.RecordSHA256,
 			RequestID: flow.facts.AttemptID, AttemptID: flow.facts.AttemptID + ":" + strconv.FormatInt(last.Sequence, 10), ArtifactSHA256: flow.lease.private.binding.Publication.ArtifactSHA256,

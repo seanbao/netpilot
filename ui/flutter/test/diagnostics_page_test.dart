@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:netpilot/app/netpilot_theme.dart';
 import 'package:netpilot/app_strings.dart';
+import 'package:netpilot/design/relief_background.dart';
 import 'package:netpilot/bridge/models.dart';
 import 'package:netpilot/diagnostics/diagnostics_page.dart';
 import 'package:netpilot/diagnostics/diagnostic_findings.dart';
@@ -8,8 +10,169 @@ import 'package:netpilot/diagnostics/runtime_observations_panel.dart';
 import 'package:netpilot/profile/profile_hydration_state.dart';
 
 import 'support/tunnel_status_fixtures.dart';
+import 'support/product_test_fonts.dart';
 
 void main() {
+  setUpAll(loadProductTestFonts);
+  for (final (device, size, language, scale) in const [
+    ('phone', Size(393, 873), AppLanguage.zh, 1.0),
+    ('outer', Size(408, 598), AppLanguage.zh, 1.0),
+    ('wide', Size(852, 602), AppLanguage.zh, 1.0),
+    ('book', Size(814, 898), AppLanguage.zh, 1.0),
+    ('short', Size(844, 390), AppLanguage.zh, 1.0),
+    ('large', Size(320, 640), AppLanguage.en, 2.0),
+  ]) {
+    testWidgets(
+        'diagnostic shortcuts preserve search and never run a probe $device',
+        (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = size;
+      addTearDown(tester.view.reset);
+      final probe = TextEditingController();
+      addTearDown(probe.dispose);
+      var probes = 0, refreshes = 0, reads = 0;
+      final stamp = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+      final config = _runtimeConfig(observations: [
+        _observation(
+            host: 'api.example.org',
+            observedAt: stamp,
+            suspect: true,
+            reason: 'connection refused'),
+        for (var i = 0; i < 11; i++)
+          _observation(host: 'cdn$i.example.org', observedAt: stamp - i - 1),
+      ]);
+      await tester.pumpWidget(AppStringsScope(
+        language: language,
+        onLanguageChanged: (_) {},
+        child: MaterialApp(
+          debugShowCheckedModeBanner: false,
+          theme: NetPilotTheme.data(),
+          builder: (context, child) => MediaQuery(
+              data: MediaQuery.of(context)
+                  .copyWith(textScaler: TextScaler.linear(scale)),
+              child: RepaintBoundary(
+                  key: const Key('diagnostics-preview'), child: child!)),
+          home: Scaffold(
+            appBar: AppBar(
+                leading: const BackButton(),
+                title: Text(language == AppLanguage.zh
+                    ? '系统诊断'
+                    : 'System diagnostics')),
+            body: AtlasWorkspaceBackdrop(
+                child: DiagnosticsPage(
+              profile: _profile(),
+              runtimeConfig: config,
+              busy: false,
+              showTunnelActions: false,
+              smartRouting: true,
+              compileWarningCount: 0,
+              tunnelStatus: tunnelStatusFixture(
+                state: TunnelLifecycleStateView.running,
+                profileId: 'profile_123',
+                hostRuntimeActive: true,
+                ingressActive: true,
+                controlEndpointActive: true,
+                nativeOwnerConfirmed: true,
+                monitor: const RuntimeMonitorStatusView(
+                    connectionState:
+                        RuntimeMonitorConnectionStateView.connected),
+                session: _currentSession(),
+                artifactApply: _appliedArtifact(),
+              ),
+              hostDiagnostics: null,
+              notificationPermission: NotificationPermissionView(
+                  granted: true, required: true, requested: true),
+              probeUrlController: probe,
+              result: _pathProbeResult(),
+              runtimeRefreshedAt: DateTime(2026, 12, 12, 21, 51),
+              runtimeRefreshInProgress: false,
+              exportDiagnosticsInProgress: false,
+              onPickFile: () {},
+              onOpenConfig: () {},
+              onProbe: () => probes++,
+              onRefreshOverview: () => refreshes++,
+              onRefreshRuntimeData: () => reads++,
+              onClearRuntimeDiagnostics: () {},
+              onReviewAndAddRule: (_) {},
+              onReviewAndEditRule: (_) {},
+              onClearCacheEntry: (_) {},
+              onStartTunnel: () {},
+              onStopTunnel: () {},
+              onExportDiagnostics: () {},
+              onOpenAppSettings: () {},
+              onOpenBatterySettings: () {},
+              onOpenDnsDiagnostics: () {},
+            )),
+          ),
+        ),
+      ));
+      await tester.pumpAndSettle();
+      Future<void> tap(String key) async {
+        final target = find.byKey(ValueKey(key));
+        await tester.ensureVisible(target);
+        await tester.pumpAndSettle();
+        await tester.tap(target);
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+      }
+
+      await tap('diagnostics-refresh-overview');
+      expect(refreshes, 1);
+      expect(reads, 0);
+      await tap('diagnostics-connections');
+      expect(
+          find
+              .byKey(const ValueKey('diagnostics-connections-overview'))
+              .hitTestable(),
+          findsOneWidget);
+      final field = find.descendant(
+          of: find.bySemanticsIdentifier(
+              runtimeObservationsFilterSemanticsIdentifier),
+          matching: find.byType(TextField));
+      await tester.enterText(field, 'cdn5.example.org');
+      await tester.pumpAndSettle();
+      expect(
+          tester.widget<TextField>(field).controller!.text, 'cdn5.example.org');
+      await tap('diagnostics-connections-overview');
+      expect(
+          find
+              .byKey(const ValueKey('diagnostics-refresh-overview'))
+              .hitTestable(),
+          findsOneWidget);
+      await tap('diagnostics-probe');
+      expect(
+          find
+              .byKey(const ValueKey('diagnostics-probe-overview'))
+              .hitTestable(),
+          findsOneWidget);
+      await tap('diagnostics-probe-overview');
+      await tap('diagnostics-connections');
+      expect(
+          tester.widget<TextField>(field).controller!.text, 'cdn5.example.org');
+      expect(find.byKey(const ValueKey('diagnostics-current-traffic')),
+          findsOneWidget);
+      expect(find.text(language == AppLanguage.zh ? '仅发送  1' : 'Sent only  1'),
+          findsOneWidget);
+      await tap('diagnostics-connections-overview');
+      await tap('diagnostics-next-step');
+      expect(tester.widget<TextField>(field).controller!.text, isEmpty);
+      final selected = tester
+          .widgetList<ChoiceChip>(find.byType(ChoiceChip))
+          .where((chip) => chip.selected)
+          .single;
+      expect((selected.label as Text).data,
+          AppStrings(language).runtimeFilterSuspect);
+      expect(find.text('cdn5.example.org'), findsNothing);
+      expect(find.text('api.example.org'), findsOneWidget);
+      await tester.enterText(field, 'unknown.test');
+      await tester.pumpAndSettle();
+      await tap('diagnostics-reset-filter');
+      expect(tester.widget<TextField>(field).controller!.text, isEmpty);
+      expect(find.text('cdn5.example.org'), findsOneWidget);
+      expect(probes, 0);
+    });
+  }
+
   testWidgets('diagnostics export wraps and stays reachable at 2x text',
       (tester) async {
     tester.view.devicePixelRatio = 1;
@@ -59,7 +222,7 @@ void main() {
 
   for (final language in AppLanguage.values) {
     testWidgets(
-        'ordinary diagnostics separates current evidence, unknown, and next action ${language.name}',
+        'diagnostics keeps the next step visible and discloses limitations ${language.name}',
         (tester) async {
       final t = AppStrings(language);
       await tester.pumpWidget(AppStringsScope(
@@ -80,15 +243,15 @@ void main() {
             exportingDiagnostics: false,
             onExportDiagnostics: () {},
           ))))));
-      expect(find.text(t.diagnosticKnown), findsOneWidget);
-      expect(find.text(t.diagnosticNoCurrentEvidence), findsOneWidget);
-      expect(find.text(t.diagnosticUnknown), findsOneWidget);
-      expect(find.text(t.diagnosticTrafficUnknown), findsOneWidget);
       expect(find.textContaining('${t.diagnosticNext} · '), findsOneWidget);
-      final known = tester.getRect(find.text(t.diagnosticKnown));
-      final unknown = tester.getRect(find.text(t.diagnosticUnknown));
-      expect(
-          known.bottom <= unknown.top || known.right <= unknown.left, isTrue);
+      expect(find.text(t.diagnosticTrafficUnknown), findsNothing);
+      final details = find
+          .bySemanticsIdentifier(diagnosticsOverviewDetailsSemanticsIdentifier);
+      await tester.ensureVisible(details);
+      await tester.tap(details);
+      await tester.pumpAndSettle();
+      expect(find.text(t.diagnosticNoCurrentEvidence), findsOneWidget);
+      expect(find.text(t.diagnosticTrafficUnknown), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
   }
@@ -305,7 +468,7 @@ void main() {
                 host: 'blocked.example.com',
                 outbound: 'Proxy',
                 suspect: true,
-                reason: 'closed without downstream traffic',
+                reason: 'timeout',
                 observedAt: 300,
               ),
             ],
@@ -485,6 +648,97 @@ void main() {
       'DIRECT',
       'Proxy',
     ]);
+  });
+
+  testWidgets('folding retains a single diagnostics overview and DNS action',
+      (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(814, 890);
+    addTearDown(tester.view.reset);
+    final probe = TextEditingController();
+    addTearDown(probe.dispose);
+    var opens = 0;
+    await tester.pumpWidget(AppStringsScope(
+      language: AppLanguage.zh,
+      onLanguageChanged: (_) {},
+      child: MaterialApp(
+        debugShowCheckedModeBanner: false,
+        theme: NetPilotTheme.data(),
+        home: Scaffold(
+          body: DiagnosticsPage(
+            profile: _profile(),
+            runtimeConfig: _runtimeConfig(),
+            busy: false,
+            smartRouting: true,
+            compileWarningCount: 0,
+            tunnelStatus: _tunnelStatus(
+              TunnelLifecycleStateView.running,
+              tunActive: true,
+              commandServerActive: true,
+            ),
+            hostDiagnostics: null,
+            notificationPermission: NotificationPermissionView(
+                granted: false, required: true, requested: true),
+            probeUrlController: probe,
+            result: null,
+            runtimeRefreshedAt: null,
+            runtimeRefreshInProgress: false,
+            exportDiagnosticsInProgress: false,
+            onPickFile: () {},
+            onOpenConfig: () {},
+            onProbe: null,
+            onRefreshRuntimeData: () {},
+            onClearRuntimeDiagnostics: () {},
+            onReviewAndAddRule: (_) {},
+            onReviewAndEditRule: (_) {},
+            onClearCacheEntry: (_) {},
+            onStartTunnel: () {},
+            onStopTunnel: () {},
+            onExportDiagnostics: () {},
+            onOpenAppSettings: () {},
+            onOpenBatterySettings: () {},
+            onOpenDnsDiagnostics: () => opens++,
+          ),
+        ),
+      ),
+    ));
+    final overview =
+        find.bySemanticsIdentifier(diagnosticsOverviewSemanticsIdentifier);
+    final connection = find
+        .bySemanticsIdentifier(diagnosticsCurrentConnectionSemanticsIdentifier);
+    final dns = find.byKey(const ValueKey('diagnostics-dns-records'));
+    final overviewElement = tester.element(overview);
+    final firstFinding = tester
+        .widget<DiagnosticFindingTile>(find.byType(DiagnosticFindingTile).first)
+        .finding;
+    expect(firstFinding.action, isNotEmpty);
+    expect(find.textContaining(firstFinding.action), findsOneWidget);
+    for (final size in const [
+      Size(814, 890),
+      Size(1140, 760),
+      Size(360, 780)
+    ]) {
+      tester.view.physicalSize = size;
+      await tester.pumpAndSettle();
+      expect(tester.element(overview), same(overviewElement));
+      expect(find.bySemanticsIdentifier(diagnosticsExportSemanticsIdentifier),
+          findsOneWidget);
+      expect(dns, findsOneWidget);
+      final summaryRect = tester.getRect(overview);
+      final connectionRect = tester.getRect(connection);
+      if (size.width >= 720) {
+        expect(summaryRect.right, lessThan(connectionRect.left));
+        expect(summaryRect.contains(tester.getCenter(dns)), isTrue);
+      } else {
+        expect(summaryRect.bottom, lessThan(connectionRect.top));
+      }
+      expect(tester.getSize(dns).height, greaterThanOrEqualTo(48));
+      expect(tester.takeException(), isNull);
+    }
+    await tester.ensureVisible(dns);
+    await tester.pumpAndSettle();
+    await tester.tap(dns);
+    expect(opens, 1);
   });
 
   testWidgets('DiagnosticsPage hides observations from a different owner',

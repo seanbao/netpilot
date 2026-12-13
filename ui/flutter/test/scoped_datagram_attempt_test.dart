@@ -338,6 +338,43 @@ void main() {
     }
   });
   for (final language in AppLanguage.values) {
+    testWidgets('UDP setup failure does not invent a proxy ${language.name}',
+        (tester) async {
+      final zh = language == AppLanguage.zh;
+      final entry = datagramEntry()
+        ..source.originalAdapter = 'DIRECT'
+        ..paths.single.level = 'dial'
+        ..paths.single.path.type = 'direct';
+      entry.datagramAttempts.single
+        ..stage = 'adapter_error'
+        ..clearPeerIp()
+        ..clearPeerPort()
+        ..clearSentBytes()
+        ..clearReceivedBytes()
+        ..clearFirstReplyElapsedMs()
+        ..clearQuicInitialState()
+        ..adapterChain.clear();
+      await tester.pumpWidget(AppStringsScope(
+          language: language,
+          onLanguageChanged: (_) {},
+          child: MaterialApp(
+              home: Scaffold(
+                  body: SingleChildScrollView(
+                      child: ScopedTargetResultPanel(
+                          record: ScopedTargetTransferRecordView(entry),
+                          readUnixMs: cacheNow,
+                          nowUnixMs: cacheNow))))));
+      expect(
+          find.text(zh ? '原配置出口: 直连' : 'Original configuration egress: Direct'),
+          findsOneWidget);
+      await tester.tap(find.text(zh ? '技术细节' : 'Technical details'));
+      await tester.pumpAndSettle();
+      expect(find.text(zh ? 'UDP 通道建立失败' : 'UDP channel setup failed'),
+          findsNWidgets(2));
+      expect(find.textContaining(zh ? '代理通道建立失败' : 'proxy setup failed'),
+          findsNothing);
+    });
+
     testWidgets(
         'technical UDP details preserve application unknown ${language.name}',
         (tester) async {
@@ -360,6 +397,8 @@ void main() {
           findsOneWidget);
       expect(find.textContaining('18446744073709551615'), findsOneWidget);
       expect(find.text('QUIC v2'), findsOneWidget);
+      expect(find.text(language == AppLanguage.zh ? '直连' : 'Direct'),
+          findsOneWidget);
       expect(find.text('[2001:db8::1]:${entry.target.port}'), findsOneWidget);
       expect(
           find.text(

@@ -629,6 +629,7 @@ extension HomeProfileActions on HomeController {
         baseProfileContentSha256: snapshot.expectedBaseProfileContentSha256,
         smartRouting: snapshot.smartRouting,
       );
+      _profilePreviewCollapsed = false;
     });
   }
 
@@ -847,6 +848,8 @@ extension HomeProfileActions on HomeController {
     }
     final switchEpoch = ++_profileSwitchEpoch;
     final sourceProfileGeneration = _profileActionGeneration;
+    _profileSwitchStoppedByUser = false;
+    _interruptedSwitchStop = null;
     _profileSwitchInProgress = true;
 
     bool ownsSwitch() =>
@@ -865,6 +868,7 @@ extension HomeProfileActions on HomeController {
         _tunnelStatus.lifecycle.hostStateVersion == source.hostStateVersion;
 
     var stopRequested = false;
+    TunnelStatusView? confirmedStop;
     try {
       await runOperation(() async {
         try {
@@ -928,6 +932,7 @@ extension HomeProfileActions on HomeController {
           try {
             stopped = await _bridge.stopTunnelForProfileSwitch(
                 source: source, canSubmit: ownsSource);
+            confirmedStop = stopped;
           } finally {
             _commit(() => _tunnelStopInProgress = false);
           }
@@ -986,6 +991,18 @@ extension HomeProfileActions on HomeController {
       }, busyPhase: 'switch_connected_profile');
     } finally {
       _profileSwitchInProgress = false;
+      // Leaving the foreground invalidates permission to continue the switch.
+      // Its Stop may have completed while away. Only a new Host read matching
+      // that exact Stop can explain the interruption to the user.
+      if (isActive &&
+          _profileSwitchEpoch != switchEpoch &&
+          !_profileSwitchStoppedByUser &&
+          confirmedStop?.lifecycle.state == TunnelLifecycleStateView.stopped) {
+        _interruptedSwitchStop = confirmedStop;
+        if (_lifecycleState == 'resumed') {
+          await syncTunnelStatus(ensureFreshAfterActive: true);
+        }
+      }
       await _recoverInvalidatedProfileHydration();
     }
   }

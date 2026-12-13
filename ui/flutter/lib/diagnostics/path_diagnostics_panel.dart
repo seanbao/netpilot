@@ -8,7 +8,27 @@ import '../bridge/models.dart';
 import '../design/experience_components.dart';
 import '../widgets/tunnel_presentation.dart';
 import 'path_diagnostics_panel_model.dart';
+import 'path_probe_state.dart' show defaultPathProbeUrl;
 import 'runtime_session_scope.dart';
+
+// An empty address asks the bridge to use its default probe URL.
+String? _probeAddressError(String text, AppStrings t) {
+  final value = text.trim();
+  if (value.isEmpty) return null;
+  final uri = Uri.tryParse(value);
+  if (uri == null ||
+      (uri.scheme != 'https' && uri.scheme != 'http') ||
+      uri.host.isEmpty ||
+      RegExp(r'\s').hasMatch(value)) {
+    return t.isZh
+        ? '请输入含域名或 IP 的 HTTP 或 HTTPS 地址'
+        : 'Enter an HTTP or HTTPS URL with a host';
+  }
+  if (uri.hasPort && (uri.port < 1 || uri.port > 65535)) {
+    return t.isZh ? '端口范围为 1 至 65535' : 'Use a port from 1 to 65535';
+  }
+  return null;
+}
 
 class PathDiagnosticsPanel extends StatelessWidget {
   const PathDiagnosticsPanel({
@@ -32,6 +52,7 @@ class PathDiagnosticsPanel extends StatelessWidget {
     required this.onOpenBatterySettings,
     this.showTunnelActions = true,
     this.showExportAction = true,
+    this.onBackToOverview,
   });
 
   final ProfileView? profile;
@@ -53,6 +74,7 @@ class PathDiagnosticsPanel extends StatelessWidget {
   final VoidCallback onOpenBatterySettings;
   final bool showTunnelActions;
   final bool showExportAction;
+  final VoidCallback? onBackToOverview;
 
   @override
   Widget build(BuildContext context) {
@@ -96,8 +118,11 @@ class PathDiagnosticsPanel extends StatelessWidget {
                     const ExperienceIconTile(Icons.speed_outlined,
                         tone: ExperienceTone.action),
                     Flexible(
-                        child: ExperienceSectionHeading(t.pathDiagnostics,
-                            compact: true)),
+                        child: Semantics(
+                            header: true,
+                            child: Text(t.pathDiagnostics,
+                                style:
+                                    Theme.of(context).textTheme.titleMedium))),
                   ],
                 ),
               ),
@@ -106,6 +131,18 @@ class PathDiagnosticsPanel extends StatelessWidget {
                 runSpacing: 4,
                 crossAxisAlignment: WrapCrossAlignment.center,
                 children: [
+                  if (onBackToOverview != null)
+                    Tooltip(
+                      message:
+                          t.isZh ? '返回诊断总览' : 'Back to diagnostics overview',
+                      child: TextButton.icon(
+                        key: const ValueKey('diagnostics-probe-overview'),
+                        onPressed: onBackToOverview,
+                        icon: const Icon(Icons.vertical_align_top_rounded,
+                            size: 18),
+                        label: Text(t.isZh ? '总览' : 'Overview'),
+                      ),
+                    ),
                   if (showExportAction)
                     OutlinedButton.icon(
                       onPressed: panel.exportDiagnosticsEnabled
@@ -122,21 +159,34 @@ class PathDiagnosticsPanel extends StatelessWidget {
                       label: Text(t.exportDiagnostics),
                     ),
                   if (probing || showTunnelActions)
-                    FilledButton.icon(
-                      onPressed: panel.primaryActionEnabled
-                          ? (probing ? onProbe : onStartTunnel)
-                          : null,
-                      icon: panel.primaryActionShowsProgress
-                          ? const SizedBox.square(
-                              dimension: 18,
-                              child: CircularProgressIndicator(strokeWidth: 2),
-                            )
-                          : Icon(probing
-                              ? Icons.speed_outlined
-                              : startTunnelIcon(action)),
-                      label: Text(
-                          probing ? t.probePaths : startTunnelLabel(t, action)),
-                    ),
+                    ValueListenableBuilder<TextEditingValue>(
+                        valueListenable: probeUrlController,
+                        builder: (context, value, _) => FilledButton.icon(
+                              onPressed: panel.primaryActionEnabled &&
+                                      (!probing ||
+                                          _probeAddressError(value.text, t) ==
+                                              null)
+                                  ? (probing
+                                      ? () {
+                                          FocusManager.instance.primaryFocus
+                                              ?.unfocus();
+                                          onProbe();
+                                        }
+                                      : onStartTunnel)
+                                  : null,
+                              icon: panel.primaryActionShowsProgress
+                                  ? const SizedBox.square(
+                                      dimension: 18,
+                                      child: CircularProgressIndicator(
+                                          strokeWidth: 2),
+                                    )
+                                  : Icon(probing
+                                      ? Icons.speed_outlined
+                                      : startTunnelIcon(action)),
+                              label: Text(probing
+                                  ? t.probePaths
+                                  : startTunnelLabel(t, action)),
+                            )),
                   if (showTunnelActions && panel.showSecondaryAction)
                     OutlinedButton.icon(
                       onPressed:
@@ -149,18 +199,22 @@ class PathDiagnosticsPanel extends StatelessWidget {
             ],
           ),
           if (panel.showTunnelDetails) ...[
-            const SizedBox(height: 8),
-            TunnelStatusPanel(
-              status: tunnelStatus,
-              healthState: panel.diagnosticState,
-            ),
-            if (panel.showTunnelDiagnostics) ...[
+            // The full diagnostics page already owns the session and raw
+            // runtime metrics. Keep the actionable recovery controls here.
+            if (onBackToOverview == null) ...[
               const SizedBox(height: 8),
-              TunnelDiagnosticsMetrics(
+              TunnelStatusPanel(
                 status: tunnelStatus,
-                hostDiagnostics: hostDiagnostics,
-                profileName: profile?.sourceName ?? '',
+                healthState: panel.diagnosticState,
               ),
+              if (panel.showTunnelDiagnostics) ...[
+                const SizedBox(height: 8),
+                TunnelDiagnosticsMetrics(
+                  status: tunnelStatus,
+                  hostDiagnostics: hostDiagnostics,
+                  profileName: profile?.sourceName ?? '',
+                ),
+              ],
             ],
             const SizedBox(height: 8),
             if (panel.attention == PathDiagnosticsAttentionKind.tunnel)
@@ -183,20 +237,52 @@ class PathDiagnosticsPanel extends StatelessWidget {
               ),
           ],
           const SizedBox(height: 8),
-          TextField(
-            controller: probeUrlController,
-            enabled: panel.probeInputEnabled,
-            decoration: InputDecoration(
-              labelText: t.probeUrl,
-              helperText: action.isRunning ? null : t.vpnRequired,
-              border: const OutlineInputBorder(),
-            ),
-            keyboardType: TextInputType.url,
-            textInputAction: TextInputAction.go,
-            onSubmitted: (_) {
-              if (probing && panel.primaryActionEnabled) onProbe();
-            },
-          ),
+          ValueListenableBuilder<TextEditingValue>(
+              valueListenable: probeUrlController,
+              builder: (context, value, _) => TextField(
+                    controller: probeUrlController,
+                    enableIMEPersonalizedLearning: false,
+                    enableSuggestions: false,
+                    autocorrect: false,
+                    enabled: panel.probeInputEnabled,
+                    decoration: InputDecoration(
+                      labelText: t.probeUrl,
+                      helperText: !action.isRunning
+                          ? t.vpnRequired
+                          : value.text.trim().isEmpty
+                              ? (t.isZh
+                                  ? '留空将探测默认地址'
+                                  : 'Leave blank to probe the default URL')
+                              : value.text.trim() != defaultPathProbeUrl
+                                  ? (t.isZh
+                                      ? '仅用于手动探测，自检和快捷测速仍使用默认地址'
+                                      : 'Manual probes only. Self-tests and quick tests use the default URL.')
+                                  : null,
+                      errorText: _probeAddressError(value.text, t),
+                      errorMaxLines: 3,
+                      helperMaxLines: 3,
+                      suffixIcon: value.text.isEmpty
+                          ? null
+                          : IconButton(
+                              tooltip: t.isZh ? '清空探测地址' : 'Clear probe URL',
+                              icon: const Icon(Icons.close_rounded),
+                              onPressed: panel.probeInputEnabled
+                                  ? probeUrlController.clear
+                                  : null,
+                            ),
+                      border: const OutlineInputBorder(),
+                    ),
+                    keyboardType: TextInputType.url,
+                    textInputAction: TextInputAction.go,
+                    onSubmitted: (_) {
+                      if (probing &&
+                          panel.primaryActionEnabled &&
+                          _probeAddressError(probeUrlController.text, t) ==
+                              null) {
+                        onProbe();
+                      }
+                    },
+                  )),
           const SizedBox(height: 8),
           Wrap(
             spacing: 8,
@@ -208,8 +294,7 @@ class PathDiagnosticsPanel extends StatelessWidget {
                 onPressed: panel.probePresetEnabled
                     ? () {
                         FocusManager.instance.primaryFocus?.unfocus();
-                        probeUrlController.text =
-                            'https://cp.cloudflare.com/generate_204';
+                        probeUrlController.text = defaultPathProbeUrl;
                       }
                     : null,
               ),
@@ -241,40 +326,35 @@ class PathDiagnosticsPanel extends StatelessWidget {
                   children: [
                 if (result != null) ...[
                   const SizedBox(height: 8),
-                  Text(
-                    result!.url,
-                    style: Theme.of(context).textTheme.bodySmall,
-                    overflow: TextOverflow.ellipsis,
+                  _ProbeResultHeading(
+                    controller: probeUrlController,
+                    result: result!,
+                    editable: panel.probeInputEnabled,
+                    passed: panel.resultCoverage!.okCount,
                   ),
-                  if (result!.expected.isNotEmpty) ...[
-                    const SizedBox(height: 4),
-                    Text(
-                      '${t.probeExpected}: ${result!.expected}',
-                      style: Theme.of(context).textTheme.bodySmall,
-                    ),
-                  ],
-                  const SizedBox(height: 4),
-                  Text(
-                    t.pathProbeSampleStatus(
-                      recordSamples: result!.recordSamples,
-                      samplesRecorded: result!.samplesRecorded,
-                      sampleCount: result!.sampleCount,
-                      sampleError: result!.sampleError,
-                    ),
-                    style: Theme.of(context).textTheme.bodySmall,
-                  ),
-                  const SizedBox(height: 4),
-                  Text(
-                    t.routingCacheStatus(
-                      cacheUpdated: result!.cacheUpdated,
-                      reloadRequested: result!.reloadRequested,
-                    ),
-                    style: Theme.of(context).textTheme.bodySmall,
-                  ),
-                  const SizedBox(height: 4),
-                  Text(
-                    '${t.pathSource}: ${t.pathSourceLabel(result!.pathSource)}',
-                    style: Theme.of(context).textTheme.bodySmall,
+                  const SizedBox(height: 8),
+                  Wrap(
+                    runSpacing: 5,
+                    spacing: 16,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      Text(
+                        t.pathProbeSampleStatus(
+                          recordSamples: result!.recordSamples,
+                          samplesRecorded: result!.samplesRecorded,
+                          sampleCount: result!.sampleCount,
+                          sampleError: result!.sampleError,
+                        ),
+                        style: Theme.of(context).textTheme.bodySmall,
+                      ),
+                      Text(
+                        t.routingCacheStatus(
+                          cacheUpdated: result!.cacheUpdated,
+                          reloadRequested: result!.reloadRequested,
+                        ),
+                        style: Theme.of(context).textTheme.bodySmall,
+                      ),
+                    ],
                   ),
                   if (panel.resultCoverage?.incomplete == true) ...[
                     const SizedBox(height: 8),
@@ -318,10 +398,122 @@ class PathDiagnosticsPanel extends StatelessWidget {
                         slowest: slowest,
                       ),
                     ),
+                  Wrap(
+                    spacing: 16,
+                    runSpacing: 4,
+                    children: [
+                      Text(
+                        '${t.pathSource}: ${t.pathSourceLabel(result!.pathSource)}',
+                        style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                            color:
+                                Theme.of(context).colorScheme.onSurfaceVariant),
+                      ),
+                      if (result!.expected.isNotEmpty)
+                        Text(
+                          '${t.probeExpected}: ${result!.expected}',
+                          style: Theme.of(context)
+                              .textTheme
+                              .bodySmall
+                              ?.copyWith(
+                                  color: Theme.of(context)
+                                      .colorScheme
+                                      .onSurfaceVariant),
+                        ),
+                    ],
+                  ),
                 ]
               ])),
         ],
       ),
+    );
+  }
+}
+
+class _ProbeResultHeading extends StatelessWidget {
+  const _ProbeResultHeading({
+    required this.controller,
+    required this.result,
+    required this.editable,
+    required this.passed,
+  });
+
+  final TextEditingController controller;
+  final PathProbeResultView result;
+  final bool editable;
+  final int passed;
+
+  @override
+  Widget build(BuildContext context) {
+    final zh = context.t.isZh;
+    final theme = Theme.of(context);
+    final returned = result.results.length;
+    return ValueListenableBuilder<TextEditingValue>(
+      valueListenable: controller,
+      builder: (context, value, child) {
+        final changed =
+            result.url.isNotEmpty && result.url != value.text.trim();
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          spacing: 6,
+          children: [
+            const Divider(height: 8),
+            Wrap(
+              alignment: WrapAlignment.spaceBetween,
+              runSpacing: 6,
+              spacing: 8,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                Text(zh ? '上次探测' : 'Last probe',
+                    style: theme.textTheme.titleMedium),
+                ExperienceStatusPill(
+                  tone: returned == 0
+                      ? ExperienceTone.neutral
+                      : passed == returned
+                          ? ExperienceTone.positive
+                          : passed == 0
+                              ? ExperienceTone.error
+                              : ExperienceTone.caution,
+                  label: returned == 0
+                      ? (zh ? '未返回结果' : 'No results')
+                      : (zh
+                          ? '已测线路 · $passed/$returned 通过'
+                          : '$passed/$returned tested paths passed'),
+                  maxLines: 2,
+                ),
+              ],
+            ),
+            if (changed)
+              ExperienceInfoStrip(
+                key: const Key('probe-previous-target'),
+                child: Wrap(
+                  alignment: WrapAlignment.spaceBetween,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  spacing: 8,
+                  children: [
+                    Text(zh
+                        ? '地址已更改，下方仍为上次结果。'
+                        : 'The address changed. These results are from the last probe.'),
+                    TextButton(
+                      key: const Key('probe-restore-address'),
+                      onPressed: !editable
+                          ? null
+                          : () {
+                              FocusManager.instance.primaryFocus?.unfocus();
+                              controller.text = result.url;
+                            },
+                      child: Text(zh ? '填回上次地址' : 'Restore previous URL'),
+                    ),
+                  ],
+                ),
+              ),
+            if (result.url.isNotEmpty)
+              Text(result.url,
+                  style: theme.textTheme.bodySmall,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis),
+          ],
+        );
+      },
     );
   }
 }
@@ -355,8 +547,7 @@ class _ProbeMeasurement extends StatelessWidget {
     final color = tone.palette(theme.colorScheme).$2;
     return DecoratedBox(
       decoration: BoxDecoration(
-        color: const Color(0xfffafbfd),
-        border: Border.all(color: NetPilotTheme.hairline),
+        color: theme.colorScheme.surfaceContainerLow,
         borderRadius: BorderRadius.circular(NetPilotRadii.control),
       ),
       child: Padding(
@@ -397,7 +588,7 @@ class _ProbeMeasurement extends StatelessWidget {
                   ),
               ],
             ),
-            if (timed || !item.ok)
+            if (timed)
               ExcludeSemantics(
                 child: Container(
                   height: 5,
@@ -406,23 +597,20 @@ class _ProbeMeasurement extends StatelessWidget {
                     color: NetPilotTheme.hairline,
                     borderRadius: BorderRadius.circular(NetPilotRadii.pill),
                   ),
-                  child: timed
-                      ? TweenAnimationBuilder<double>(
-                          tween: Tween(
-                            begin: motion == Duration.zero ? fraction : 0,
-                            end: fraction,
-                          ),
-                          duration: motion,
-                          curve: ExperienceMotion.curve,
-                          builder: (context, progress, child) =>
-                              FractionallySizedBox(
-                            widthFactor: progress,
-                            alignment: AlignmentDirectional.centerStart,
-                            child: child,
-                          ),
-                          child: _bar(color),
-                        )
-                      : SizedBox(width: 18, child: _bar(color)),
+                  child: TweenAnimationBuilder<double>(
+                    tween: Tween(
+                      begin: motion == Duration.zero ? fraction : 0,
+                      end: fraction,
+                    ),
+                    duration: motion,
+                    curve: ExperienceMotion.curve,
+                    builder: (context, progress, child) => FractionallySizedBox(
+                      widthFactor: progress,
+                      alignment: AlignmentDirectional.centerStart,
+                      child: child,
+                    ),
+                    child: _bar(color),
+                  ),
                 ),
               ),
             if (!item.ok)
@@ -431,7 +619,8 @@ class _ProbeMeasurement extends StatelessWidget {
             else if (!timed)
               Text(t.isZh ? '未记录耗时' : 'Timing unavailable',
                   style: theme.textTheme.bodySmall),
-            if (item.tag.isNotEmpty)
+            if (item.tag.isNotEmpty &&
+                item.tag.toLowerCase() != item.path.label.toLowerCase())
               Text(item.tag, style: theme.textTheme.labelSmall),
           ],
         ),

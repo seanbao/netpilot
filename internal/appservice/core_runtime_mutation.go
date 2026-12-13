@@ -657,7 +657,7 @@ func applyRuntimeMutationToState(
 
 	switch payload := validated.typedPayload.(type) {
 	case setSelectorGroupSelectionPayload:
-		result, rejection := applySetSelectorGroupSelection(state, payload, currentVersion, now)
+		result, rejection := applySetSelectorGroupSelection(state, payload, currentVersion)
 		return result, rejection, true
 	case setRuntimeTargetTransferPausedPayload:
 		result, rejection := applySetRuntimeTargetTransferPaused(state, payload, currentVersion)

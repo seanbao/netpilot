@@ -44,18 +44,24 @@ ORIGINAL_APK_SHA1_PRESENT=0
 BUILD_STARTED=0
 
 cleanup() {
+    # A failed preflight can run before either original has been inventoried.
+    # Nothing in the build output belongs to this run until Flutter starts.
+    if ((BUILD_STARTED == 0)); then
+        rm -rf "$WORK_DIR"
+        return
+    fi
     if [[ -n "$BACKUP_APK" && -f "$BACKUP_APK" ]]; then
         mv -f "$BACKUP_APK" "$APK_PATH"
     elif ((ORIGINAL_APK_PRESENT == 0)); then
         rm -f "$APK_PATH"
-    elif ((BUILD_STARTED)); then
+    else
         echo "warning: release contract could not restore the original APK backup" >&2
     fi
     if [[ -n "$BACKUP_APK_SHA1" && -f "$BACKUP_APK_SHA1" ]]; then
         mv -f "$BACKUP_APK_SHA1" "$APK_SHA1_PATH"
     elif ((ORIGINAL_APK_SHA1_PRESENT == 0)); then
         rm -f "$APK_SHA1_PATH"
-    elif ((BUILD_STARTED)); then
+    else
         echo "warning: release contract could not restore the original APK checksum backup" >&2
     fi
     rm -rf "$WORK_DIR"
@@ -180,7 +186,13 @@ python3 "$SCRIPT_DIR/assert_android_release.py" \
     "${VERIFY_EXTRA_ARGS[@]}" \
     >"$OUT_DIR/release-verification.txt"
 python3 "$SCRIPT_DIR/verify_apk_elf_alignment.py" "$APK_PATH" >"$OUT_DIR/elf-alignment.txt"
-cp -p "$APK_PATH" "$CONTRACT_APK_PATH"
+cp -p "$APK_PATH" "$WORK_DIR/verified.apk"
+CONTRACT_APK_SHA256="$(sha256_file "$WORK_DIR/verified.apk")"
+if ! grep -Fxq "android_release_apk_sha256=$CONTRACT_APK_SHA256" "$OUT_DIR/release-verification.txt"; then
+    echo "Contract APK changed after release verification" >&2
+    exit 1
+fi
+mv -f "$WORK_DIR/verified.apk" "$CONTRACT_APK_PATH"
 
 if (
     cd "$REPO_ROOT/ui/flutter/android"
@@ -201,8 +213,8 @@ grep -q "Android Debug certificates are forbidden" "$OUT_DIR/debug-certificate-r
 {
     echo "android_release_contract=passed"
     echo "certificate_sha256=$RELEASE_CERT_SHA256"
-    echo "apk_sha256=$(sha256_file "$APK_PATH")"
-    echo "apk_size_bytes=$(file_size "$APK_PATH")"
+    echo "apk_sha256=$CONTRACT_APK_SHA256"
+    echo "apk_size_bytes=$(file_size "$CONTRACT_APK_PATH")"
     echo "debug_certificate_rejected=true"
     echo "abi=$AAR_ABI"
     echo "artifact=$CONTRACT_APK_PATH"

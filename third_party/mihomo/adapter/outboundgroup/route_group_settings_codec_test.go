@@ -224,7 +224,11 @@ func TestRouteGroupSettingsDigestActualInspectionOracle(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			encoded := routeGroupSettingsJSONOracle(group.base, out, out.Strategy, out.SelectionMode, out.RawSelected, out.DisableUDP, group.algorithm, empty)
+			settingsSelection := out.RawSelected
+			if out.Kind == C.Selector {
+				settingsSelection = group.algorithm.DefaultSelected
+			}
+			encoded := routeGroupSettingsJSONOracle(group.base, out, out.Strategy, out.SelectionMode, settingsSelection, out.DisableUDP, group.algorithm, empty)
 			sum := sha256.Sum256(encoded)
 			if out.SemanticsSHA256 != "sha256:"+hex.EncodeToString(sum[:]) {
 				t.Fatalf("actual %s/%s changed its original JSON digest", out.Strategy, out.SelectionMode)

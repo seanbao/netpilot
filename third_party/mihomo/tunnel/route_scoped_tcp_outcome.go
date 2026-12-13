@@ -6,8 +6,10 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"os"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"time"
 
 	N "github.com/metacubex/mihomo/common/net"
@@ -94,6 +96,7 @@ type RouteScopedTCPTransferWindow struct {
 // lets a trusted queue accept an event once; it is not routing permission.
 type RouteScopedTCPOutcome struct {
 	shortExchangeElapsed time.Duration
+	responseTimeout      time.Duration
 	actor                *routeScopedProxy
 	metadata             *C.Metadata
 	facts                RouteScopedTCPOutcomeFacts
@@ -197,6 +200,17 @@ func (o *RouteScopedTCPOutcome) ResponseStartWaiting() (elapsed time.Duration, s
 		return
 	}
 	return r.finished.Sub(r.started), r.started.UnixMilli(), r.finished.UnixMilli(), true
+}
+
+// TargetTCPResponseTimeout can be read only from the original terminal
+// receipt. The observation adds no deadlines, probes or payload retention.
+func (o *RouteScopedTCPOutcome) TargetTCPResponseTimeout() (time.Duration, bool) {
+	if o == nil || o.responseTimeout <= 0 || o.flow == nil || o.flow.TerminalOutcome() != o ||
+		o.facts.Kind != "transport_closed" || o.facts.CloseFailed || o.facts.DownloadBytes != 0 ||
+		o.facts.UploadBytes == 0 || !o.Current() {
+		return 0, false
+	}
+	return o.responseTimeout, true
 }
 
 func (f *RouteScopedTCPFlow) TrialPermit() RouteScopedTCPTrialPermit {
@@ -643,6 +657,7 @@ type routeScopedTCPConn struct {
 	responseWriteOnce            atomic.Bool
 	responseReadOnce             atomic.Bool
 	responseWrite                atomic.Pointer[routeScopedResponseWrite]
+	responseTimeout              atomic.Int64
 	shortExchange                atomic.Pointer[scopedShortExchange]
 }
 
@@ -651,8 +666,9 @@ type routeScopedTCPConn struct {
 const responseStartPromptLimit = 500 * time.Millisecond
 
 type routeScopedResponseWrite struct {
-	conn     *routeScopedTCPConn
-	finished time.Time
+	conn       *routeScopedTCPConn
+	finished   time.Time
+	helloBytes uint64
 }
 type routeScopedResponseWaiting struct {
 	flow              *RouteScopedTCPFlow
@@ -665,6 +681,29 @@ type routeScopedResponseWaiting struct {
 func (c *routeScopedTCPConn) ownsResponseObservation() bool {
 	return c != nil && c.flow != nil && c.actor != nil && c.flow.actor == c.actor && c.actor.helloReceipt == nil &&
 		c.flow.responseConn.Load() == c && !c.flow.dialStarted.IsZero()
+}
+
+// One-way streams, local cancellation, caller deadlines and peer EOF are
+// inconclusive. Time only the overlap of a blocked first read and the wait
+// after one completely written TLS ClientHello. The transport must have
+// independently reported a kernel timeout, not just a Timeout() boolean.
+func (c *routeScopedTCPConn) captureResponseTimeout(readStarted, finished time.Time, err error) {
+	if !errors.Is(err, syscall.ETIMEDOUT) || errors.Is(err, os.ErrDeadlineExceeded) ||
+		errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) || errors.Is(err, io.EOF) ||
+		c.localReadClosed.Load() || !c.ownsResponseObservation() {
+		return
+	}
+	write := c.responseWrite.Load()
+	if write == nil || write.conn != c || write.helloBytes == 0 || write.helloBytes != c.upload.Load() ||
+		c.download.Load() != 0 || c.ongoingWrites.Load() != 0 {
+		return
+	}
+	if readStarted.Before(write.finished) {
+		readStarted = write.finished
+	}
+	if wait := finished.Sub(readStarted); wait > 0 {
+		c.responseTimeout.Store(int64(wait))
+	}
 }
 
 // No backfill: a first Read which races before an independently published
@@ -871,6 +910,10 @@ func (c *routeScopedTCPConn) observeProgressLocked(terminal bool, closeFailed bo
 	facts.Windows = []RouteScopedTCPTransferWindow{window}
 	o := &RouteScopedTCPOutcome{actor: c.actor, metadata: c.flow.metadata, flow: c.flow, facts: facts}
 	if terminal {
+		if write := c.responseWrite.Load(); write != nil && write.helloBytes == up && down == 0 &&
+			!closeFailed && !c.peerEOF.Load() && c.ongoingWrites.Load() == 0 {
+			o.responseTimeout = time.Duration(c.responseTimeout.Load())
+		}
 		if !closeFailed && c.shortExchange.Load() != nil {
 			o.shortExchangeElapsed = c.captureShortExchangeWaiting(now)
 		}
@@ -937,7 +980,11 @@ func (c *routeScopedTCPConn) Read(b []byte) (int, error) {
 		}
 	}
 	if firstRead {
-		c.captureResponseWaiting(readStarted, time.Now(), n)
+		if n == 0 && err != nil {
+			c.captureResponseTimeout(readStarted, time.Now(), err)
+		} else {
+			c.captureResponseWaiting(readStarted, time.Now(), n)
+		}
 	}
 	if n > 0 {
 		c.observeBulkRead(n, c.download.Add(uint64(n)))
@@ -965,9 +1012,13 @@ func (c *routeScopedTCPConn) Write(b []byte) (int, error) {
 		}
 	}
 	firstWrite := len(b) != 0 && c.ownsResponseObservation() && c.responseWriteOnce.CompareAndSwap(false, true)
+	var helloBytes uint64
 	if firstWrite {
-		if offer := singleStreamClientHello(b); offer != nil {
-			c.shortExchange.Store(&scopedShortExchange{offer: offer})
+		if offer := singleRecordClientHello(b); offer != nil {
+			helloBytes = uint64(len(b))
+			if singleStreamTLSOffer(*offer) {
+				c.shortExchange.Store(&scopedShortExchange{offer: offer})
+			}
 		}
 	}
 	x := c.shortExchange.Load()
@@ -990,7 +1041,7 @@ func (c *routeScopedTCPConn) Write(b []byte) (int, error) {
 	if firstWrite && err == nil && n == len(b) && n > 0 {
 		finished := time.Now()
 		if !finished.Before(c.flow.started) && finished.Sub(c.flow.started) <= responseStartPromptLimit && c.download.Load() == 0 {
-			c.responseWrite.Store(&routeScopedResponseWrite{conn: c, finished: finished})
+			c.responseWrite.Store(&routeScopedResponseWrite{conn: c, finished: finished, helloBytes: helloBytes})
 		}
 	}
 	if n > 0 {

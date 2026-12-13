@@ -2,6 +2,27 @@
 
 > 状态：**blocked / Preview**。此清单未完成前，Debug APK 或技术测试通过不能写成正式 Release。
 
+## GitHub Releases 附件范围
+
+当前只发布 Android Preview。每次手动上传 **一个标准版 ARM64 签名 APK**，其他平台保留源码和构建说明。
+Release 构建使用发布签名，产品仍标为预览版。以下操作不发布文件。
+
+1. 在待发布源码上核对版本。版本名取自 `ui/flutter/pubspec.yaml`，标准包的构建号取自
+   `Makefile` 的 `ANDROID_ARM64_RELEASE_BUILD_NUMBER`。每次发布新构建都要递增并一同提交。
+   Flutter 会为 ARM64 分包再加 2000。核对最终 APK 的版本号高于上一个公开版本，签名一致。
+2. 从仓库外提供签名环境，执行 `make release-apk-arm64`。标准包压缩原生库。
+   取 `ui/flutter/build/app/outputs/flutter-apk/app-arm64-v8a-release.apk`，改名后对最终文件执行
+   `make verify-release-apk ANDROID_RELEASE_APK="/absolute/path/to/candidate.apk"`。
+   验签使用独立保存的证书指纹。核对应用 ID、架构、版本、SHA-256、内置声明和 ELF 对齐。
+3. 在发布说明中写明安装条件、升级注意事项、已验证范围、文件名、大小、文件与签名证书各自的 SHA-256。
+   链接到对应提交的源码、[隐私说明](../PRIVACY.md)和[第三方声明](../THIRD_PARTY_NOTICES.md)。
+   构建含未提交改动时，按[对应源码要求](../SOURCE.md)另提供匹配的源码归档和内容清单链接。
+   未核对源码前保留草稿，不能拿构建时的旧提交代替。
+4. 只选上述一个文件。不要批量上传输出目录、Debug / AndroidTest APK、临时签名包、AAR、
+   桌面安装包、调试归档、日志或测试配置。保留校验和审查记录，发布后重新下载并比对 SHA-256。
+
+下方涉及 Ubuntu 和 Windows 的条目供各平台准备发行时核验。
+
 ## 1. 项目许可证
 
 - [x] 采用 `GPL-3.0-only` 并添加完整项目级 `LICENSE`；
@@ -11,7 +32,7 @@
 
 ## 2. 精确制品清单
 
-- [x] 建立 Preview 制品、仓库源码快照和 CycloneDX 1.6 SBOM 的自动生成入口（`make preview-bundle-arm64`）；
+- [x] 建立 Debug Preview 制品、仓库源码快照和 CycloneDX 1.6 SBOM 的生成入口（`make preview-bundle-arm64`）。签名发布包需要单独核对。
 - [ ] 为冻结 APK/AAB 生成 source、AAR、native library、asset 和 dependency manifest；
 - [ ] 生成机器可读 SBOM；
 - [ ] 对 APK 内每个 native library、JAR、asset 和 license 文本建立来源映射；

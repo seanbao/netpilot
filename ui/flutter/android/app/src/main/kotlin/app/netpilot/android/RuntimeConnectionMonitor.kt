@@ -26,6 +26,16 @@ import java.util.concurrent.atomic.AtomicReference
 internal object AndroidRoutePlanDeadlines : AndroidRuntimeMonitorTelemetryDeadlinePort by
     AndroidRuntimeMonitorTelemetryBoundedDeadlinePort("NetpilotRoutePlanExpiry", capacity = 3)
 
+/** One instance per verified install, even if Core reuses the generation on a new network. */
+internal class RuntimeRoutePresentation(
+    val expectation: AndroidRoutePlanSnapshotExpectation,
+    val network: AndroidRoutingNetworkContext?,
+    val publishedAt: Long,
+    val validUntil: Long,
+) {
+    val outcome = AtomicReference<AndroidRoutePlanOutcomeStatus?>(null)
+}
+
 internal class RuntimeConnectionMonitor(
     private val profileID: String,
     private val sessionRef: AndroidTunnelSessionRef? = null,
@@ -131,7 +141,7 @@ internal class RuntimeConnectionMonitor(
         runtimeSnapshotProvider = runtimeSnapshotProvider,
         resolveLogLevel = { it.policy.logLevel },
     )
-    private val probeGate = RuntimeProbeGate()
+    private val probeGate = RuntimeProbeGate(nowMs = nowMs)
     private val flowNetworkCustody = RuntimeFlowNetworkCustodyRegistry()
     private val connectionProducerID =
         observationOwnerEpoch.takeIf { it.isNotEmpty() }?.removeSuffix(":1")
@@ -146,12 +156,16 @@ internal class RuntimeConnectionMonitor(
     private val probeQueuedCount = AtomicLong(0)
     private val probeRunCount = AtomicLong(0)
     private val snapshotStageCount = AtomicLong(0)
-    private val lastRoutePlanOutcome = AtomicReference<AndroidRoutePlanOutcomeStatus?>(null)
     private val sessionNodeTraffic = AtomicReference<Map<String, AndroidNodeTraffic>?>(null)
     private val routePlanRefreshState = AtomicReference(AndroidRoutePlanRefreshState.Idle)
-    private val reportFailureCount = AtomicLong(0)
-    @Volatile
-    private var lastReportError = ""
+    // Probe, observation and stop callbacks can finish on different threads.
+    // A diagnostic snapshot must pair its count with the same last failure.
+    private data class ReportFailures(val count: Long = 0, val detail: String = "")
+    private val reportFailures = AtomicReference(ReportFailures())
+
+    private fun recordReportFailure(detail: String) {
+        reportFailures.updateAndGet { ReportFailures(it.count + 1, detail) }
+    }
     private val connectionSnapshotLock = Any()
     private val liveInspection = MihomoLiveConnectionInspection(profileID, MAX_TRACKED_CONNECTIONS)
     private val unsettledConnectionSnapshots = linkedMapOf<RuntimeConnectionEventKey, RuntimeConnectionSnapshot>()
@@ -172,7 +186,8 @@ internal class RuntimeConnectionMonitor(
     private val routeSnapshotLock = Any()
     private var pendingRouteSnapshotKey: RoutePlanSnapshotInstallKey? = null
     private var installedRouteSnapshotKey: RoutePlanSnapshotInstallKey? = null
-    private var installedRouteSnapshotExpectation: AndroidRoutePlanSnapshotExpectation? = null
+    @Volatile
+    private var installedPresentation: RuntimeRoutePresentation? = null
     private var disabledRouteSnapshotCleared = false
     // This is a local publication fence, not a new native owner. A committed
     // configuration change revokes the previous snapshot before any new build.
@@ -482,6 +497,7 @@ internal class RuntimeConnectionMonitor(
         preserveRetryBudget: Boolean = false,
         revocationState: AndroidRoutePlanRefreshState = AndroidRoutePlanRefreshState.Idle,
         allowUnavailableSource: Boolean = false,
+        fromObservation: Boolean = false,
     ): Long? {
         val installer = routePlanSnapshotInstaller ?: return null
         var validSource = false
@@ -491,6 +507,13 @@ internal class RuntimeConnectionMonitor(
             if (!active || routeSnapshotRevocationPending) return null
             if (expectedEpoch != null && expectedEpoch != routeSnapshotAuthorityEpoch) return null
             val minimum = routeSnapshotCommittedMinimum
+            // Planning/metrics may finish after a grant has raised the floor and
+            // queued its own publication. Such a candidate cannot describe the
+            // current source. Discard it under the same lock as the floor update
+            // without cancelling the new work. Authoritative reads still revoke.
+            if (fromObservation && snapshot != null && snapshot.profileID == profileID &&
+                minimum != null && minimum != snapshot.stateVersion && minimum.covers(snapshot.stateVersion)
+            ) return null
             validSource = snapshot != null && snapshot.profileID == profileID &&
                 (minimum == null || snapshot.stateVersion.covers(minimum))
             val revisionChanged = validSource && routeSnapshotConfigurationRevision != null &&
@@ -519,7 +542,7 @@ internal class RuntimeConnectionMonitor(
             synchronized(routeSnapshotLock) {
                 pendingRouteSnapshotKey = null
                 installedRouteSnapshotKey = null
-                installedRouteSnapshotExpectation = null
+                installedPresentation = null
             }
             try {
                 installer.clear()
@@ -537,7 +560,6 @@ internal class RuntimeConnectionMonitor(
         // holding lifecycleLock; revocationPending blocks new work during cancellation.
         routePlanExpiry.cancel()
         if (!preserveRetryBudget) routePlanRetry.cancel()
-        lastRoutePlanOutcome.set(null)
         synchronized(lifecycleLock) {
             if (routeSnapshotAuthorityEpoch != epoch) return null
             routeSnapshotRevocationPending = false
@@ -840,8 +862,7 @@ internal class RuntimeConnectionMonitor(
     }
 
     private fun publishConnectionFailure(detail: String, error: Throwable? = null) {
-        reportFailureCount.incrementAndGet()
-        lastReportError = detail
+        recordReportFailure(detail)
         shutdownWorkers()
         flushUnsettledConnectionsOnShutdown()
         if (error == null) {
@@ -857,7 +878,16 @@ internal class RuntimeConnectionMonitor(
             unsettledConnectionSnapshots.values.any(RuntimeConnectionSnapshot::closed)
         }
 
-    override fun writeConnectionSnapshots(snapshots: List<RuntimeConnectionSnapshot>) {
+    override fun currentPresentation(): RuntimeRoutePresentation? =
+        installedPresentation?.takeIf {
+            !stopped && it.network == routePlanNetworkContextProvider() &&
+                nowMs() in it.publishedAt until it.validUntil && it === installedPresentation
+        }
+
+    override fun writeConnectionSnapshots(
+        snapshots: List<RuntimeConnectionSnapshot>,
+        presentation: RuntimeRoutePresentation?,
+    ) {
         if (stopped) {
             return
         }
@@ -874,8 +904,12 @@ internal class RuntimeConnectionMonitor(
         // an immediate drain so learning is not delayed until the next wake.
         scheduleTargetEvidenceDrain()
         eventCount.addAndGet(snapshots.size.toLong())
-        val captured = snapshots.map { flowNetworkCustody.capture(it, nowMs()) }
-        rememberRoutePlanOutcome(captured)
+        val current = presentation?.takeIf { it === currentPresentation() }
+        val captured = snapshots.map {
+            val flow = flowNetworkCustody.capture(it, nowMs())
+            if (flow.stallFallbackRecorded) flow.copy(stallPresentation = current) else flow
+        }
+        if (current != null) rememberRoutePlanOutcome(captured, current)
         rememberConnectionSnapshots(captured)
         // Realtime connection visibility is a runtime invariant, not a logging
         // preference. Core separates this complete lifecycle from policy-gated
@@ -934,10 +968,26 @@ internal class RuntimeConnectionMonitor(
         }
     }
 
-    private fun rememberRoutePlanOutcome(snapshots: List<RuntimeConnectionSnapshot>) {
+    private fun rememberRoutePlanOutcome(
+        snapshots: List<RuntimeConnectionSnapshot>,
+        presentation: RuntimeRoutePresentation,
+    ) {
+        val now = nowMs()
         val newest = snapshots
             .asSequence()
-            .filter { it.routePlanApplied && it.routePlanGeneration > 0L }
+            .filter { it.routePlanApplied && it.routePlanGeneration == presentation.expectation.generation }
+            .filter { snapshot ->
+                val custody = snapshot.flowNetworkCustody
+                when {
+                    custody != null -> custody.network == presentation.network &&
+                        custody.networkContextID == presentation.expectation.networkContextID &&
+                        flowNetworkCustody.live(custody, now)
+                    snapshot.nativePlanCustody != null -> false
+                    // Fixed and temporary directives do not issue learning custody.
+                    // Only present a flow that began under this publication.
+                    else -> snapshot.createdAt > presentation.publishedAt && snapshot.createdAt <= now
+                }
+            }
             .maxWithOrNull(
                 compareBy<RuntimeConnectionSnapshot> { maxOf(it.closedAt, it.createdAt) }
                     .thenBy { it.id },
@@ -955,10 +1005,10 @@ internal class RuntimeConnectionMonitor(
                 .distinct()
                 .size,
             hedged = newest.routePlanHedged,
-            observedUnixMs = maxOf(newest.closedAt, newest.createdAt, nowMs()).coerceAtLeast(1L),
+            observedUnixMs = maxOf(newest.closedAt, newest.createdAt, now).coerceAtLeast(1L),
         )
         while (true) {
-            val current = lastRoutePlanOutcome.get()
+            val current = presentation.outcome.get()
             if (
                 current != null &&
                 (current.observedUnixMs > candidate.observedUnixMs ||
@@ -967,7 +1017,7 @@ internal class RuntimeConnectionMonitor(
             ) {
                 return
             }
-            if (lastRoutePlanOutcome.compareAndSet(current, candidate)) return
+            if (presentation.outcome.compareAndSet(current, candidate)) return
         }
     }
 
@@ -1046,9 +1096,18 @@ internal class RuntimeConnectionMonitor(
         if (!isTelemetryClaimCurrent(claim)) return false
 
         snapshots.forEachIndexed { i, snapshot ->
-            if (observations[i].suspect && (!snapshot.closed || observedAtMs - snapshot.closedAt in 0L..4_000L) &&
-                isTelemetryClaimCurrent(claim)) {
-                runCatching { onStallObserved(snapshot) }
+            if (observations[i].reason != STALL_FALLBACK_RECORDED) return@forEachIndexed
+            val now = nowMs()
+            val custody = snapshot.flowNetworkCustody
+            val presentation = snapshot.stallPresentation ?: return@forEachIndexed
+            if (presentation.network != null && now - snapshot.closedAt in 0L..4_000L && isTelemetryClaimCurrent(claim)) {
+                runCatching {
+                    // Scoped native attempts carry no legacy plan custody. Their
+                    // recorded fallback must still belong to this exact poll and install.
+                    if ((custody == null || flowNetworkCustody.live(custody, now) &&
+                            presentation.network == custody.network) && presentation === currentPresentation()
+                    ) onStallObserved(snapshot)
+                }
             }
         }
         val closedSnapshots = snapshots.filter(RuntimeConnectionSnapshot::closed)
@@ -1087,7 +1146,7 @@ internal class RuntimeConnectionMonitor(
             runtimeData = planned.snapshot
         }
         if (!isTelemetryClaimCurrent(claim)) return false
-        runCatching { scheduleRoutePlanSnapshotInstall(runtimeData, claim) }
+        runCatching { scheduleRoutePlanSnapshotInstall(runtimeData, claim, fromObservation = true) }
             .onFailure { failure ->
                 recordTelemetryFailure(
                     AndroidRuntimeMonitorTelemetryKind.Event,
@@ -1099,7 +1158,7 @@ internal class RuntimeConnectionMonitor(
         val samples = mutableListOf<MetricSample>()
         NetpilotLog.setLevel(defaultPlan.decision.probePolicy.logLevel)
         for (snapshot in closedSnapshots) {
-            val suspect = RuntimeConnectionEventMapper.isSuspect(snapshot)
+            val suspect = RuntimeConnectionEventMapper.isSuspect(snapshot, observedAtMs)
             val planned = requireNotNull(pathPlans[snapshot.host])
             val runtimePlan = planned.decision
             val pathLookup = pathLookups.getOrPut(planned.snapshot.stateVersion) {
@@ -1113,10 +1172,8 @@ internal class RuntimeConnectionMonitor(
                 runtimePlan.networkContext == custody.network && contextID == custody.networkContextID
             val constraintClass = runtimeFlowConstraintClass(snapshot, runtimePlan, nativeCustodyVerified = custody != null)
             val adaptiveEvidence = constraintClass != RuntimeFlowConstraintClass.Fixed
-            var confirmedSuspect = false
             if (suspect && adaptiveEvidence && currentCustody && contextID.isNotBlank()) {
-                confirmedSuspect = probeGate.shouldProbeSuspiciousHost(snapshot, policy, matchKey, contextID)
-                if (confirmedSuspect) {
+                if (probeGate.shouldProbeSuspiciousHost(snapshot, policy, matchKey, contextID)) {
                     reactiveProbeTask(snapshot, runtimePlan)?.let(::probeHostSoon)
                 }
             } else if (adaptiveEvidence && currentCustody && snapshot.closed) {
@@ -1128,7 +1185,8 @@ internal class RuntimeConnectionMonitor(
                     snapshot = snapshot,
                     pathLookup = pathLookup,
                     matchKey = matchKey,
-                    confirmedSuspect = confirmedSuspect,
+                    // The probe threshold admits a diagnostic check, never a failure score.
+                    confirmedSuspect = suspect && currentCustody && snapshot.stallFallbackRecorded,
                     logLevel = policy.logLevel,
                 )
             } else {
@@ -1182,8 +1240,7 @@ internal class RuntimeConnectionMonitor(
                 receipt
             }.getOrElse { error ->
                 if (isTelemetryClaimCurrent(claim)) {
-                    reportFailureCount.incrementAndGet()
-                    lastReportError = error.message ?: error.javaClass.simpleName
+                    recordReportFailure("metric_sample_report_failed: ${error.message ?: error.javaClass.simpleName}")
                     logError("metric sample report failed", error)
                 }
                 return
@@ -1223,7 +1280,7 @@ internal class RuntimeConnectionMonitor(
             return
         }
         if (!isTelemetryClaimCurrent(claim)) return
-        runCatching { scheduleRoutePlanSnapshotInstall(refreshed, claim) }
+        runCatching { scheduleRoutePlanSnapshotInstall(refreshed, claim, fromObservation = true) }
             .onFailure { failure ->
                 logWarning(
                     "RoutePlanSnapshot metric scheduling failed: " +
@@ -1254,7 +1311,7 @@ internal class RuntimeConnectionMonitor(
             if (refreshed == null) {
                 logWarning("RoutePlanSnapshot transfer refresh returned a stale Core generation")
             } else if (isTelemetryClaimCurrent(claim)) {
-                scheduleRoutePlanSnapshotInstall(refreshed, claim)
+                scheduleRoutePlanSnapshotInstall(refreshed, claim, fromObservation = true)
             }
         }.onFailure { failure ->
             logWarning(
@@ -1278,8 +1335,7 @@ internal class RuntimeConnectionMonitor(
                 )
             }.getOrElse { error ->
                 if (isTelemetryClaimCurrent(claim)) {
-                    reportFailureCount.incrementAndGet()
-                    lastReportError = error.message ?: error.javaClass.simpleName
+                    recordReportFailure("connection_observation_report_failed")
                     logError("runtime observation report failed", error)
                 }
                 return null
@@ -1378,8 +1434,7 @@ internal class RuntimeConnectionMonitor(
                         observations,
                     )
                 }.getOrElse { error ->
-                    reportFailureCount.incrementAndGet()
-                    lastReportError = error.message ?: error.javaClass.simpleName
+                    recordReportFailure("shutdown observation report failed")
                     logError("shutdown runtime observation report failed (attempt $attempt)", error)
                     null
                 }
@@ -1547,6 +1602,7 @@ internal class RuntimeConnectionMonitor(
     private fun scheduleRoutePlanSnapshotInstall(
         snapshot: AndroidRuntimeSnapshot,
         currentClaim: AndroidRuntimeMonitorTelemetryClaim? = null,
+        fromObservation: Boolean = false,
     ): Boolean {
         if (!routePlanControlEnabled()) {
             if (!active || currentClaim != null && !isTelemetryClaimCurrent(currentClaim)) {
@@ -1556,7 +1612,7 @@ internal class RuntimeConnectionMonitor(
         }
         val core = routePlanSnapshotCore ?: return false
         val installer = routePlanSnapshotInstaller ?: return false
-        val authorityEpoch = prepareRouteSnapshotAuthority(snapshot) ?: return false
+        val authorityEpoch = prepareRouteSnapshotAuthority(snapshot, fromObservation = fromObservation) ?: return false
         if (!reconcileSelectorOverrides(snapshot)) {
             requestRoutePlanSnapshotRetry(snapshot, routePlanNetworkContextProvider(), authorityEpoch)
             return false
@@ -1577,7 +1633,7 @@ internal class RuntimeConnectionMonitor(
         val priorExpectation = synchronized(lifecycleLock) {
             if (!isRouteSnapshotAuthorityCurrent(snapshot, authorityEpoch)) return false
             synchronized(routeSnapshotLock) {
-                installedRouteSnapshotExpectation.takeIf { installedRouteSnapshotKey == key }
+                installedPresentation?.expectation.takeIf { installedRouteSnapshotKey == key }
             }
         }
         if (priorExpectation != null) {
@@ -1594,7 +1650,7 @@ internal class RuntimeConnectionMonitor(
             synchronized(routeSnapshotLock) {
                 if (installedRouteSnapshotKey == key) {
                     installedRouteSnapshotKey = null
-                    installedRouteSnapshotExpectation = null
+                    installedPresentation = null
                 }
             }
         }
@@ -1816,10 +1872,12 @@ internal class RuntimeConnectionMonitor(
                     isTelemetryClaimCurrent(claim) && isRouteSnapshotAuthorityCurrent(snapshot, authorityEpoch)
                 }
             } catch (error: AndroidDefinitiveHostInternalCoreException) {
-                // OP133 cannot replace the catalog while an original native receipt awaits ACK.
+                // OP133 cannot replace the catalog while an original native receipt awaits ACK
+                // or another scoped control operation holds the publication lock.
                 // The existing bounded install retry rereads the owner, state and network.
                 if (error.origin == ErrorOrigin.ERROR_ORIGIN_CORE) {
                     val field = error.violations.singleOrNull()?.field
+                    if (error.scopedControlBusy) return false
                     if (error.code == ErrorCode.ERROR_CODE_UNAVAILABLE && error.retryable &&
                         field == "build_route_plan_snapshot.scoped_observations") return false
                     if (error.code == ErrorCode.ERROR_CODE_CONFLICT && field == "build_route_plan_snapshot.context.expected_state_version") {
@@ -1858,7 +1916,9 @@ internal class RuntimeConnectionMonitor(
                 synchronized(routeSnapshotLock) {
                     if (pendingRouteSnapshotKey == key) {
                         installedRouteSnapshotKey = RoutePlanSnapshotInstallKey.from(fresh, plannedNetwork, authorityEpoch)
-                        installedRouteSnapshotExpectation = built.expectation
+                        installedPresentation = RuntimeRoutePresentation(
+                            built.expectation, plannedNetwork, nowMs(), installedStatus.validUntilUnixMS,
+                        )
                         pendingRouteSnapshotKey = null
                         installed = true
                     }
@@ -1948,10 +2008,9 @@ internal class RuntimeConnectionMonitor(
             }
             pendingRouteSnapshotKey = null
             installedRouteSnapshotKey = null
-            installedRouteSnapshotExpectation = null
+            installedPresentation = null
             disabledRouteSnapshotCleared = true
         }
-        lastRoutePlanOutcome.set(null)
         routePlanRefreshState.set(AndroidRoutePlanRefreshState.Idle)
         return true
     }
@@ -2224,8 +2283,7 @@ internal class RuntimeConnectionMonitor(
         detail: String,
     ) {
         val normalized = detail.ifBlank { "runtime telemetry action failed" }
-        reportFailureCount.incrementAndGet()
-        lastReportError = "${kind.wireValue}: $normalized"
+        recordReportFailure("${kind.wireValue}: $normalized")
         logWarning(
             "runtime telemetry ${kind.wireValue} degraded without stopping the VPN data plane: " +
                 normalized,
@@ -2253,11 +2311,14 @@ internal class RuntimeConnectionMonitor(
         } else null
         val scoped=sourceBefore?.let { runCatching { scopedEnhancementStatus?.read() }.getOrNull() }
         val routePlan = if (includeSources) runCatching { routePlanSnapshotInstaller?.status() }.getOrNull() else null
-        val outcome = lastRoutePlanOutcome.get().takeIf { value ->
-            routePlan?.installed == true && value?.generation == routePlan.generation
-        }
+        val presentation = installedPresentation
         val sourceAfter=sourceBefore?.let { runCatching { routeCatalogOwner?.read() }.getOrNull() }
         val sourceCurrent=sourceBefore!=null && sourceBefore==sourceAfter && active && networkBefore!=null && networkBefore==routePlanNetworkContextProvider()
+        val outcome = presentation?.outcome?.get()?.takeIf {
+            presentation.network == networkBefore && routePlan?.matches(presentation.expectation) == true &&
+                routePlan.ownerEpoch == connectionOwnerEpoch && presentation === currentPresentation()
+        }
+        val failures = reportFailures.get()
         return AndroidRuntimeMonitorSnapshot(
             connectionState = connectionState.toSnapshotState(),
             eventCount = eventCount.get(),
@@ -2270,8 +2331,8 @@ internal class RuntimeConnectionMonitor(
             probeQueued = probeQueuedCount.get(),
             probeRun = probeRunCount.get(),
             snapshotStages = snapshotStageCount.get(),
-            reportFailures = reportFailureCount.get(),
-            lastError = lastReportError,
+            reportFailures = failures.count,
+            lastError = failures.detail,
             pendingEventBatches = eventBuffer.pendingCount(),
             droppedEventBatches = eventBuffer.droppedCount(),
             adaptiveRoutePlan = routePlan,

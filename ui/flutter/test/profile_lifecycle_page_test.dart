@@ -41,6 +41,7 @@ import 'package:netpilot/home/home_controller.dart';
 import 'package:netpilot/home/home_page_presenter.dart';
 import 'package:netpilot/home/home_dialogs.dart';
 import 'package:netpilot/home/home_shell.dart';
+import 'package:netpilot/home/simple_home_page.dart';
 import 'package:netpilot/app_route.dart';
 import 'package:netpilot/app_scope/app_vpn_scope_page.dart';
 import 'package:netpilot/bridge/mock_control_v1_client.dart';
@@ -318,6 +319,48 @@ void main() {
     }
   }
 
+  testWidgets(
+      'scanning a new source keeps a typed name and disarms the old address',
+      (tester) async {
+    _mockClipboard(() async => null);
+    final h = _Harness();
+    final pending = Completer<AndroidSubscriptionHandoff?>();
+    await h.mount(tester,
+        creationSource: ProfileCreationSource.subscription,
+        scanSubscriptionQr: (_) => pending.future);
+    final url = find.byKey(const Key('subscription-import-url'));
+    final name = find.byKey(const Key('subscription-import-name'));
+    final scan = find.byKey(const Key('subscription-import-scan-qr'));
+    final download = find.byKey(const Key('subscription-import-download'));
+    final trusted = find.byKey(const Key('subscription-trusted-lan'));
+    await tester.enterText(url, 'https://original.example/config');
+    await tester.enterText(name, 'Work');
+    await h.reveal(tester, trusted);
+    await tester.tap(trusted);
+    await _frame(tester);
+    expect(tester.widget<CheckboxListTile>(trusted).value, isTrue);
+    await h.reveal(tester, scan);
+    await tester.tap(scan);
+    await _frame(tester);
+    expect(tester.widget<FilledButton>(download).onPressed, isNull);
+    pending.complete(const AndroidSubscriptionHandoff(
+        url: 'https://new.example/config', name: 'Suggested'));
+    await _frame(tester);
+    expect(tester.widget<TextField>(name).controller!.text, 'Work');
+    expect(tester.widget<TextField>(url).controller!.text,
+        'https://new.example/config');
+    expect(tester.widget<CheckboxListTile>(trusted).value, isFalse);
+    final clear = find.byTooltip('Clear subscription URL');
+    await h.reveal(tester, clear);
+    await tester.tap(clear);
+    await _frame(tester);
+    expect(tester.widget<TextField>(url).controller!.text, isEmpty);
+    expect(tester.widget<TextField>(name).controller!.text, 'Work');
+    expect(tester.widget<FilledButton>(download).onPressed, isNull);
+    expect(h.client.downloads, isEmpty);
+    expect(h.client.applies, isEmpty);
+  });
+
   for (final language in AppLanguage.values) {
     testWidgets('QR scan only prefills the subscription at 1.3x $language',
         (tester) async {
@@ -375,14 +418,18 @@ void main() {
   for (final language in AppLanguage.values) {
     for (final scale in [1.2, 1.3]) {
       testWidgets(
-          'clipboard suggestion stays private and tappable at $scale $language',
+          'clipboard stays private until Paste is tapped at $scale $language',
           (tester) async {
         tester.view.devicePixelRatio = 1;
         tester.view.physicalSize = const Size(320, 640);
         addTearDown(tester.view.resetDevicePixelRatio);
         addTearDown(tester.view.resetPhysicalSize);
         const copied = 'https://example.com/private-feed?token=private-token';
-        _mockClipboard(() async => {'text': copied});
+        var reads = 0;
+        _mockClipboard(() async {
+          reads++;
+          return {'text': copied};
+        });
         final h = _Harness(language: language);
         await h.mount(tester,
             creationSource: ProfileCreationSource.subscription, scale: scale);
@@ -390,14 +437,13 @@ void main() {
         final chip = find.byKey(const Key('subscription-import-clipboard'));
         final url = find.byKey(const Key('subscription-import-url'));
         expect(tester.widget<TextField>(url).controller!.text, isEmpty);
-        expect(find.descendant(of: chip, matching: find.text('example.com')),
-            findsOneWidget);
+        expect(reads, 0);
+        expect(find.textContaining('example.com'), findsNothing);
         expect(
             find.descendant(
                 of: chip,
-                matching: find.text(language == AppLanguage.zh
-                    ? '使用复制的订阅链接'
-                    : 'Use copied link')),
+                matching: find
+                    .text(language == AppLanguage.zh ? '粘贴链接' : 'Paste link')),
             findsOneWidget);
         expect(find.textContaining('private-token'), findsNothing);
         expect(find.textContaining('private-feed'), findsNothing);
@@ -406,6 +452,7 @@ void main() {
 
         await tester.tap(chip);
         await _frame(tester);
+        expect(reads, 1);
         expect(tester.widget<TextField>(url).controller!.text, copied);
         expect(chip, findsNothing);
         expect(h.client.downloads, isEmpty);
@@ -435,8 +482,7 @@ void main() {
       final chip = find.byKey(const Key('subscription-import-clipboard'));
       final urlField = find.byKey(const Key('subscription-import-url'));
       final nameField = find.byKey(const Key('subscription-import-name'));
-      expect(find.descendant(of: chip, matching: find.text('feed.example')),
-          findsOneWidget);
+      expect(find.textContaining('feed.example'), findsNothing);
       expect(find.textContaining('token='), findsNothing);
       expect(find.text('Work profile'), findsNothing);
       expect(tester.widget<TextField>(urlField).controller!.text, isEmpty);
@@ -572,6 +618,52 @@ void main() {
     expect(h.client.applies, isEmpty);
   });
 
+  testWidgets('Paste uses the latest link after leaving the import form',
+      (tester) async {
+    var copied = 'https://example.com/old';
+    var reads = 0;
+    _mockClipboard(() async {
+      reads++;
+      return {'text': copied};
+    });
+    final h = _Harness();
+    await h.mount(tester, creationSource: ProfileCreationSource.subscription);
+    final paste = find.byKey(const Key('subscription-import-clipboard'));
+    final field = find.byKey(const Key('subscription-import-url'));
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    copied = 'https://example.com/new';
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await _frame(tester);
+    expect(reads, 0);
+    await tester.tap(paste);
+    await _frame(tester);
+    expect(reads, 1);
+    expect(tester.widget<TextField>(field).controller!.text, copied);
+    expect(h.client.downloads, isEmpty);
+    expect(h.client.previews, isEmpty);
+    expect(h.client.applies, isEmpty);
+  });
+
+  testWidgets('empty clipboard stays retryable without requesting a download',
+      (tester) async {
+    String? copied;
+    _mockClipboard(() async => copied == null ? null : {'text': copied});
+    final h = _Harness();
+    await h.mount(tester, creationSource: ProfileCreationSource.subscription);
+    final paste = find.byKey(const Key('subscription-import-clipboard'));
+    final field = find.byKey(const Key('subscription-import-url'));
+    await tester.tap(paste);
+    await _frame(tester);
+    expect(find.text('No text on the clipboard.'), findsOneWidget);
+    expect(tester.widget<TextField>(field).controller!.text, isEmpty);
+    copied = 'https://feed.example/config';
+    await tester.tap(paste);
+    await _frame(tester);
+    expect(find.text('No text on the clipboard.'), findsNothing);
+    expect(tester.widget<TextField>(field).controller!.text, copied);
+    expect(h.client.downloads, isEmpty);
+  });
+
   for (final (label, copied) in [
     ('plain text', 'a note from the clipboard'),
     ('an HTTP subscription', 'http://example.com/profile.yaml'),
@@ -586,8 +678,13 @@ void main() {
       _mockClipboard(() async => {'text': copied});
       final h = _Harness();
       await h.mount(tester, creationSource: ProfileCreationSource.subscription);
+      await tester.tap(find.byKey(const Key('subscription-import-clipboard')));
+      await _frame(tester);
       expect(
-          find.byKey(const Key('subscription-import-clipboard')), findsNothing);
+          find.text('Copy one valid HTTPS subscription link.'), findsOneWidget);
+      final field = find.byKey(const Key('subscription-import-url'));
+      expect(tester.widget<TextField>(field).controller!.text, isEmpty);
+      expect(find.textContaining(copied), findsNothing);
       expect(h.client.downloads, isEmpty);
     });
   }
@@ -597,8 +694,10 @@ void main() {
     _mockClipboard(() async => throw PlatformException(code: 'denied'));
     final h = _Harness();
     await h.mount(tester, creationSource: ProfileCreationSource.subscription);
-    expect(
-        find.byKey(const Key('subscription-import-clipboard')), findsNothing);
+    await tester.tap(find.byKey(const Key('subscription-import-clipboard')));
+    await _frame(tester);
+    expect(find.text('Could not read the clipboard. Enter the link manually.'),
+        findsOneWidget);
     final field = find.byKey(const Key('subscription-import-url'));
     expect(
         tester
@@ -607,6 +706,11 @@ void main() {
             .focusNode
             .hasFocus,
         isTrue);
+    await tester.enterText(field, 'https://manual.example');
+    await _frame(tester);
+    expect(find.text('Could not read the clipboard. Enter the link manually.'),
+        findsNothing);
+    expect(h.client.downloads, isEmpty);
     expect(tester.takeException(), isNull);
   });
 
@@ -617,14 +721,84 @@ void main() {
     final h = _Harness();
     await h.mount(tester, creationSource: ProfileCreationSource.subscription);
     final field = find.byKey(const Key('subscription-import-url'));
+    await tester.tap(find.byKey(const Key('subscription-import-clipboard')));
+    await tester.pump();
     await tester.enterText(field, 'https://typed.example');
     await tester.enterText(field, '');
     reply.complete({'text': 'https://copied.example'});
     await _frame(tester);
     expect(
-        find.byKey(const Key('subscription-import-clipboard')), findsNothing);
+        find.byKey(const Key('subscription-import-clipboard')), findsOneWidget);
     expect(tester.widget<TextField>(field).controller!.text, isEmpty);
     expect(h.client.downloads, isEmpty);
+  });
+
+  for (final timeout in [false, true]) {
+    testWidgets(
+        'a newer paste wins over an old read after ${timeout ? 'timeout' : 'leaving the app'}',
+        (tester) async {
+      var reads = 0;
+      final pending = Completer<Object?>();
+      _mockClipboard(() async =>
+          ++reads == 1 ? pending.future : {'text': 'https://new.example'});
+      final h = _Harness();
+      await h.mount(tester, creationSource: ProfileCreationSource.subscription);
+      final paste = find.byKey(const Key('subscription-import-clipboard'));
+      final field = find.byKey(const Key('subscription-import-url'));
+      await tester.tap(paste);
+      await tester.pump();
+      if (timeout) {
+        await tester.pump(const Duration(seconds: 6));
+      } else {
+        tester.binding
+            .handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+        tester.binding
+            .handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      }
+      await _frame(tester);
+      expect(reads, 1);
+      await tester.tap(paste);
+      await _frame(tester);
+      pending.complete({'text': 'https://stale.example'});
+      await _frame(tester);
+      expect(reads, 2);
+      expect(tester.widget<TextField>(field).controller!.text,
+          'https://new.example');
+      expect(h.client.downloads, isEmpty);
+      expect(tester.takeException(), isNull);
+    });
+  }
+
+  testWidgets('duplicate Paste starts one read and a newer QR scan wins',
+      (tester) async {
+    final pending = Completer<Object?>();
+    var reads = 0;
+    _mockClipboard(() {
+      reads++;
+      return pending.future;
+    });
+    final h = _Harness();
+    await h.mount(tester,
+        creationSource: ProfileCreationSource.subscription,
+        scanSubscriptionQr: (_) async => const AndroidSubscriptionHandoff(
+            url: 'https://scan.example/config', name: 'Scanner'));
+    final paste = find.byKey(const Key('subscription-import-clipboard'));
+    final field = find.byKey(const Key('subscription-import-url'));
+    final name = find.byKey(const Key('subscription-import-name'));
+    await tester.tap(paste);
+    await tester.tap(paste);
+    await tester.pump();
+    expect(reads, 1);
+    await tester.tap(find.byKey(const Key('subscription-import-scan-qr')));
+    await _frame(tester);
+    pending.complete({'text': 'https://stale.example'});
+    await _frame(tester);
+    expect(tester.widget<TextField>(field).controller!.text,
+        'https://scan.example/config');
+    expect(tester.widget<TextField>(name).controller!.text, 'Scanner');
+    expect(h.client.downloads, isEmpty);
+    expect(h.client.previews, isEmpty);
+    expect(h.client.applies, isEmpty);
   });
 
   testWidgets(
@@ -1216,6 +1390,61 @@ void main() {
   });
 
   for (final language in AppLanguage.values) {
+    testWidgets('first use keeps all sources in reach across folds $language',
+        (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(393, 873);
+      tester.view.padding = const FakeViewPadding(top: 26, bottom: 18);
+      addTearDown(tester.view.reset);
+      MockBridge.reset();
+      final client = _Client();
+      final bridge = _LaunchBridge(client: _MaintenanceHost(client));
+      await bridge.updateUiLanguage(language.code);
+      if (Platform.environment['NETPILOT_SUBSCRIPTION_REVIEW_DIR'] != null) {
+        await precacheReliefBackground(tester);
+      }
+      await tester.pumpWidget(RepaintBoundary(
+        key: const Key('subscription-journey'),
+        child: NetPilotApp(bridge: bridge),
+      ));
+      await tester.pumpAndSettle();
+      final title = find.text(AppStrings(language).profileSourceRequiredTitle);
+      final file = find
+          .bySemanticsIdentifier(simpleHomePickProfileFileSemanticsIdentifier);
+      final subscription = find
+          .bySemanticsIdentifier('netpilot.home.profile.import_subscription');
+      final backup =
+          find.bySemanticsIdentifier('netpilot.home.profile.restore_backup');
+      for (final (name, size) in const [
+        ('slab', Size(393, 873)),
+        ('book', Size(780, 840)),
+        ('wide', Size(1140, 760)),
+        ('outer', Size(360, 780)),
+      ]) {
+        tester.view.physicalSize = size;
+        await tester.pumpAndSettle();
+        for (final source in [file, subscription, backup]) {
+          expect(source.hitTestable(), findsOneWidget, reason: name);
+          expect(tester.getSize(source).height, greaterThanOrEqualTo(48));
+        }
+        final heading = tester.getRect(title);
+        final first = tester.getRect(file);
+        if (size.width >= 600) {
+          expect(heading.right, lessThan(first.left));
+        } else {
+          expect(heading.bottom, lessThan(first.top));
+        }
+        expect(
+            tester.getRect(backup).bottom, lessThanOrEqualTo(size.height - 18));
+        expect(tester.takeException(), isNull, reason: name);
+        await _captureSubscription(
+            tester, '${language.name}-first-use-shell-$name');
+      }
+      expect(client.downloads, isEmpty);
+      expect(client.applies, isEmpty);
+      expect((await bridge.listProfiles()).profiles, isEmpty);
+    });
+
     testWidgets(
         'first use reaches subscription import and returns with the saved profile $language',
         (tester) async {
@@ -1237,6 +1466,9 @@ void main() {
             handle: saved.handle,
             stateVersion: saved.stateVersion);
       };
+      if (Platform.environment['NETPILOT_SUBSCRIPTION_REVIEW_DIR'] != null) {
+        await precacheReliefBackground(tester);
+      }
       await tester.pumpWidget(TestControllerOwner(
           controller: controller,
           child: AppStringsScope(
@@ -1347,6 +1579,52 @@ void main() {
       expect(h.released, [_lease]);
       expect(h.saved, isEmpty);
       expect(h.client.subscriptions, isEmpty);
+    });
+  }
+  for (final source in ProfileCreationSource.values) {
+    testWidgets('profile import stays usable through folding: ${source.name}',
+        (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(814, 890);
+      addTearDown(tester.view.reset);
+      final h = _Harness(language: AppLanguage.zh);
+      await h.mount(tester,
+          creationSource: source, scanSubscriptionQr: (_) async => null);
+      final subscription = source == ProfileCreationSource.subscription;
+      final title = find.text(subscription ? 'HTTPS 订阅' : 'NetPilot 备份');
+      final submit = find.byKey(Key(subscription
+          ? 'subscription-import-download'
+          : 'backup-import-pick'));
+      final url = find.byKey(const Key('subscription-import-url'));
+      const input = 'https://feed.example/travel';
+      expect(
+          tester.getRect(title).right, lessThan(tester.getRect(submit).left));
+      expect(tester.getSize(submit).width, lessThan(480));
+      expect(tester.getSize(submit).height, greaterThanOrEqualTo(48));
+      await _captureSubscription(tester, '${source.name}-book');
+      if (subscription) await tester.enterText(url, input);
+      tester.view.physicalSize = const Size(1140, 760);
+      await _frame(tester);
+      expect(
+          tester.getRect(title).right, lessThan(tester.getRect(submit).left));
+      expect(tester.getSize(submit).width, lessThan(540));
+      await _captureSubscription(tester, '${source.name}-wide');
+      tester.view.physicalSize = const Size(360, 640);
+      await _frame(tester);
+      expect(
+          tester.getRect(title).bottom, lessThan(tester.getRect(submit).top));
+      if (subscription) {
+        expect(tester.widget<TextField>(url).controller!.text, input);
+        final scan = find.byKey(const Key('subscription-import-scan-qr'));
+        expect(tester.getSize(scan).height, greaterThanOrEqualTo(48));
+      }
+      await _captureSubscription(tester, '${source.name}-phone');
+      await h.reveal(tester, submit);
+      expect(submit.hitTestable(), findsOneWidget);
+      expect(tester.getSize(submit).height, greaterThanOrEqualTo(48));
+      expect(h.client.downloads, isEmpty);
+      expect(h.pickCalls, 0);
+      expect(tester.takeException(), isNull);
     });
   }
   for (final submitField in [true, false]) {
@@ -1565,6 +1843,47 @@ void main() {
     expect(h.client.subscriptions, isEmpty);
   });
 
+  for (final size in const [Size(360, 620), Size(854, 418)]) {
+    testWidgets('Failed import is visible and follows the edited address $size',
+        (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = size;
+      addTearDown(tester.view.reset);
+      final h = _Harness(language: AppLanguage.zh);
+      await h.mount(tester,
+          creationSource: ProfileCreationSource.subscription,
+          scanSubscriptionQr: (_) async => null);
+      final url = find.byKey(const Key('subscription-import-url'));
+      final download = find.byKey(const Key('subscription-import-download'));
+      await tester.enterText(url, 'https://provider.example/feed');
+      final pending = Completer<ProfileContentLeaseView>();
+      h.client.subscriptionContent = pending.future;
+      await h.reveal(tester, download);
+      await tester.tap(download);
+      await _frame(tester);
+      pending.completeError(NetPilotControlV1Exception('private response',
+          subscriptionHttpFailure:
+              SubscriptionHttpFailure.fromMetadata('HTTP_AUTH')));
+      await tester.pumpAndSettle();
+      final failure = find.textContaining('订阅链接鉴权失败');
+      await _captureSubscription(tester, 'auth-error-${size.width.toInt()}');
+      final area =
+          tester.getRect(find.byKey(const Key('profile-maintenance-scroll')));
+      expect(tester.getRect(failure).top, greaterThanOrEqualTo(area.top));
+      expect(tester.getRect(failure).bottom, lessThanOrEqualTo(area.bottom));
+      expect(tester.getRect(download).bottom, lessThanOrEqualTo(area.bottom));
+      expect(find.textContaining('private response'), findsNothing);
+      expect(tester.widget<TextField>(url).controller!.text,
+          'https://provider.example/feed');
+      await h.reveal(tester, url);
+      await tester.enterText(url, 'https://provider.example/new');
+      await _frame(tester);
+      expect(failure, findsNothing);
+      expect(h.client.downloads, hasLength(1));
+      expect(h.saved, isEmpty);
+    });
+  }
+
   for (final language in AppLanguage.values) {
     testWidgets('HTTP subscription failures are actionable in ${language.name}',
         (tester) async {
@@ -1749,6 +2068,38 @@ void main() {
     expect(client.applies, hasLength(1));
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets(
+      'editing a subscription never truncates the token and cancelling keeps its quota',
+      (t) async {
+    final h = _Harness();
+    h.client.quota =
+        (remaining: 10, total: 20, expires: null, captured: DateTime.now());
+    await h.mount(t);
+    final edit = find.text('Edit URL');
+    await h.reveal(t, edit);
+    await t.tap(edit);
+    await _frame(t);
+    final field = find.byType(TextField);
+    final address = 'https://example.com/feed?token=${'x' * 4100}';
+    await t.enterText(field, address);
+    expect(t.widget<TextField>(field).controller!.text, address);
+    await t.tap(find.text('Save URL'));
+    await _frame(t);
+    expect(find.textContaining('4096 bytes'), findsOneWidget);
+    expect(h.client.subscriptions, isEmpty);
+    final clear = find.byTooltip('Clear subscription URL');
+    await t.ensureVisible(clear);
+    await t.tap(clear);
+    await _frame(t);
+    expect(find.text('Remove subscription'), findsOneWidget);
+    expect(h.client.subscriptions, isEmpty);
+    await t.tap(find.text('Cancel'));
+    await _frame(t);
+    expect(h.client.subscriptions, isEmpty);
+    expect(h.client.quotaClears, 0);
+    expect(find.byKey(const Key('subscription-session-quota')), findsOneWidget);
   });
 
   testWidgets(
@@ -2233,16 +2584,20 @@ void main() {
       await h.reveal(tester, check);
       await tester.tap(check);
       await _frame(tester);
+      for (final row in ['nodes', 'groups', 'rules']) {
+        final metric = find.byKey(ValueKey('profile-review-$row'));
+        expect(find.descendant(of: metric, matching: find.text('1')),
+            findsOneWidget);
+        final detail = row == 'rules'
+            ? (language == AppLanguage.zh ? '1 个位置变化' : '1 position changed')
+            : (language == AppLanguage.zh ? '修改 1' : '1 modified');
+        expect(
+            find.descendant(of: metric, matching: find.textContaining(detail)),
+            findsOneWidget);
+      }
       expect(
-          find.textContaining(language == AppLanguage.zh
-              ? '节点: 1 → 1 · 新增 0, 移除 0, 修改 1'
-              : 'Nodes: 1 → 1 · added 0, removed 0, modified 1'),
-          findsOneWidget);
-      expect(
-          find.textContaining(language == AppLanguage.zh
-              ? '代理组: 1 → 1'
-              : 'Proxy groups: 1 → 1'),
-          findsOneWidget);
+          find.textContaining(language == AppLanguage.zh ? '新增 0' : '0 added'),
+          findsNothing);
       final details = find.byKey(const Key('profile-update-metadata-details'));
       await _captureSubscription(tester, '${language.name}-update-summary');
       await tester.ensureVisible(details);
@@ -2286,7 +2641,18 @@ void main() {
       final review = find.descendant(
           of: find.byType(AlertDialog), matching: find.byType(Text));
       final text = tester.widgetList<Text>(review).map((v) => v.data).join(' ');
-      expect(text, contains(language == AppLanguage.zh ? '节点: 0' : 'Nodes: 0'));
+      final nodes = find.byKey(const ValueKey('profile-review-nodes'));
+      expect(
+          find.descendant(of: nodes, matching: find.text('0')), findsOneWidget);
+      expect(
+          find.descendant(
+              of: nodes,
+              matching: find.text(language == AppLanguage.zh ? '节点' : 'Nodes')),
+          findsOneWidget);
+      expect(
+          text,
+          isNot(contains(
+              language == AppLanguage.zh ? '无法对比' : 'Couldn’t compare')));
       expect(
           text, isNot(contains(language == AppLanguage.zh ? '移除' : 'removed')));
       expect(text, isNot(contains('1 → 0')));
@@ -2777,7 +3143,42 @@ void main() {
       expect(tester.takeException(), isNull);
     });
 
+    for (final error in const [
+      ProfileFilePickerTimedOut(),
+      ProfileFilePickerExpired()
+    ]) {
+      testWidgets(
+          'backup selection ${error.runtimeType} prompts a new pick ${language.name}',
+          (tester) async {
+        final h = _Harness(language: language)..pickError = error;
+        await h.mount(tester);
+        await h.openTask(tester, 'backups');
+        final restore =
+            find.text(language == AppLanguage.en ? 'Restore backup' : '从备份恢复');
+        await tester.ensureVisible(restore);
+        await _frame(tester);
+        await tester.tap(restore);
+        await _frame(tester);
+        final t = AppStrings(language);
+        expect(
+            find.text(error is ProfileFilePickerTimedOut
+                ? t.profileFilePickerTimedOut
+                : t.profileFilePickerExpired),
+            findsOneWidget);
+        expect(h.pickCalls, 1);
+        expect(h.client.previews, isEmpty);
+        expect(h.client.applies, isEmpty);
+        expect(h.saved, isEmpty);
+        expect(h.released, isEmpty);
+      });
+    }
     for (final failure in [
+      (
+        'ACTIVITY_REF_EXPIRED',
+        common.ErrorCode.ERROR_CODE_FAILED_PRECONDITION,
+        '本次文件选择已过期',
+        'This file selection expired'
+      ),
       (
         'PROFILE_FILE_TOO_LARGE',
         common.ErrorCode.ERROR_CODE_FAILED_PRECONDITION,
@@ -2952,6 +3353,17 @@ void main() {
     });
   }
 
+  void expectSetting(String id, AppLanguage language, {required bool changed}) {
+    final label = changed
+        ? (language == AppLanguage.zh ? '有变化' : 'Changed')
+        : (language == AppLanguage.zh ? '未变化' : 'Unchanged');
+    expect(
+        find.descendant(
+            of: find.byKey(ValueKey('profile-setting-$id')),
+            matching: find.text(label)),
+        findsOneWidget);
+  }
+
   for (final language in AppLanguage.values) {
     testWidgets(
       'history review shows same-YAML policy change before cancel $language',
@@ -2981,11 +3393,12 @@ void main() {
         await h.reveal(tester, restore);
         await tester.tap(restore);
         await _frame(tester);
+        expectSetting('policy', language, changed: true);
         expect(
           find.textContaining(
             language == AppLanguage.zh
-                ? '策略: 低延迟 → 智能均衡（设置已变化）'
-                : 'Policy: Low latency → Smart balance (settings changed)',
+                ? '策略 · 低延迟 → 智能均衡'
+                : 'Policy · Low latency → Smart balance',
           ),
           findsOneWidget,
         );
@@ -3056,19 +3469,22 @@ void main() {
           ),
         );
         await _frame(tester);
+        await _captureSubscription(tester, '${language.name}-restore-review');
+        expectSetting('policy', language, changed: false);
+        expectSetting('rules', language, changed: true);
+        expectSetting('apps', language, changed: true);
+        expect(find.textContaining('1 → 1'), findsNothing);
         expect(
           find.textContaining(
-            language == AppLanguage.zh
-                ? '附加规则: 1 → 1 条（设置已变化）'
-                : 'Extra rules: 1 → 1 (settings changed)',
+            language == AppLanguage.zh ? '附加规则 · 1 条' : 'Extra rules · 1',
           ),
           findsOneWidget,
         );
         expect(
           find.textContaining(
             language == AppLanguage.zh
-                ? '应用范围: 绕过选中的 1 个应用 → 绕过选中的 1 个应用（设置已变化）'
-                : 'Application scope: Bypass 1 selected application → Bypass 1 selected application (settings changed)',
+                ? '应用范围 · 绕过选中的 1 个应用'
+                : 'Apps · Bypass 1 selected application',
           ),
           findsOneWidget,
         );
@@ -3089,6 +3505,21 @@ void main() {
           findsNothing,
         );
         expect(find.textContaining('private-route-name'), findsNothing);
+        tester.view.devicePixelRatio = 1;
+        tester.view.physicalSize = const Size(320, 568);
+        addTearDown(tester.view.reset);
+        await tester.pumpAndSettle();
+        final apps = find.byKey(const ValueKey('profile-setting-apps'));
+        await tester.ensureVisible(apps);
+        await tester.pumpAndSettle();
+        final changed = find.descendant(
+            of: apps,
+            matching:
+                find.text(language == AppLanguage.zh ? '有变化' : 'Changed'));
+        expect(changed.hitTestable(), findsOneWidget);
+        await _captureSubscription(
+            tester, '${language.name}-restore-review-phone');
+        expect(tester.takeException(), isNull);
         await tester.tap(
           find.text(language == AppLanguage.zh ? '取消' : 'Cancel'),
         );
@@ -3114,25 +3545,24 @@ void main() {
         await h.reveal(tester, restore);
         await tester.tap(restore);
         await _frame(tester);
+        for (final id in ['rules', 'apps', 'policy']) {
+          expectSetting(id, language, changed: false);
+        }
         expect(
           find.textContaining(
-            language == AppLanguage.zh
-                ? '策略: 智能均衡 → 智能均衡（未变化）'
-                : 'Policy: Smart balance → Smart balance (unchanged)',
+            language == AppLanguage.zh ? '策略 · 智能均衡' : 'Policy · Smart balance',
           ),
           findsOneWidget,
         );
         expect(
           find.textContaining(
-            language == AppLanguage.zh
-                ? '附加规则: 0 → 0 条（未变化）'
-                : 'Extra rules: 0 → 0 (unchanged)',
+            language == AppLanguage.zh ? '附加规则 · 0 条' : 'Extra rules · 0',
           ),
           findsOneWidget,
         );
         expect(
           find.textContaining(
-            language == AppLanguage.zh ? '（设置已变化）' : '(settings changed)',
+            language == AppLanguage.zh ? '有变化' : 'Changed',
           ),
           findsNothing,
         );
@@ -3167,9 +3597,10 @@ void main() {
     await h.reveal(tester, restore);
     await tester.tap(restore);
     await _frame(tester);
+    expectSetting('policy', AppLanguage.en, changed: true);
     expect(
       find.textContaining(
-        'Policy: Custom policy → Custom policy (settings changed)',
+        'Policy · Custom policy',
       ),
       findsOneWidget,
     );
@@ -3215,8 +3646,9 @@ void main() {
     await h.reveal(tester, restore);
     await tester.tap(restore);
     await _frame(tester);
+    expectSetting('policy', AppLanguage.en, changed: false);
     expect(
-      find.textContaining('Policy: Custom policy → Custom policy (unchanged)'),
+      find.textContaining('Policy · Custom policy'),
       findsOneWidget,
     );
     expect(find.textContaining('This policy needs review.'), findsOneWidget);
@@ -3800,7 +4232,14 @@ class _BackgroundCheckClient extends _Client
   }
 }
 
-class _Client implements DailyUseClientPort {
+class _Client implements DailyUseClientPort, SubscriptionQuotaClientPort {
+  int quotaClears = 0;
+  @override
+  Future<void> clearQuota(String profile, String source) async {
+    quotaClears++;
+    quota = null;
+  }
+
   int restoredInputCount = 0;
   @override
   Future<AppVpnScopeView> appVpnScope(String profileId) async =>
@@ -4007,7 +4446,7 @@ Future<void> _captureSubscription(WidgetTester tester, String name) async {
   final boundary = tester.renderObject<RenderRepaintBoundary>(
       find.byKey(const Key('subscription-journey')));
   await tester.runAsync(() async {
-    final image = await boundary.toImage();
+    final image = await boundary.toImage(pixelRatio: 2);
     final data = await image.toByteData(format: ui.ImageByteFormat.png);
     await Directory(directory).create(recursive: true);
     await File('$directory/$name.png').writeAsBytes(data!.buffer.asUint8List());

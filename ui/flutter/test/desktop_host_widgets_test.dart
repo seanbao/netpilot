@@ -682,15 +682,14 @@ void main() {
     expect(chart.samples, hasLength(28));
     expect(chart.samples.last, (upBytesPerSec: 100, downBytesPerSec: 200));
     expect(coreReads, 1);
-    expect(
-        tester
-            .widget<AccessPathCircuit>(find.byType(AccessPathCircuit))
-            .packetAt(0)
-            ?.$2,
-        31000000000);
+    final pulse = tester
+        .widget<AccessPathCircuit>(find.byType(AccessPathCircuit))
+        .packetAt(0)!;
+    expect(pulse.$2, 31000000000);
     expect(find.text('9 active'), findsWidgets);
     final row = find.text('↑ 310 B');
     await tester.ensureVisible(row);
+    await tester.pumpAndSettle();
     await tester.tap(row);
     await tester.pumpAndSettle();
     final detail = find.byType(HomeLineDetails);
@@ -708,18 +707,29 @@ void main() {
     expect(find.byType(ThroughputSparkline), findsNothing);
     final openMap = find.byTooltip('Open full path map');
     await tester.ensureVisible(openMap);
+    await tester.pumpAndSettle();
+    expect(openMap.hitTestable(), findsOneWidget);
     await tester.tap(openMap);
     await tester.pumpAndSettle();
+    final fullscreen = find.byKey(const Key('atlas-fullscreen'));
+    final circuit = find.descendant(
+        of: fullscreen, matching: find.byType(AccessPathCircuit));
+    expect(tester.widget<AccessPathCircuit>(circuit).packetAt(0), isNull);
     frame(34, epoch);
     await tester.pumpAndSettle();
     frame(35, epoch);
     await tester.pumpAndSettle();
-    final map = tester.widget<AccessPathMap>(find.byType(AccessPathMap));
-    expect(map.packetFor(map.targets.single.identity)?.$2, 35000000000);
+    final map = tester.widget<AccessPathCircuit>(circuit);
+    expect(map.paths.single.destination, 'download.example:443');
+    expect(map.packetAt(0), (pulse.$1, 35000000000));
     await tester
         .pumpWidget(_app(const SizedBox.shrink(), TargetPlatform.linux));
     await tester.pumpAndSettle();
-    expect(find.text('VPN session unavailable'), findsOneWidget);
+    expect(
+        find.descendant(
+            of: fullscreen, matching: find.text('VPN session unavailable')),
+        findsOneWidget);
+    expect(circuit, findsNothing);
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
@@ -769,6 +779,7 @@ void main() {
               matching: find.text('download.example:443'))
           .first;
       await tester.ensureVisible(row);
+      await tester.pumpAndSettle();
       await tester.tap(row);
       await tester.pumpAndSettle();
     }
@@ -780,6 +791,8 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
     await inspect(epoch);
     await tester.ensureVisible(close);
+    await tester.pumpAndSettle();
+    expect(close.hitTestable(), findsOneWidget);
     await tester.tap(close);
     await tester.pumpAndSettle();
     expect(find.text('Could not close connection'), findsOneWidget);
@@ -1159,27 +1172,19 @@ void main() {
           desktop ? findsOneWidget : findsNothing);
       controller.selectRoute(HomeRoute.advancedProfiles);
       await tester.pumpAndSettle();
-      final shortcuts = tester
-          .widgetList<TextButton>(find.descendant(
-              of: find
-                  .ancestor(
-                      of: find
-                          .bySemanticsIdentifier('netpilot.advanced.policy'),
-                      matching: find.byType(Wrap))
-                  .first,
-              matching: find.byType(TextButton)))
-          .map((button) => tester
-              .widget<Text>(find
-                  .descendant(
-                      of: find.byWidget(button), matching: find.byType(Text))
-                  .first)
-              .data);
-      expect(shortcuts, [
+      final shortcuts = find.byKey(const Key('config-quick-actions'));
+      final maintenance = find.byKey(const Key('config-maintenance-actions'));
+      for (final title in [
         'Smart routing',
         'Rule overrides',
-        if (!desktop) 'App VPN scope',
-        'Local drafts'
-      ]);
+        if (!desktop) 'App VPN scope'
+      ]) {
+        expect(find.descendant(of: shortcuts, matching: find.text(title)),
+            findsOneWidget);
+      }
+      expect(
+          find.descendant(of: maintenance, matching: find.text('Local drafts')),
+          findsOneWidget);
       expect(find.byKey(const Key('config-app-scope')),
           desktop ? findsNothing : findsOneWidget);
       if (!desktop) {

@@ -14,6 +14,43 @@ import (
 	"github.com/seanbao/netpilot/internal/model"
 )
 
+func TestRuntimeNoReplyClearsOnReplyOrCleanShutdown(t *testing.T) {
+	for _, reason := range []string{"active_without_downstream_traffic", "closed_without_downstream_traffic",
+		"closed without downstream traffic", "sustained_without_downstream_traffic"} {
+		t.Run(reason, func(t *testing.T) {
+			before := model.RuntimeObservation{ID: "conn-1", State: "active", UploadBytes: 392, ObservedAt: 100, Suspect: true, Reason: reason}
+			for _, state := range []string{"active", "closed"} {
+				after := before
+				after.State, after.ObservedAt, after.DownloadBytes = state, 101, 1600
+				for _, hasPrevious := range []bool{true, false} {
+					got, ok := normalizeRuntimeObservation(after, before, hasPrevious, "test-profile", 101)
+					if !ok || got.Suspect || got.Reason != "" {
+						t.Fatal("reply kept stale warning", got, ok)
+					}
+				}
+				after.Suspect, after.Reason = false, ""
+				if got := mergeRuntimeObservation(before, after); got.Suspect || got.Reason != "" {
+					t.Fatal("reply inherited warning", got)
+				}
+				after.DownloadBytes = 0
+				got := mergeRuntimeObservation(before, after)
+				if got.Suspect != (state == "active") || got.Suspect != (got.Reason == reason) {
+					t.Fatal("unexpected clean shutdown or ongoing state", got)
+				}
+			}
+			for _, strong := range []string{"connection_reset", "zero_download_stall_fallback_recorded"} {
+				failed := before
+				failed.Reason = strong
+				after := mergeRuntimeObservation(failed, before)
+				after = mergeRuntimeObservation(after, model.RuntimeObservation{State: "closed", DownloadBytes: 1600})
+				if !after.Suspect || after.Reason != strong {
+					t.Fatal("independent failure lost", after)
+				}
+			}
+		})
+	}
+}
+
 func TestRuntimeObservationsUpsertConnectionLifecycle(t *testing.T) {
 	content, err := os.ReadFile("../../fixtures/mihomo/basic.yaml")
 	if err != nil {

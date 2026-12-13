@@ -221,7 +221,7 @@ func TestTransferTrialProgressBudgetRejectsAmbiguousUnboundAndChangedFacts(t *te
 	}
 	prior := x.entry()
 	pending := cloneScopedTransferStream(&x.flow.private.stream)
-	updated, accepted := f.learner.private.transferOutcome(prior, positive, f.clock.Load(), pending)
+	updated, accepted := f.learner.private.transferOutcome(prior, positive, f.clock.Load(), pending, nil)
 	if !accepted || !reflect.DeepEqual(prior.snapshot, updated.snapshot) || !reflect.DeepEqual(prior.transfer, updated.transfer) || updated.trial != prior.trial {
 		t.Fatal("subtractive-only custody generated new positive evidence")
 	}

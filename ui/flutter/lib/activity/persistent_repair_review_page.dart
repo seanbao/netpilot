@@ -3,7 +3,8 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
-import '../app/netpilot_theme.dart';
+import '../design/atlas_sections.dart';
+import 'activity_review_layout.dart';
 import '../bridge/control_v1_adapters.dart';
 import '../bridge/gen/netpilot/v1/control.pb.dart' as pb;
 import '../bridge/gen/netpilot/v1/read_models.pb.dart' as reads;
@@ -569,252 +570,270 @@ class _PersistentRepairReviewPageState extends State<PersistentRepairReviewPage>
           if (!didPop) unawaited(_close());
         },
         child: Scaffold(
-          appBar: AppBar(title: Text(text('保存访问修复', 'Save access repair'))),
+          appBar:
+              activityReviewBar(context, text('保存访问修复', 'Save access repair')),
           bottomNavigationBar: ConnectionActionDock(
+              contentWidth: 1100,
               action: action,
               controls: widget.connectionControlsBuilder(context,
                   localOperationInProgress: _busy || _closing, compact: true)),
           body: ExperiencePageContent(
               child: SingleChildScrollView(
                   key: const Key('persistent-review-scroll'),
-                  padding: NetPilotLayout.pagePadding,
-                  child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        ExperienceSection(
-                          padding: const EdgeInsets.all(12),
+                  padding: activityReviewPadding(context),
+                  child: ActivityReviewColumns(overview: [
+                    ExperienceSection(
+                      radius: 22,
+                      padding: const EdgeInsets.all(18),
+                      child: Column(
+                        spacing: 6,
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          Text(_target.value,
+                              style: Theme.of(context)
+                                  .textTheme
+                                  .titleLarge
+                                  ?.copyWith(fontFamily: 'monospace')),
+                          Text(
+                              '$path · ${_target.protocol.toUpperCase()} ${_target.port}',
+                              style: const TextStyle(fontFamily: 'monospace')),
+                          const SizedBox(height: 8),
+                          if (_draftReady) comparison,
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    AtlasNote(
+                        text('长期修复', 'Persistent repair'),
+                        text('为已验证的访问范围保留这条线路。原订阅继续作为基础，修复仅影响后续新连接。',
+                            'Keep this route for the verified scope. Original subscription rules remain the baseline; only new connections use the repair.')),
+                  ], details: [
+                    if (_scoped && !_submitted) ...[
+                      ExperienceSection(
+                          radius: 22,
+                          padding: const EdgeInsets.all(16),
                           child: Column(
-                            spacing: 6,
-                            crossAxisAlignment: CrossAxisAlignment.stretch,
-                            children: [
-                              Text(_target.value,
-                                  style: Theme.of(context)
-                                      .textTheme
-                                      .titleLarge
-                                      ?.copyWith(fontFamily: 'monospace')),
-                              Text(
-                                  '$path · ${_target.protocol.toUpperCase()} ${_target.port}',
-                                  style:
-                                      const TextStyle(fontFamily: 'monospace')),
-                              Text(text('为已验证的访问范围保留这条线路。原订阅继续作为基础，修复仅影响后续新连接。',
-                                  'Keep this route for the verified scope. Original subscription rules remain the baseline; only new connections use the repair.')),
-                              if (_draftReady) comparison,
-                            ],
-                          ),
-                        ),
-                        const SizedBox(height: 8),
-                        if (_scoped && !_submitted) ...[
-                          CheckboxListTile(
-                              key: const Key('persistent-required-permission'),
-                              contentPadding: EdgeInsets.zero,
-                              title: Text(_within
-                                  ? text('确认长期使用原策略组内这个分支',
-                                      'Confirm this branch within the original group')
-                                  : text('确认长期使用所选其他线路',
-                                      'Confirm the selected other route')),
-                              value: _within ? _withinAck : _otherAck,
-                              onChanged: _busy
-                                  ? null
-                                  : (value) => setState(() {
-                                        _invalidate();
-                                        if (_within) {
-                                          _withinAck = value == true;
-                                        } else {
-                                          _otherAck = value == true;
-                                        }
-                                      })),
-                          if (_directToProxy || _proxyToDirect)
-                            CheckboxListTile(
-                                key: const Key('persistent-required-direction'),
-                                contentPadding: EdgeInsets.zero,
-                                title: Text(_directToProxy
-                                    ? text('确认此范围由直连改为代理',
-                                        'Confirm DIRECT to proxy for this scope')
-                                    : text('确认此范围由代理改为直连',
-                                        'Confirm proxy to DIRECT for this scope')),
-                                value: _directionAck,
-                                onChanged: _busy
-                                    ? null
-                                    : (value) => setState(() {
-                                          _invalidate();
-                                          _directionAck = value == true;
-                                        })),
-                          Text(text('仅确认所选实际分支所需的长期权限。临时授权或一次诊断不代表同意长期保存。',
-                              'Confirms only the long-term permissions needed for this branch. Temporary consent or one diagnostic does not authorize a durable repair.')),
-                        ],
-                        TargetOperationPendingCard(
-                            coordinator: widget.operations,
-                            connectionControlsBuilder:
-                                widget.connectionControlsBuilder),
-                        if (_draft != null) ...[
-                          const SizedBox(height: 12),
-                          Text(_draftStatusText),
-                          if (_restoredDraft != null && _review == null)
-                            Text(text('已恢复编辑内容。请刷新方案，重新审阅当前配置和线路对照。',
-                                'Edits restored. Refresh the proposal and review the current configuration and route comparison.')),
-                          if (_restoredDraft != null &&
-                              (_restoredDraft!.configurationRevision !=
-                                      widget.configurationRevision ||
-                                  (!_scoped &&
-                                      _restoredDraft!.selectedPath !=
-                                          widget.selectedPath) ||
-                                  (_scoped &&
-                                      _review != null &&
-                                      _restoredDraft!.scopedRecipe !=
-                                          _review!.facts.scoped.recipe)))
-                            Text(text('草稿所依据的配置或线路已变化，旧审阅不再适用。',
-                                'The draft’s configuration or route changed; its previous review no longer applies.')),
-                          if (!_draft!.initialized && !_draft!.loading)
-                            TextButton(
-                                onPressed: _initializeDraft,
-                                child: Text(
-                                    text('重试读取草稿', 'Retry loading draft'))),
-                          if (_draft!.error != null && _draft!.initialized)
-                            TextButton(
-                                onPressed: () async {
-                                  await _draft!.flush();
-                                },
-                                child:
-                                    Text(text('重试保存草稿', 'Retry saving draft'))),
-                          if (_error == 'draft' || _error == 'draftLoad')
-                            TextButton(
-                                onPressed: _closeUnsaved,
-                                child: Text(text(
-                                    '退出，保留已保存草稿', 'Leave with saved draft'))),
-                        ],
-                        if (!widget.isCurrentOwner())
-                          Padding(
-                              padding: const EdgeInsets.symmetric(vertical: 12),
-                              child: Text(text('当前配置或网络已变化，请返回并重新验证。',
-                                  'The configuration or network changed. Go back and verify again.'))),
-                        if (_error != null)
-                          Padding(
-                              padding: const EdgeInsets.symmetric(vertical: 12),
-                              child: Text(_draftNeedsReview
-                                  ? text('输入尚未保存。请刷新方案，或明确放弃未保存的修改后退出。',
-                                      'Your input is not saved. Refresh the proposal, or explicitly discard unsaved changes to leave.')
-                                  : _error == 'draft' || _error == 'draftLoad'
-                                      ? text('草稿保存状态未确认，请重试，或退出并保留已保存的版本。',
-                                          'Draft saving is unconfirmed. Retry, or leave with the saved version.')
-                                      : _error == 'review'
-                                          ? text(
-                                              '未能生成当前修复方案。检查填写范围后刷新；验证过期时需返回重新对照线路。',
-                                              'A current review could not be created. Check the scope and refresh; if verification expired, compare the routes again.')
-                                          : _error == 'acknowledge'
-                                              ? text(
-                                                  '保存结果已收到，操作记录仍待确认。请查看上方操作记录。',
-                                                  'The save receipt was received; its recovery record still needs acknowledgement. Review the operation above.')
-                                              : text(
-                                                  '本次操作结果未能确认。请查询上方操作记录，查询不会再次提交。',
-                                                  'This operation’s outcome could not be confirmed. Check the record above; checking does not resubmit.'))),
-                        if (!_draftReady)
-                          Padding(
-                            padding: const EdgeInsets.only(top: 8),
-                            child: comparison,
-                          ),
-                        if (!_submitted) ...[
-                          const SizedBox(height: 16),
-                          if (review != null)
-                            ExperienceSection(
-                                padding: const EdgeInsets.all(16),
-                                child: Semantics(
-                                    explicitChildNodes: true,
-                                    child: Column(
-                                        crossAxisAlignment:
-                                            CrossAxisAlignment.start,
-                                        children: [
-                                          ExperienceSectionHeading(
-                                              text('审阅生效范围', 'Review scope'),
-                                              compact: true),
-                                          const SizedBox(height: 16),
-                                          _scopeSummary(_review!.scope),
-                                          if (_review!.isScoped) ...[
-                                            const SizedBox(height: 12),
-                                            Text(scopedPersistentRecipeLabel(
-                                                review.scoped.recipe)),
-                                            Text(text(
-                                                '嵌套策略组仍由 Native 处理；不展平、不按显示名称推断执行权限。',
-                                                'Nested groups retain native behavior. Display names do not grant execution authority.')),
-                                            CheckboxListTile(
-                                                key: const Key(
-                                                    'persistent-durable-ack'),
-                                                contentPadding: EdgeInsets.zero,
-                                                value: _persistentAck,
-                                                onChanged: _busy
-                                                    ? null
-                                                    : (value) => setState(() =>
-                                                        _persistentAck =
-                                                            value == true),
-                                                title: Text(text('确认长期保存这份修复',
-                                                    'Confirm saving this durable repair'))),
-                                          ],
-                                          const SizedBox(height: 12),
-                                          Text(text(
-                                              '仅 ${_review!.target.protocol.toUpperCase()} ${_review!.target.port} · 后续新连接',
-                                              '${_review!.target.protocol.toUpperCase()} ${_review!.target.port} only · New connections')),
-                                          if (_review!.scopeExpanded)
-                                            CheckboxListTile(
-                                                key: const Key(
-                                                    'persistent-expanded-ack'),
-                                                contentPadding: EdgeInsets.zero,
-                                                value: _expandedAck,
-                                                onChanged: _busy
-                                                    ? null
-                                                    : (v) => setState(() =>
-                                                        _expandedAck =
-                                                            v == true),
-                                                title: Text(text('确认扩大范围',
-                                                    'Confirm expanded scope')),
-                                                subtitle: Text(text(
-                                                    '新增范围尚未逐项验证，我已检查域名与地址的组合。',
-                                                    'The added scope was not individually verified. I reviewed the domain and address combination.'))),
-                                          if (review.potentialPriorityChanges
-                                              .isNotEmpty) ...[
-                                            const Divider(height: 24),
-                                            Text(
-                                                text('可能优先于以下修复',
-                                                    'May take priority over these repairs'),
-                                                style: Theme.of(context)
-                                                    .textTheme
-                                                    .titleSmall),
-                                            ...review.potentialPriorityChanges
-                                                .map((v) => Padding(
-                                                    padding: const EdgeInsets
-                                                        .symmetric(vertical: 8),
-                                                    child: Column(
-                                                        crossAxisAlignment:
-                                                            CrossAxisAlignment
-                                                                .start,
-                                                        children: [
-                                                          Text(v.hasScoped()
-                                                              ? scopedPersistentRecipeLabel(
-                                                                  v.scoped
-                                                                      .recipe)
-                                                              : v.selectedPath ==
-                                                                      'DIRECT'
-                                                                  ? text('直连',
-                                                                      'Direct')
-                                                                  : v.selectedPath),
-                                                          _scopeSummary(v
-                                                                  .hasScoped()
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                CheckboxListTile(
+                                    key: const Key(
+                                        'persistent-required-permission'),
+                                    contentPadding: EdgeInsets.zero,
+                                    title: Text(_within
+                                        ? text('确认长期使用原策略组内这个分支',
+                                            'Confirm this branch within the original group')
+                                        : text('确认长期使用所选其他线路',
+                                            'Confirm the selected other route')),
+                                    value: _within ? _withinAck : _otherAck,
+                                    onChanged: _busy
+                                        ? null
+                                        : (value) => setState(() {
+                                              _invalidate();
+                                              if (_within) {
+                                                _withinAck = value == true;
+                                              } else {
+                                                _otherAck = value == true;
+                                              }
+                                            })),
+                                if (_directToProxy || _proxyToDirect)
+                                  CheckboxListTile(
+                                      key: const Key(
+                                          'persistent-required-direction'),
+                                      contentPadding: EdgeInsets.zero,
+                                      title: Text(_directToProxy
+                                          ? text('确认此范围由直连改为代理',
+                                              'Confirm DIRECT to proxy for this scope')
+                                          : text('确认此范围由代理改为直连',
+                                              'Confirm proxy to DIRECT for this scope')),
+                                      value: _directionAck,
+                                      onChanged: _busy
+                                          ? null
+                                          : (value) => setState(() {
+                                                _invalidate();
+                                                _directionAck = value == true;
+                                              })),
+                                Text(text(
+                                    '仅确认所选实际分支所需的长期权限。临时授权或一次诊断不代表同意长期保存。',
+                                    'Confirms only the long-term permissions needed for this branch. Temporary consent or one diagnostic does not authorize a durable repair.')),
+                              ])),
+                      const SizedBox(height: 12),
+                    ],
+                    TargetOperationPendingCard(
+                        coordinator: widget.operations,
+                        connectionControlsBuilder:
+                            widget.connectionControlsBuilder),
+                    if (_draft != null) ...[
+                      const SizedBox(height: 12),
+                      Text(_draftStatusText),
+                      if (_restoredDraft != null && _review == null)
+                        Text(text('已恢复编辑内容。请刷新方案，重新审阅当前配置和线路对照。',
+                            'Edits restored. Refresh the proposal and review the current configuration and route comparison.')),
+                      if (_restoredDraft != null &&
+                          (_restoredDraft!.configurationRevision !=
+                                  widget.configurationRevision ||
+                              (!_scoped &&
+                                  _restoredDraft!.selectedPath !=
+                                      widget.selectedPath) ||
+                              (_scoped &&
+                                  _review != null &&
+                                  _restoredDraft!.scopedRecipe !=
+                                      _review!.facts.scoped.recipe)))
+                        Text(text('草稿所依据的配置或线路已变化，旧审阅不再适用。',
+                            'The draft’s configuration or route changed; its previous review no longer applies.')),
+                      if (!_draft!.initialized && !_draft!.loading)
+                        TextButton(
+                            onPressed: _initializeDraft,
+                            child: Text(text('重试读取草稿', 'Retry loading draft'))),
+                      if (_draft!.error != null && _draft!.initialized)
+                        TextButton(
+                            onPressed: () async {
+                              await _draft!.flush();
+                            },
+                            child: Text(text('重试保存草稿', 'Retry saving draft'))),
+                      if (_error == 'draft' || _error == 'draftLoad')
+                        TextButton(
+                            onPressed: _closeUnsaved,
+                            child: Text(
+                                text('退出，保留已保存草稿', 'Leave with saved draft'))),
+                    ],
+                    if (!widget.isCurrentOwner())
+                      Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 12),
+                          child: Text(text('当前配置或网络已变化，请返回并重新验证。',
+                              'The configuration or network changed. Go back and verify again.'))),
+                    if (_error != null)
+                      Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 12),
+                          child: Text(_draftNeedsReview
+                              ? text('输入尚未保存。请刷新方案，或明确放弃未保存的修改后退出。',
+                                  'Your input is not saved. Refresh the proposal, or explicitly discard unsaved changes to leave.')
+                              : _error == 'draft' || _error == 'draftLoad'
+                                  ? text('草稿保存状态未确认，请重试，或退出并保留已保存的版本。',
+                                      'Draft saving is unconfirmed. Retry, or leave with the saved version.')
+                                  : _error == 'review'
+                                      ? text(
+                                          '未能生成当前修复方案。检查填写范围后刷新；验证过期时需返回重新对照线路。',
+                                          'A current review could not be created. Check the scope and refresh; if verification expired, compare the routes again.')
+                                      : _error == 'acknowledge'
+                                          ? text('保存结果已收到，操作记录仍待确认。请查看上方操作记录。',
+                                              'The save receipt was received; its recovery record still needs acknowledgement. Review the operation above.')
+                                          : text(
+                                              '本次操作结果未能确认。请查询上方操作记录，查询不会再次提交。',
+                                              'This operation’s outcome could not be confirmed. Check the record above; checking does not resubmit.'))),
+                    if (!_draftReady)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 8),
+                        child: comparison,
+                      ),
+                    if (!_submitted) ...[
+                      if (review != null)
+                        ExperienceSection(
+                            padding: const EdgeInsets.all(16),
+                            child: Semantics(
+                                explicitChildNodes: true,
+                                child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      ExperienceSectionHeading(
+                                          text('审阅生效范围', 'Review scope'),
+                                          compact: true),
+                                      const SizedBox(height: 16),
+                                      _scopeSummary(_review!.scope),
+                                      if (_review!.isScoped) ...[
+                                        const SizedBox(height: 12),
+                                        Text(scopedPersistentRecipeLabel(
+                                            review.scoped.recipe)),
+                                        Text(text(
+                                            '嵌套策略组仍由 Native 处理；不展平、不按显示名称推断执行权限。',
+                                            'Nested groups retain native behavior. Display names do not grant execution authority.')),
+                                        CheckboxListTile(
+                                            key: const Key(
+                                                'persistent-durable-ack'),
+                                            contentPadding: EdgeInsets.zero,
+                                            value: _persistentAck,
+                                            onChanged: _busy
+                                                ? null
+                                                : (value) => setState(() =>
+                                                    _persistentAck =
+                                                        value == true),
+                                            title: Text(text('确认长期保存这份修复',
+                                                'Confirm saving this durable repair'))),
+                                      ],
+                                      const SizedBox(height: 12),
+                                      Text(text(
+                                          '仅 ${_review!.target.protocol.toUpperCase()} ${_review!.target.port} · 后续新连接',
+                                          '${_review!.target.protocol.toUpperCase()} ${_review!.target.port} only · New connections')),
+                                      if (_review!.scopeExpanded)
+                                        CheckboxListTile(
+                                            key: const Key(
+                                                'persistent-expanded-ack'),
+                                            contentPadding: EdgeInsets.zero,
+                                            value: _expandedAck,
+                                            onChanged: _busy
+                                                ? null
+                                                : (v) => setState(() =>
+                                                    _expandedAck = v == true),
+                                            title: Text(text('确认扩大范围',
+                                                'Confirm expanded scope')),
+                                            subtitle: Text(text(
+                                                '新增范围尚未逐项验证，我已检查域名与地址的组合。',
+                                                'The added scope was not individually verified. I reviewed the domain and address combination.'))),
+                                      if (review.potentialPriorityChanges
+                                          .isNotEmpty) ...[
+                                        const Divider(height: 24),
+                                        Text(
+                                            text('可能优先于以下修复',
+                                                'May take priority over these repairs'),
+                                            style: Theme.of(context)
+                                                .textTheme
+                                                .titleSmall),
+                                        ...review.potentialPriorityChanges.map(
+                                            (v) => Padding(
+                                                padding:
+                                                    const EdgeInsets.symmetric(
+                                                        vertical: 8),
+                                                child: Column(
+                                                    crossAxisAlignment:
+                                                        CrossAxisAlignment
+                                                            .start,
+                                                    children: [
+                                                      Text(v.hasScoped()
+                                                          ? scopedPersistentRecipeLabel(
+                                                              v.scoped.recipe)
+                                                          : v.selectedPath ==
+                                                                  'DIRECT'
+                                                              ? text('直连',
+                                                                  'Direct')
+                                                              : v.selectedPath),
+                                                      _scopeSummary(
+                                                          v.hasScoped()
                                                               ? v.scoped.scope
                                                               : v.scope)
-                                                        ]))),
-                                            CheckboxListTile(
-                                                key: const Key(
-                                                    'persistent-priority-ack'),
-                                                contentPadding: EdgeInsets.zero,
-                                                value: _priorityAck,
-                                                onChanged: _busy
-                                                    ? null
-                                                    : (v) => setState(() =>
-                                                        _priorityAck =
-                                                            v == true),
-                                                title: Text(text('确认以上优先级变化',
-                                                    'Confirm these priority changes'))),
-                                          ],
-                                        ]))),
-                          ExpansionTile(
+                                                    ]))),
+                                        CheckboxListTile(
+                                            key: const Key(
+                                                'persistent-priority-ack'),
+                                            contentPadding: EdgeInsets.zero,
+                                            value: _priorityAck,
+                                            onChanged: _busy
+                                                ? null
+                                                : (v) => setState(() =>
+                                                    _priorityAck = v == true),
+                                            title: Text(text('确认以上优先级变化',
+                                                'Confirm these priority changes'))),
+                                      ],
+                                    ]))),
+                      const SizedBox(height: 12),
+                      ExperienceSection(
+                          key: const Key('persistent-scope-settings'),
+                          radius: 22,
+                          child: ExpansionTile(
+                              leading: const ExperienceIconTile(
+                                  Icons.tune_rounded,
+                                  size: 32),
+                              childrenPadding:
+                                  const EdgeInsets.fromLTRB(16, 0, 16, 12),
                               key: const Key('persistent-advanced'),
                               title: Text(text('调整范围', 'Adjust scope')),
                               subtitle: Text(text('默认只包含已验证的域名与地址',
@@ -865,47 +884,47 @@ class _PersistentRepairReviewPageState extends State<PersistentRepairReviewPage>
                                               _queueDraft();
                                             },
                                           ))),
-                              ]),
-                          if (review != null && !_leaseCurrent)
-                            Text(text('本次审阅已过期，请刷新方案。',
-                                'This review expired. Refresh the proposal.')),
-                          const SizedBox(height: 16),
-                          Wrap(spacing: 12, runSpacing: 8, children: [
-                            OutlinedButton(
-                                key: const Key('persistent-preview'),
-                                onPressed: !_busy &&
-                                        _permissionReady &&
-                                        _draftReady &&
-                                        !_closing &&
-                                        _foreground &&
-                                        widget.isCurrentOwner() &&
-                                        widget.operations.canCreate
-                                    ? _preview
-                                    : null,
-                                child: Text(_busy
-                                    ? text('正在读取…', 'Reading…')
-                                    : text('刷新方案', 'Refresh proposal'))),
-                          ]),
-                        ],
-                        if (_submitted) ...[
-                          const SizedBox(height: 16),
-                          Text(
-                              _completed == null
-                                  ? text('结果待确认', 'Outcome unconfirmed')
-                                  : text('修复已保存', 'Repair saved'),
-                              style: Theme.of(context).textTheme.titleLarge),
-                          const SizedBox(height: 8),
-                          Text(text('查看实际生效状态，再到原应用重试。连接使用记录不能证明下载或应用操作已完成。',
-                              'Check runtime activation, then retry in the original app. Connection records do not establish download or app completion.')),
-                          if (_recordId != null)
-                            PersistentRepairsPanel(
-                                client: widget.client,
-                                profileId: widget.profile.id,
-                                recordId: _recordId,
-                                minimumVersion: _committedVersion,
-                                minimumResult: _committedResult),
-                        ],
-                      ]))),
+                              ])),
+                      if (review != null && !_leaseCurrent)
+                        Text(text('本次审阅已过期，请刷新方案。',
+                            'This review expired. Refresh the proposal.')),
+                      const SizedBox(height: 16),
+                      Wrap(spacing: 12, runSpacing: 8, children: [
+                        OutlinedButton(
+                            key: const Key('persistent-preview'),
+                            onPressed: !_busy &&
+                                    _permissionReady &&
+                                    _draftReady &&
+                                    !_closing &&
+                                    _foreground &&
+                                    widget.isCurrentOwner() &&
+                                    widget.operations.canCreate
+                                ? _preview
+                                : null,
+                            child: Text(_busy
+                                ? text('正在读取…', 'Reading…')
+                                : text('刷新方案', 'Refresh proposal'))),
+                      ]),
+                    ],
+                    if (_submitted) ...[
+                      const SizedBox(height: 16),
+                      Text(
+                          _completed == null
+                              ? text('结果待确认', 'Outcome unconfirmed')
+                              : text('修复已保存', 'Repair saved'),
+                          style: Theme.of(context).textTheme.titleLarge),
+                      const SizedBox(height: 8),
+                      Text(text('查看实际生效状态，再到原应用重试。连接使用记录不能证明下载或应用操作已完成。',
+                          'Check runtime activation, then retry in the original app. Connection records do not establish download or app completion.')),
+                      if (_recordId != null)
+                        PersistentRepairsPanel(
+                            client: widget.client,
+                            profileId: widget.profile.id,
+                            recordId: _recordId,
+                            minimumVersion: _committedVersion,
+                            minimumResult: _committedResult),
+                    ],
+                  ]))),
         ));
   }
 }

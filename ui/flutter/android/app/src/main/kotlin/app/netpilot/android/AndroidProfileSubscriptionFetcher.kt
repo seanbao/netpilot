@@ -153,10 +153,14 @@ internal class AndroidProfileSubscriptionFetcher(
                     if (status in REDIRECT_CODES) {
                         check(!trustedLan) { "LAN subscription servers must return the configuration directly" }
                         check(redirects < MAX_REDIRECTS) { "subscription redirect limit reached" }
-                        val location = response.header("Location")
-                        check(location != null && location.length <= MAX_URL_BYTES) { "subscription redirect is invalid" }
+                        val location = response.headers.values("Location").singleOrNull()
+                        check(!location.isNullOrBlank() && location.length <= MAX_URL_BYTES) { "subscription redirect is invalid" }
                         phase.set(AndroidSubscriptionDownloadPhase.URL_POLICY)
-                        target = publicSubscriptionUri(target.resolve(location).toString())
+                        // URI.resolve("?token=...") drops the last path component on the JVM.
+                        // Preserve the exact escaped path while replacing only the query.
+                        val next = if (location.startsWith('?')) target.toString().substringBefore('?') + location
+                            else target.resolve(location).toString()
+                        target = publicSubscriptionUri(next)
                         continue
                     }
                     AndroidSubscriptionHttpFailure.forStatus(status)?.let { throw it }
@@ -330,11 +334,11 @@ internal fun subscriptionUri(raw: String, trustedLan: Boolean): URI {
     val uri = try { URI(raw) } catch (_: Exception) { throw IllegalArgumentException("subscription URL is invalid") }
     val host = uri.host?.lowercase() ?: ""
     require(uri.scheme.equals("https", ignoreCase = true) && host.isNotEmpty() && uri.rawUserInfo == null && uri.rawFragment == null &&
-        !uri.isOpaque && (uri.port == -1 || uri.port == 443)) {
+        !uri.isOpaque && !uri.rawAuthority.endsWith(':') && (uri.port == -1 || uri.port == 443)) {
         "subscription requires an HTTPS URL without user info, fragment, or custom port"
     }
+    val name = host.removeSuffix(".")
     if (trustedLan) {
-        val name = host.removeSuffix(".")
         require('%' !in host && name != "localhost" && !name.endsWith(".localhost") && name !in METADATA_HOSTS) {
             "subscription requires a private LAN HTTPS host"
         }
@@ -345,7 +349,7 @@ internal fun subscriptionUri(raw: String, trustedLan: Boolean): URI {
             }
         }
     } else {
-        require(host.contains('.') && host != "localhost" && !host.endsWith(".localhost") && !host.endsWith(".local")) {
+        require(name.contains('.') && name != "localhost" && !name.endsWith(".localhost") && !name.endsWith(".local")) {
             "subscription requires a public HTTPS host"
         }
     }

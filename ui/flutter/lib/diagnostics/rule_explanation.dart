@@ -162,11 +162,12 @@ RuleExplanation explainRoutingForQuery({
 
   final staticObservation = _firstStaticObservation(observations);
   if (staticObservation != null) {
+    final (kind, value) = _observationRule(staticObservation.rule);
     return RuleExplanation(
       target: target.value,
       layer: RuleExplanationLayer.importedStaticRule,
-      matchKind: _observationRuleKind(staticObservation.rule),
-      matchValue: _observationRuleValue(staticObservation.rule),
+      matchKind: kind,
+      matchValue: value,
       selectedPath: _pathFromObservation(staticObservation),
       candidatePaths: const [],
       strategy: '',
@@ -256,11 +257,12 @@ RuleExplanation _staticOrDisabledExplanation({
 }) {
   final observation = _firstStaticObservation(observations);
   if (observation != null) {
+    final (kind, value) = _observationRule(observation.rule);
     return RuleExplanation(
       target: target.value,
       layer: RuleExplanationLayer.disabled,
-      matchKind: _observationRuleKind(observation.rule),
-      matchValue: _observationRuleValue(observation.rule),
+      matchKind: kind,
+      matchValue: value,
       selectedPath: _pathFromObservation(observation),
       candidatePaths: const [],
       strategy: '',
@@ -402,6 +404,19 @@ RuntimeObservationView? _firstStaticObservation(
 }
 
 PathRefView? _pathFromObservation(RuntimeObservationView observation) {
+  // This section explains the configured rule. Outbound and its type belong
+  // to the returned connection, which may have selected a different route.
+  final decision = observation.routeDecision;
+  final original = decision?.originalAdapter.trim() ?? '';
+  if (original.isNotEmpty) {
+    if (original == 'DIRECT') return PathRefView(type: 'direct', name: '');
+    return PathRefView(
+      type: decision?.originalLeaf == original ? 'proxy' : 'proxy_group',
+      name: original,
+    );
+  }
+  if (observation.routeSource == RuntimeRouteSource.netpilot) return null;
+  // Older observations have no decision fields.
   final outbound = observation.outbound.trim();
   if (outbound.isEmpty) {
     return null;
@@ -418,14 +433,22 @@ PathRefView? _pathFromObservation(RuntimeObservationView observation) {
   );
 }
 
-String _observationRuleKind(String rule) {
-  final parts = rule.trim().split(RegExp(r'\s+'));
-  return parts.isEmpty ? '' : parts.first.toUpperCase();
-}
-
-String _observationRuleValue(String rule) {
-  final parts = rule.trim().split(RegExp(r'\s+'));
-  return parts.length < 2 ? '' : parts.sublist(1).join(' ');
+(String, String) _observationRule(String rule) {
+  // Android and desktop emit Type,payload. Older rows use TYPE payload.
+  // Only the first separator belongs to the envelope.
+  final raw = rule.trim();
+  final separator = RegExp(r'\s*,\s*|\s+').firstMatch(raw);
+  final kind = raw.substring(0, separator?.start).toUpperCase();
+  final value = separator == null ? '' : raw.substring(separator.end);
+  final normalized = switch (kind) {
+    'DOMAINSUFFIX' => 'DOMAIN-SUFFIX',
+    'DOMAINKEYWORD' => 'DOMAIN-KEYWORD',
+    'RULESET' => 'RULE-SET',
+    'IPCIDR' => value.contains(':') ? 'IP-CIDR6' : 'IP-CIDR',
+    'IPCIDR6' => 'IP-CIDR6',
+    _ => kind,
+  };
+  return (normalized, value);
 }
 
 class _RuleTarget {

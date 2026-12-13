@@ -54,7 +54,9 @@ class _RoutingGrantReaderState extends State<RoutingGrantReader> {
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    final visible = ModalRoute.isCurrentOf(context) ?? true;
+    // Cached primary tabs remain on the same ModalRoute while offstage.
+    final visible = TickerMode.valuesOf(context).enabled &&
+        (ModalRoute.isCurrentOf(context) ?? true);
     if (visible != _visible) {
       _visible = visible;
       _restart();

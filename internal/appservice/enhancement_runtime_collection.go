@@ -3,6 +3,7 @@ package appservice
 import (
 	"context"
 	"errors"
+	"fmt"
 	"sort"
 	"sync/atomic"
 	"time"
@@ -12,6 +13,10 @@ import (
 )
 
 const runtimeEnhancementCollectionBudget = 2 * time.Second
+
+// ErrRuntimeEnhancementCollectionStateAdvanced signals a lost preparation CAS
+// before any lease was issued. The caller must plan again from a fresh read.
+var ErrRuntimeEnhancementCollectionStateAdvanced = fmt.Errorf("%w: collection state advanced", ErrRuntimeEnhancementExecution)
 
 // Only references, CAS and the trusted Host's observed network are inputs.
 // There is no caller-supplied record subset, native graph or permission.
@@ -420,8 +425,22 @@ func (s *Service) prepareRuntimeEnhancementExecutionCollection(ctx context.Conte
 	if err := store.ensureWritableLocked(); err != nil {
 		return nil, err
 	}
-	if req.ExpectedStateVersion != store.versionLocked() || store.durabilityUncertain || store.state.EnhancementGrants == nil ||
+	if store.durabilityUncertain || store.state.EnhancementGrants == nil ||
 		len(store.enhancementGrantCommitted) > maxEnhancementGrantCurrent || len(store.state.EnhancementGrants.Slots) > maxEnhancementGrantCurrent+maxEnhancementGrantTerminal {
+		return nil, ErrRuntimeEnhancementExecution
+	}
+	if current := store.versionLocked(); current != req.ExpectedStateVersion {
+		// A commit may land between the completed plan and this lock. Identify
+		// only forward movement against the same profile, configuration and
+		// catalog. Never substitute the new version or extend a prior lease.
+		accepted := store.runtimeCatalogAccepted
+		if current.Covers(req.ExpectedStateVersion) && accepted != nil &&
+			accepted.Catalog.IdentitySHA256 == req.CatalogIdentitySHA256 &&
+			accepted.Catalog.Source.Profile.ID == req.ProfileID &&
+			accepted.Catalog.Source.ConfigurationRevision == req.ExpectedConfigurationRevision &&
+			configurationRevisionMatches(store, req.ProfileID, req.ExpectedConfigurationRevision) {
+			return nil, ErrRuntimeEnhancementCollectionStateAdvanced
+		}
 		return nil, ErrRuntimeEnhancementExecution
 	}
 	beforeFloor := runtimeEnhancementAuthorityClockFloorLocked(store)

@@ -229,13 +229,19 @@ func selectPersistentTargetScopedRoute(ctx context.Context, r tunnel.RouteResolu
 	if h == nil || ctx == nil || ctx.Err() != nil || r.Network != "tcp" {
 		return tunnel.RouteResolutionSelection{}, false
 	}
-	t, err := routeResolutionTarget(r, time.Now().UnixMilli())
+	now := time.Now().UnixMilli()
+	t, err := routeResolutionTarget(r, now)
+	unverified := unverifiedScopedDomain(r, t, now)
+	declaration := r
+	if unverified.Kind != "" {
+		declaration.Host = unverified.Value
+	}
 	rule := persistentScopedResolutionRule(r)
 	for i, b := range h.bindings {
 		if rule != b.record.Reviewed.Rule {
 			continue
 		}
-		if persistentScopedDomainDeclaration(b, r) && (err != nil || r.DestinationIP == "" || r.DestinationIsFakeIP) {
+		if (unverified.Kind != "" || err != nil || r.DestinationIP == "" || r.DestinationIsFakeIP) && persistentScopedDomainDeclaration(b, declaration) {
 			return tunnel.RouteResolutionSelection{}, true
 		}
 		if err != nil {

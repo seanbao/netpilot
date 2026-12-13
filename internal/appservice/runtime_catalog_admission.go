@@ -308,21 +308,29 @@ func runtimeCatalogCurrentLocked(ctx context.Context, store *stateStore, config 
 	return accepted, nil
 }
 
-// ApplyRuntimeSelectorChange serializes the native change with retained-catalog
-// validation. Native returns only the publication it actually superseded. The
-// next build needs a full native admission, including on a reset to the same member.
-func (s *Service) ApplyRuntimeSelectorChange(change func() (RuntimeCatalogPublication, error)) error {
+// ApplyRuntimeSelectorChange accepts a successor only from the in-app native
+// selector operation. A successful switch always retires the old execution
+// handles, even when resetting to the same effective member.
+func (s *Service) ApplyRuntimeSelectorChange(change func() (RuntimeCatalogPublication, RuntimeCatalogPublication, error)) error {
 	store := s.stateStore()
 	store.mu.Lock()
 	defer store.mu.Unlock()
 	if err := store.ensureWritableLocked(); err != nil {
 		return err
 	}
-	previous, err := change()
-	if err == nil && store.runtimeCatalogAccepted != nil && store.runtimeCatalogAccepted.Publication == previous {
-		withdrawRuntimeCatalogLocked(store, store.runtimeCatalogAccepted, true)
+	previous, next, err := change()
+	if err != nil || previous.NativeEpoch == 0 {
+		return err
 	}
-	return err
+	accepted := store.runtimeCatalogAccepted
+	if accepted != nil && accepted.Publication != previous {
+		return nil
+	}
+	prepareSelectorConsentRecheckLocked(store, accepted, previous, next)
+	if accepted != nil {
+		withdrawRuntimeCatalogLocked(store, accepted, true)
+	}
+	return nil
 }
 
 func withdrawRuntimeCatalogLocked(store *stateStore, accepted *runtimeCatalogAccepted, sourceChanged bool) {

@@ -45,6 +45,7 @@ class RuntimeConnectionMonitorReliabilityTest {
         assertEquals(1L, monitor.statusSnapshot().pendingEventBatches)
         assertTrue(monitor.hasPendingConnectionRetry())
         assertEquals(1L, monitor.statusSnapshot().reportFailures)
+        assertEquals("connection_observation_report_failed", monitor.statusSnapshot().lastError)
         assertEquals(0L, monitor.statusSnapshot().observationsReported)
 
         monitor.writeConnectionSnapshots(emptyList())
@@ -175,6 +176,7 @@ class RuntimeConnectionMonitorReliabilityTest {
         assertEquals(listOf("new", "closed", "closed"), evidence.attempts.map { it.single().state })
         assertEquals(evidence.attempts[1].single().id, evidence.attempts[2].single().id)
         assertEquals(1L, monitor.statusSnapshot().reportFailures)
+        assertEquals("shutdown observation report failed", monitor.statusSnapshot().lastError)
         assertEquals(2L, monitor.statusSnapshot().observationsReported)
     }
 

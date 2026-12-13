@@ -66,13 +66,17 @@ func TestSelectorChangeWithdrawsOnlyTheSupersededPublication(t *testing.T) {
 	store.enhancementGrantCommitted = map[string]enhancementGrantCommittedAnchor{
 		"old": {Publication: original}, "other": {Publication: other},
 	}
-	if err := svc.ApplyRuntimeSelectorChange(func() (RuntimeCatalogPublication, error) { return other, nil }); err != nil {
+	if err := svc.ApplyRuntimeSelectorChange(func() (RuntimeCatalogPublication, RuntimeCatalogPublication, error) {
+		return other, RuntimeCatalogPublication{}, nil
+	}); err != nil {
 		t.Fatal(err)
 	}
 	if err := ref.Validate(t.Context(), result.SourceStateVersion); err != nil || len(store.enhancementGrantCommitted) != 2 {
 		t.Fatal("change to another publication revoked current custody", err)
 	}
-	if err := svc.ApplyRuntimeSelectorChange(func() (RuntimeCatalogPublication, error) { return original, nil }); err != nil {
+	if err := svc.ApplyRuntimeSelectorChange(func() (RuntimeCatalogPublication, RuntimeCatalogPublication, error) {
+		return original, RuntimeCatalogPublication{}, nil
+	}); err != nil {
 		t.Fatal(err)
 	}
 	if err := ref.Validate(t.Context(), result.SourceStateVersion); !errors.Is(err, ErrRuntimeCatalogFence) ||

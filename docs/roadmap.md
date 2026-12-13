@@ -4,7 +4,7 @@
 
 ## 1. 当前产品目标
 
-让所有网络请求走最合适的路径，获得最好的网络体验。当前工作把 Android 产品主链收敛成可重复验证、可升级、可分发的成熟软件。Ubuntu Linux amd64 与 Windows x64 已提供桌面 Preview，下一步验证候选包的原生安装、提权和网络恢复。macOS 尚未提供客户端。
+让所有网络请求走最合适的路径，获得最好的网络体验。当前优先完善 Android 的验证、升级与分发流程。本次 GitHub Release 计划只附 Android `arm64-v8a` 标准版 APK。Ubuntu Linux amd64 与 Windows x64 保留桌面 Preview 源码，后续验证原生安装、提权和网络恢复。macOS 尚未提供客户端。
 
 ## 2. 当前技术基线
 
@@ -26,6 +26,7 @@
 ### P0：当前候选证据
 
 - 冻结一个同一 source/AAR/App/Test 的 ARM64 Debug 候选；
+- 单独核对拟分发的 Android Release APK、对应源码、签名及升级条件，记录该包的实际验证范围。
 - 在参考设备重新完成 L4a 数据面与 L4b 用户旅程；
 - 覆盖导入、重复配置、VPN 确认取消/同意、连接、真实流量、诊断导出和最终清理；
 - 记录失败样本，不在不同 artifact 之间转移结论。

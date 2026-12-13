@@ -64,6 +64,8 @@ class _DailyRuleSelectionState extends State<_DailyRuleSelection> {
   int retainedVisible = 6;
   _DailySavePhase phase = _DailySavePhase.editing;
   String? feedback;
+  int _confirmed = 0;
+  int _savingTotal = 0;
   ({int kept, int conflicts})? restoredDraft;
   final _ruleSearch = TextEditingController();
   final _ruleList = ScrollController();
@@ -412,6 +414,8 @@ class _DailyRuleSelectionState extends State<_DailyRuleSelection> {
     final add = changes.additions, remove = changes.removals;
     setState(() {
       phase = _DailySavePhase.saving;
+      _confirmed = 0;
+      _savingTotal = add.length + remove.length;
       feedback = null;
       restoredDraft = null;
     });
@@ -476,6 +480,9 @@ class _DailyRuleSelectionState extends State<_DailyRuleSelection> {
           throw StateError('readback changed');
         }
         completed++;
+        if (completed < add.length + remove.length) {
+          setState(() => _confirmed = completed);
+        }
         desired = next;
       }
       if (mounted) {
@@ -519,87 +526,50 @@ class _DailyRuleSelectionState extends State<_DailyRuleSelection> {
     String exitLabel(String adapter) =>
         adapter == 'DIRECT' ? msg('直连', 'Direct') : adapter;
 
-    Widget choice(pb.EnhancementGrantRuleChoice r) {
-      final n = r.bindingOrdinal, fallback = n == primary.bindingOrdinal;
-      final checked = selected.contains(n);
-      final independentlyManaged = locked(n);
-      final unavailableBackup = backupUnavailable(n, a);
-      final description = fallback
-          ? msg('未命中前面 YAML 规则的流量', 'Traffic not matched by earlier YAML rules')
-          : dailyRuleKind(r.kind) == 'DOMAINSUFFIX'
-              ? msg('此域名及其子域名', 'Domain and subdomains')
-              : dailyRuleKind(r.kind) == 'RULESET'
-                  ? msg('此规则集中的所有匹配项', 'All rule-set matches')
-                  : msg('仅这个域名', 'This domain only');
-      final alternate = r.originalAdapter == 'DIRECT'
-          ? changes.backupGroup
-          : msg('直连', 'Direct');
-      final original = exitLabel(r.originalAdapter);
-      final route = checked && alternate != null
-          ? msg('原出口 $original · 备用 $alternate',
-              'YAML exit: $original · Backup: $alternate')
-          : msg('原出口 $original', 'YAML exit: $original');
-      // A saved grant keeps the permissions the user actually confirmed.
-      final groupFailover = a.contains(n)
-          ? slots[n]!.record.permissions.withinOriginalGroup
-          : widget.catalog.failoverGroup(r) != null;
-      final permissions = !checked
-          ? null
-          : groupFailover
-              ? msg('允许组内自动换线。发送应用数据前，最多可在两条线路上进行首包 TLS 竞速，只有胜出线路传输应用数据。',
-                  'May switch within this group. Up to two paths may race the first TLS handshake. Only the winner carries app data.')
-              : a.contains(n) && widget.catalog.failoverGroup(r) != null
-                  ? msg('当前只允许改走直连。如需组内换线和 TLS 竞速，请先取消勾选并保存，再重新授权。',
-                      'Only direct fallback is allowed. To enable group failover and TLS racing, uncheck and save this rule, then authorize it again.')
-                  : null;
-      return CheckboxListTile(
-          key: ValueKey('daily-rule-$n'),
-          contentPadding: const EdgeInsetsDirectional.fromSTEB(8, 2, 16, 2),
-          controlAffinity: ListTileControlAffinity.leading,
-          value: checked,
-          selected: checked,
-          selectedTileColor: colors.primaryContainer.withValues(alpha: .52),
-          title: Text(fallback ? msg('其余流量', 'Remaining traffic') : r.value,
-              style: theme.textTheme.titleSmall?.copyWith(
-                color: checked ? colors.onSurface : null,
-                fontFamily: fallback ? null : 'monospace',
-              )),
-          subtitle: Text(
-              independentlyManaged
-                  ? msg('已有独立授权，在授权详情中管理。',
-                      'A separate permission is managed in its details.')
-                  : unavailableBackup
-                      ? msg('没有可用的备用代理组，继续按 YAML 直连。',
-                          'No backup proxy group is available. This rule follows your YAML.')
-                      : [
-                          '$description · $route',
-                          if (permissions != null) permissions
-                        ].join('\n'),
-              style: theme.textTheme.bodySmall
-                  ?.copyWith(color: checked ? colors.onSurfaceVariant : null)),
-          onChanged: mutable &&
-                  !independentlyManaged &&
-                  !missingHint &&
-                  !unavailableBackup
-              ? (v) => selectRule(n, v == true)
-              : null);
-    }
-
-    final header = SliverList.list(children: [
-      ExperienceMessage(
-        icon: Icons.alt_route_rounded,
-        tone: ExperienceTone.action,
-        title: msg('哪些规则允许自动换线？', 'Which rules may switch paths?'),
-        body: owner._scopedUDPActive
-            ? msg('保存后，符合所选规则的新 TCP 连接和符合条件的新 UDP/QUIC 会话可尝试备用出口。',
-                'Once saved, matching new TCP connections and eligible new UDP/QUIC sessions may try a backup path.')
-            : msg('保存后，匹配所选规则的新 TCP 连接可尝试备用出口。',
-                'Once saved, new TCP connections matching these rules may try a backup path.'),
+    Widget choice(pb.EnhancementGrantRuleChoice rule) =>
+        _choice(rule, a, selected, changes, missingHint);
+    final intro = _SelectionIntro(
+      profile: host.profileName,
+      title: msg('为哪些连接智能选线？', 'Which connections can switch?'),
+      notice: msg('直连时网站可能看到公网 IP，代理可见连接目标。',
+          'Direct access may expose your public IP. A proxy can see the destination.'),
+      summary: owner._scopedUDPActive
+          ? msg('只对勾选规则的新 TCP 连接和符合条件的新 UDP/QUIC 会话选线。已有连接保持原路。',
+              'Only matching new TCP connections and eligible new UDP/QUIC sessions can switch. Existing connections stay on their path.')
+          : msg('按当前网络和目标表现，为勾选范围内的新 TCP 连接选线。已有连接保持原路。',
+              'Compare paths for each destination on this network. Only new TCP connections matching your selection can switch.'),
+    );
+    final mainChoice = ExperienceSection(
+      borderColor: selected.contains(primary.bindingOrdinal)
+          ? NetPilotTheme.selectedRoute.withValues(alpha: .45)
+          : null,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          choice(primary),
+          ExperienceAnimatedSize(
+              child: changes.addsDirectDefault
+                  ? Padding(
+                      padding: const EdgeInsets.fromLTRB(12, 8, 12, 12),
+                      child: _OrdinaryBackupButton(
+                        key: const Key('daily-backup'),
+                        group: changes.backupGroup,
+                        onPressed: mutable && !needsReadback && !missingHint
+                            ? _chooseBackup
+                            : null,
+                      ),
+                    )
+                  : const SizedBox.shrink()),
+        ],
       ),
-      const SizedBox(height: 12),
+    );
+    final header = SliverList.list(children: [
       if (missingHint)
-        Text(msg('刚才访问的规则已变更，或属于固定出口。请返回访问记录核对。',
-            'The observed rule changed or uses a protected exit. Check the access record.')),
+        _SelectionNotice(
+            msg('刚才访问的规则已变更，或属于固定出口。请返回访问记录核对。',
+                'The observed rule changed or uses a protected exit. Check the access record.'),
+            icon: Icons.info_outline,
+            warning: true),
       if (owner._outcome != null) Text(owner._outcome!),
       if (a.isNotEmpty)
         Padding(
@@ -609,27 +579,10 @@ class _DailyRuleSelectionState extends State<_DailyRuleSelection> {
             style: theme.textTheme.bodySmall,
           ),
         ),
-      ExperienceSection(
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            choice(primary),
-            ExperienceAnimatedSize(
-                child: changes.addsDirectDefault
-                    ? Padding(
-                        padding: const EdgeInsets.fromLTRB(12, 8, 12, 12),
-                        child: _OrdinaryBackupButton(
-                          key: const Key('daily-backup'),
-                          group: changes.backupGroup,
-                          onPressed: mutable && !needsReadback && !missingHint
-                              ? _chooseBackup
-                              : null,
-                        ),
-                      )
-                    : const SizedBox.shrink()),
-          ],
-        ),
-      ),
+      if (!_selectedOnly || selected.contains(primary.bindingOrdinal))
+        RoutingColumns(primary: intro, secondary: mainChoice)
+      else
+        intro,
       if (extras.isNotEmpty) ...[
         const SizedBox(height: 16),
         ExperienceSectionHeading(
@@ -678,15 +631,10 @@ class _DailyRuleSelectionState extends State<_DailyRuleSelection> {
     ]);
     final footer = SliverList.list(children: [
       // Each daily rule explicitly permits crossing between DIRECT and a proxy.
+      const SizedBox(height: 12),
       owner._rankingContext(
           crossesOrRaces: selected.isNotEmpty, canNavigate: !writing),
-      const SizedBox(height: 12),
-      Text(
-        msg('直连时，网站可能看到当前网络的公网 IP。经代理连接时，代理能看到连接目标。',
-            'Direct access may expose your network’s public IP. A proxy can see the destination.'),
-        style:
-            theme.textTheme.bodySmall?.copyWith(color: colors.onSurfaceVariant),
-      ),
+      const SizedBox(height: 8),
       if (guided && canKeepYaml && changes.isEmpty)
         Padding(
           padding: const EdgeInsets.only(top: 4),
@@ -706,7 +654,7 @@ class _DailyRuleSelectionState extends State<_DailyRuleSelection> {
         keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
         slivers: [
           SliverPadding(
-            padding: const EdgeInsets.all(20),
+            padding: const EdgeInsets.fromLTRB(14, 12, 14, 20),
             sliver: SliverMainAxisGroup(slivers: [
               header,
               if (filtered.isNotEmpty)
@@ -734,7 +682,7 @@ class _DailyRuleSelectionState extends State<_DailyRuleSelection> {
                       ),
                   ]),
                 ),
-              if (retained.isNotEmpty)
+              if (retained.isNotEmpty && !_selectedOnly)
                 SliverPadding(
                   padding: const EdgeInsets.only(top: 12),
                   sliver: ExperienceSliverSection(
@@ -873,6 +821,7 @@ class _DailyRuleSelectionState extends State<_DailyRuleSelection> {
                 'Routing is paused in configuration settings.')
             : draftNotice);
     final count = selected.length;
+    final total = _savingTotal;
     final countLabel = msg('已选 $count 条', '$count selected');
     return ConnectionActionDock(
       contentWidth: NetPilotLayout.maximumContentWidth,
@@ -882,14 +831,28 @@ class _DailyRuleSelectionState extends State<_DailyRuleSelection> {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            if (writing) const LinearProgressIndicator(),
+            if (writing) ...[
+              LinearProgressIndicator(
+                key: const Key('daily-saving-progress'),
+                value: total > 1 ? _confirmed / total : null,
+              ),
+              if (total > 1)
+                Semantics(
+                  liveRegion: true,
+                  child: Text(
+                      msg('已核对并保存 $_confirmed / $total 项',
+                          'Verified and saved $_confirmed of $total'),
+                      style: theme.textTheme.bodySmall),
+                ),
+            ],
             if (changes.additions
                 .any((n) => widget.catalog.failoverGroup(rows[n]!) != null))
               Text(
-                  msg('允许组内自动换线、代理转直连和首包 TLS 竞速。',
-                      'Allow group failover, direct fallback and TLS handshake racing.'),
+                  msg('允许组内换线、代理转直连和 TLS 握手竞速。',
+                      'Allow group switching, direct access and TLS racing.'),
                   key: const Key('daily-failover-disclosure'),
-                  style: theme.textTheme.bodySmall),
+                  style: theme.textTheme.bodySmall
+                      ?.copyWith(color: NetPilotTheme.selectedRoute)),
             if (notice case final message?)
               Semantics(
                 liveRegion: true,
@@ -976,7 +939,11 @@ class _DailyRuleSelectionState extends State<_DailyRuleSelection> {
       return msg('选择备用组并保存', 'Choose backup and save');
     }
     if (changes.removals.isNotEmpty) return msg('保存更改', 'Save changes');
-    if (changes.isEmpty && selectedCount > 0) return msg('已保存', 'Saved');
+    if (changes.isEmpty) {
+      return selectedCount > 0
+          ? msg('已保存', 'Saved')
+          : msg('先选择规则', 'Select a rule first');
+    }
     return msg('保存所选范围', 'Save selected scopes');
   }
 }

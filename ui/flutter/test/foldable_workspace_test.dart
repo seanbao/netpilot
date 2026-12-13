@@ -38,7 +38,7 @@ void main() {
     await tester.pumpWidget(NetPilotApp(bridge: bridge));
     await tester.pumpAndSettle();
     final homeState = tester.state(find.byType(HomeScreen));
-    for (final (size, rail) in [
+    for (final (size, inToolbar) in [
       (const Size(320, 760), false),
       (const Size(480, 720), false),
       (const Size(600, 840), true),
@@ -52,9 +52,11 @@ void main() {
       final navigation = tester.getRect(find.byType(ExperienceNavigation));
       final body =
           tester.getRect(find.byKey(const ValueKey('home-workspace-body')));
-      if (rail) {
-        expect(navigation.right, lessThanOrEqualTo(body.left));
-        expect(navigation.width, 68);
+      expect(body.width, size.width);
+      if (inToolbar) {
+        expect(navigation.bottom, lessThanOrEqualTo(body.top));
+        expect(navigation.center.dx, closeTo(body.center.dx, .1));
+        expect(navigation.height, greaterThanOrEqualTo(48));
       } else {
         expect(navigation.top, greaterThanOrEqualTo(body.bottom));
       }

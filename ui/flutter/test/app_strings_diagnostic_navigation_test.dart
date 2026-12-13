@@ -17,6 +17,54 @@ void main() {
           ? '连接记录有 4 次处理失败。VPN 可继续运行，但本次诊断或自动选路证据可能不完整。'
           : 'Connection monitoring had 4 processing failure(s). The VPN can continue, but diagnostics or routing evidence may be incomplete.';
       expect(noDetail, expected);
+      expect(
+          strings.diagnosticRuntimeMonitorReportFailures(
+              4, 'unrecognized-monitor-condition'),
+          noDetail);
+      expect(warning.split(strings.runtimeTelemetryDegraded).length, 2);
+      expect(warning, isNot(contains(strings.operationFailedWithDiagnostics)));
+    });
+
+    test(
+        'monitor detail identifies only the last failure without exposing its key ${language.name}',
+        () {
+      final t = AppStrings(language);
+      const secret = 'untrusted.example/access?token=private';
+      for (final (error, description) in [
+        (
+          'event: terminal=ActionFailed claim=7 key=$secret elapsed_ms=3; runtime catalog: trusted native source is unavailable or changed',
+          t.isZh ? '未能读取或确认当前线路信息' : 'route information could not be verified'
+        ),
+        (
+          'event: runtime planning snapshot did not cover the reported Core state',
+          t.isZh ? '匹配的选路配置' : 'matching the connection record'
+        ),
+        (
+          'probe: terminal=RunningDeadlineExceededOutcomeUnknown claim=1; $secret',
+          t.isZh ? '结果尚未确认' : 'unknown outcome'
+        ),
+        (
+          'probe: terminal=ActionFailed claim=8; VPN running',
+          t.isZh ? '线路检查任务未完成' : 'route check did not finish'
+        ),
+      ]) {
+        final warning = t.diagnosticRuntimeMonitorReportFailures(4, error);
+        expect(warning, contains(t.isZh ? '最近一次' : 'Most recently'));
+        expect(warning, contains(description));
+        expect(warning, contains(t.runtimeTelemetryDegraded));
+        expect(t.statusMessage(error).toLowerCase(), contains(description));
+        expect(warning, isNot(contains(secret)));
+        expect(warning, isNot(contains('terminal=')));
+        expect(warning, isNot(contains(t.vpnRunningMessage)));
+      }
+      final fallback = t.diagnosticRuntimeMonitorReportFailures(4, '');
+      for (final error in [
+        'unknown $secret',
+        'VPN running',
+        'event: terminal=Unknown; VPN running'
+      ]) {
+        expect(t.diagnosticRuntimeMonitorReportFailures(4, error), fallback);
+      }
     });
 
     test('help names the diagnostics entry in Access ${language.name}', () {

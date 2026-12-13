@@ -189,7 +189,6 @@ Future<void> showSelectorGroupSheet(
   DateTime Function()? now,
   Map<String, String> memberTypes = const {},
   NetPilotHaptics haptics = const NetPilotHaptics(),
-  Future<bool>? savedGrant,
 }) {
   return HomeSelectorMemberPicker(
     group: group,
@@ -205,7 +204,6 @@ Future<void> showSelectorGroupSheet(
     now: now,
     memberTypes: memberTypes,
     haptics: haptics,
-    savedGrant: savedGrant,
   ).show(context);
 }
 
@@ -225,12 +223,10 @@ class HomeSelectorMemberPicker extends StatefulWidget {
     this.now,
     this.memberTypes = const {},
     this.haptics = const NetPilotHaptics(),
-    this.savedGrant,
     this.onBack,
   });
 
   Future<void> show(BuildContext context) {
-    savedGrant?.ignore();
     return showHomeNetworkInspectionSheet<void>(context,
         constraints: const BoxConstraints(maxWidth: 560), builder: (_) => this);
   }
@@ -250,7 +246,6 @@ class HomeSelectorMemberPicker extends StatefulWidget {
   final DateTime Function()? now;
   final Map<String, String> memberTypes;
   final NetPilotHaptics haptics;
-  final Future<bool>? savedGrant;
 
   @override
   State<HomeSelectorMemberPicker> createState() => _SelectorGroupSheetState();
@@ -492,6 +487,85 @@ class _SelectorGroupSheetState extends State<HomeSelectorMemberPicker> {
         null => _body(context),
       };
 
+  Widget _preference(BuildContext context, String? saved, Widget? reset,
+      {required bool compact}) {
+    String text(String zh, String en) => targetText(context, zh, en);
+    final style = Theme.of(context).textTheme;
+    return DecoratedBox(
+      key: const Key('home-selector-preference'),
+      decoration: const BoxDecoration(
+        gradient: LinearGradient(
+            colors: [NetPilotTheme.graphBlue, NetPilotTheme.graphDeep]),
+      ),
+      child: Padding(
+        padding: const EdgeInsetsDirectional.fromSTEB(12, 0, 8, 0),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(children: [
+              const Icon(Icons.alt_route_rounded,
+                  size: 17, color: NetPilotTheme.navigation),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 8),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      if (!compact)
+                        Text(
+                          saved == null
+                              ? text('跟随配置', 'Profile default')
+                              : text('本组默认 · $saved', 'Group default · $saved'),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: style.titleSmall
+                              ?.copyWith(color: NetPilotTheme.brandDeep),
+                        ),
+                      if (!compact) const SizedBox(height: 2),
+                      Text(
+                        compact
+                            ? text('重连保留选择，选路授权不变',
+                                'Kept on reconnect. Permissions unchanged.')
+                            : saved == null
+                                ? text('点选设为本组默认成员，重连保留。',
+                                    'Choose a group default to keep across reconnects.')
+                                : text('对新连接生效，重连保留。',
+                                    'Applies to new connections across reconnects.'),
+                        style: style.bodySmall
+                            ?.copyWith(color: NetPilotTheme.graphMuted),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              if (reset != null) reset,
+            ]),
+            // Group, rule (including MATCH) and target permissions can all
+            // apply. A saved group record alone cannot tell us which is live.
+            if (!compact)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 8),
+                child: Row(children: [
+                  const Icon(Icons.auto_awesome_rounded,
+                      size: 16, color: NetPilotTheme.selectedRoute),
+                  const SizedBox(width: 9),
+                  Expanded(
+                    child: Text(
+                      text('智能选路仍可在原授权范围内改选。',
+                          'Smart routing can still choose another route where authorized.'),
+                      style: style.bodySmall
+                          ?.copyWith(color: NetPilotTheme.selectedRoute),
+                    ),
+                  ),
+                ]),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
   Widget _body(BuildContext context) {
     final group = widget.group;
     final selection = widget.currentSelection?.call();
@@ -522,20 +596,30 @@ class _SelectorGroupSheetState extends State<HomeSelectorMemberPicker> {
     final showTools = showSearch || widget.onProbeGroup != null;
     String text(String zh, String en) => targetText(context, zh, en);
     final style = Theme.of(context).textTheme;
-    final inlineReset =
-        (widget.onBack == null || MediaQuery.sizeOf(context).width >= 480) &&
-            MediaQuery.textScalerOf(context).scale(1) <= 1.3;
+    final resetLabel = text('恢复默认', 'Reset default');
+    final compactReset = MediaQuery.sizeOf(context).width <
+        MediaQuery.textScalerOf(context).scale(240);
     final reset = override == null || !canChange
         ? null
         : TextButton(
             key: const Key('home-selector-reset'),
+            style: TextButton.styleFrom(
+              minimumSize: const Size(48, 48),
+              padding: const EdgeInsets.symmetric(horizontal: 8),
+            ),
             onPressed: busy
                 ? null
                 : () => _apply(
                       SelectorGroupSelectionAction.resetGroup(
                           groupName: group.name),
                     ),
-            child: Text(text('恢复默认', 'Reset default')),
+            child: compactReset
+                ? Tooltip(
+                    message: resetLabel,
+                    excludeFromSemantics: true,
+                    child:
+                        Icon(Icons.restore_rounded, semanticLabel: resetLabel))
+                : Text(resetLabel),
           );
     final memberNames = members.toSet();
     String pathName(PathProbeItemView item) =>
@@ -633,15 +717,33 @@ class _SelectorGroupSheetState extends State<HomeSelectorMemberPicker> {
         return byDelay != 0 ? byDelay : a.index.compareTo(b.index);
       });
     }
-    final liveUnconfirmed = _confirmed != null && liveStale;
+    final confirmed = _confirmed;
+    final liveUnconfirmed = confirmed != null && liveStale;
     // The connection-aware sheet already reserves the keyboard inset.
     final keyboardInset = ConnectionControlsScope.maybeOf(context) == null
         ? MediaQuery.viewInsetsOf(context).bottom
         : 0.0;
+    final availableHeight = MediaQuery.sizeOf(context).height -
+        MediaQuery.viewInsetsOf(context).bottom;
+    final compact = availableHeight < 460;
+    // Leave room for the filtered roster beneath the speed tools when the
+    // keyboard or larger type takes much of the available height.
+    final compactPreference = compact ||
+        availableHeight < MediaQuery.textScalerOf(context).scale(550);
+    final header = HomeNetworkInspectionHeader(
+      onBack: widget.onBack,
+      icon: Icons.alt_route_rounded,
+      title: group.name,
+      subtitle: canChange
+          ? text('选择默认成员', 'Choose group default')
+          : text('策略组成员', 'Group members'),
+      closeLabel: text('关闭策略组切换', 'Close selector group'),
+      titleMaxLines: compact ? 1 : 2,
+    );
     final status = !scopeAvailable
         ? null
         : _busy
-            ? text('正在切换策略组…', 'Updating selector group…')
+            ? text('正在更新默认成员…', 'Updating group default…')
             : switch (_outcome) {
                 HomeSelectorSelectionStatus.busy =>
                   text('正在执行其他操作，请稍候', 'Another operation is in progress'),
@@ -651,10 +753,16 @@ class _SelectorGroupSheetState extends State<HomeSelectorMemberPicker> {
                     'Could not confirm the selection. Try again.'),
                 _ when liveUnconfirmed => text('选择已保存，实时切换待确认',
                     'Selection saved. Live switch unconfirmed.'),
-                _ => switch (_confirmed) {
+                // A newer live inventory may supersede the choice while this
+                // sheet stays open. Don't describe an old member as current.
+                _
+                    when confirmed != null &&
+                        !selectorReadbackMatches(live, confirmed) =>
+                  null,
+                _ => switch (confirmed) {
                     SelectGroupMemberAction(:final memberName) => text(
-                        '已切换至 $memberName · 作用于新连接',
-                        'Switched to $memberName · Applies to new connections'),
+                        '新连接默认使用 $memberName',
+                        'New connections default to $memberName'),
                     ResetGroupSelectionAction() => text('已恢复默认 · 作用于新连接',
                         'Default restored · Applies to new connections'),
                     _ => null,
@@ -666,6 +774,7 @@ class _SelectorGroupSheetState extends State<HomeSelectorMemberPicker> {
       child: Padding(
         padding: EdgeInsets.fromLTRB(16, 4, 16, 12 + keyboardInset),
         child: SheetListLayout(
+          header: compact ? null : header,
           shrinkWrap: members.length <= compactSheetListLimit,
           preferredHeight: ((MediaQuery.sizeOf(context).height -
                       MediaQuery.viewInsetsOf(context).bottom -
@@ -680,21 +789,7 @@ class _SelectorGroupSheetState extends State<HomeSelectorMemberPicker> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    HomeNetworkInspectionHeader(
-                      onBack: widget.onBack,
-                      icon: Icons.alt_route_rounded,
-                      title: group.name,
-                      subtitle: text('策略组切换', 'Selector group'),
-                      closeLabel: text('关闭策略组切换', 'Close selector group'),
-                      titleMaxLines:
-                          MediaQuery.sizeOf(context).height < 480 ? 1 : 2,
-                      trailingAction: inlineReset ? reset : null,
-                    ),
-                    if (!inlineReset && reset != null)
-                      Align(
-                        alignment: AlignmentDirectional.centerEnd,
-                        child: reset,
-                      ),
+                    if (compact) header,
                     const SizedBox(height: 10),
                     if (dynamic)
                       Padding(
@@ -782,43 +877,6 @@ class _SelectorGroupSheetState extends State<HomeSelectorMemberPicker> {
                               ),
                             ),
                         ])),
-                    if (widget.savedGrant != null)
-                      FutureBuilder<bool>(
-                        future: widget.savedGrant,
-                        builder: (context, snapshot) => ExperienceAnimatedSize(
-                            child: snapshot.data == true
-                                ? Padding(
-                                    padding: const EdgeInsets.only(bottom: 10),
-                                    child: ExperienceSection(
-                                      child: Padding(
-                                        padding: const EdgeInsets.all(10),
-                                        child: Row(
-                                          crossAxisAlignment:
-                                              CrossAxisAlignment.start,
-                                          children: [
-                                            const Icon(Icons.info_outline,
-                                                size: 17,
-                                                color: NetPilotTheme.brandDeep),
-                                            const SizedBox(width: 8),
-                                            Expanded(
-                                              child: Text(
-                                                text(
-                                                  '手动切换后，该组已保存的自动换线授权将暂停生效，可按需重新确认',
-                                                  'Manual switching pauses the saved auto-routing grant on this group until re-confirmed.',
-                                                ),
-                                                style: style.bodySmall
-                                                    ?.copyWith(
-                                                        color: NetPilotTheme
-                                                            .graphMuted),
-                                              ),
-                                            ),
-                                          ],
-                                        ),
-                                      ),
-                                    ),
-                                  )
-                                : const SizedBox.shrink()),
-                      ),
                     if (showSearch)
                       Padding(
                         key: _searchFieldKey,
@@ -979,6 +1037,12 @@ class _SelectorGroupSheetState extends State<HomeSelectorMemberPicker> {
                   final active = keepConfirmed
                       ? member == _lastLiveMember
                       : !liveUnconfirmed && member == source.member;
+                  // Avoid a redundant write for a verified preference. A live
+                  // default can still be saved and stale switches retried.
+                  final alreadyApplied =
+                      !liveStale && override == member && live?.now == member;
+                  final enabled =
+                      !busy && canChange && (!alreadyApplied || _closeExisting);
                   final latest = recent[member];
                   final previous = batches?.previous?.readings[member];
                   final delta = latest?.ok == true && previous?.ok == true
@@ -1005,25 +1069,25 @@ class _SelectorGroupSheetState extends State<HomeSelectorMemberPicker> {
                     padding: const EdgeInsets.only(bottom: 6),
                     child: Semantics(
                       button: true,
-                      enabled: !busy && canChange,
+                      enabled: enabled,
                       selected: active,
                       child: ExperienceTactile(
                         child: Material(
                           color: active
                               ? NetPilotTheme.graphBlue
-                              : NetPilotTheme.fieldSurface,
+                              : NetPilotTheme.surfaceCard,
                           shape: RoundedRectangleBorder(
                             borderRadius:
                                 BorderRadius.circular(NetPilotRadii.card),
                             side: BorderSide(
                                 color: active
-                                    ? const Color(0xffbfdbfe)
-                                    : NetPilotTheme.hairline),
+                                    ? const Color(0xff8fbaff)
+                                    : NetPilotTheme.graphBorder),
                           ),
                           clipBehavior: Clip.antiAlias,
                           child: InkWell(
                             key: ValueKey('home-selector-member:$member'),
-                            onTap: busy || !canChange
+                            onTap: !enabled
                                 ? null
                                 : () => _apply(
                                     SelectorGroupSelectionAction.select(
@@ -1041,7 +1105,30 @@ class _SelectorGroupSheetState extends State<HomeSelectorMemberPicker> {
                                   spacing: 12,
                                   runSpacing: 5,
                                   children: [
-                                    Text(member, style: style.titleSmall),
+                                    Row(
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
+                                          Icon(
+                                              active
+                                                  ? Icons
+                                                      .radio_button_checked_rounded
+                                                  : Icons
+                                                      .radio_button_off_rounded,
+                                              size: 18,
+                                              color: active
+                                                  ? NetPilotTheme.navigation
+                                                  : const Color(0xff8398b3)),
+                                          const SizedBox(width: 10),
+                                          Flexible(
+                                              child: Text(member,
+                                                  style: style.titleSmall
+                                                      ?.copyWith(
+                                                          color: active
+                                                              ? NetPilotTheme
+                                                                  .navigation
+                                                              : NetPilotTheme
+                                                                  .graphInk))),
+                                        ]),
                                     if (active ||
                                         pending ||
                                         member == source.member ||
@@ -1095,20 +1182,24 @@ class _SelectorGroupSheetState extends State<HomeSelectorMemberPicker> {
               if (canChange) const SizedBox(height: 4),
               if (canChange)
                 ExperienceSection(
-                  child: SwitchListTile(
-                    key: const Key('home-selector-close-existing'),
-                    title: Text(
-                        text('同时断开该组旧连接',
-                            'Close existing connections in this group'),
-                        style: style.titleSmall),
-                    value: _closeExisting,
-                    onChanged: busy
-                        ? null
-                        : (value) => setState(() => _closeExisting = value),
-                    contentPadding:
-                        const EdgeInsetsDirectional.only(start: 12, end: 8),
-                    dense: true,
-                  ),
+                  child: Column(children: [
+                    _preference(context, override, reset,
+                        compact: compactPreference),
+                    SwitchListTile(
+                      key: const Key('home-selector-close-existing'),
+                      title: Text(
+                          text('同时断开该组旧连接',
+                              'Close existing connections in this group'),
+                          style: style.titleSmall),
+                      value: _closeExisting,
+                      onChanged: busy
+                          ? null
+                          : (value) => setState(() => _closeExisting = value),
+                      contentPadding:
+                          const EdgeInsetsDirectional.only(start: 12, end: 8),
+                      dense: true,
+                    ),
+                  ]),
                 ),
               ExperienceAnimatedSize(
                   child: status == null

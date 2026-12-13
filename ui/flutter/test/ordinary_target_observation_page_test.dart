@@ -7,15 +7,16 @@ import 'package:netpilot/bridge/target_evidence_models.dart';
 
 import 'support/target_evidence_fixtures.dart';
 
-TargetEvidenceItemView ordinarySummary({TargetRawEventView? event}) =>
+TargetEvidenceItemView ordinarySummary(
+        {TargetRawEventView? event, int count = 1}) =>
     TargetEvidenceItemView(
-      target: const TargetSummaryView(
+      target: TargetSummaryView(
         target: targetFixtureIdentity,
         epoch: 0,
         issuedAtUnixMs: 0,
         lastUsedUnixMs: 0,
         retainedRecordCount: 0,
-        retainedEventCount: 1,
+        retainedEventCount: count,
         observationOnly: true,
       ),
       observationOnly: true,
@@ -99,13 +100,16 @@ TargetEvidencePageView ordinaryDetails(
   List<TargetRawEventView> events,
   int snapshotMs, {
   int? total,
+  int offset = 0,
+  int? recordCount,
   TargetRetentionView? retention,
   String scopeStatus = 'retained',
   bool pageObservationOnly = true,
   bool selected = true,
 }) {
   final base = targetFixturePage(details: true);
-  final retained = total ?? events.length;
+  final retained = total ?? offset + events.length;
+  final complete = retained == offset + events.length;
   return TargetEvidencePageView(
     profileId: base.profileId,
     sourceStateVersion: base.sourceStateVersion,
@@ -115,15 +119,16 @@ TargetEvidencePageView ordinaryDetails(
     retention: retention ?? base.retention,
     selectedTarget: selected ? targetFixtureIdentity : null,
     targetFound: selected,
-    items:
-        events.map((event) => ordinarySummary(event: selected ? event : null)),
+    items: events.map((event) => ordinarySummary(
+        event: selected ? event : null,
+        count: recordCount ?? (selected ? retained : 1))),
     observationOnly: pageObservationOnly,
     snapshotId: 'ordinary-snapshot',
     snapshotUnixMs: snapshotMs,
-    offset: 0,
+    offset: offset,
     totalRetainedItems: retained,
-    nextPageToken: retained > events.length ? 'ordinary-next-page' : '',
-    complete: retained == events.length,
+    nextPageToken: complete ? '' : 'ordinary-next-page',
+    complete: complete,
   );
 }
 
@@ -136,7 +141,80 @@ Widget controls(BuildContext context,
         {required bool localOperationInProgress, required bool compact}) =>
     const SizedBox(height: 1);
 
+Future<void> _expandObservations(WidgetTester tester, int count) async {
+  final entries = find.byKey(const Key('target-observation-expand'));
+  expect(entries, findsNWidgets(count));
+  expect(find.textContaining('Adapter result:'), findsNothing);
+  expect(find.textContaining('适配器结果:'), findsNothing);
+  for (var i = count - 1; i >= 0; i--) {
+    final row = entries.at(i);
+    await tester.ensureVisible(row);
+    await tester.pumpAndSettle();
+    await tester.tap(row);
+    await tester.pumpAndSettle();
+    expect(find.descendant(of: row, matching: find.textContaining('UID:')),
+        findsOneWidget);
+  }
+}
+
 void main() {
+  testWidgets(
+      'foldable observation rows show neutral counts and open the loaded evidence',
+      (tester) async {
+    await tester.binding.setSurfaceSize(const Size(854, 604));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    final client = TargetEvidenceFixtureClient();
+    addTearDown(client.targetOperations.dispose);
+    final observed = DateTime(2026, 10, 19, 3, 40, 5).millisecondsSinceEpoch;
+    final row = ordinaryEvent(observedMs: observed);
+    client.firstList = ordinaryDetails([row], observed + 100000,
+        selected: false, recordCount: 60);
+    client.firstDetails = ordinaryDetails(
+        [row, ordinaryEvent(observedMs: observed + 10000)], observed + 100000,
+        total: 60);
+    client.continuation = ordinaryDetails([
+      ordinaryEvent(observedMs: observed + 85000),
+      ordinaryEvent(observedMs: observed - 3000),
+    ], observed + 100000, total: 60, offset: 2);
+    await tester.pumpWidget(shell(
+        Scaffold(
+            body: TargetEvidencePage(
+                client: client,
+                profile: client.profile,
+                inlineDetails: true,
+                onOpenDiagnostics: () {},
+                onOpenConfiguration: () {},
+                connectionControlsBuilder: controls)),
+        language: AppLanguage.zh));
+    await tester.pumpAndSettle();
+    final host = find.text('example.test');
+    final count = find.text('60 条记录');
+    expect(count, findsOneWidget);
+    expect(
+        tester.getTopLeft(count).dx, greaterThan(tester.getTopRight(host).dx));
+    expect(find.text('仅观察'), findsOneWidget);
+    await tester.tap(host);
+    await tester.pumpAndSettle();
+    expect(find.text('共 60 条记录 · 已读 2 条'), findsOneWidget);
+    expect(
+        find.text('已读记录时间 · 2026-10-19 03:40:05 – 03:40:15'), findsOneWidget);
+    expect(client.nextCalls, isEmpty);
+    final more = find.byKey(const Key('target-observation-more'));
+    await tester.ensureVisible(more);
+    await tester.pumpAndSettle();
+    await tester.tap(more);
+    await tester.pumpAndSettle();
+    expect(client.nextCalls, [client.firstDetails]);
+    expect(find.text('共 60 条记录 · 已读 4 条'), findsOneWidget);
+    expect(
+        find.text('已读记录时间 · 2026-10-19 03:40:02 – 03:41:30'), findsOneWidget);
+    expect(find.textContaining('应用访问待确认'), findsOneWidget);
+    expect(find.text('暂无可用的访问记录'), findsNothing);
+    expect(find.textContaining('检查通过'), findsNothing);
+    expect(client.clearCalls, isEmpty);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('empty observation-only list has one actionable message',
       (tester) async {
     final client = TargetEvidenceFixtureClient()
@@ -347,18 +425,23 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
+      expect(find.text('2 connection records loaded'), findsOneWidget);
+      expect(find.byKey(const Key('target-observation-more')), findsNothing);
+      expect(find.textContaining('App access unconfirmed'), findsOneWidget);
+      expect(find.text('No usable access records yet'), findsNothing);
       await tester.ensureVisible(find.byKey(const Key('target-observations')));
       await tester.tap(find.byKey(const Key('target-observations')));
       await tester.pumpAndSettle();
+      await _expandObservations(tester, 2);
       expect(
         find.text(
-          'Actual outbound reported by returned connection: reported-node',
+          'Adapter-reported outbound: reported-node',
         ),
         findsOneWidget,
       );
       expect(
         find.text(
-          'Actual outbound reported by returned connection: Not recorded',
+          'Adapter-reported outbound: Not recorded',
         ),
         findsOneWidget,
       );
@@ -375,18 +458,26 @@ void main() {
           findsNWidgets(2));
       expect(
         find.text('Failure category: No failure reason recorded'),
-        findsOneWidget,
+        findsNothing,
       );
       expect(
         find.text('Adapter result: Adapter returned a connection object'),
         findsOneWidget,
       );
       expect(find.text('Adapter result: Adapter call failed'), findsOneWidget);
-      expect(find.text('Observed at: 2026-10-19 03:40:05'), findsOneWidget);
-      expect(find.text('Observed at: 2026-10-19 03:40:15'), findsOneWidget);
+      expect(
+          find.descendant(
+              of: find.byKey(const Key('target-observation-expand')),
+              matching: find.text('2026-10-19 03:40:05')),
+          findsOneWidget);
+      expect(
+          find.descendant(
+              of: find.byKey(const Key('target-observation-expand')),
+              matching: find.text('2026-10-19 03:40:15')),
+          findsOneWidget);
       expect(
         find.textContaining('does not confirm optimized routing'),
-        findsNWidgets(2),
+        findsOneWidget,
       );
       expect(find.textContaining('This TLS check passed'), findsNothing);
       expect(find.textContaining('This HTTP check passed'), findsNothing);
@@ -429,6 +520,7 @@ void main() {
       await tester.ensureVisible(find.byKey(const Key('target-observations')));
       await tester.tap(find.byKey(const Key('target-observations')));
       await tester.pumpAndSettle();
+      await _expandObservations(tester, 2);
       final zh = language == AppLanguage.zh;
       expect(find.text(zh ? '匹配规则类型: 规则集' : 'Matched rule type: Rule set'),
           findsOneWidget);
@@ -525,6 +617,7 @@ void main() {
         await tester.pumpAndSettle();
         await tester.tap(observations);
         await tester.pumpAndSettle();
+        await _expandObservations(tester, 1);
         final details =
             find.text(zh ? '范围与保留边界' : 'Scope and retention details');
         await tester.ensureVisible(details);
@@ -533,9 +626,9 @@ void main() {
         await tester.pumpAndSettle();
         expect(find.textContaining(snapshotLine), findsOneWidget);
         expect(
-            find.text(zh
-                ? '观察发生时间: 2026-10-19 03:40:05'
-                : 'Observed at: 2026-10-19 03:40:05'),
+            find.descendant(
+                of: find.byKey(const Key('target-observation-expand')),
+                matching: find.text('2026-10-19 03:40:05')),
             findsOneWidget);
         expect(
             find.text(zh
@@ -623,26 +716,19 @@ void main() {
       expect(observations.hitTestable(), findsOneWidget);
       await tester.tap(observations);
       await tester.pumpAndSettle();
-      expect(find.text('2 of 3 retained evidence rows loaded'), findsOneWidget);
+      expect(
+          find.descendant(
+              of: observations, matching: find.text('2 of 3 records loaded')),
+          findsOneWidget);
       expect(
         find.text(
-          '2 ordinary observation rows loaded, observed between '
-          '2026-10-19 03:40:05 – 2026-10-19 03:40:15',
+          'Loaded records · 2026-10-19 03:40:05 – 03:40:15',
         ),
         findsOneWidget,
       );
-      expect(
-        find.textContaining('not a fixed statistics period'),
-        findsOneWidget,
-      );
-      expect(
-        find.textContaining('one attempt may have several stage rows'),
-        findsOneWidget,
-      );
-      expect(find.textContaining('Times use this device’s time zone'),
-          findsOneWidget);
-      expect(find.text('Recorded stage: Attempt started'), findsOneWidget);
-      expect(find.text('Recorded stage: Attempt settled'), findsOneWidget);
+      expect(find.text('Attempt started'), findsOneWidget);
+      expect(find.textContaining('Attempt settled'), findsOneWidget);
+      await _expandObservations(tester, 2);
       expect(
         find.text(
           'Adapter result: No adapter result was recorded at this stage',
@@ -663,6 +749,16 @@ void main() {
           findsOneWidget);
       await tester.tap(find.text('Scope and retention details'));
       await tester.pumpAndSettle();
+      expect(
+        find.textContaining('not a fixed statistics period'),
+        findsOneWidget,
+      );
+      expect(
+        find.textContaining('One connection can span several stages'),
+        findsOneWidget,
+      );
+      expect(find.textContaining('Times use this device’s time zone'),
+          findsOneWidget);
       expect(
         find.textContaining('Read snapshot time: 2026-10-19 03:41:45'),
         findsOneWidget,

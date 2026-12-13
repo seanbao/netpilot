@@ -55,12 +55,17 @@ func installProxyMatchGrant(t *testing.T, f enhancementGrantNativeFixture, plann
 
 func issueProxyRuleGrant(t *testing.T, f enhancementGrantNativeFixture, ordinal uint32, direct, hedge bool) {
 	t.Helper()
+	issueProxyRulePermissions(t, f, ordinal, true, direct, hedge)
+}
+
+func issueProxyRulePermissions(t *testing.T, f enhancementGrantNativeFixture, ordinal uint32, within, direct, hedge bool) {
+	t.Helper()
 	c := enhancementGrantNativeConfig(t, f.service, f.profile.ID)
-	yes, no := true, false
+	no := false
 	review, err := f.service.PreviewEnhancementRuleGrant(t.Context(), appservice.EnhancementRuleGrantReviewRequest{
 		ProfileID: f.profile.ID, ExpectedStateVersion: c.StateVersion, ExpectedConfigurationRevision: c.ConfigurationRevision,
 		CatalogIdentitySHA256: f.catalog.Catalog.IdentitySHA256, BindingOrdinal: ordinal,
-		Permissions: appservice.EnhancementGrantPermissionIntent{WithinOriginalGroup: &yes, OtherGroupNames: []string{}, ProxyToDirect: &direct, DirectToProxy: &no, Hedge: &hedge, ActiveProbe: &no},
+		Permissions: appservice.EnhancementGrantPermissionIntent{WithinOriginalGroup: &within, OtherGroupNames: []string{}, ProxyToDirect: &direct, DirectToProxy: &no, Hedge: &hedge, ActiveProbe: &no},
 	})
 	if err != nil {
 		t.Fatal(err)

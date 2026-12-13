@@ -4,6 +4,7 @@ import app.netpilot.contract.v1.ErrorCode
 import app.netpilot.contract.v1.ErrorOrigin
 import app.netpilot.contract.v1.BuildRoutePlanSnapshotResponse
 import app.netpilot.contract.v1.ExecuteResponse
+import app.netpilot.contract.v1.FieldViolation
 import app.netpilot.contract.v1.MetricSample
 import app.netpilot.contract.v1.PathRef
 import app.netpilot.contract.v1.PathType
@@ -133,6 +134,109 @@ class AndroidHostInternalRuntimeCoreTest {
             listOf(observation("observation-0001")),
         )
 
+        assertEquals(2, requests.size)
+        assertArrayEquals(requests[0], requests[1])
+        assertEquals("batch-observation-test", receipt.batchID)
+    }
+
+    @Test
+    fun `OP133 scoped control busy escapes before retry so the caller can read fresh state`() {
+        val generations = mutableListOf<Long>()
+        val network = AndroidRoutingNetworkContext(1, 1, AndroidRoutingNetworkTransport.WIFI, false, true, false, 1, 1)
+        val busy = scopedControlBusyError()
+        val builder = ports(
+            networkContextProvider = { network },
+            maxAttempts = 3,
+            exchange = { raw ->
+                val request = RequestEnvelope.parseFrom(raw)
+                val generation = request.execute.buildRoutePlanSnapshot.context.expectedStateVersion.generation
+                generations += generation
+                if (generation == 7L) {
+                    envelope(request).setError(busy).build().toByteArray()
+                } else {
+                    success(request, snapshotResponse(request)).toByteArray()
+                }
+            },
+        )
+        val artifact = "sha256:" + "8".repeat(64)
+        val failure = assertThrows(AndroidDefinitiveHostInternalCoreException::class.java) {
+            builder.build(snapshot(), artifact)
+        }
+
+        assertEquals(listOf(7L), generations)
+        assertEquals(ErrorOrigin.ERROR_ORIGIN_CORE, failure.origin)
+        assertEquals(ErrorCode.ERROR_CODE_UNAVAILABLE, failure.code)
+        assertTrue(failure.retryable)
+        assertTrue(failure.scopedControlBusy)
+        assertEquals(busy.fieldViolationsList, failure.violations)
+        val fresh = snapshot().copy(stateVersion = testCoreStateVersion(8))
+        assertEquals(fresh.stateVersion, builder.build(fresh, artifact).sourceStateVersion)
+        assertEquals(listOf(7L, 8L), generations)
+    }
+
+    @Test
+    fun `OP133 other retryable errors still replay identical bytes`() {
+        val network = AndroidRoutingNetworkContext(1, 1, AndroidRoutingNetworkTransport.WIFI, false, true, false, 1, 1)
+        val busy = scopedControlBusyError()
+        val other = busy.getFieldViolations(0).toBuilder()
+            .setField("build_route_plan_snapshot.scoped_observations").build()
+        for (failure in listOf(
+            busy.toBuilder().clearOrigin().build(),
+            busy.toBuilder().setOrigin(ErrorOrigin.ERROR_ORIGIN_TRANSPORT).build(),
+            busy.toBuilder().setCode(ErrorCode.ERROR_CODE_CONFLICT).build(),
+            busy.toBuilder().clearFieldViolations().build(),
+            busy.toBuilder().setFieldViolations(0, other).build(),
+            busy.toBuilder().addFieldViolations(other).build(),
+        )) {
+            val requests = mutableListOf<ByteArray>()
+            val builder = ports(networkContextProvider = { network }, exchange = { raw ->
+                requests += raw.copyOf()
+                val request = RequestEnvelope.parseFrom(raw)
+                if (requests.size == 1) {
+                    envelope(request).setError(failure).build().toByteArray()
+                } else {
+                    success(request, snapshotResponse(request)).toByteArray()
+                }
+            })
+            builder.build(snapshot(), "sha256:" + "8".repeat(64))
+            assertEquals(2, requests.size)
+            assertArrayEquals(requests[0], requests[1])
+        }
+    }
+
+    @Test
+    fun `OP133 nonretryable error with the busy field cannot request a fresh read`() {
+        val network = AndroidRoutingNetworkContext(1, 1, AndroidRoutingNetworkTransport.WIFI, false, true, false, 1, 1)
+        val rejected = scopedControlBusyError().toBuilder().setRetryable(false).build()
+        var calls = 0
+        val builder = ports(networkContextProvider = { network }, exchange = { raw ->
+            calls++
+            envelope(RequestEnvelope.parseFrom(raw)).setError(rejected).build().toByteArray()
+        })
+        val failure = assertThrows(AndroidDefinitiveHostInternalCoreException::class.java) {
+            builder.build(snapshot(), "sha256:" + "8".repeat(64))
+        }
+        assertEquals(1, calls)
+        assertFalse(failure.retryable)
+        assertFalse(failure.scopedControlBusy)
+    }
+
+    @Test
+    fun `OP118 replays identical observation bytes even with the OP133 busy field`() {
+        val requests = mutableListOf<ByteArray>()
+        val ports = ports(exchange = { raw ->
+            requests += raw.copyOf()
+            val request = RequestEnvelope.parseFrom(raw)
+            if (requests.size == 1) {
+                envelope(request).setError(scopedControlBusyError()).build().toByteArray()
+            } else {
+                success(request, observationResponse(request)).toByteArray()
+            }
+        })
+        val receipt = ports.reportRuntimeObservations(
+            observationProvenance(),
+            listOf(observation("observation-0001")),
+        )
         assertEquals(2, requests.size)
         assertArrayEquals(requests[0], requests[1])
         assertEquals("batch-observation-test", receipt.batchID)
@@ -840,6 +944,19 @@ class AndroidHostInternalRuntimeCoreTest {
 
     private fun success(request: RequestEnvelope, execute: ExecuteResponse): ResponseEnvelope =
         envelope(request).setExecute(execute).build()
+
+    private fun scopedControlBusyError(): StructuredError {
+        val message = "Enhancement control lane is busy; read current state before retrying"
+        return StructuredError.newBuilder()
+            .setCode(ErrorCode.ERROR_CODE_UNAVAILABLE)
+            .setOrigin(ErrorOrigin.ERROR_ORIGIN_CORE)
+            .setMessage(message)
+            .setRetryable(true)
+            .addFieldViolations(FieldViolation.newBuilder()
+                .setField("build_route_plan_snapshot.scoped_control_busy")
+                .setDescription(message))
+            .build()
+    }
 
     private fun errorResponse(request: RequestEnvelope, retryable: Boolean): ResponseEnvelope =
         envelope(request).setError(

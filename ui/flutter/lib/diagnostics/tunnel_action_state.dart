@@ -46,7 +46,9 @@ TunnelNotificationPermissionUpdate tunnelNotificationPermissionUpdate({
   required NotificationPermissionView permission,
   required UiOperationState current,
 }) {
-  if (permission.granted) {
+  // Reconnecting reads the current OS state without asking again. Only an
+  // actual prompt should interrupt other feedback with a denial notice.
+  if (permission.granted || !permission.requested) {
     return TunnelNotificationPermissionUpdate(
       permission: permission,
       operation: current,

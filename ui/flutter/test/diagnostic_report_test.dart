@@ -828,6 +828,22 @@ void main() {
               ),
             ),
           ],
+          metricSamples: [
+            MetricSampleView(
+              profileId: 'profile',
+              matchKind: 'DOMAIN',
+              matchValue: 'developers.google.cn',
+              path: path(type: 'selector', name: 'Proxy'),
+              success: false,
+              latencyMs: 0,
+              throughputBps: 0,
+              transferBytes: 392,
+              failureReason: 'closed without downstream traffic',
+              recordedAt: 1783323351,
+              provenance:
+                  _runtimeProvenance(session: session, artifact: artifact),
+            ),
+          ],
           changeHistory: [
             RuntimeChangeView(
               id: 'change-rule-1',
@@ -1109,7 +1125,13 @@ void main() {
     expect(report, contains('runtime_host_summary_count=1'));
     expect(
         report, contains('runtime_host_summary_1_host=developers.google.cn'));
-    expect(report, contains('runtime_host_summary_1_suspect=1'));
+    expect(report, contains('runtime_host_summary_1_suspect=0'));
+    expect(report, contains('runtime_connection_1_suspect=true'));
+    expect(report, contains('runtime_connection_1_actionable_failure=false'));
+    expect(report, contains('runtime_metric_sample_failure_count=0'));
+    expect(report, contains('runtime_metric_sample_inconclusive_count=1'));
+    expect(report, contains('runtime_metric_sample_1_success=false'));
+    expect(report, contains('runtime_metric_sample_1_inconclusive=true'));
     expect(report, contains('runtime_connection_export_count=1'));
     expect(report, contains('runtime_connection_1_host=developers.google.cn'));
     expect(
@@ -1209,14 +1231,14 @@ void main() {
     final blocked = summaries
         .firstWhere((summary) => summary.host == 'blocked.example.com');
     expect(blocked.connectionCount, 1);
-    expect(blocked.suspectCount, 1);
+    expect(blocked.suspectCount, 0);
     expect(blocked.failedSampleCount, 1);
     expect(blocked.latestPath, 'Proxy');
     expect(blocked.latestReason, 'timeout');
 
     final active =
         summaries.firstWhere((summary) => summary.host == 'active.example.com');
-    expect(active.needsAttention, isTrue);
+    expect(active.needsAttention, isFalse);
     expect(active.activeCount, 1);
 
     final ok =
@@ -1387,6 +1409,7 @@ void main() {
       'runtime_observations_total',
       'runtime_observations_truncated',
       'runtime_suspect_observations',
+      'runtime_actionable_observations',
       'runtime_observations_scoped_returned_upload_only',
       'runtime_observations_scoped_returned_active_upload_only',
       'runtime_observations_scoped_returned_closed_upload_only',
@@ -1407,6 +1430,7 @@ void main() {
       'runtime_host_summary_count',
       'runtime_metric_sample_success_count',
       'runtime_metric_sample_failure_count',
+      'runtime_metric_sample_inconclusive_count',
       'compile_runtime_rules',
       'runtime_data_stale',
     ]) {
@@ -1540,6 +1564,104 @@ void main() {
       expect(full, isNot(contains(secret)), reason: 'URL leaked $secret');
     }
   });
+
+  for (final level in DiagnosticExportEvidenceLevel.values) {
+    test('monitor failures export only a fixed last-failure kind at $level',
+        () {
+      const secret = 'private-route.example?access_token=private-credential';
+      const catalog =
+          'runtime catalog: trusted native source is unavailable or changed';
+      for (final (error, kind) in <(String, String)>[
+        ('', 'missing'),
+        ('<redacted-free-text>', 'unknown'),
+        (secret, 'unknown'),
+        ('event: terminal=ActionFailedPrivate; $catalog', 'unknown'),
+        ('event: terminal=Injected claim=4; $catalog', 'unknown'),
+        (
+          'event: terminal=ActionFailed claim=7 key=$secret elapsed_ms=22; $catalog',
+          'catalog_source_unavailable'
+        ),
+        (
+          'event: terminal=ActionFailed claim=7; $secret',
+          'event_action_failed'
+        ),
+        (
+          'probe: terminal=ActionFailed claim=7; $secret',
+          'probe_action_failed'
+        ),
+        (
+          'metric: terminal=ActionFailed claim=7; $secret',
+          'metric_action_failed'
+        ),
+        (
+          'event: terminal=StartDeadlineExceeded claim=5; $secret',
+          'start_deadline_exceeded'
+        ),
+        (
+          'event: terminal=RunningDeadlineExceededOutcomeUnknown claim=5; $catalog',
+          'running_deadline_exceeded'
+        ),
+        (
+          'event: RoutePlanSnapshot scheduling failed: $secret',
+          'route_plan_scheduling'
+        ),
+        ('event: event admission rejected: $secret', 'admission_rejected'),
+        ('metric_sample_report_failed: $secret', 'metric_action_failed'),
+        ('connection_observation_report_failed', 'observation_report_failed'),
+        ('shutdown observation report failed', 'shutdown_report_failed'),
+        (
+          'event: RoutePlanSnapshot retry budget or deadline capacity exhausted',
+          'route_plan_retry_exhausted'
+        ),
+        (
+          'event: runtime planning snapshot did not cover the reported Core state',
+          'planning_snapshot_mismatch'
+        ),
+        (
+          'probe: terminal=ActionFailed claim=7; $secret\nruntime_monitor_last_failure_kind=spoofed',
+          'unknown'
+        ),
+        ('target_observation_report_failed', 'target_report_failed'),
+      ]) {
+        final report = _privacyReport(level,
+            runtimeMonitor: RuntimeMonitorStatusView(
+                connectionState: RuntimeMonitorConnectionStateView.connected,
+                reportFailures: 4,
+                lastError: error));
+        final fields = _reportFields(report);
+        expect(fields['runtime_monitor_report_failures'], '4');
+        expect(fields['runtime_monitor_last_failure_kind'], kind);
+        expect(
+            fields['runtime_monitor_last_error'],
+            level.includesConnectionEvidence && error.isNotEmpty
+                ? '<redacted-free-text>'
+                : null);
+        expect(
+            fields['runtime_monitor_last_error_present'],
+            !level.includesConnectionEvidence && error.isNotEmpty
+                ? 'true'
+                : null);
+        for (final forbidden in [
+          secret,
+          ' claim=',
+          ' elapsed_ms=',
+          'spoofed',
+          ': terminal=',
+          catalog
+        ]) {
+          expect(report, isNot(contains(forbidden)));
+        }
+      }
+      final noFailure = _privacyReport(level,
+          runtimeMonitor: const RuntimeMonitorStatusView(
+              connectionState: RuntimeMonitorConnectionStateView.connected,
+              lastError: 'target_observation_report_failed'));
+      expect(
+          _reportFields(noFailure)
+              .containsKey('runtime_monitor_last_failure_kind'),
+          isFalse);
+    });
+  }
 
   test('adaptive RoutePlan diagnostics preserve state and redact path labels',
       () {

@@ -13,7 +13,7 @@ import shutil
 import struct
 import subprocess
 import sys
-from zipfile import BadZipFile, ZipFile
+from zipfile import BadZipFile, ZIP_DEFLATED, ZipFile
 
 try:
     from scripts.assert_android_legal_assets import (
@@ -362,6 +362,7 @@ def verify_native_libraries(
     expected_abi: str | None,
     *,
     required_libraries: set[str] | frozenset[str] | None = None,
+    require_compressed: bool = False,
 ) -> str:
     required = REQUIRED_NATIVE_LIBRARIES if required_libraries is None else required_libraries
     try:
@@ -413,6 +414,10 @@ def verify_native_libraries(
                 key=lambda entry: entry.filename,
             )
             for entry in native_entries:
+                if require_compressed and entry.compress_type != ZIP_DEFLATED:
+                    raise AndroidReleaseVerificationError(
+                        f"expected compressed native library: {entry.filename}"
+                    )
                 with archive.open(entry) as native_file:
                     header = native_file.read(64)
                 verify_native_library_elf(
@@ -472,11 +477,17 @@ def verify_android_release(
     expected_version_code: int | None = None,
     expected_abi: str | None = None,
     flutter_split_per_abi: bool = False,
+    require_compressed_native: bool = False,
 ) -> AndroidReleaseVerification:
+    if not apk_path.is_file():
+        raise AndroidReleaseVerificationError(f"release APK does not exist: {apk_path}")
+    apk_sha256 = sha256_file(apk_path)
     certificate_sha256, certificate_dn = verify_apk_release_signer(
         apk_path, expected_certificate_sha256, apksigner
     )
-    abi = verify_native_libraries(apk_path, expected_abi)
+    abi = verify_native_libraries(
+        apk_path, expected_abi, require_compressed=require_compressed_native
+    )
     if expected_version_name is None or expected_version_code is None:
         pubspec_name, pubspec_code = expected_flutter_version(
             Path(__file__).resolve().parents[1] / "ui" / "flutter" / "pubspec.yaml"
@@ -493,10 +504,12 @@ def verify_android_release(
         expected_version_name,
         expected_version_code,
     )
+    if sha256_file(apk_path) != apk_sha256:
+        raise AndroidReleaseVerificationError("release APK changed during verification")
     return AndroidReleaseVerification(
         certificate_sha256=certificate_sha256,
         certificate_dn=certificate_dn,
-        apk_sha256=sha256_file(apk_path),
+        apk_sha256=apk_sha256,
         apk_size_bytes=apk_path.stat().st_size,
         debuggable=False,
         application_id=application_id,
@@ -515,17 +528,27 @@ def main() -> int:
     )
     parser.add_argument("--expected-application-id", default="app.netpilot.android")
     parser.add_argument("--expected-abi", choices=sorted(SUPPORTED_ANDROID_ABIS))
+    parser.add_argument("--require-compressed-native", action="store_true")
+    parser.add_argument(
+        "--expected-build-number",
+        type=int,
+        help="Flutter --build-number before any split ABI offset. Defaults to pubspec.yaml.",
+    )
     parser.add_argument(
         "--flutter-split-per-abi",
         action="store_true",
         help="Expect Flutter's ABI-specific versionCode override for a split APK.",
     )
     args = parser.parse_args()
+    if args.expected_build_number is not None and not 1 <= args.expected_build_number <= 2_100_000_000:
+        parser.error("--expected-build-number must be a positive Android version code")
     try:
         result = verify_android_release(
             args.apk,
             args.expected_cert_sha256,
             expected_application_id=args.expected_application_id,
+            expected_version_code=args.expected_build_number,
+            require_compressed_native=args.require_compressed_native,
             expected_abi=args.expected_abi,
             flutter_split_per_abi=args.flutter_split_per_abi,
         )
@@ -533,6 +556,8 @@ def main() -> int:
         verify_mihomo_geodata_apk(args.apk)
         verify_android_legal_assets(args.apk)
         verify_android_native_notices(args.apk, result.abi)
+        if sha256_file(args.apk) != result.apk_sha256:
+            raise AndroidReleaseVerificationError("release APK changed during asset verification")
     except (
         AndroidReleaseVerificationError,
         AndroidLegalAssetVerificationError,

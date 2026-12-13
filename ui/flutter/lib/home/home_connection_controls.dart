@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../app/netpilot_theme.dart';
@@ -64,12 +66,10 @@ class HomeConnectionIdentity extends StatelessWidget {
     super.key,
     required this.controller,
     required this.onShowEvidence,
-    required this.previewBadge,
   });
 
   final HomeController controller;
   final VoidCallback onShowEvidence;
-  final Widget previewBadge;
 
   @override
   Widget build(BuildContext context) {
@@ -97,138 +97,81 @@ class HomeConnectionIdentity extends StatelessWidget {
             hasProfile: profile != null,
             tunnelStatus: state.tunnelStatus)
         .state;
-    final (statusSurface, statusAccent, statusBorder, statusDot) = switch (
-        connectionStateTone(readiness,
-            preparing: action.isPreparingStart,
-            statusReadUnconfirmed: state.tunnelStatusUnconfirmed)) {
-      ExperienceTone.positive => (
-          NetPilotTheme.healthySurface,
-          NetPilotTheme.healthy,
-          NetPilotTheme.healthyBorder,
-          const Color(0xff10b981)
-        ),
-      ExperienceTone.caution => (
-          NetPilotTheme.cautionSurface,
-          NetPilotTheme.caution,
-          NetPilotTheme.cautionBorder,
-          NetPilotTheme.cautionBright
-        ),
-      ExperienceTone.error => (
-          NetPilotTheme.problemSurface,
-          NetPilotTheme.problem,
-          NetPilotTheme.problemBorder,
-          NetPilotTheme.problemBright
-        ),
-      _ => (
-          const Color(0xfff1f5f9),
-          const Color(0xff475569),
-          const Color(0xffe2e8f0),
-          const Color(0xff94a3b8)
-        ),
+    final tone = connectionStateTone(readiness,
+        preparing: action.isPreparingStart,
+        statusReadUnconfirmed: state.tunnelStatusUnconfirmed);
+    final dotColor = switch (tone) {
+      ExperienceTone.positive => const Color(0xff07b586),
+      ExperienceTone.caution => NetPilotTheme.cautionBright,
+      ExperienceTone.error => NetPilotTheme.problemBright,
+      _ => const Color(0xff8596a9),
     };
     final available = state.workspace.profiles.where((entry) => !entry.active);
+    final name =
+        profile == null ? null : profilePresentationName(profile.sourceName);
+    final compact =
+        NetPilotLayout.compactControlsOf(MediaQuery.sizeOf(context));
+    final metadata = theme.textTheme.bodyMedium?.copyWith(
+      color: NetPilotTheme.graphMuted,
+      fontSize: compact ? 12 : 13,
+      fontWeight: compact ? FontWeight.w500 : FontWeight.w600,
+    );
+    final showElapsed = tone == ExperienceTone.positive &&
+        profile != null &&
+        lifecycle.profileId == profile.id &&
+        lifecycle.sessionCursor != null;
+    // Home receives Host samples alongside live traffic. Other tabs do not
+    // read traffic, so advance only the visible label between accepted reads.
+    Widget elapsed({required bool expanded}) => ListenableBuilder(
+          listenable: controller,
+          builder: (context, _) {
+            final current = controller.state;
+            final status = current.tunnelStatus;
+            final ms = status.runtime.activeElapsedMs;
+            if (current.tunnelStatusUnconfirmed ||
+                status.lifecycle.state != TunnelLifecycleStateView.running ||
+                status.lifecycle.session != lifecycle.session ||
+                status.lifecycle.profileId != current.profile?.id ||
+                ms == null ||
+                ms < 0) {
+              return const SizedBox.shrink();
+            }
+            final advance = current.route != HomeRoute.home &&
+                current.lifecycleState == 'resumed' &&
+                TickerMode.valuesOf(context).enabled;
+            return Row(mainAxisSize: MainAxisSize.min, children: [
+              if (!expanded) const SizedBox(width: 10),
+              _SessionDuration(
+                  key: ValueKey(advance),
+                  elapsed: Duration(milliseconds: ms),
+                  sampleAge: advance ? controller.tunnelSampleAge : null,
+                  style: metadata?.copyWith(
+                    fontWeight: FontWeight.w700,
+                    letterSpacing: .25,
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                  )),
+              if (expanded) ...[
+                const SizedBox(width: 10),
+                Container(
+                    width: 1, height: 12, color: NetPilotTheme.graphBorder),
+                const SizedBox(width: 10),
+              ],
+            ]);
+          },
+        );
     return LayoutBuilder(builder: (context, constraints) {
+      final expanded =
+          constraints.maxHeight >= NetPilotLayout.sessionHeaderHeight &&
+              name != null;
+      final wide = MediaQuery.sizeOf(context).width >=
+          NetPilotLayout.navigationRailMinWidth;
       final largeText = MediaQuery.textScalerOf(context).scale(1) > 1.3;
-      final wide = MediaQuery.sizeOf(context).width >= 600 && !largeText;
-      final name = profile == null
-          ? 'NetPilot'
-          : profilePresentationName(profile.sourceName);
-      final labelStyle = theme.textTheme.labelSmall?.copyWith(
-        fontWeight: FontWeight.w700,
-        color: NetPilotTheme.ink,
-      );
-      Text label(String value, {Color? color}) => Text(
-            value,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: labelStyle?.copyWith(
-              color: color,
-            ),
-          );
-      Widget capsule(Widget child, Color surface, Color border,
-              {bool pill = false}) =>
-          AnimatedContainer(
-            duration: ExperienceMotion.transition(context),
-            curve: ExperienceMotion.curve,
-            height: 28,
-            padding: EdgeInsets.symmetric(horizontal: pill ? 10 : 8),
-            decoration: BoxDecoration(
-              color: surface,
-              border: Border.all(color: border),
-              borderRadius: BorderRadius.circular(pill ? 999 : 8),
-            ),
-            child: Align(
-              widthFactor: 1,
-              alignment: AlignmentDirectional.centerStart,
-              child: child,
-            ),
-          );
-      final isLive = readiness == VpnReadinessState.runningHealthy &&
-          !state.tunnelStatusUnconfirmed &&
-          !action.isPreparingStart;
-      final dotMotion = ExperienceMotion.inspection(context);
-      final liveDot = dotMotion != Duration.zero && isLive
-          ? TweenAnimationBuilder<double>(
-              key: ValueKey((readiness, state.tunnelStatus.lifecycle.session)),
-              tween: Tween(begin: 0, end: 1),
-              duration: const Duration(milliseconds: 900),
-              curve: Curves.easeOutCubic,
-              builder: (_, t, __) {
-                final ringAlpha = ((1 - t) * 0.45).clamp(0.0, 0.45);
-                return SizedBox.square(
-                  dimension: 11,
-                  child: Stack(
-                    alignment: Alignment.center,
-                    children: [
-                      if (ringAlpha > 0.01)
-                        Transform.scale(
-                          scale: 0.7 + 0.9 * t,
-                          child: DecoratedBox(
-                            decoration: BoxDecoration(
-                              color: statusDot.withValues(alpha: ringAlpha),
-                              shape: BoxShape.circle,
-                            ),
-                            child: const SizedBox.square(dimension: 9),
-                          ),
-                        ),
-                      DecoratedBox(
-                        decoration: BoxDecoration(
-                          color: statusDot,
-                          shape: BoxShape.circle,
-                          boxShadow: [
-                            BoxShadow(
-                              color: statusDot.withValues(alpha: .38),
-                              blurRadius: 4,
-                            ),
-                          ],
-                        ),
-                        child: const SizedBox.square(dimension: 7),
-                      ),
-                    ],
-                  ),
-                );
-              },
-            )
-          : SizedBox.square(
-              dimension: 11,
-              child: Center(
-                child: DecoratedBox(
-                  decoration: BoxDecoration(
-                    color: statusDot,
-                    shape: BoxShape.circle,
-                    boxShadow: isLive
-                        ? [
-                            BoxShadow(
-                              color: statusDot.withValues(alpha: .35),
-                              blurRadius: 4,
-                            ),
-                          ]
-                        : null,
-                  ),
-                  child: const SizedBox.square(dimension: 7),
-                ),
-              ),
-            );
+      final inline = !expanded &&
+          wide &&
+          !largeText &&
+          state.route == HomeRoute.home &&
+          name != null &&
+          constraints.maxWidth >= 380;
       final statusContents = Semantics(
         identifier: 'netpilot.connection.status',
         label: status,
@@ -236,55 +179,115 @@ class HomeConnectionIdentity extends StatelessWidget {
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            liveDot,
-            const SizedBox(width: 5),
-            Flexible(child: label(status, color: statusAccent)),
+            Padding(
+              padding: const EdgeInsetsDirectional.only(start: 4, end: 14),
+              child: AnimatedContainer(
+                curve: ExperienceMotion.curve,
+                duration: ExperienceMotion.transition(context),
+                width: expanded && !compact ? 10 : 8,
+                height: expanded && !compact ? 10 : 8,
+                decoration: BoxDecoration(
+                  color: dotColor,
+                  shape: BoxShape.circle,
+                  boxShadow: [
+                    BoxShadow(
+                        color: dotColor.withValues(alpha: .14),
+                        spreadRadius: expanded ? 5 : 4),
+                    if (expanded)
+                      BoxShadow(
+                          color: dotColor.withValues(alpha: .20),
+                          blurRadius: 13),
+                  ],
+                ),
+              ),
+            ),
+            Flexible(
+              child: _StatusLabel(
+                status: status,
+                inline: inline,
+                expanded: expanded,
+                error: tone == ExperienceTone.error,
+              ),
+            ),
+            if (!expanded &&
+                showElapsed &&
+                constraints.maxWidth >= (t.isZh ? 205 : 300) &&
+                !largeText)
+              elapsed(expanded: false),
+            if (expanded) const SizedBox(width: 4),
+            if (!largeText)
+              const Icon(Icons.chevron_right_rounded,
+                  size: 19, color: NetPilotTheme.graphMuted),
           ],
         ),
       );
-      if (!wide) {
-        final nameLine = Row(children: [
-          Flexible(child: label(name)),
-          const SizedBox(width: 5),
-          previewBadge,
-        ]);
-        return Semantics(
-          identifier: 'netpilot.home.status.explain',
-          button: true,
-          label: t.openStatusDetails,
+      final details = Semantics(
+        identifier: 'netpilot.home.status.explain',
+        button: true,
+        label: t.openStatusDetails,
+        child: Tooltip(
+          message: t.openStatusDetails,
+          excludeFromSemantics: true,
           child: InkWell(
             onTap: onShowEvidence,
-            child: ConstrainedBox(
+            borderRadius: BorderRadius.circular(NetPilotRadii.control),
+            child: Container(
+              alignment: inline
+                  ? null
+                  : expanded
+                      ? AlignmentDirectional.bottomStart
+                      : AlignmentDirectional.centerStart,
               constraints: const BoxConstraints(minHeight: 48),
-              child: largeText
-                  ? Row(children: [
-                      Expanded(child: statusContents),
-                      const SizedBox(width: 5),
-                      previewBadge,
-                    ])
-                  : Column(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [nameLine, statusContents],
-                    ),
+              child: statusContents,
             ),
           ),
-        );
+        ),
+      );
+      if (name == null ||
+          (!expanded &&
+              (!wide ||
+                  largeText ||
+                  constraints.maxWidth < 380 ||
+                  state.route == HomeRoute.advancedProfiles))) {
+        return details;
       }
-
-      final canSwitch = profile != null &&
-          state.route != HomeRoute.advancedProfiles &&
+      final canSwitch = state.route != HomeRoute.advancedProfiles &&
           available.isNotEmpty &&
           !busy &&
           !state.tunnelMutationBlocked &&
           (lifecycle.state == TunnelLifecycleStateView.stopped ||
               lifecycle.state == TunnelLifecycleStateView.running);
-      final configuration = Row(mainAxisSize: MainAxisSize.min, children: [
-        Flexible(child: label(name)),
-        if (state.route != HomeRoute.advancedProfiles)
-          const Icon(Icons.expand_more_rounded,
-              size: 16, color: NetPilotTheme.graphMuted),
-      ]);
+      final configuration = ConstrainedBox(
+          constraints:
+              const BoxConstraints(minWidth: NetPilotLayout.minimumTouchTarget),
+          child: Align(
+            alignment: expanded
+                ? AlignmentDirectional.topStart
+                : AlignmentDirectional.centerStart,
+            widthFactor: 1,
+            child: Padding(
+              padding: EdgeInsets.only(
+                  top: expanded
+                      ? (compact
+                          ? 6
+                          : wide
+                              ? 8
+                              : 10)
+                      : 0),
+              child: Row(mainAxisSize: MainAxisSize.min, children: [
+                if (expanded && showElapsed && constraints.maxWidth >= 165)
+                  elapsed(expanded: true),
+                Flexible(
+                  child: Text(name,
+                      style: metadata,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis),
+                ),
+                const Icon(Icons.expand_more_rounded,
+                    size: 16, color: NetPilotTheme.graphMuted),
+              ]),
+            ),
+          ));
       final profileControl = canSwitch
           ? PopupMenuButton<ProfileSummaryView>(
               tooltip: t.switchProfile,
@@ -323,29 +326,136 @@ class HomeConnectionIdentity extends StatelessWidget {
                   controller.selectProfile(target);
                 }
               },
-              child: Center(widthFactor: 1, child: configuration),
+              child: configuration,
             )
           : Tooltip(
               message: name,
               child: InkWell(
-                onTap: state.route == HomeRoute.advancedProfiles
-                    ? null
-                    : () => controller
-                        .selectDestination(HomeRoute.advancedProfiles),
-                child: Center(widthFactor: 1, child: configuration),
+                borderRadius: BorderRadius.circular(NetPilotRadii.control),
+                onTap: () =>
+                    controller.selectDestination(HomeRoute.advancedProfiles),
+                child: configuration,
               ),
             );
-      return Row(mainAxisSize: MainAxisSize.min, children: [
-        ConstrainedBox(
-          constraints: BoxConstraints(maxWidth: constraints.maxWidth * .54),
-          child:
-              capsule(statusContents, statusSurface, statusBorder, pill: true),
-        ),
-        const SizedBox(width: 8),
-        Flexible(flex: 5, child: SizedBox(height: 48, child: profileControl)),
-        const SizedBox(width: 8),
-        previewBadge,
+      if (expanded) {
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Expanded(child: details),
+            SizedBox(height: 48, child: profileControl),
+          ],
+        );
+      }
+      return Row(children: [
+        Flexible(flex: 3, child: details),
+        if (inline)
+          Container(
+              width: 1,
+              height: 16,
+              color: NetPilotTheme.graphBorder,
+              margin: const EdgeInsets.symmetric(horizontal: 16))
+        else
+          const SizedBox(width: 12),
+        Flexible(flex: 2, child: SizedBox(height: 48, child: profileControl)),
       ]);
+    });
+  }
+}
+
+class _SessionDuration extends StatefulWidget {
+  const _SessionDuration({
+    required super.key,
+    required this.elapsed,
+    required this.sampleAge,
+    required this.style,
+  });
+
+  final Duration elapsed;
+  final Duration Function()? sampleAge;
+  final TextStyle? style;
+
+  @override
+  State<_SessionDuration> createState() => _SessionDurationState();
+}
+
+class _SessionDurationState extends State<_SessionDuration> {
+  Timer? _timer;
+  @override
+  void initState() {
+    super.initState();
+    if (widget.sampleAge != null) {
+      _timer =
+          Timer.periodic(const Duration(seconds: 1), (_) => setState(() {}));
+    }
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final elapsed =
+        widget.elapsed + (widget.sampleAge?.call() ?? Duration.zero);
+    String digits(int value) => value.toString().padLeft(2, '0');
+    return Text(
+        '${digits(elapsed.inHours)}:${digits(elapsed.inMinutes % 60)}:${digits(elapsed.inSeconds % 60)}',
+        style: widget.style);
+  }
+}
+
+/// Give long localized lifecycle messages the space of two body lines rather
+/// than truncating them at the larger connected-state headline size.
+class _StatusLabel extends StatelessWidget {
+  const _StatusLabel(
+      {required this.status,
+      required this.expanded,
+      required this.inline,
+      required this.error});
+  final String status;
+  final bool expanded;
+  final bool inline;
+  final bool error;
+
+  @override
+  Widget build(BuildContext context) {
+    final scale = MediaQuery.textScalerOf(context);
+    final compact =
+        NetPilotLayout.compactControlsOf(MediaQuery.sizeOf(context));
+    final wide = MediaQuery.sizeOf(context).width >=
+        NetPilotLayout.navigationRailMinWidth;
+    final style = Theme.of(context).textTheme.titleMedium!.copyWith(
+          fontSize: expanded
+              ? (compact
+                  ? 19
+                  : wide
+                      ? 23
+                      : 22)
+              : inline
+                  ? (compact ? 17 : 19)
+                  : 14,
+          color: error ? NetPilotTheme.problem : NetPilotTheme.ink,
+          fontWeight: expanded || inline ? FontWeight.w700 : FontWeight.w600,
+          letterSpacing: expanded && wide ? -.35 : 0,
+          height: 1.18,
+        );
+    return LayoutBuilder(builder: (context, box) {
+      final naturalWidth = TextPainter.computeWidth(
+        text: TextSpan(text: status, style: style),
+        textScaler: scale,
+        textDirection: Directionality.of(context),
+        maxLines: 1,
+      );
+      final fontSize = style.fontSize!;
+      final fitted = naturalWidth > box.maxWidth
+          ? (fontSize * box.maxWidth / naturalWidth).clamp(14.0, fontSize)
+          : fontSize;
+      return Text(status,
+          style: style.copyWith(fontSize: fitted),
+          maxLines: box.maxHeight >= scale.scale(fitted) * 2.36 ? 2 : 1,
+          overflow: TextOverflow.ellipsis);
     });
   }
 }

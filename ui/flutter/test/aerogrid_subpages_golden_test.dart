@@ -340,7 +340,7 @@ void main() {
   });
 
   testWidgets(
-      'AeroGrid hybrid selector sheet shows the active route and grant notice',
+      'AeroGrid hybrid selector sheet distinguishes group default from smart routing',
       (tester) async {
     const open = Key('selector-golden-open');
     await _show(
@@ -370,7 +370,6 @@ void main() {
                       memberLatencyMs: const {'Provider Asia': 46},
                     ),
                     probeSession: selectorProbeFixture(),
-                    savedGrant: Future.value(true),
                     onSelectGroupMember: (_,
                             {required closeExistingConnections}) async =>
                         const HomeSelectorSelectionResult(
@@ -390,6 +389,8 @@ void main() {
     expect(find.text('34 ms'), findsOneWidget);
     expect(find.text('46 ms'), findsOneWidget);
     expect(find.text('动态组'), findsOneWidget);
+    expect(find.text('本组默认 · Edge Japan'), findsOneWidget);
+    expect(find.text('智能选路仍可在原授权范围内改选。'), findsOneWidget);
     expect(find.text('恢复默认'), findsOneWidget);
     expect(find.text('同时断开该组旧连接'), findsOneWidget);
     await expectLater(find.byKey(_frame),
@@ -399,11 +400,10 @@ void main() {
   testWidgets('wide enhancement grants shows the context, slot and session',
       (tester) async {
     await _show(tester, await _permissions(tester));
-    expect(
-        find.byKey(const Key('grant-last-read')).hitTestable(), findsOneWidget);
-    expect(find.byKey(const Key('grant-status-deadline')).hitTestable(),
+    expect(find.byKey(const Key('grant-runtime-details')).hitTestable(),
         findsOneWidget);
-    expect(find.text('上下文有效 · TCP 与 UDP/QUIC'), findsOneWidget);
+    expect(find.byKey(const Key('grant-status-deadline')), findsNothing);
+    expect(find.text('已加载 · TCP 与 UDP/QUIC'), findsOneWidget);
     expect(find.text('部分 UDP/QUIC 流量的目标识别受限。'), findsOneWidget);
     expect(find.text('跨组'), findsOneWidget);
     expect(find.text('已授权'), findsOneWidget);
@@ -438,6 +438,7 @@ void main() {
       (tester) async {
     final controller = TextEditingController(text: _probe.url);
     addTearDown(controller.dispose);
+    await precacheReliefBackground(tester);
     await _show(tester, _paths(controller));
     for (final value in ['34 ms', '92 ms', '241 ms', '探测超时']) {
       expect(find.text(value).hitTestable(), findsOneWidget);
@@ -465,6 +466,7 @@ void main() {
 
   testWidgets('wide profile lifecycle shows the session and version metadata',
       (tester) async {
+    await precacheReliefBackground(tester);
     await _show(tester, _maintenance());
     expect(find.byType(ConnectionControlBar), findsOneWidget);
     expect(
@@ -682,15 +684,18 @@ void main() {
           client: null,
           profile: _profile,
           onOpenDiagnostics: _noop,
-          onOpenDnsDiagnostics: () => dnsOpens++,
+          onOpenDnsDiagnostics: (_) => dnsOpens++,
           onOpenConfiguration: _noop,
           connectionControlsBuilder: _sessionStrip,
         )));
         final dns = find.byKey(const Key('target-open-dns-diagnostics'));
-        final wide = viewport.width >= 640 && scale <= 1.3;
-        expect(find.text('DNS'), wide ? findsOneWidget : findsNothing);
+        expect(find.text('DNS lookups'), findsOneWidget);
+        expect(find.text('System diagnostics'), findsOneWidget);
         expect(find.bySemanticsIdentifier('netpilot.activity.dns_diagnostics'),
             findsOneWidget);
+        await tester.ensureVisible(dns);
+        await tester.pumpAndSettle();
+        expect(dns.hitTestable(), findsOneWidget);
         await tester.tap(dns);
         expect(dnsOpens, 1);
         expect(tester.takeException(), isNull);

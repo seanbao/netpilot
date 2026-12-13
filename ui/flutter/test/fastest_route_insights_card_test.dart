@@ -10,12 +10,15 @@ import 'package:netpilot/bridge/control_v1_enhancement_target_cache.dart';
 import 'package:netpilot/bridge/gen/netpilot/v1/control.pb.dart' as pb;
 import 'package:netpilot/bridge/gen/netpilot/v1/read_models.pb.dart'
     show RuntimeEnhancementTLSHelloRace;
-import 'package:netpilot/bridge/models.dart' show CoreStateVersionView;
+import 'package:netpilot/bridge/models.dart'
+    show CoreStateVersionView, ProfileView, TunnelLifecycleStateView;
 import 'package:netpilot/bridge/target_evidence_models.dart';
 import 'package:netpilot/home/fastest_route_insights_card.dart';
 import 'package:netpilot/home/ordinary_traffic_entry.dart';
+import 'package:netpilot/home/simple_home_page.dart';
 
 import 'support/product_test_fonts.dart';
+import 'support/tunnel_status_fixtures.dart';
 
 const _profile = 'profile-a';
 const _owner = 'monitor-owner';
@@ -109,6 +112,8 @@ pb.ReadRuntimeEnhancementTargetCacheResponse _observed(int now) {
           attemptId: 'download-attempt',
           observedAtUnixMs: at,
           stage: 'transport_progress',
+          uploadBytes: Int64(230),
+          downloadBytes: Int64(1192),
           candidateIdentity: 'learned-exit',
           adapterChain: ['Edge Japan', 'Gateway'],
           selection: pb.RuntimeEnhancementTargetSelectionFacts(
@@ -173,6 +178,110 @@ class _Cache extends Fake implements EnhancementTargetCacheClientPort {
 
 void main() {
   setUpAll(loadProductTestFonts);
+
+  testWidgets(
+      'Home keeps shortcuts compact above full-width routing insights '
+      'when folding or resizing a window', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(1280, 905);
+    addTearDown(tester.view.reset);
+    final grants = _Observations(hasObservations: true);
+    final cache = _Cache(grants);
+    var reviews = 0, diagnoses = 0;
+    final opened = <TargetIdentityView>[];
+    final home = SimpleHomePage(
+      profile:
+          ProfileView.fromJson({'id': _profile, 'source_name': 'Daily.yaml'}),
+      profiles: const [],
+      runtimeConfig: null,
+      tunnelStatus: tunnelStatusFixture(
+          state: TunnelLifecycleStateView.running,
+          profileId: _profile,
+          ingressActive: true,
+          controlEndpointActive: true),
+      notificationPermission: null,
+      busy: false,
+      stopInProgress: false,
+      failureResolutionInProgress: false,
+      networkWorkspaceActive: true,
+      connectionInHeader: true,
+      trafficOverview: const SizedBox(height: 8),
+      onOpenActivity: () => diagnoses++,
+      onImport: () {},
+      onSelectProfile: (_) {},
+      onOpenPolicy: () {},
+      onOpenProfiles: () {},
+      onOpenDiagnostics: () {},
+      onStart: () {},
+      onStop: () {},
+      onOpenSystemSettings: () {},
+      ordinaryTrafficEntry: OrdinaryTrafficEntry(
+        client: grants,
+        cache: cache,
+        profileId: _profile,
+        configurationRevision: _revision,
+        owner: _owner,
+        artifact: _artifact,
+        network: _network,
+        connected: true,
+        onInspectTarget: opened.add,
+        onClearTargetMemory: (_) async => TargetMemoryClearOutcome.cleared,
+        onOpen: () async {
+          reviews++;
+        },
+      ),
+    );
+    final activity = find.byKey(const Key('home-recent-access-problem'));
+    final routing = find.byKey(const Key('home-ordinary-routing'));
+    final card = find.byType(FastestRouteInsightsCard);
+    final windows = [
+      (850.0, true, true),
+      (360.0, false, false),
+      (660.0, true, false),
+      (700.0, true, true),
+      (1140.0, true, true),
+    ];
+    for (final (width, paired, columns) in windows) {
+      // Keep MediaQuery wide, as for a pane on a larger display.
+      await tester.pumpWidget(AppStringsScope(
+        language: AppLanguage.zh,
+        onLanguageChanged: (_) {},
+        child: MaterialApp(
+            theme: NetPilotTheme.data(),
+            home: Scaffold(
+              body: Align(
+                  alignment: Alignment.topCenter,
+                  child: SizedBox(width: width, child: home)),
+            )),
+      ));
+      await tester.pumpAndSettle();
+      final problem = tester.getRect(activity);
+      final permission = tester.getRect(routing);
+      final insights = tester.getRect(card);
+      expect(problem.overlaps(permission), isFalse);
+      expect(problem.bottom, lessThanOrEqualTo(permission.bottom));
+      expect(insights.top, greaterThan(permission.bottom));
+      expect(insights.left, closeTo(problem.left, 1));
+      expect(insights.right, closeTo(permission.right, 1));
+      expect((problem.center.dy - permission.center.dy).abs() < 1, paired);
+      final first = tester.getTopLeft(find.text('tls.example:443'));
+      final second = tester.getTopLeft(find.text('download.example:443'));
+      expect(first.dx, lessThan(insights.center.dx));
+      expect(second.dx > insights.center.dx, columns);
+      expect(first.dy == second.dy, columns);
+      expect(find.text('清除选路记忆'), findsNWidgets(2));
+      await tester.tap(activity);
+      await tester.tap(routing);
+      await tester.tap(find.text('查看目标详情').last);
+      expect(tester.takeException(), isNull);
+    }
+    expect(reviews, windows.length);
+    expect(diagnoses, windows.length);
+    expect(
+        opened.map((target) => target.value), everyElement('download.example'));
+    expect(opened, hasLength(windows.length));
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
 
   for (final outcome in TargetMemoryClearOutcome.values) {
     testWidgets(
@@ -255,6 +364,27 @@ void main() {
     expect(kinds(owner: 'old'), isEmpty);
     expect(kinds(network: 'old'), isEmpty);
     expect(kinds(at: now + 30000), isEmpty);
+    final observed = response.entries.last.transfer.adoptions.single;
+    final conflict = observed.deepCopy()
+      ..attemptId = race.lastTlsHelloRace.winnerAttemptId;
+    race.ensureTransfer().adoptions.add(conflict);
+    expect(kinds(), [FastestRouteObservationKind.learned]);
+    conflict
+      ..candidateIdentity = 'primary'
+      ..selection.actualAttemptLane = 'tls_hello_race'
+      ..stage = 'adapter_error';
+    expect(kinds(), [FastestRouteObservationKind.learned]);
+    race.clearTransfer();
+    observed.stage = 'adapter_return';
+    expect(kinds(), [FastestRouteObservationKind.tlsHello]);
+    observed
+      ..stage = 'transport_closed'
+      ..clearDownloadBytes();
+    expect(kinds(), [FastestRouteObservationKind.tlsHello]);
+    observed
+      ..downloadBytes = Int64(400)
+      ..selection.rankBasis = 'transfer_consistency_preferred';
+    expect(kinds(), verified);
     final selected = response.entries.last.transfer.adoptions.single.selection;
     selected.rankBasis = 'highest_weighted_score';
     expect(kinds(), [FastestRouteObservationKind.tlsHello]);
@@ -434,7 +564,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(cache.continuationsRead, 1);
     expect(find.text('race-1.example:443'), findsNothing);
-    final link = find.text('View all 8 routing wins ›');
+    final link = find.text('View all 8 decisions ›');
     await tester.ensureVisible(link);
     await tester.tap(link);
     await tester.pumpAndSettle();
@@ -444,7 +574,7 @@ void main() {
         inside(find.text('Peak measured download: 64.0 Mbps')), findsOneWidget);
     expect(inside(find.text('Direct → Edge Japan')), findsOneWidget);
     expect(inside(find.text('Cold-start race')), findsWidgets);
-    expect(inside(find.text('Speed learning')), findsOneWidget);
+    expect(inside(find.text('Transfer history')), findsOneWidget);
     expect(inside(find.textContaining('18.30 ms')), findsWidgets);
     final list = inside(find.byType(Scrollable)).last;
     final lastTarget = inside(find.text('race-6.example:443'));
@@ -454,6 +584,8 @@ void main() {
     final reset =
         find.descendant(of: row, matching: find.text('Clear target memory'));
     await tester.ensureVisible(reset);
+    await tester.pumpAndSettle();
+    expect(reset.hitTestable(), findsOneWidget);
     await tester.tap(reset);
     await tester.pumpAndSettle();
     await tester.tap(find.text('Cancel'));
@@ -513,9 +645,10 @@ void main() {
       await show(hasObservations: true);
       final zh = language == AppLanguage.zh;
       expect(
-          find.text(zh ? '极速选路洞察' : 'Fastest-route insights'), findsOneWidget);
+          find.text(zh ? '近期选路结果' : 'Recent route decisions'), findsOneWidget);
       expect(find.text('tls.example:443'), findsOneWidget);
-      expect(find.textContaining('TLS ClientHello'), findsOneWidget);
+      expect(find.textContaining(zh ? 'TLS 握手响应' : 'TLS ClientHello'),
+          findsOneWidget);
       expect(find.textContaining('18.30 ms'), findsOneWidget);
       expect(find.textContaining(zh ? '直连' : 'Direct'), findsOneWidget);
       expect(find.text('download.example:443'), findsOneWidget);

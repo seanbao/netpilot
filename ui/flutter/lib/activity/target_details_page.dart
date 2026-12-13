@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter/material.dart';
 import 'daily_match_card.dart';
 import '../bridge/control_v1_enhancement_grants.dart';
@@ -19,18 +20,22 @@ import 'temporary_target_route_panel.dart';
 import 'temporary_target_route_review_page.dart';
 import 'target_verification_page.dart';
 import '../design/connection_controls.dart';
+import '../design/target_brand.dart';
 import '../design/experience_components.dart';
-import '../design/spatial_interaction.dart';
 import 'target_evidence_presentation.dart';
 import 'target_transfer_panel.dart';
 import 'target_recent_result.dart';
 import 'target_diagnosis.dart';
+import 'target_route_labels.dart';
 import '../diagnostics/value_formatters.dart' show formatThroughputBps;
 import 'target_operation_coordinator.dart';
 import 'target_operation_pending_card.dart';
 import 'enhancement_target_cache_page.dart';
 import 'activity_observation_projection.dart';
 import 'scoped_target_result_panel.dart';
+
+part 'target_visit_card.dart';
+part 'target_observation_rows.dart';
 
 class TargetDetailsPage extends StatefulWidget {
   const TargetDetailsPage(
@@ -57,6 +62,8 @@ class TargetDetailsPage extends StatefulWidget {
       this.resolveOwnerPackage,
       this.onOpenAppScope,
       this.embedded = false,
+      this.foldedDetail = false,
+      this.onCloseDetail,
       this.sharedScopePage,
       this.nowUnixMs});
   final TargetEvidenceClientPort client;
@@ -83,6 +90,10 @@ class TargetDetailsPage extends StatefulWidget {
   final ValueChanged<String>? onOpenAppScope;
   final bool embedded;
 
+  /// An embedded detail with the list temporarily hidden by a fold.
+  final bool foldedDetail;
+  final VoidCallback? onCloseDetail;
+
   /// Snapshot whose scope notice is already visible in the adjacent list.
   final TargetEvidencePageView? sharedScopePage;
   final int? nowUnixMs;
@@ -103,6 +114,7 @@ class _TargetDetailsPageState extends State<TargetDetailsPage> {
       _sending = false,
       _confirming = false;
   bool _managementOpen = false, _needsReview = false;
+  bool? _historyOpen;
   String? _error;
   ({String attempt, String package})? _appOwner;
   TargetClearResultView? _cleared;
@@ -123,7 +135,6 @@ class _TargetDetailsPageState extends State<TargetDetailsPage> {
   int _dailyMatchRefresh = 0;
   late bool _lastOwnerCurrent;
   DailyMatchCatalog? _lastDailyCatalog;
-  (String, pb.EnhancementGrantRuleChoice)? _resolvedRule;
 
   bool get _ownerCurrent => widget.isCurrentOwner();
   DailyMatchCatalog? get _dailyCatalog =>
@@ -216,6 +227,8 @@ class _TargetDetailsPageState extends State<TargetDetailsPage> {
       _scopedEntries.clear();
       _minimumVersion = null;
       _cleared = null;
+      _managementOpen = false;
+      _historyOpen = null;
       _needsReview = false;
       _loading = false;
       _loadingMore = false;
@@ -847,31 +860,16 @@ class _TargetDetailsPageState extends State<TargetDetailsPage> {
     }
   }
 
-  Widget? _diagnosis(
-      List<TargetRawEventView> visits,
-      TargetRecentResultView? recent,
+  Widget? _diagnosis(_TargetVisit latest, TargetRecentResultView? recent,
       TargetRecentPresentation presentation,
-      pb.RuntimeEnhancementTargetCacheEntry? scoped) {
+      {required bool ownedVisit}) {
+    final scoped = latest.entry;
     if (!_ownerCurrent || ((_loading || _error != null) && scoped == null)) {
       return null;
     }
     final now = widget.nowUnixMs ?? DateTime.now().millisecondsSinceEpoch;
-    final event = visits.firstOrNull;
-    final eventMs = event == null ? 0 : _ordinaryObservedUnixMs(event) ?? 0;
-    final datagrams = [...?scoped?.datagramAttempts]
-      ..sort((a, b) => b.observedAtUnixMs.compareTo(a.observedAtUnixMs));
-    final latestDatagram = datagrams.firstOrNull;
-    final datagramMs = latestDatagram?.observedAtUnixMs.toInt() ?? 0;
-    final useDatagram = datagramMs > eventMs;
-    final ambiguous = useDatagram
-        ? datagrams.skip(1).any(
-            (row) => row.observedAtUnixMs == latestDatagram!.observedAtUnixMs)
-        : event != null &&
-            visits.skip(1).any((row) =>
-                _ordinaryObservedUnixMs(row) == eventMs &&
-                row.attemptId != event.attemptId);
-    final visit = ambiguous || useDatagram ? null : event;
-    final datagram = useDatagram && !ambiguous ? latestDatagram : null;
+    final visit = latest.event;
+    final decision = ownedVisit ? latest.decision : null;
     final probeRows = _items
         .map((item) => item.detail)
         .whereType<TargetEvidenceDetailView>()
@@ -882,27 +880,40 @@ class _TargetDetailsPageState extends State<TargetDetailsPage> {
       ..sort((a, b) => b.observation!.observedAtUnixMs
           .compareTo(a.observation!.observedAtUnixMs));
     final probe = probeRows.firstOrNull;
-    final measured = probe?.observation;
+    final measured = (probe?.observation?.observedAtUnixMs ?? 0) >= latest.at
+        ? probe?.observation
+        : null;
+    // Speeds on a different candidate belong in the comparison history, not
+    // next to the selected exit. Never join scoped and ordinary path samples.
     final rates = [
-      for (final item in _items)
-        for (final path
-            in item.transfer?.paths ?? <TargetTransferPathSummaryView>[])
-          if (path.sampleCount > 0)
-            (
-              at: path.lastObservedUnixMs,
-              lo: path.lowerBytesPerSecond,
-              hi: path.upperBytesPerSecond
-            ),
-      if (scoped != null)
+      if (!latest.ambiguous && scoped == null)
+        for (final item in _items)
+          for (final path
+              in item.transfer?.paths ?? <TargetTransferPathSummaryView>[])
+            if (path.sampleCount > 0 &&
+                path.consistentIdentity &&
+                (visit == null ||
+                    targetVisitUsedExit(visit) &&
+                        listEquals(path.adapterChain, visit.chain)))
+              (
+                at: path.lastObservedUnixMs,
+                lo: path.lowerBytesPerSecond,
+                hi: path.upperBytesPerSecond
+              ),
+      if (scoped != null && decision != null && decision.confirmed)
         for (final path in scoped.transfer.paths)
-          if (path.sampleCount > 0)
+          if (path.sampleCount > 0 &&
+              path.consistentIdentity &&
+              path.candidateIdentity == decision.candidate &&
+              (decision.chain.isEmpty ||
+                  listEquals(path.adapterChain, decision.chain)))
             (
               at: path.lastObservedUnixMs.toInt(),
               lo: path.lowerBytesPerSecond.toInt(),
               hi: path.upperBytesPerSecond.toInt()
             ),
     ]..sort((a, b) => b.at.compareTo(a.at));
-    if (event == null &&
+    if (latest.at == 0 &&
         recent == null &&
         measured == null &&
         rates.isEmpty &&
@@ -920,14 +931,19 @@ class _TargetDetailsPageState extends State<TargetDetailsPage> {
         (visit.ordinaryObservation?.validUntilUnixMs ?? 0) > now &&
         widget.onOpenAppScope != null;
     final visitResult = switch (visit) {
-      _ when ambiguous => text('同一时间有多次访问，无法确定单次结果。',
+      _ when latest.ambiguous => text('同一时间有多次访问，无法确定单次结果。',
           'Several visits share the same time. The outcome is unclear.'),
-      _ when datagram?.stage == 'quic_initial_timeout' =>
+      _ when decision?.stage == 'quic_initial_timeout' =>
         text('QUIC 初包回应超时。', 'The QUIC Initial reply timed out.'),
-      _ when datagram?.stage == 'adapter_error' =>
-        text('UDP 代理通道建立失败。', 'UDP proxy setup failed.'),
-      _ when datagram?.stage == 'matched_bidirectional' =>
+      _ when decision?.stage == 'adapter_error' =>
+        widget.target.protocol == 'udp'
+            ? text('UDP 通道建立失败。', 'UDP channel setup failed.')
+            : text('连接尝试失败。', 'The connection attempt failed.'),
+      _ when decision?.stage == 'matched_bidirectional' =>
         text('收到了目标的 UDP 回复。', 'The target replied over UDP.'),
+      _ when decision?.stage == 'tls_hello_race' => text(
+          '已收到 TLS 握手响应，应用访问结果未知。',
+          'A TLS handshake response arrived. The app outcome is unknown.'),
       TargetRawEventView(:final errorClass)
           when {'timeout', 'dns_timeout'}.contains(errorClass) =>
         text('访问超时。', 'The visit timed out.'),
@@ -948,7 +964,7 @@ class _TargetDetailsPageState extends State<TargetDetailsPage> {
           'The adapter returned a connection. The app outcome is unknown.'),
       _ => null,
     };
-    final visitMs = useDatagram ? datagramMs : eventMs;
+    final visitMs = latest.at;
     final hasCurrentCheck = _page?.currentNetworkVerified == true &&
         now >= _page!.snapshotUnixMs &&
         (measured != null &&
@@ -960,7 +976,7 @@ class _TargetDetailsPageState extends State<TargetDetailsPage> {
                 recent.validUntilUnixMs > now &&
                 recent.sameTimeCount == 1 &&
                 recent.outcome != 'cancelled');
-    final checkResult = recent != null
+    final checkResult = recent != null && recent.observedAtUnixMs >= visitMs
         ? recent.sameTimeCount == 1 &&
                 recent.outcome == 'failure' &&
                 recent.source == 'active_probe' &&
@@ -976,15 +992,26 @@ class _TargetDetailsPageState extends State<TargetDetailsPage> {
                     : measured.outcome == 'failure'
                         ? text('上次路径探测失败。', 'The last path check failed.')
                         : null;
+    final path = _visitPath(context, latest, ownedVisit: ownedVisit);
+    final tentative = decision != null && !decision.confirmed;
     return TargetDiagnosisCard(
       outcome: Text([
         if (visitResult != null) visitResult,
+        if (tentative && path != null)
+          decision.stage == 'tls_hello_race'
+              ? text('握手胜出 · $path', 'Handshake winner · $path')
+              : text('尝试线路 · $path', 'Attempted path · $path'),
+        if (visit != null &&
+            visit.actualAdapter.isNotEmpty &&
+            !targetVisitUsedExit(visit))
+          text('尝试线路 · ${targetRouteName(context, visit.actualAdapter)}',
+              'Attempted path · ${targetRouteName(context, visit.actualAdapter)}'),
         if (checkResult != null) checkResult,
         if (visitResult == null && checkResult == null)
           text('有连接记录，访问结果待确认。',
               'Records are available. Reachability is unconfirmed.')
       ].join(' ')),
-      exitPath: datagram?.adapterChain.join(' → ') ?? visit?.actualAdapter,
+      exitPath: tentative ? null : path,
       latencyMs: measured != null && measured.latencyMs > 0
           ? measured.latencyMs
           : null,
@@ -1020,38 +1047,6 @@ class _TargetDetailsPageState extends State<TargetDetailsPage> {
         projection.targets.isEmpty ? null : projection.targets.single;
     final scopedEntries = unionTarget?.scopedEntries ??
         const <pb.RuntimeEnhancementTargetCacheEntry>[];
-    final recentScoped = scopedEntries.toList()
-      ..sort((a, b) => b.observedAtUnixMs.compareTo(a.observedAtUnixMs));
-    final scopedVisit = recentScoped.isEmpty ||
-            recentScoped.any((e) =>
-                e.observedAtUnixMs == recentScoped.first.observedAtUnixMs &&
-                e.source != recentScoped.first.source)
-        ? null
-        : recentScoped.first;
-    final tunnel = widget.readDailyTunnelStatus?.call();
-    final source = tunnel?.runtime.monitor?.routeAuthoritySource;
-    final ownedVisits = recentScoped
-        .where((entry) =>
-            source != null &&
-            tunnel?.lifecycle.state == TunnelLifecycleStateView.running &&
-            tunnel?.lifecycle.profileId == widget.profile.id &&
-            source.profileId == widget.profile.id &&
-            entry.target == enhancementCacheTarget(widget.target) &&
-            (_dailyCatalog?.identity == null ||
-                _dailyCatalog?.identity ==
-                    entry.source.catalogIdentitySha256) &&
-            entry.source.configurationRevision ==
-                widget.reviewedConfigurationRevision &&
-            entry.source.publication.ownerEpoch == source.ownerEpoch &&
-            entry.source.publication.artifactSha256 == source.artifactSha256)
-        .toList();
-    final ordinaryRecent =
-        page == null || page.observationOnly || _items.isEmpty
-            ? null
-            : _items.first.target.recentResult;
-    final newerScoped = ordinaryRecent != null &&
-        scopedEntries.any((entry) =>
-            entry.observedAtUnixMs.toInt() >= ordinaryRecent.observedAtUnixMs);
     final ordinaryEvents = _items
         .map((item) => item.ordinaryEvent)
         .whereType<TargetRawEventView>()
@@ -1059,8 +1054,90 @@ class _TargetDetailsPageState extends State<TargetDetailsPage> {
     final visitEvents = [
       ...ordinaryEvents,
       ..._items.map((r) => r.detail?.rawEvent).whereType<TargetRawEventView>()
-    ]..sort((a, b) => (_ordinaryObservedUnixMs(b) ?? 0)
-        .compareTo(_ordinaryObservedUnixMs(a) ?? 0));
+    ]..sort((a, b) {
+        final byTime = (_ordinaryObservedUnixMs(b) ?? 0)
+            .compareTo(_ordinaryObservedUnixMs(a) ?? 0);
+        // Dial return and winner settlement often share a millisecond.
+        if (byTime != 0 || (a.stage == 'settled') == (b.stage == 'settled')) {
+          return byTime;
+        }
+        return a.stage == 'settled' ? -1 : 1;
+      });
+    final latest = _latestTargetVisit(visitEvents, scopedEntries);
+    final scopedVisit = latest.entry;
+    final tunnel = widget.readDailyTunnelStatus?.call();
+    final source = tunnel?.runtime.monitor?.routeAuthoritySource;
+    final ownedVisit = scopedVisit != null &&
+        source != null &&
+        tunnel?.lifecycle.state == TunnelLifecycleStateView.running &&
+        tunnel?.lifecycle.profileId == widget.profile.id &&
+        source.profileId == widget.profile.id &&
+        scopedVisit.target == enhancementCacheTarget(widget.target) &&
+        (_dailyCatalog?.identity == null ||
+            _dailyCatalog?.identity ==
+                scopedVisit.source.catalogIdentitySha256) &&
+        scopedVisit.source.configurationRevision ==
+            widget.reviewedConfigurationRevision &&
+        scopedVisit.source.publication.ownerEpoch == source.ownerEpoch &&
+        scopedVisit.source.publication.artifactSha256 == source.artifactSha256;
+    final matchedEvent = latest.event;
+    final matchedSource = ownedVisit ? scopedVisit.source : null;
+    final matchedRuleFallback = matchedEvent != null &&
+            matchedEvent.ruleType.isNotEmpty
+        ? MatchedRuleLine(
+            title: [
+            if (matchedEvent.ruleIndexKnown && matchedEvent.ruleIndex != null)
+              text('第 ${matchedEvent.ruleIndex! + 1} 条',
+                  'Rule ${matchedEvent.ruleIndex! + 1}'),
+            targetMatchedRuleType(context, matchedEvent.ruleType),
+          ].join(' · '))
+        : matchedSource != null && matchedSource.ruleFingerprint.isNotEmpty
+            ? MatchedRuleLine(title: text('规则名称未确认', 'Rule name unavailable'))
+            : null;
+    final readRule = widget.dailyRoutingClient != null &&
+        !latest.ambiguous &&
+        (scopedVisit == null || ownedVisit) &&
+        widget.onOpenDailyRule != null &&
+        widget.loadTemporaryAuthoritySource != null &&
+        _explicitMatchRefreshGeneration != _generation &&
+        page != null &&
+        _ownerCurrent;
+    final ruleLine = !readRule
+        ? matchedRuleFallback
+        : DailyMatchCard(
+            key: ValueKey((
+              widget.profile.id,
+              widget.profile.contentSha256,
+              widget.target,
+              _dailyMatchRefresh
+            )),
+            profile: widget.profile,
+            target: widget.target,
+            revision: widget.reviewedConfigurationRevision,
+            client: widget.dailyRoutingClient!,
+            catalog: dailyCatalog,
+            fallback: matchedRuleFallback,
+            source: widget.loadTemporaryAuthoritySource!,
+            current: () =>
+                mounted &&
+                _ownerCurrent &&
+                !_mutationBlocked &&
+                (widget.readDailyTunnelStatus == null ||
+                    dailyCatalog != null && _dailyCatalog == dailyCatalog),
+            open: widget.onOpenDailyRule!,
+            event: matchedEvent,
+            scoped: scopedVisit,
+          );
+    final ordinaryRecent =
+        page == null || page.observationOnly || _items.isEmpty
+            ? null
+            : _items.first.target.recentResult;
+    final newerScoped = ordinaryRecent != null &&
+        ((scopedVisit != null || latest.ambiguous) &&
+                latest.at >= ordinaryRecent.observedAtUnixMs ||
+            scopedEntries.any((entry) =>
+                entry.observedAtUnixMs.toInt() >=
+                ordinaryRecent.observedAtUnixMs));
     final ordinaryTimes = ordinaryEvents
         .map((event) => _ordinaryObservedUnixMs(event))
         .whereType<int>()
@@ -1077,59 +1154,56 @@ class _TargetDetailsPageState extends State<TargetDetailsPage> {
     final scopedRead = _scopedPage;
     final prioritizeScopedHistory =
         widget.prioritizeRoutingHistory && scopedEntries.isNotEmpty;
-    final scopedHistory = scopedRead == null
+    final scopedHistory = scopedRead == null ||
+            scopedEntries.isEmpty && scopedRead.complete
         ? null
         : ExperienceSection(
-            child: Padding(
+            child: ExpansionTile(
               key: const Key('target-scoped-observations'),
-              padding: const EdgeInsets.all(16),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Text(text('自动选路线索', 'Automatic routing clues'),
-                      style: Theme.of(context).textTheme.titleMedium),
-                  const SizedBox(height: 8),
-                  Text(text('这类线索不能确认实际访问是否成功；可明确检查或回原应用确认。',
-                      'These clues do not confirm whether access works. Run an explicit check or return to the original app to confirm.')),
-                  Text(text(
-                      '已读取 ${scopedEntries.length} / ${scopedRead.facts.totalEntries} 份自动选路线索',
-                      '${scopedEntries.length} of ${scopedRead.facts.totalEntries} automatic routing clues loaded')),
-                  Text(text(
-                      '更新于 ${targetTimestamp(context, scopedRead.readUnixMs)} · 与普通连接记录分别更新',
-                      'Updated ${targetTimestamp(context, scopedRead.readUnixMs)} · Updated separately from connection records')),
-                  if (scopedEntries.isEmpty)
-                    Text(text('本次读取没有找到这个目标的自动选路记录。',
-                        'No automatic routing records were found for this target in this read.')),
-                  if (!scopedRead.complete)
-                    Align(
-                        alignment: AlignmentDirectional.centerStart,
-                        child: OutlinedButton(
-                            key: const Key('target-details-scoped-more'),
-                            onPressed: _scopedLoading ||
-                                    _scopedLoadingMore ||
-                                    _mutationBlocked ||
-                                    !_ownerCurrent
-                                ? null
-                                : _moreScoped,
-                            child: Text(_scopedLoadingMore
-                                ? text('正在读取…', 'Loading…')
-                                : text('读取更多自动选路线索',
-                                    'Load more automatic routing clues')))),
-                  for (final entry in scopedEntries) ...[
-                    const SizedBox(height: 12),
-                    Text(text(
-                        '观察时间：${targetTimestamp(context, entry.observedAtUnixMs.toInt())} · 保留至：${targetTimestamp(context, entry.validUntilUnixMs.toInt())}',
-                        'Observed at ${targetTimestamp(context, entry.observedAtUnixMs.toInt())}; retained until ${targetTimestamp(context, entry.validUntilUnixMs.toInt())}')),
-                    ScopedTargetResultPanel(
-                        record: ScopedTargetTransferRecordView(entry),
-                        readUnixMs: scopedRead.readUnixMs,
-                        showReadTimestamp: false,
-                        capturedSnapshot: true,
-                        summarizeConfirmedOutcome: true,
-                        nowUnixMs: widget.nowUnixMs),
-                  ],
+              initiallyExpanded: _historyOpen ??
+                  (prioritizeScopedHistory || !scopedRead.complete),
+              onExpansionChanged: (open) => _historyOpen = open,
+              leading: const Icon(Icons.auto_awesome_rounded,
+                  color: NetPilotTheme.selectedRoute, size: 20),
+              title: Text(
+                  scopedRead.complete
+                      ? text('选线依据', 'Routing decisions')
+                      : text(
+                          '选线依据 · ${scopedEntries.length} / ${scopedRead.facts.totalEntries}',
+                          'Routing decisions · ${scopedEntries.length} of ${scopedRead.facts.totalEntries}'),
+                  style: Theme.of(context).textTheme.titleSmall),
+              shape: const Border(),
+              collapsedShape: const Border(),
+              childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+              expandedCrossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                if (!scopedRead.complete)
+                  Align(
+                      alignment: AlignmentDirectional.centerStart,
+                      child: OutlinedButton(
+                          key: const Key('target-details-scoped-more'),
+                          onPressed: _scopedLoading ||
+                                  _scopedLoadingMore ||
+                                  _mutationBlocked ||
+                                  !_ownerCurrent
+                              ? null
+                              : _moreScoped,
+                          child: Text(_scopedLoadingMore
+                              ? text('正在读取…', 'Loading…')
+                              : text(
+                                  '加载更多选线记录', 'Load more routing records')))),
+                for (final entry in scopedEntries) ...[
+                  const SizedBox(height: 12),
+                  ScopedTargetResultPanel(
+                      key: ValueKey('target-decision:${entry.id}'),
+                      record: ScopedTargetTransferRecordView(entry),
+                      readUnixMs: scopedRead.readUnixMs,
+                      showReadTimestamp: false,
+                      capturedSnapshot: true,
+                      summarizeConfirmedOutcome: true,
+                      nowUnixMs: widget.nowUnixMs),
                 ],
-              ),
+              ],
             ),
           );
     final previewResult = targetRecentPresentation(
@@ -1143,8 +1217,9 @@ class _TargetDetailsPageState extends State<TargetDetailsPage> {
           !_loading &&
           _error == null,
     );
-    final diagnosis = _diagnosis(visitEvents,
-        newerScoped ? null : ordinaryRecent, previewResult, scopedVisit);
+    final diagnosis = _diagnosis(
+        latest, newerScoped ? null : ordinaryRecent, previewResult,
+        ownedVisit: ownedVisit);
     final (resultLabel, resultTone) = switch (previewResult.category) {
       TargetResultCategory.checkPassed => (
           text('已观察', 'Observed'),
@@ -1155,37 +1230,45 @@ class _TargetDetailsPageState extends State<TargetDetailsPage> {
           ExperienceTone.caution
         ),
       TargetResultCategory.unconfirmed => (
-          text('待确认', 'Unconfirmed'),
+          ownedVisit
+              ? text('应用访问待确认', 'App access unconfirmed')
+              : text('待确认', 'Unconfirmed'),
           ExperienceTone.neutral
         ),
     };
     final canCheck =
         widget.verificationClient != null && widget.targetOperations != null;
+    // A connection can produce several stage rows without a verified result.
+    // Count only the loaded ordinary rows, never attempts or scoped history.
+    final observationsOnly = page != null &&
+        ordinaryRecent == null &&
+        scopedEntries.isEmpty &&
+        ordinaryEvents.isNotEmpty &&
+        ordinaryEvents.length == _items.length;
+    final showObservationScope =
+        observationsOnly && page.observationOnly && !_sharesScopeNotice(page);
+    final canLoadMore =
+        !_loading && !_loadingMore && !_mutationBlocked && _ownerCurrent;
     final diagnosisFirst = widget.troubleshooting;
-    final checkButton =
-        canCheck && !(widget.troubleshooting && diagnosis != null)
-            ? SpatialPress(
-                enabled: _canOpenAction,
-                baseColor: Theme.of(context).colorScheme.primaryContainer,
-                child: FilledButton.icon(
-                  key: const Key('target-details-verify'),
-                  onPressed: _canOpenAction ? _verify : null,
-                  icon: const Icon(Icons.fact_check_outlined, size: 16),
-                  label: Text(text('检查访问', 'Check access')),
-                  style: FilledButton.styleFrom(
-                    visualDensity: VisualDensity.standard,
-                    tapTargetSize: MaterialTapTargetSize.padded,
-                    minimumSize: const Size(48, 34),
-                    padding:
-                        const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
-                    textStyle: Theme.of(context)
-                        .textTheme
-                        .labelMedium
-                        ?.copyWith(fontWeight: FontWeight.w700),
-                  ),
-                ),
-              )
-            : null;
+    final checkButton = canCheck &&
+            !(widget.troubleshooting && diagnosis != null)
+        ? FilledButton.icon(
+            key: const Key('target-details-verify'),
+            onPressed: _canOpenAction ? _verify : null,
+            icon: const Icon(Icons.fact_check_outlined, size: 16),
+            label: Text(text('检查访问', 'Check access')),
+            style: FilledButton.styleFrom(
+              visualDensity: VisualDensity.standard,
+              tapTargetSize: MaterialTapTargetSize.padded,
+              minimumSize: const Size(48, 40),
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
+              textStyle: Theme.of(context)
+                  .textTheme
+                  .labelMedium
+                  ?.copyWith(fontWeight: FontWeight.w700),
+            ),
+          )
+        : null;
     final copyButton = IconButton(
         key: const Key('target-copy-endpoint'),
         constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
@@ -1208,28 +1291,27 @@ class _TargetDetailsPageState extends State<TargetDetailsPage> {
       child: Padding(
         padding: const EdgeInsets.all(10),
         child: LayoutBuilder(builder: (context, constraints) {
-          final identity = Column(
+          final identityText = Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               TargetAddress(
+                key: const ValueKey('target-evidence-hop-1'),
                 target: widget.target,
-                showProtocol: false,
+                inlineProtocol: true,
                 style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                    fontFamily: 'monospace',
-                    color: NetPilotTheme.ink,
-                    fontWeight: FontWeight.w800),
+                    color: NetPilotTheme.ink, fontWeight: FontWeight.w800),
               ),
               const SizedBox(height: 5),
               Wrap(
                 spacing: 5,
                 runSpacing: 4,
                 children: [
-                  ExperienceStatusPill(
-                    label: widget.target.protocol.toUpperCase(),
-                    tone: ExperienceTone.neutral,
-                  ),
                   Tooltip(
-                    message: previewResult.label,
+                    message: scopedEntries.isNotEmpty &&
+                            (ordinaryRecent == null || newerScoped)
+                        ? text('选线记录不代表应用访问成功。',
+                            'A route choice does not confirm app access.')
+                        : previewResult.label,
                     child: ExperienceStatusPill(
                       key: const Key('target-details-current-evidence'),
                       label: resultLabel,
@@ -1240,18 +1322,54 @@ class _TargetDetailsPageState extends State<TargetDetailsPage> {
               ),
             ],
           );
+          final showMark =
+              constraints.maxWidth >= (widget.embedded ? 390 : 302) &&
+                  MediaQuery.textScalerOf(context).scale(1) <= 1.25;
+          final identity = !showMark
+              ? identityText
+              : Row(children: [
+                  Container(
+                    width: 40,
+                    height: 40,
+                    alignment: Alignment.center,
+                    decoration: BoxDecoration(
+                      color: NetPilotTheme.graphBlue,
+                      borderRadius: BorderRadius.circular(14),
+                    ),
+                    child: widget.target.kind == 'domain'
+                        ? TargetBrand.lookup(widget.target.value)?.icon(23) ??
+                            TargetDomainMark(
+                                host: widget.target.value, size: 21)
+                        : const Icon(Icons.public_rounded,
+                            size: 21, color: NetPilotTheme.brand),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(child: identityText),
+                ]);
+          final detailActions = [
+            if (widget.embedded) refreshButton,
+            if (widget.embedded && widget.onCloseDetail != null)
+              IconButton(
+                key: const Key('target-close-detail'),
+                tooltip: text('关闭详情', 'Close details'),
+                onPressed: _mutationBlocked || _confirming
+                    ? null
+                    : widget.onCloseDetail,
+                icon: const Icon(Icons.close_rounded, size: 20),
+              ),
+          ];
           final trailingActions = Row(
             mainAxisSize: MainAxisSize.min,
             children: [
               if (checkButton != null) checkButton,
-              if (widget.embedded) ...[
-                if (checkButton != null) const SizedBox(width: 4),
-                refreshButton,
-              ],
+              ...detailActions,
             ],
           );
-          final across = constraints.maxWidth >= 380 &&
-              MediaQuery.textScalerOf(context).scale(1) <= 1.3;
+          final scale = MediaQuery.textScalerOf(context).scale(1);
+          final across = scale <= 1.3 &&
+              constraints.maxWidth >=
+                  (widget.onCloseDetail == null ? 380 : 440) &&
+              (widget.target.value.length < 30 || constraints.maxWidth >= 540);
           if (checkButton == null && !widget.embedded) return identity;
           return across
               ? Row(children: [
@@ -1264,7 +1382,7 @@ class _TargetDetailsPageState extends State<TargetDetailsPage> {
                   children: [
                     Row(children: [
                       Expanded(child: identity),
-                      if (widget.embedded) refreshButton,
+                      ...detailActions,
                     ]),
                     if (checkButton != null) ...[
                       const SizedBox(height: 6),
@@ -1278,7 +1396,8 @@ class _TargetDetailsPageState extends State<TargetDetailsPage> {
     return PopScope(
         canPop: !_mutationBlocked,
         child: Scaffold(
-          backgroundColor: NetPilotTheme.canvas,
+          backgroundColor:
+              widget.embedded ? Colors.transparent : NetPilotTheme.canvas,
           appBar: widget.embedded
               ? null
               : AppBar(
@@ -1293,437 +1412,505 @@ class _TargetDetailsPageState extends State<TargetDetailsPage> {
                 controlsBuilder:
                     widget.embedded ? null : widget.connectionControlsBuilder,
                 localOperationInProgress: _mutationBlocked || _confirming,
-                child: Column(children: [
-                  Expanded(
-                      child: ListView(
-                          key: const Key('target-details-scroll'),
-                          padding: widget.embedded
-                              ? const EdgeInsets.fromLTRB(0, 8, 12, 16)
-                              : NetPilotLayout.pagePadding,
-                          children: [
-                        if (!widget.embedded && widget.targetOperations != null)
-                          TargetOperationPendingCard(
-                              coordinator: widget.targetOperations!,
-                              connectionControlsBuilder:
-                                  widget.connectionControlsBuilder),
-                        detailHeader,
-                        if (diagnosisFirst && diagnosis != null) diagnosis,
-                        const SizedBox(height: 8),
-                        if (!_ownerCurrent)
-                          ExperienceMessage(
-                              key: const Key('target-previous-owner'),
-                              icon: Icons.info_outline,
-                              title: widget.prioritizeRoutingHistory
-                                  ? text('当前连接已变化',
-                                      'The current connection changed')
-                                  : text('当前配置已变化',
-                                      'The current configuration changed'),
-                              body: text(
-                                  '此页保留原目标与原配置记录。仍可查询原操作结果或撤销已保存的临时选择；新的换线需要返回后重新选择。',
-                                  'This page retains the original target and configuration. Original outcomes can still be queried and saved temporary routes revoked; return and select again before choosing a new route.')),
-                        if (_ownerCurrent) ...[
-                          _TargetEvidenceChain(
-                            target: widget.target,
-                            event: visitEvents.firstOrNull,
-                            scoped: ownedVisits,
-                            resolvedRule: _resolvedRule,
-                          ),
-                        ],
-                        if ((page != null || _scopedPage != null) &&
-                            (widget.dailyRoutingClient == null ||
-                                scopedVisit == null ||
-                                ordinaryRecent != null && !newerScoped))
-                          Padding(
-                            padding: const EdgeInsets.only(top: 6),
-                            child: ExperienceSection(
-                              padding: const EdgeInsets.all(10),
-                              child: TargetRecentResultSummary(
-                                  padding: EdgeInsets.zero,
-                                  value: newerScoped ? null : ordinaryRecent,
-                                  snapshotUnixMs: page?.snapshotUnixMs ??
-                                      _scopedPage!.readUnixMs,
-                                  nowUnixMs: widget.nowUnixMs,
-                                  currentNetworkVerified: page != null &&
-                                      !page.observationOnly &&
-                                      !newerScoped &&
-                                      page.currentNetworkVerified &&
-                                      _ownerCurrent &&
-                                      !_loading &&
-                                      _error == null),
-                            ),
-                          ),
-                        if (widget.onOpenEnhancementGrant != null ||
-                            widget.targetOperations?.enhancementCacheClient !=
-                                null)
-                          Padding(
-                            padding: const EdgeInsets.symmetric(vertical: 4),
-                            child: Wrap(spacing: 8, runSpacing: 4, children: [
-                              if (widget.onOpenEnhancementGrant != null)
-                                OutlinedButton.icon(
-                                  key: const Key(
-                                      'target-enhancement-permission'),
-                                  onPressed: _canOpenAction
-                                      ? () => widget.onOpenEnhancementGrant!(
-                                          widget.target)
-                                      : null,
-                                  icon: const Icon(Icons.route_outlined,
-                                      size: 17),
-                                  label:
-                                      Text(context.t.targetReroutingPermission),
-                                ),
-                              if (widget.targetOperations
-                                      ?.enhancementCacheClient !=
-                                  null)
-                                TextButton.icon(
-                                  key: const Key('target-enhancement-learning'),
-                                  onPressed: _canOpenAction
-                                      ? _openScopedManagement
-                                      : null,
-                                  icon: const Icon(Icons.manage_history,
-                                      size: 17),
-                                  label:
-                                      Text(text('选路学习记录', 'Routing history')),
-                                ),
-                            ]),
-                          ),
-                        if (_ownerCurrent && !_canOpenAction)
-                          Text(
-                            key: const Key('target-details-actions-busy'),
-                            text('正在处理当前操作，完成后可继续检查访问或管理授权。',
-                                'Finish the current operation before checking access or managing authorization.'),
-                          ),
-                        if (prioritizeScopedHistory &&
-                            scopedHistory != null) ...[
-                          const SizedBox(height: 8),
-                          scopedHistory,
-                        ],
-                        if (widget.dailyRoutingClient != null &&
-                            widget.onOpenDailyRule != null &&
-                            widget.loadTemporaryAuthoritySource != null &&
-                            _explicitMatchRefreshGeneration != _generation &&
-                            page != null &&
-                            _ownerCurrent) ...[
-                          const SizedBox(height: 8),
-                          DailyMatchCard(
-                              key: ValueKey((
-                                widget.profile.id,
-                                widget.profile.contentSha256,
-                                widget.target,
-                                _dailyMatchRefresh,
-                              )),
-                              profile: widget.profile,
-                              target: widget.target,
-                              revision: widget.reviewedConfigurationRevision,
-                              client: widget.dailyRoutingClient!,
-                              catalog: dailyCatalog,
-                              onResolved: (catalog, rule) {
-                                if (mounted &&
-                                    _resolvedRule != (catalog, rule)) {
-                                  setState(
-                                      () => _resolvedRule = (catalog, rule));
-                                }
-                              },
-                              observationRevision: page.snapshotId,
-                              source: widget.loadTemporaryAuthoritySource!,
-                              current: () =>
-                                  mounted &&
-                                  _ownerCurrent &&
-                                  !_mutationBlocked &&
-                                  (widget.readDailyTunnelStatus == null ||
-                                      dailyCatalog != null &&
-                                          _dailyCatalog == dailyCatalog),
-                              open: widget.onOpenDailyRule!,
-                              event: visitEvents.firstOrNull,
-                              scoped: scopedVisit),
-                        ],
-                        if (widget.temporaryClient != null &&
-                            widget.targetOperations != null) ...[
-                          const SizedBox(height: 8),
-                          TemporaryTargetRoutePanel(
-                              key: const Key('target-details-temporary-route'),
-                              client: widget.temporaryClient!,
-                              operations: widget.targetOperations!,
-                              profile: widget.profile,
-                              target: widget.target,
-                              observation:
-                                  temporaryTargetObservation(_page, _items),
-                              loadAuthoritySource:
-                                  widget.loadTemporaryAuthoritySource,
-                              onOpenEnhancementGrant:
-                                  widget.onOpenEnhancementGrant == null
-                                      ? null
-                                      : () => widget.onOpenEnhancementGrant!(
-                                          widget.target),
-                              configurationRevision:
-                                  _page?.configurationRevision ??
-                                      widget.reviewedConfigurationRevision,
-                              isCurrentOwner: widget.isCurrentOwner,
-                              authority: widget.authority,
-                              nowMs: widget.nowUnixMs == null
-                                  ? null
-                                  : () => widget.nowUnixMs!,
-                              connectionControlsBuilder:
-                                  widget.connectionControlsBuilder,
-                              onChanged: (version) {
-                                widget.onChanged(version);
-                                if (mounted) {
-                                  _minimumVersion = version;
-                                  _load();
-                                }
-                              }),
-                        ],
-                        const SizedBox(height: 8),
-                        if (_cleared != null)
-                          ExperienceMessage(
-                              key: const Key('target-clear-success'),
-                              icon: Icons.check_circle_outline,
-                              title: _cleared!.observationOnly
-                                  ? text('普通连接记录已清除',
-                                      'Connection records were cleared')
-                                  : text('这个目标的学习记录已清除',
-                                      'This target’s learned records were cleared'),
-                              body: _cleared!.appliesToNewConnections
-                                  ? text('后续新连接会重新选择。现有连接和持久规则没有因此改写。',
-                                      'New connections will select again. Existing connections and persistent rules were not rewritten.')
-                                  : _cleared!.observationOnly
-                                      ? text(
-                                          '只清除了普通连接记录，自动选路线索未改变。请以重新读取的内容为准。',
-                                          'Only connection records were cleared. Automatic routing clues were not changed; check the updated records.')
-                                      : text('清除回执已确认，请以重新读取的记录为准。',
-                                          'The clear receipt is confirmed. Check the reloaded records.')),
-                        if (_error != null)
-                          ExperienceMessage(
-                              key: const Key('target-details-error'),
-                              icon: Icons.info_outline,
-                              title: text('需要处理', 'Needs attention'),
-                              body: _errorMessage()),
-                        ExperienceSectionHeading(
-                            text('记录与技术细节', 'Records and technical details'),
-                            compact: true),
-                        if (_ownerCurrent)
-                          _RecentPathMeasurements(items: _items),
-                        ExperienceSection(
-                          child: ExpansionTile(
-                            key: const Key('target-troubleshoot'),
-                            initiallyExpanded: _managementOpen,
-                            onExpansionChanged: (value) =>
-                                _managementOpen = value,
-                            title: Text(text('记录管理', 'Record management')),
-                            leading: const Icon(Icons.manage_history),
-                            childrenPadding:
-                                const EdgeInsets.fromLTRB(16, 0, 16, 16),
+                child: LayoutBuilder(builder: (context, box) {
+                  // Keep Close and Refresh in reach while reading long records.
+                  // On shorter windows, very long hosts or larger text, let the
+                  // full header scroll to protect the available reading area.
+                  final pinHeader = widget.embedded &&
+                      box.maxHeight >= 330 &&
+                      box.maxWidth >= 340 &&
+                      widget.target.value.length <= 40 &&
+                      MediaQuery.textScalerOf(context).scale(1) <= 1.25;
+                  final leadingInset = widget.foldedDetail ? 12.0 : 0.0;
+                  return Column(children: [
+                    if (pinHeader)
+                      Padding(
+                          padding: EdgeInsets.fromLTRB(leadingInset, 8, 12, 0),
+                          child: detailHeader),
+                    Expanded(
+                        child: ListView(
+                            key: const Key('target-details-scroll'),
+                            padding: widget.embedded
+                                ? EdgeInsets.fromLTRB(leadingInset, 8, 12, 16)
+                                : NetPilotLayout.pagePadding,
                             children: [
-                              Align(
-                                alignment: Alignment.centerLeft,
-                                child: Text(text(
-                                    '这里管理这个目标的保留记录。需要检查线路时，请使用“检查访问”。',
-                                    'Manage this target’s retained records here. Use Check access to inspect available routes.')),
+                          if ((!widget.embedded || widget.foldedDetail) &&
+                              widget.targetOperations != null)
+                            TargetOperationPendingCard(
+                                coordinator: widget.targetOperations!,
+                                connectionControlsBuilder:
+                                    widget.connectionControlsBuilder),
+                          if (!pinHeader) detailHeader,
+                          if (diagnosisFirst && diagnosis != null) diagnosis,
+                          if (!pinHeader || diagnosisFirst)
+                            const SizedBox(height: 8),
+                          if (!_ownerCurrent)
+                            ExperienceMessage(
+                                key: const Key('target-previous-owner'),
+                                icon: Icons.info_outline,
+                                title: widget.prioritizeRoutingHistory
+                                    ? text('当前连接已变化',
+                                        'The current connection changed')
+                                    : text('当前配置已变化',
+                                        'The current configuration changed'),
+                                body: text('正在显示原配置记录。仍可查询结果或撤销临时选线。请返回重新选择目标。',
+                                    'These records belong to the previous configuration. You can still check the operation or revoke a temporary route. Go back to select a target again.')),
+                          if (_ownerCurrent && latest.at > 0)
+                            _VisitRoute(
+                              visit: latest,
+                              ownedVisit: ownedVisit,
+                              ruleLine: ruleLine,
+                            ),
+                          if (page != null &&
+                              (observationsOnly ||
+                                  ordinaryRecent != null && !newerScoped ||
+                                  scopedEntries.isEmpty && latest.at == 0))
+                            Padding(
+                              padding: const EdgeInsets.only(top: 6),
+                              child: ExperienceSection(
+                                padding: const EdgeInsets.all(10),
+                                child: observationsOnly
+                                    ? _ObservationSummary(
+                                        scope: showObservationScope
+                                            ? TargetScopeMessage(
+                                                page: page, compact: true)
+                                            : null,
+                                        count: ordinaryEvents.length,
+                                        total: page.totalRetainedItems,
+                                        firstObserved:
+                                            ordinaryTimes.firstOrNull,
+                                        lastObserved: ordinaryTimes.lastOrNull,
+                                        loadingMore: _loadingMore,
+                                        moreFailed: _error == 'more',
+                                        onMore: canLoadMore ? _more : null,
+                                      )
+                                    : TargetRecentResultSummary(
+                                        padding: EdgeInsets.zero,
+                                        value:
+                                            newerScoped ? null : ordinaryRecent,
+                                        snapshotUnixMs: page.snapshotUnixMs,
+                                        nowUnixMs: widget.nowUnixMs,
+                                        currentNetworkVerified:
+                                            !page.observationOnly &&
+                                                !newerScoped &&
+                                                page.currentNetworkVerified &&
+                                                _ownerCurrent &&
+                                                !_loading &&
+                                                _error == null),
                               ),
-                              if (widget.embedded)
-                                TextButton.icon(
-                                  key: const Key('target-copy-endpoint'),
-                                  style: TextButton.styleFrom(
-                                      minimumSize: const Size(48, 48),
-                                      visualDensity: VisualDensity.standard),
-                                  onPressed: () => copyTargetEndpoint(
-                                      context, widget.target),
-                                  icon:
-                                      const Icon(Icons.copy_rounded, size: 20),
-                                  label: Text(text('复制目标', 'Copy target')),
-                                ),
-                              const SizedBox(height: 12),
-                              OutlinedButton(
-                                  key: const Key('target-clear'),
-                                  onPressed:
-                                      _clearCommand() == null ? null : _clear,
-                                  child: Text(_items.isNotEmpty &&
-                                          _items.every(
-                                              (item) => item.observationOnly)
-                                      ? text('清除这个目标的普通连接记录',
-                                          'Clear this target’s connection records')
-                                      : text('清除这个目标的学习记录',
-                                          'Clear this target’s learned records'))),
-                              if (_items.any((item) => item.observationOnly) &&
-                                  _items.any((item) => !item.observationOnly))
-                                OutlinedButton(
-                                    key: const Key('target-clear-observation'),
-                                    onPressed:
-                                        _clearCommand(ordinary: true) == null
-                                            ? null
-                                            : () => _clear(ordinary: true),
-                                    child: Text(text('清除这个目标的普通连接记录',
-                                        'Clear this target’s connection records'))),
-                              TextButton(
-                                  key: const Key('target-detail-diagnostics'),
-                                  onPressed: _mutationBlocked
-                                      ? null
-                                      : widget.onOpenDiagnostics,
-                                  child: Text(text('查看系统诊断',
-                                      'Open connection and system diagnostics'))),
-                            ],
-                          ),
-                        ),
-                        if (_waitingForEntrance || _loading || _scopedLoading)
-                          Padding(
-                              padding: const EdgeInsets.all(16),
-                              child: ExperienceLoadFeedback(
-                                  label: text('正在读取目标证据…',
-                                      'Loading target evidence…'))),
-                        if (_scopedError != null)
-                          ExperienceMessage(
-                              key: const Key('target-details-scoped-error'),
-                              icon: Icons.info_outline,
-                              title: text('自动选路记录未完整更新',
-                                  'Automatic routing history was not fully refreshed'),
-                              body: text('自动选路线索暂未更新，已读取的普通连接记录仍可查看。请重新读取后再判断。',
-                                  'Automatic routing clues could not be updated. Loaded connection records remain available; reload before drawing a conclusion.')),
-                        if (!prioritizeScopedHistory && scopedHistory != null)
-                          scopedHistory,
-                        if (!diagnosisFirst &&
-                            page == null &&
-                            diagnosis != null)
-                          diagnosis,
-                        if (page != null) ...[
-                          if (!_sharesScopeNotice(page)) ...[
-                            const SizedBox(height: 16),
-                            TargetScopeMessage(page: page, compact: true),
-                          ] else ...[
-                            if (page.snapshotId !=
-                                    widget.sharedScopePage!.snapshotId ||
-                                page.snapshotUnixMs !=
-                                    widget.sharedScopePage!.snapshotUnixMs)
-                              Tooltip(
-                                  message: page.snapshotId,
-                                  child: Text(
-                                      '${text('详情快照', 'Detail snapshot')} · ${targetTimestamp(context, page.snapshotUnixMs)}',
-                                      key: const Key('target-detail-capture'),
-                                      style: Theme.of(context)
-                                          .textTheme
-                                          .bodySmall)),
-                            if (page.retention.capacitySaturated ||
-                                page.retention.historyTrimmed ||
-                                page.retention.rawRetentionSaturated)
-                              Text(text('记录可能不完整。容量限制或历史裁剪可能使较早记录不再保留。',
-                                  'Records may be incomplete. Capacity limits or history trimming may remove earlier records.')),
-                            if (!page.complete)
-                              Text(text('还有更多详情记录可读取。',
-                                  'More detail records are available.')),
+                            ),
+                          if (widget.onOpenEnhancementGrant != null ||
+                              widget.targetOperations?.enhancementCacheClient !=
+                                  null)
+                            Padding(
+                              padding: const EdgeInsets.only(top: 6, bottom: 2),
+                              child: OverflowBar(
+                                  spacing: 8,
+                                  overflowSpacing: 2,
+                                  children: [
+                                    if (widget.onOpenEnhancementGrant != null)
+                                      OutlinedButton.icon(
+                                        key: const Key(
+                                            'target-enhancement-permission'),
+                                        style: OutlinedButton.styleFrom(
+                                          backgroundColor:
+                                              NetPilotTheme.surfaceCard,
+                                          foregroundColor: NetPilotTheme.brand,
+                                          side: BorderSide.none,
+                                          shape: RoundedRectangleBorder(
+                                              borderRadius:
+                                                  BorderRadius.circular(14)),
+                                          visualDensity: VisualDensity.standard,
+                                          minimumSize: const Size(48, 40),
+                                        ),
+                                        onPressed: _canOpenAction
+                                            ? () {
+                                                if (mounted && _canOpenAction) {
+                                                  widget.onOpenEnhancementGrant
+                                                      ?.call(widget.target);
+                                                }
+                                              }
+                                            : null,
+                                        icon: const Icon(
+                                            Icons.alt_route_rounded,
+                                            size: 17),
+                                        label: Text(
+                                            text('选线授权', 'Routing permission')),
+                                      ),
+                                    if (widget.targetOperations
+                                            ?.enhancementCacheClient !=
+                                        null)
+                                      TextButton.icon(
+                                        key: const Key(
+                                            'target-enhancement-learning'),
+                                        style: TextButton.styleFrom(
+                                          backgroundColor: NetPilotTheme
+                                              .selectedRouteSurface,
+                                          foregroundColor:
+                                              NetPilotTheme.selectedRoute,
+                                          shape: RoundedRectangleBorder(
+                                              borderRadius:
+                                                  BorderRadius.circular(14)),
+                                          visualDensity: VisualDensity.standard,
+                                          minimumSize: const Size(48, 40),
+                                        ),
+                                        onPressed: _canOpenAction
+                                            ? _openScopedManagement
+                                            : null,
+                                        icon: const Icon(Icons.manage_history,
+                                            size: 17),
+                                        label: Text(
+                                            text('学习记录', 'Routing history')),
+                                      ),
+                                  ]),
+                            ),
+                          if (_ownerCurrent && !_canOpenAction)
+                            Text(
+                              key: const Key('target-details-actions-busy'),
+                              text('操作完成后即可检查访问或管理授权。',
+                                  'Finish the current operation before checking access or managing authorization.'),
+                            ),
+                          if (prioritizeScopedHistory &&
+                              scopedHistory != null) ...[
+                            const SizedBox(height: 8),
+                            scopedHistory,
                           ],
-                          for (final item in _items)
-                            if (item.transfer case final transfer?)
-                              TargetTransferPanel(
-                                value: transfer,
-                                currentNetworkVerified:
-                                    page.currentNetworkVerified,
-                                onClear:
-                                    _clearCommand() == null ? null : _clear,
-                              ),
-                          const SizedBox(height: 16),
+                          if (widget.temporaryClient != null &&
+                              widget.targetOperations != null) ...[
+                            const SizedBox(height: 8),
+                            TemporaryTargetRoutePanel(
+                                key:
+                                    const Key('target-details-temporary-route'),
+                                client: widget.temporaryClient!,
+                                operations: widget.targetOperations!,
+                                profile: widget.profile,
+                                target: widget.target,
+                                observation:
+                                    temporaryTargetObservation(_page, _items),
+                                loadAuthoritySource:
+                                    widget.loadTemporaryAuthoritySource,
+                                onOpenEnhancementGrant:
+                                    widget.onOpenEnhancementGrant == null
+                                        ? null
+                                        : () => widget.onOpenEnhancementGrant!(
+                                            widget.target),
+                                configurationRevision:
+                                    _page?.configurationRevision ??
+                                        widget.reviewedConfigurationRevision,
+                                isCurrentOwner: widget.isCurrentOwner,
+                                authority: widget.authority,
+                                nowMs: widget.nowUnixMs == null
+                                    ? null
+                                    : () => widget.nowUnixMs!,
+                                connectionControlsBuilder:
+                                    widget.connectionControlsBuilder,
+                                onChanged: (version) {
+                                  widget.onChanged(version);
+                                  if (mounted) {
+                                    _minimumVersion = version;
+                                    _load();
+                                  }
+                                }),
+                          ],
+                          const SizedBox(height: 8),
+                          if (_cleared != null)
+                            ExperienceMessage(
+                                key: const Key('target-clear-success'),
+                                icon: Icons.check_circle_outline,
+                                title: _cleared!.observationOnly
+                                    ? text('普通连接记录已清除',
+                                        'Connection records were cleared')
+                                    : text('这个目标的学习记录已清除',
+                                        'This target’s learned records were cleared'),
+                                body: _cleared!.appliesToNewConnections
+                                    ? text('后续新连接会重新选择。现有连接和持久规则没有因此改写。',
+                                        'New connections will select again. Existing connections and persistent rules were not rewritten.')
+                                    : _cleared!.observationOnly
+                                        ? text(
+                                            '只清除了普通连接记录，自动选路线索未改变。请以重新读取的内容为准。',
+                                            'Only connection records were cleared. Automatic routing clues were not changed; check the updated records.')
+                                        : text('清除回执已确认，请以重新读取的记录为准。',
+                                            'The clear receipt is confirmed. Check the reloaded records.')),
+                          if (_error != null)
+                            ExperienceMessage(
+                                key: const Key('target-details-error'),
+                                icon: Icons.info_outline,
+                                title: text('需要处理', 'Needs attention'),
+                                body: _errorMessage()),
+                          if (!prioritizeScopedHistory &&
+                              scopedHistory != null) ...[
+                            scopedHistory,
+                            const SizedBox(height: 8),
+                          ],
+                          if (_ownerCurrent)
+                            _RecentPathMeasurements(items: _items),
                           ExperienceSection(
                             child: ExpansionTile(
-                              key: const Key('target-observations'),
-                              tilePadding:
-                                  const EdgeInsets.symmetric(horizontal: 16),
-                              childrenPadding: const EdgeInsets.all(16),
-                              expandedCrossAxisAlignment:
-                                  CrossAxisAlignment.stretch,
+                              key: const Key('target-troubleshoot'),
+                              initiallyExpanded: _managementOpen,
+                              onExpansionChanged: (value) =>
+                                  _managementOpen = value,
+                              title: Text(text('记录管理', 'Record management'),
+                                  style:
+                                      Theme.of(context).textTheme.titleSmall),
                               shape: const Border(),
                               collapsedShape: const Border(),
-                              leading: const Icon(Icons.receipt_long_outlined,
-                                  size: 20),
-                              title: Text(
-                                  text('连接观察与依据', 'Connection observations')),
+                              leading: const Icon(Icons.manage_history_rounded,
+                                  size: 20, color: NetPilotTheme.brand),
+                              expandedCrossAxisAlignment:
+                                  CrossAxisAlignment.stretch,
+                              childrenPadding:
+                                  const EdgeInsets.fromLTRB(16, 0, 16, 16),
                               children: [
-                                if (!diagnosisFirst && diagnosis != null)
-                                  diagnosis,
-                                Text(
-                                    text(
-                                        '已加载 ${_items.length} / ${page.totalRetainedItems} 行保留证据',
-                                        '${_items.length} of ${page.totalRetainedItems} retained evidence rows loaded'),
-                                    key: const Key('target-detail-count')),
-                                if (ordinaryTimes.isNotEmpty) ...[
-                                  Text(
-                                    text(
-                                      '已加载普通观察 ${ordinaryEvents.length} 行，发生范围：${targetTimestamp(context, ordinaryTimes.first)} – ${targetTimestamp(context, ordinaryTimes.last)}',
-                                      '${ordinaryEvents.length} ordinary observation rows loaded, observed between ${targetTimestamp(context, ordinaryTimes.first)} – ${targetTimestamp(context, ordinaryTimes.last)}',
-                                    ),
+                                Align(
+                                  alignment: Alignment.centerLeft,
+                                  child: Text(text('仅管理当前目标的记录。',
+                                      'Manage this target’s retained records.')),
+                                ),
+                                if (widget.embedded)
+                                  TextButton.icon(
+                                    key: const Key('target-copy-endpoint'),
+                                    style: TextButton.styleFrom(
+                                        minimumSize: const Size(48, 48),
+                                        visualDensity: VisualDensity.standard),
+                                    onPressed: () => copyTargetEndpoint(
+                                        context, widget.target),
+                                    icon: const Icon(Icons.copy_rounded,
+                                        size: 20),
+                                    label: Text(text('复制目标', 'Copy target')),
                                   ),
-                                  Text(
-                                    text(
-                                      '这只是已加载观察的时间跨度，不是固定统计周期或完整访问历史。未加载或已裁剪的记录不在其中；同一次尝试可能包含多行阶段记录。时间按本机时区显示。',
-                                      'This spans only the loaded observations, not a fixed statistics period or complete access history. Unloaded or trimmed records are excluded; one attempt may have several stage rows. Times use this device’s time zone.',
+                                const SizedBox(height: 12),
+                                OutlinedButton(
+                                    key: const Key('target-clear'),
+                                    style: OutlinedButton.styleFrom(
+                                      foregroundColor:
+                                          Theme.of(context).colorScheme.error,
                                     ),
-                                  ),
-                                ],
-                                if (_items.isEmpty)
-                                  ExperienceMessage(
-                                      key: const Key('target-detail-empty'),
-                                      icon: Icons.info_outline,
-                                      title: scopedEntries.isNotEmpty
-                                          ? text('普通连接记录中未找到这个目标',
-                                              'Target not found in connection records')
-                                          : page.targetFound
-                                              ? text('没有保留的路径证据',
-                                                  'No retained path evidence')
-                                              : text('此范围未找到这个目标',
-                                                  'Target not found in this scope'),
-                                      body: text('这不能证明目标正常，也不能证明访问失败。',
-                                          'This proves neither working access nor an access failure.')),
-                                if (_items.any(
-                                    (item) => item.detail?.rawEvent != null))
-                                  _AttemptTimeline(items: _items),
-                                for (final rows in records.values)
-                                  _EvidenceRecord(rows: rows),
-                                for (final item in _items)
-                                  if (item.ordinaryEvent case final event?)
-                                    _OrdinaryObservationRecord(event: event),
-                                if (!page.complete)
-                                  Padding(
-                                      padding: const EdgeInsets.symmetric(
-                                          vertical: 16),
-                                      child: OutlinedButton(
-                                          key: const Key('target-details-more'),
-                                          onPressed: _loading ||
-                                                  _loadingMore ||
-                                                  _mutationBlocked ||
-                                                  !_ownerCurrent
+                                    onPressed:
+                                        _clearCommand() == null ? null : _clear,
+                                    child: Text(_items.isNotEmpty &&
+                                            _items.every(
+                                                (item) => item.observationOnly)
+                                        ? text('清除这个目标的普通连接记录',
+                                            'Clear this target’s connection records')
+                                        : text('清除这个目标的学习记录',
+                                            'Clear this target’s learned records'))),
+                                if (_items
+                                        .any((item) => item.observationOnly) &&
+                                    _items.any((item) => !item.observationOnly))
+                                  OutlinedButton(
+                                      key:
+                                          const Key('target-clear-observation'),
+                                      style: OutlinedButton.styleFrom(
+                                        foregroundColor:
+                                            Theme.of(context).colorScheme.error,
+                                      ),
+                                      onPressed:
+                                          _clearCommand(ordinary: true) == null
                                               ? null
-                                              : _more,
-                                          child: Text(_loadingMore
-                                              ? text('正在读取…', 'Loading…')
-                                              : text('读取更多证据',
-                                                  'Load more evidence')))),
-                                ExpansionTile(
-                                    title: Text(text('范围与保留边界',
-                                        'Scope and retention details')),
-                                    childrenPadding: const EdgeInsets.all(16),
-                                    children: [
-                                      SelectableText(
-                                          'Profile: ${page.profileId}\n${text('配置修订', 'Configuration revision')}: ${page.configurationRevision}\n${text('快照', 'Snapshot')}: ${page.snapshotId}\n${text('回读快照时间', 'Read snapshot time')}: ${targetTimestamp(context, page.snapshotUnixMs)}\n${text('范围身份', 'Scope identity')}: ${page.scope?.identitySha256 ?? '—'}\n${text('范围代次', 'Scope epoch')}: ${page.scope?.epoch ?? '—'}\n${text('目标代次', 'Target epoch')}: ${_items.isNotEmpty ? _items.first.target.epoch : _cleared?.targetEpoch ?? '—'}\n${text('网络上下文', 'Network context')}: ${page.scope?.networkContextId ?? '—'}\nDNS: ${page.scope?.dnsContextId ?? '—'}'),
-                                      Text(text(
-                                          '数据只覆盖保留窗口；分层摘要会在同层各行重复展示，不能跨行重复累计。',
-                                          'Data covers only the retained window. A layer summary repeats across its rows and must not be counted multiple times.')),
-                                    ]),
+                                              : () => _clear(ordinary: true),
+                                      child: Text(text('清除这个目标的普通连接记录',
+                                          'Clear this target’s connection records'))),
+                                TextButton(
+                                    key: const Key('target-detail-diagnostics'),
+                                    onPressed: _mutationBlocked
+                                        ? null
+                                        : widget.onOpenDiagnostics,
+                                    child: Text(text('查看系统诊断',
+                                        'Open connection and system diagnostics'))),
                               ],
                             ),
                           ),
-                        ],
-                      ])),
-                  if (_pending != null &&
-                      widget.targetOperations?.canDismiss != true)
-                    ExperienceSection(
-                        child: Padding(
-                            padding: const EdgeInsets.all(16),
-                            child: SizedBox(
-                                width: double.infinity,
-                                child: FilledButton(
-                                    key: const Key('target-clear-query'),
-                                    onPressed: _sending ? null : _query,
-                                    child: Text(_sending
-                                        ? text('正在查询…', 'Querying…')
-                                        : text('查询清除结果',
-                                            'Check clear outcome')))))),
-                ])),
+                          if (_waitingForEntrance || _loading || _scopedLoading)
+                            Padding(
+                                padding: const EdgeInsets.all(16),
+                                child: ExperienceLoadFeedback(
+                                    label:
+                                        text('正在读取记录…', 'Loading records…'))),
+                          if (_scopedError != null)
+                            ExperienceMessage(
+                                key: const Key('target-details-scoped-error'),
+                                icon: Icons.info_outline,
+                                title: text('自动选路记录未完整更新',
+                                    'Automatic routing history was not fully refreshed'),
+                                body: text('普通连接记录仍可查看，点刷新重试。',
+                                    'Connection records remain available. Refresh to retry.')),
+                          if (!diagnosisFirst &&
+                              page == null &&
+                              diagnosis != null)
+                            diagnosis,
+                          // An empty ordinary snapshot says nothing about a
+                          // separate routing decision for this same target.
+                          if (page != null &&
+                              (scopedEntries.isEmpty ||
+                                  _items.isNotEmpty ||
+                                  !page.complete ||
+                                  page.retention.capacitySaturated ||
+                                  page.retention.historyTrimmed ||
+                                  page.retention.rawRetentionSaturated)) ...[
+                            if (!showObservationScope &&
+                                !_sharesScopeNotice(page)) ...[
+                              const SizedBox(height: 16),
+                              TargetScopeMessage(page: page, compact: true),
+                            ] else if (!showObservationScope) ...[
+                              if (page.snapshotId !=
+                                      widget.sharedScopePage!.snapshotId ||
+                                  page.snapshotUnixMs !=
+                                      widget.sharedScopePage!.snapshotUnixMs)
+                                Tooltip(
+                                    message: page.snapshotId,
+                                    child: Text(
+                                        '${text('详情快照', 'Detail snapshot')} · ${targetTimestamp(context, page.snapshotUnixMs)}',
+                                        key: const Key('target-detail-capture'),
+                                        style: Theme.of(context)
+                                            .textTheme
+                                            .bodySmall)),
+                              if (page.retention.capacitySaturated ||
+                                  page.retention.historyTrimmed ||
+                                  page.retention.rawRetentionSaturated)
+                                Text(text('记录可能不完整。容量限制或历史裁剪可能使较早记录不再保留。',
+                                    'Records may be incomplete. Capacity limits or history trimming may remove earlier records.')),
+                              if (!page.complete)
+                                Text(text('还有更多详情记录可读取。',
+                                    'More detail records are available.')),
+                            ],
+                            for (final item in _items)
+                              if (item.transfer case final transfer?)
+                                TargetTransferPanel(
+                                  value: transfer,
+                                  currentNetworkVerified:
+                                      page.currentNetworkVerified,
+                                  onClear:
+                                      _clearCommand() == null ? null : _clear,
+                                ),
+                            const SizedBox(height: 16),
+                            ExperienceSection(
+                              child: ExpansionTile(
+                                key: const Key('target-observations'),
+                                tilePadding:
+                                    const EdgeInsets.symmetric(horizontal: 16),
+                                childrenPadding: const EdgeInsets.all(16),
+                                expandedCrossAxisAlignment:
+                                    CrossAxisAlignment.stretch,
+                                shape: const Border(),
+                                collapsedShape: const Border(),
+                                leading: const Icon(Icons.receipt_long_outlined,
+                                    size: 20),
+                                title: Text(
+                                    text('连接记录', 'Connection observations'),
+                                    style:
+                                        Theme.of(context).textTheme.titleSmall),
+                                children: [
+                                  if (!diagnosisFirst && diagnosis != null) ...[
+                                    diagnosis,
+                                    const SizedBox(height: 12),
+                                  ],
+                                  Text(
+                                      text(
+                                          '已读 ${_items.length} / ${page.totalRetainedItems} 条记录',
+                                          '${_items.length} of ${page.totalRetainedItems} records loaded'),
+                                      style: Theme.of(context)
+                                          .textTheme
+                                          .titleSmall,
+                                      key: const Key('target-detail-count')),
+                                  if (ordinaryEvents.isNotEmpty) ...[
+                                    if (!observationsOnly &&
+                                        ordinaryTimes.isNotEmpty)
+                                      Text(
+                                        text(
+                                          '原配置观察 · ${ordinaryEvents.length} 条 · ${_observationTimeRange(context, ordinaryTimes.first, ordinaryTimes.last)}',
+                                          'Original route · ${ordinaryEvents.length} · ${_observationTimeRange(context, ordinaryTimes.first, ordinaryTimes.last)}',
+                                        ),
+                                        style: Theme.of(context)
+                                            .textTheme
+                                            .bodySmall,
+                                      ),
+                                    const SizedBox(height: 6),
+                                    Text(
+                                      text(
+                                        '一次连接可能有多条记录，无法据此确认选线优化或应用访问成功。',
+                                        'One connection may have several records. A stage alone does not confirm optimized routing or app access.',
+                                      ),
+                                      style: Theme.of(context)
+                                          .textTheme
+                                          .bodySmall
+                                          ?.copyWith(
+                                              color: NetPilotTheme.graphMuted),
+                                    ),
+                                    const SizedBox(height: 8),
+                                  ],
+                                  if (_items.isEmpty)
+                                    ExperienceMessage(
+                                        key: const Key('target-detail-empty'),
+                                        icon: Icons.info_outline,
+                                        title: scopedEntries.isNotEmpty
+                                            ? text('普通连接记录中未找到这个目标',
+                                                'Target not found in connection records')
+                                            : page.targetFound
+                                                ? text('没有保留的路径证据',
+                                                    'No retained path evidence')
+                                                : text('此范围未找到这个目标',
+                                                    'Target not found in this scope'),
+                                        body: text('这不能证明目标正常，也不能证明访问失败。',
+                                            'This proves neither working access nor an access failure.')),
+                                  if (_items.any(
+                                      (item) => item.detail?.rawEvent != null))
+                                    _AttemptTimeline(items: _items),
+                                  for (final rows in records.values)
+                                    _EvidenceRecord(rows: rows),
+                                  for (final item in _items)
+                                    if (item.ordinaryEvent case final event?)
+                                      _OrdinaryObservationRecord(event: event),
+                                  if (!page.complete)
+                                    Padding(
+                                        padding: const EdgeInsets.symmetric(
+                                            vertical: 16),
+                                        child: OutlinedButton(
+                                            key: const Key(
+                                                'target-details-more'),
+                                            onPressed:
+                                                canLoadMore ? _more : null,
+                                            child: Text(_loadingMore
+                                                ? text('正在读取…', 'Loading…')
+                                                : text('读取更多证据',
+                                                    'Load more evidence')))),
+                                  ExpansionTile(
+                                      title: Text(text('范围与保留边界',
+                                          'Scope and retention details')),
+                                      childrenPadding: const EdgeInsets.all(16),
+                                      children: [
+                                        if (ordinaryEvents.isNotEmpty)
+                                          Text(text(
+                                            '时间按本机时区显示，仅覆盖已读记录，不是固定统计周期或完整访问历史。一次连接可能包含多个阶段。',
+                                            'Times use this device’s time zone and cover loaded records only, not a fixed statistics period or complete access history. One connection can span several stages.',
+                                          )),
+                                        SelectableText(
+                                            'Profile: ${page.profileId}\n${text('配置修订', 'Configuration revision')}: ${page.configurationRevision}\n${text('快照', 'Snapshot')}: ${page.snapshotId}\n${text('回读快照时间', 'Read snapshot time')}: ${targetTimestamp(context, page.snapshotUnixMs)}\n${text('范围身份', 'Scope identity')}: ${page.scope?.identitySha256 ?? '—'}\n${text('范围代次', 'Scope epoch')}: ${page.scope?.epoch ?? '—'}\n${text('目标代次', 'Target epoch')}: ${_items.isNotEmpty ? _items.first.target.epoch : _cleared?.targetEpoch ?? '—'}\n${text('网络上下文', 'Network context')}: ${page.scope?.networkContextId ?? '—'}\nDNS: ${page.scope?.dnsContextId ?? '—'}'),
+                                        Text(text(
+                                            '数据只覆盖保留窗口；分层摘要会在同层各行重复展示，不能跨行重复累计。',
+                                            'Data covers only the retained window. A layer summary repeats across its rows and must not be counted multiple times.')),
+                                      ]),
+                                ],
+                              ),
+                            ),
+                          ],
+                        ])),
+                    if (_pending != null &&
+                        widget.targetOperations?.canDismiss != true)
+                      ExperienceSection(
+                          child: Padding(
+                              padding: const EdgeInsets.all(16),
+                              child: SizedBox(
+                                  width: double.infinity,
+                                  child: FilledButton(
+                                      key: const Key('target-clear-query'),
+                                      onPressed: _sending ? null : _query,
+                                      child: Text(_sending
+                                          ? text('正在查询…', 'Querying…')
+                                          : text('查询清除结果',
+                                              'Check clear outcome')))))),
+                  ]);
+                })),
           ),
         ));
   }
@@ -1733,183 +1920,6 @@ int? _ordinaryObservedUnixMs(TargetRawEventView event) {
   final ns = BigInt.tryParse(event.observedUnixNs);
   if (ns == null || ns <= BigInt.zero) return null;
   return (ns ~/ BigInt.from(1000000)).toInt();
-}
-
-class _OrdinaryObservationRecord extends StatelessWidget {
-  const _OrdinaryObservationRecord({required this.event});
-  final TargetRawEventView event;
-  @override
-  Widget build(BuildContext context) {
-    final meta = event.ordinaryObservation!;
-    String text(String zh, String en) => targetText(context, zh, en);
-    final stage = switch (event.stage) {
-      'started' => text('开始尝试', 'Attempt started'),
-      'completed' => text('适配器调用结束', 'Adapter call completed'),
-      'settled' => text('本次尝试已收尾', 'Attempt settled'),
-      'cancel_requested' => text('已请求取消', 'Cancellation requested'),
-      _ => text('阶段未确认', 'Stage unconfirmed'),
-    };
-    final outcome = event.stage == 'cancel_requested'
-        ? text(
-            '此条记录为取消请求，最终结果见后续记录。',
-            'This row records a cancellation request; check later rows for the final outcome.',
-          )
-        : switch (event.dialOutcome) {
-            'returned_connection' => text(
-                '适配器返回连接对象',
-                'Adapter returned a connection object',
-              ),
-            'returned_packet_connection' => text(
-                '适配器返回 UDP 关联',
-                'Adapter returned a UDP association',
-              ),
-            'failed' => text('适配器调用失败', 'Adapter call failed'),
-            'cancelled' => text('适配器调用已取消', 'Adapter call cancelled'),
-            'deadline' => text('适配器调用期限已到', 'Adapter call deadline reached'),
-            _ => text(
-                '此阶段未记录适配器结果',
-                'No adapter result was recorded at this stage',
-              ),
-          };
-    final failure = switch (event.errorClass) {
-      '' => text('未记录失败原因', 'No failure reason recorded'),
-      'cancelled' => text('调用已取消', 'Call cancelled'),
-      'deadline' => text('调用期限已到', 'Call deadline reached'),
-      'connection_refused' => text('连接被拒绝', 'Connection refused'),
-      'network_unreachable' => text('报告网络不可达', 'Network reported unreachable'),
-      'permission_denied' => text('权限被拒绝', 'Permission denied'),
-      'connection_reset' => text('连接被重置', 'Connection reset'),
-      'end_of_stream' => text('数据流已结束', 'End of stream'),
-      'unsupported' => text('适配器不支持此操作', 'Adapter operation unsupported'),
-      'proxy_connect_rejected' => text(
-          '代理拒绝 CONNECT 请求',
-          'Proxy rejected CONNECT',
-        ),
-      'dns_timeout' => text('解析超时', 'DNS resolution timed out'),
-      'dns_failure' => text('解析失败', 'DNS resolution failed'),
-      'timeout' => text('网络调用超时', 'Network call timed out'),
-      'missing_connection' => text(
-          '适配器未返回连接对象',
-          'Adapter returned no connection',
-        ),
-      _ => text('原因未分类', 'Reason unclassified'),
-    };
-    final resolution = switch (event.resolutionKind) {
-      'concrete_rule' => text('实际运行规则命中', 'Runtime rule matched'),
-      'profile_fallback' => context.t.firstMatchRuleTarget,
-      'unmatched' => text('未匹配到运行规则', 'No runtime rule matched'),
-      'engine_mode' => text('按引擎模式选路', 'Engine mode routing'),
-      'special_proxy' => text('使用指定代理', 'Specified proxy routing'),
-      '' => text('解析类别未记录', 'Resolution category not recorded'),
-      _ => text('解析类别待识别', 'Unrecognized resolution category'),
-    };
-    final ruleIndex = event.ruleIndex;
-    final String rulePosition;
-    if (!event.ruleIndexKnown || ruleIndex == null) {
-      rulePosition = text('未记录', 'Not recorded');
-    } else if (event.ruleSpace == 'main') {
-      rulePosition = text(
-        '主规则表第 ${ruleIndex + 1} 项（运行时索引 $ruleIndex）',
-        'Main runtime table entry ${ruleIndex + 1} (index $ruleIndex)',
-      );
-    } else if (event.ruleSpace.startsWith('sub:') &&
-        event.ruleSpace.length > 4) {
-      final name = event.ruleSpace.substring(4);
-      rulePosition = text(
-        '子规则表 $name 第 ${ruleIndex + 1} 项（运行时索引 $ruleIndex）',
-        'Runtime subtable $name entry ${ruleIndex + 1} (index $ruleIndex)',
-      );
-    } else if (event.ruleSpace.isEmpty) {
-      rulePosition = text(
-        '运行时索引 $ruleIndex（规则表未记录）',
-        'Runtime index $ruleIndex (table not recorded)',
-      );
-    } else {
-      rulePosition = text(
-        '运行规则表 ${event.ruleSpace}，索引 $ruleIndex（表类型待识别）',
-        'Runtime table ${event.ruleSpace}, index $ruleIndex (table type unrecognized)',
-      );
-    }
-    return ExperienceSection(
-      child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              targetText(
-                context,
-                '仅观察 · 原配置行为',
-                'Observation only · original configuration behavior',
-              ),
-            ),
-            Text(
-              targetText(
-                context,
-                '此记录不表示线路已优化、当前网络可用或 TLS/HTTP/应用成功。',
-                'This record does not confirm optimized routing, current network availability or TLS/HTTP/application success.',
-              ),
-            ),
-            Text('${text('记录阶段', 'Recorded stage')}: $stage'),
-            Text(
-              '${text('观察发生时间', 'Observed at')}: ${targetTimestamp(context, _ordinaryObservedUnixMs(event) ?? 0)}',
-            ),
-            Text(
-              '${targetText(context, 'UID', 'UID')}: ${meta.uid?.toString() ?? targetText(context, '未知', 'Unknown')}',
-            ),
-            Text(
-              '${targetText(context, '原出口', 'Original outbound')}: ${event.originalAdapter}',
-            ),
-            Text(
-              '${text('实际出口（返回连接报告）', 'Actual outbound reported by returned connection')}: ${event.actualAdapter.isEmpty ? text('未记录', 'Not recorded') : event.actualAdapter}',
-            ),
-            Text('${text('适配器结果', 'Adapter result')}: $outcome'),
-            Text('${text('失败类别', 'Failure category')}: $failure'),
-            Text('${text('路由解析', 'Routing resolution')}: $resolution'),
-            Text(
-              '${text('匹配规则类型', 'Matched rule type')}: ${targetMatchedRuleType(context, event.ruleType)}',
-            ),
-            Text('${text('规则位置', 'Rule position')}: $rulePosition'),
-            if (event.ruleType == 'RuleSet')
-              Text(
-                '${text('规则集名称', 'Rule set name')}: ${event.ruleProviderName.isEmpty ? text('未记录', 'Not recorded') : event.ruleProviderName}',
-              ),
-            Text(
-              '${text('当时配置来源', 'Configuration source at observation')}: ${targetConfigurationSource(context, meta)}',
-            ),
-            if (meta.matchedDatagram)
-              Text(
-                '${targetText(context, '匹配的 UDP 对端', 'Matched UDP peer')}: ${formatHostPort(meta.peerIp, meta.peerPort)}\n${targetText(context, '发送 / 接收字节', 'Sent / received bytes')}: ${meta.sentBytes} / ${meta.receivedBytes}',
-              ),
-            Text(
-              '${text('来源捕获有效至', 'Source capture valid until')}: ${targetTimestamp(context, meta.validUntilUnixMs)}',
-            ),
-            Text(
-              '${text('诊断读取有效至', 'Diagnostic read valid until')}: ${targetTimestamp(context, meta.diagnosticUntilUnixMs)}',
-            ),
-            ExpansionTile(
-              title: Text(text('查看原始观察字段', 'Inspect observation fields')),
-              children: [
-                SelectableText(
-                  'stage: ${event.stage}\ndial outcome: ${event.dialOutcome}\ndisposition: ${event.disposition}\nfailure: ${event.errorClass}\nrule: ${event.ruleFingerprint}\nrule type: ${event.ruleType.isEmpty ? 'not recorded' : event.ruleType}\nrule provider: ${event.ruleProviderName.isEmpty ? 'not recorded' : event.ruleProviderName}\nrule provider revision: ${event.ruleProviderRevision.isEmpty ? 'not recorded' : event.ruleProviderRevision}\nrule space: ${event.ruleSpace}\nrule index: ${event.ruleIndexKnown ? event.ruleIndex ?? 'not recorded' : 'not recorded'}\nconfiguration content SHA-256: ${meta.profileContentSha256}\nconfiguration revision: ${meta.configurationRevision}\nconfiguration source kind: ${meta.configurationSourceKind.isEmpty ? 'not recorded' : meta.configurationSourceKind}\nconfiguration source name: ${meta.configurationSourceName.isEmpty ? 'not recorded' : meta.configurationSourceName}\nsubscription URL SHA-256: ${meta.subscriptionUrlSha256.isEmpty ? 'not recorded' : meta.subscriptionUrlSha256}\nresolution: ${event.resolutionKind}\nadapter chain: ${event.chain.join(' → ')}\nstarted ns: ${event.startedUnixNs}\nobserved ns: ${event.observedUnixNs}\ndial ended ns: ${event.endedUnixNs}',
-                ),
-                Text(text(
-                  '规则位置来自当时运行规则表，不是原 YAML 行号。类型、配置来源和规则集仅展示当时记录的事实；缺失项不会由当前配置或指纹补推，规则集内部条目未记录。',
-                  'The position belongs to the runtime rule table at observation, not an original YAML line. Rule type, configuration source and rule set show only facts recorded then. Missing values are not inferred from the current configuration or fingerprint; inner rule-set entries were not recorded.',
-                )),
-                Text(
-                  text(
-                    '来源捕获与诊断读取的有效期不是统计周期；容量裁剪可能更早移除记录。',
-                    'Source capture and diagnostic read validity are not statistics periods; capacity trimming may remove records earlier.',
-                  ),
-                ),
-              ],
-            ),
-          ],
-        ),
-      ),
-    );
-  }
 }
 
 class _EvidenceRecord extends StatelessWidget {
@@ -2038,280 +2048,156 @@ class _AttemptTimeline extends StatelessWidget {
 typedef _ScopedRoutingDecision = ({
   int at,
   String attempt,
+  String candidate,
+  String stage,
   String lane,
   List<String> chain,
+  bool confirmed,
   bool? direct
 });
 
 Iterable<_ScopedRoutingDecision> _scopedRoutingDecisions(
     pb.RuntimeEnhancementTargetCacheEntry entry) sync* {
+  for (final datagram in entry.datagramAttempts) {
+    yield (
+      at: datagram.observedAtUnixMs.toInt(),
+      attempt: datagram.attemptId,
+      candidate: datagram.candidateIdentity,
+      stage: datagram.stage,
+      lane: datagram.quicInitialFallbackUsed ? 'quic_initial_fallback' : '',
+      direct: null,
+      confirmed: datagram.stage == 'matched_bidirectional',
+      chain: datagram.stage == 'adapter_error'
+          ? const <String>[]
+          : datagram.adapterChain
+    );
+  }
   final race = entry.hasLastTlsHelloRace() ? entry.lastTlsHelloRace : null;
   final adoptions = entry.transfer.adoptions;
+  final route = scopedTlsWinnerRoute(entry);
+  final sameAttempt = route?.transfer;
   for (final adoption in adoptions) {
-    if (adoption.attemptId == race?.winnerAttemptId) continue;
+    if (adoption.attemptId == sameAttempt?.attemptId) {
+      continue;
+    }
     yield (
       at: adoption.observedAtUnixMs.toInt(),
       attempt: adoption.attemptId,
-      lane: adoption.selection.actualAttemptLane == 'rank_selected' &&
-              const {
-                'target_transfer_preferred',
-                'transfer_consistency_preferred',
-                'short_connection_exploration'
-              }.contains(adoption.selection.rankBasis)
-          ? adoption.selection.rankBasis
+      candidate: adoption.candidateIdentity,
+      stage: adoption.stage,
+      lane: adoption.selection.actualAttemptLane == 'rank_selected'
+          ? switch (adoption.selection.rankBasis) {
+              'original_rule_preferred'
+                  when hasObservedRoute(adoption) &&
+                      adoption.adapterChain.lastOrNull ==
+                          entry.source.originalAdapter =>
+                'original_rule_preferred',
+              'short_connection_exploration'
+                  when sampledNewConnection(entry, adoption) =>
+                'short_connection_exploration',
+              'target_transfer_preferred' ||
+              'transfer_consistency_preferred' =>
+                adoption.selection.rankBasis,
+              _ => adoption.selection.actualAttemptLane,
+            }
           : adoption.selection.actualAttemptLane,
       direct: null,
+      confirmed: hasObservedRoute(adoption),
       chain: adoption.stage == 'adapter_error'
           ? const <String>[]
           : adoption.adapterChain
     );
   }
-  if (race != null) {
-    final route = scopedTlsWinnerRoute(entry);
+  if (race != null && route != null) {
+    final at = sameAttempt != null &&
+            sameAttempt.observedAtUnixMs > race.observedAtUnixMs
+        ? sameAttempt.observedAtUnixMs
+        : race.observedAtUnixMs;
     yield (
-      at: race.observedAtUnixMs.toInt(),
+      at: at.toInt(),
       attempt: race.winnerAttemptId,
+      candidate: race.winnerCandidateIdentity,
+      stage: 'tls_hello_race',
       lane: 'tls_hello_race',
       direct: route.direct,
+      confirmed: sameAttempt != null && hasObservedRoute(sameAttempt),
       chain: route.chain
     );
   }
-  if (race != null || adoptions.isNotEmpty) return;
-  final paths = entry.paths.where((p) =>
-      p.identityKind == 'scoped_branch' &&
-      p.retainedEventCount > 0 &&
-      p.summary.lastObservedUnixMs == entry.observedAtUnixMs);
-  if (paths.length != 1) return;
+  if (race != null ||
+      adoptions.isNotEmpty ||
+      entry.datagramAttempts.isNotEmpty) {
+    return;
+  }
   yield (
     at: entry.observedAtUnixMs.toInt(),
     attempt: '',
+    candidate: '',
+    stage: '',
     lane: '',
     direct: null,
+    confirmed: false,
     chain: const <String>[]
   );
 }
 
-class _TargetEvidenceChain extends StatelessWidget {
-  const _TargetEvidenceChain(
-      {required this.target,
-      required this.event,
-      required this.scoped,
-      this.resolvedRule});
+typedef _TargetVisit = ({
+  int at,
+  bool ambiguous,
+  TargetRawEventView? event,
+  pb.RuntimeEnhancementTargetCacheEntry? entry,
+  _ScopedRoutingDecision? decision,
+});
 
-  final (String, pb.EnhancementGrantRuleChoice)? resolvedRule;
+// A rule or hostname can be shared across visits. Compare the time of the
+// actual attempt, never the page read time. Keep its rule and exit together.
+_TargetVisit _latestTargetVisit(List<TargetRawEventView> visits,
+    List<pb.RuntimeEnhancementTargetCacheEntry> entries) {
+  final event = visits.firstOrNull;
+  final eventTime = event == null ? 0 : _ordinaryObservedUnixMs(event) ?? 0;
+  final decisions = [
+    for (final entry in entries)
+      for (final decision in _scopedRoutingDecisions(entry)) (entry, decision),
+  ]..sort((a, b) => b.$2.at.compareTo(a.$2.at));
+  final latest = decisions.firstOrNull;
+  final scopedTime = latest?.$2.at ?? 0;
+  final useScoped = scopedTime > eventTime;
+  final ambiguous = useScoped
+      ? decisions.skip(1).any((row) =>
+          row.$2.at == scopedTime &&
+          (row.$1 != latest!.$1 || row.$2.attempt != latest.$2.attempt))
+      : event != null &&
+          (scopedTime == eventTime && latest != null ||
+              visits.skip(1).any((row) =>
+                  _ordinaryObservedUnixMs(row) == eventTime &&
+                  (row.ownerEpoch != event.ownerEpoch ||
+                      row.attemptId != event.attemptId)));
+  return (
+    at: useScoped ? scopedTime : eventTime,
+    ambiguous: ambiguous,
+    event: ambiguous || useScoped ? null : event,
+    entry: !ambiguous && useScoped ? latest?.$1 : null,
+    decision: !ambiguous && useScoped ? latest?.$2 : null,
+  );
+}
 
-  final List<pb.RuntimeEnhancementTargetCacheEntry> scoped;
-  final TargetIdentityView target;
-  final TargetRawEventView? event;
-
-  @override
-  Widget build(BuildContext context) {
-    String text(String zh, String en) => targetText(context, zh, en);
-    final theme = Theme.of(context);
-    final observations = [
-      for (final entry in scoped)
-        for (final decision in _scopedRoutingDecisions(entry))
-          (entry.source, decision),
-    ];
-    final witnessed = observations.where((d) => d.$2.attempt.isNotEmpty);
-    final decisions = (witnessed.isEmpty ? observations : witnessed.toList())
-      ..sort((a, b) => b.$2.at.compareTo(a.$2.at));
-    final latest = decisions.firstOrNull;
-    final decision = latest == null ||
-            decisions.skip(1).any((d) =>
-                d.$2.at == latest.$2.at &&
-                (d.$1 != latest.$1 || d.$2.attempt != latest.$2.attempt))
-        ? null
-        : latest.$2;
-    final at = decision?.at ?? 0;
-    final useScoped =
-        at > (event == null ? 0 : _ordinaryObservedUnixMs(event!) ?? 0);
-    final value = useScoped ? null : event;
-    final unknown = text('待观测', 'Awaiting evidence');
-    final scopedMode = switch (decision?.lane) {
-      'ordered_prebusiness_fallback' => text('首包回退', 'First-packet fallback'),
-      'trial_candidate' => text('获准试用', 'Approved trial'),
-      'tls_hello_race' => text('TLS 握手竞速', 'TLS handshake race'),
-      'short_connection_exploration' =>
-        text('短连接比较授权线路', 'Comparing an authorized route'),
-      'transfer_consistency_preferred' =>
-        text('按多次下载的典型速率选线', 'Selected by typical download rate'),
-      'target_transfer_preferred' =>
-        text('根据传输记录选线', 'Transfer-based selection'),
-      _ => text('授权范围选路', 'Scoped routing'),
-    };
-    final mode = useScoped
-        ? 'NetPilot · $scopedMode · ${targetTimestamp(context, at)}'
-        : value?.ordinaryObservation != null
-            ? text('原配置规则', 'Original configuration')
-            : value != null && value.planId.isNotEmpty
-                ? text('已记录选路', 'Route plan recorded')
-                : unknown;
-    final scopedSource = useScoped && decision != null ? latest?.$1 : null;
-    final rule = resolvedRule?.$2;
-    String? matchedRule;
-    if (scopedSource != null && scopedSource.ruleFingerprint.isNotEmpty) {
-      if (rule != null &&
-          resolvedRule?.$1 == scopedSource.catalogIdentitySha256 &&
-          rule.ruleFingerprint == scopedSource.ruleFingerprint &&
-          rule.ruleSpace == scopedSource.ruleSpace &&
-          rule.bindingOrdinal == scopedSource.bindingOrdinal &&
-          rule.originalAdapter == scopedSource.originalAdapter) {
-        matchedRule = targetMatchedRuleTitle(context, rule.kind, rule.value);
-      } else if (event != null &&
-          event!.ruleFingerprint == scopedSource.ruleFingerprint &&
-          event!.ruleSpace == scopedSource.ruleSpace &&
-          event!.originalAdapter == scopedSource.originalAdapter &&
-          event!.ruleProviderRevision == scopedSource.catalogIdentitySha256 &&
-          event!.ruleType.isNotEmpty) {
-        matchedRule = targetMatchedRuleType(context, event!.ruleType);
-      } else {
-        final fingerprint =
-            scopedSource.ruleFingerprint.replaceFirst('sha256:', '');
-        matchedRule =
-            '${scopedSource.ruleSpace} · ${fingerprint.substring(0, fingerprint.length.clamp(0, 12))} → ${scopedSource.originalAdapter}';
-      }
+String? _visitPath(BuildContext context, _TargetVisit visit,
+    {required bool ownedVisit}) {
+  final decision = ownedVisit ? visit.decision : null;
+  if (decision != null) {
+    if (decision.chain.isNotEmpty) {
+      return targetRouteChain(context, decision.chain);
     }
-    final cells = [
-      (text('目标与传输', 'Target and transport'), target.value),
-      (
-        text('命中规则', 'Matched rule'),
-        matchedRule ??
-            (value == null || value.ruleType.isEmpty
-                ? unknown
-                : [
-                    if (value.ruleIndexKnown && value.ruleIndex != null)
-                      text('第 ${value.ruleIndex! + 1} 条',
-                          'Rule ${value.ruleIndex! + 1}'),
-                    targetMatchedRuleType(context, value.ruleType),
-                  ].join(' · '))
-      ),
-      (text('选路模式', 'Routing mode'), mode),
-      (
-        text('实际出口', 'Observed exit'),
-        useScoped && decision != null
-            ? decision.chain.isNotEmpty
-                ? decision.chain.reversed.join(' → ')
-                : switch (decision.direct) {
-                    true => 'DIRECT',
-                    false =>
-                      text('代理出口（未记录节点名）', 'Proxy (node name unavailable)'),
-                    null => unknown
-                  }
-            : value == null || value.actualAdapter.isEmpty
-                ? unknown
-                : value.actualAdapter
-      ),
-    ];
-    Widget row(int start, int end, {bool showConnectors = false}) =>
-        IntrinsicHeight(
-          child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-            for (var i = start; i < end; i++) ...[
-              if (i > start)
-                showConnectors
-                    ? const Padding(
-                        padding: EdgeInsets.symmetric(horizontal: 1),
-                        child: Center(
-                          child: Icon(Icons.chevron_right_rounded,
-                              size: 14, color: Color(0xff94a3b8)),
-                        ),
-                      )
-                    : const SizedBox(width: 6),
-              Expanded(
-                child: DecoratedBox(
-                  key: ValueKey('target-evidence-hop-${i + 1}'),
-                  decoration: BoxDecoration(
-                    color: i == 3 ? null : const Color(0xfff8fafc),
-                    gradient: i == 3
-                        ? const LinearGradient(
-                            begin: Alignment.topLeft,
-                            end: Alignment.bottomRight,
-                            colors: [Color(0xffeff6ff), Color(0xfff8fbff)],
-                          )
-                        : null,
-                    borderRadius: BorderRadius.circular(8),
-                    border: Border.all(
-                        color: i == 3
-                            ? const Color(0xff93c5fd)
-                            : const Color(0xffe2e7f0)),
-                  ),
-                  child: Padding(
-                    padding: const EdgeInsets.all(9),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Row(children: [
-                          if (i == 3) ...[
-                            const DecoratedBox(
-                              decoration: BoxDecoration(
-                                color: NetPilotTheme.brand,
-                                shape: BoxShape.circle,
-                              ),
-                              child: SizedBox.square(dimension: 5),
-                            ),
-                            const SizedBox(width: 4),
-                          ],
-                          Expanded(
-                            child: Text('0${i + 1} ${cells[i].$1}',
-                                maxLines: useScoped && i == 2 ? 4 : 2,
-                                overflow: TextOverflow.ellipsis,
-                                style: theme.textTheme.labelSmall?.copyWith(
-                                    fontSize: 10,
-                                    fontWeight: FontWeight.w600,
-                                    color: i == 3
-                                        ? NetPilotTheme.brand
-                                        : const Color(0xff64748b))),
-                          ),
-                        ]),
-                        const SizedBox(height: 3),
-                        Tooltip(
-                          message:
-                              i == 0 ? targetEndpoint(target) : cells[i].$2,
-                          child: Text(cells[i].$2,
-                              maxLines: i == 0 ? 1 : 2,
-                              softWrap: i != 0,
-                              overflow: TextOverflow.ellipsis,
-                              style: theme.textTheme.labelLarge?.copyWith(
-                                  fontFamily:
-                                      i == 0 || i == 3 ? 'monospace' : null,
-                                  fontSize: i == 0 ? 11.5 : 12.2,
-                                  fontWeight: FontWeight.w700,
-                                  color: i == 2
-                                      ? NetPilotTheme.brand
-                                      : NetPilotTheme.ink)),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-              ),
-            ],
-          ]),
-        );
-
-    return ExperienceSection(
-      child: Padding(
-        padding: const EdgeInsets.all(8),
-        child:
-            Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          ExperienceSectionHeading(text('连接证据链', 'Connection evidence'),
-              compact: true),
-          const SizedBox(height: 6),
-          LayoutBuilder(builder: (context, constraints) {
-            final four = constraints.maxWidth >= 600 &&
-                MediaQuery.textScalerOf(context).scale(1) <= 1.3;
-            return four
-                ? row(0, 4, showConnectors: true)
-                : Column(children: [
-                    row(0, 2),
-                    const SizedBox(height: 6),
-                    row(2, 4),
-                  ]);
-          }),
-        ]),
-      ),
-    );
+    return switch (decision.direct) {
+      true => targetRouteName(context, 'DIRECT'),
+      false =>
+        targetText(context, '代理出口（未记录节点名）', 'Proxy (node name unavailable)'),
+      null => null
+    };
   }
+  final event = visit.event;
+  if (event == null || !targetVisitUsedExit(event)) return null;
+  return targetRouteName(context, event.actualAdapter);
 }
 
 class _RecentPathMeasurements extends StatelessWidget {

@@ -44,7 +44,7 @@ Candidate-probe success does not prove that browser traffic, Android routing, TU
 
 ## Subscription links and QR codes
 
-On Android you can scan a subscription QR with the camera or select an image from the gallery. The app reads the link for review before you download the profile. Android file and text shares and supported subscription links can also open the import form. Opening an empty subscription form may read clipboard text to suggest a copied link. Selecting the suggestion fills the form. Downloading requires a separate action.
+On Android you can scan a subscription QR with the camera or select an image from the gallery. The app reads the link for review before you download the profile. Android file and text shares and supported subscription links can also open the import form. The subscription form reads clipboard text only when you choose to paste. Review the link and select Download and preview to fetch the profile.
 
 If you choose to display a subscription QR or copy its URL, it contains the full address, which can include an access token. Anyone who scans or receives it may be able to retrieve the subscription. Share it only with a trusted recipient.
 

@@ -4812,7 +4812,7 @@ class NetpilotVpnService : VpnService() {
     }
 
     private fun sampleNotificationLiveSpeed(request: AndroidRuntimeMonitorRequest, hasActive: Boolean) {
-        if (!AndroidVpnNotificationSpeedPreference.enabled(this)) return
+        if (!AndroidVpnNotificationSpeedPreference.enabled(this) || !runtimeMonitorCoordinator.isCurrentActiveRequest(request)) return
         setNotificationIdleRequest(request.takeUnless { hasActive })
         val speed = if (hasActive) {
             notificationLiveSpeed.readTrafficIfDue(SystemClock.elapsedRealtime()) {
@@ -4830,23 +4830,28 @@ class NetpilotVpnService : VpnService() {
     ): Boolean {
         val update = notificationLiveSpeed.sample(request.observationOwnerEpoch, speed, SystemClock.elapsedRealtime())
             ?: return false
+        fun settle(applied: Boolean) {
+            if (notificationLiveSpeed.settle(update, applied, SystemClock.elapsedRealtime())) {
+                scheduleNotificationIdleRefresh()
+            }
+        }
         val accepted = AndroidNetpilotTunnelTransitions.dispatch(
             name = "vpn-notification-live-speed",
-            onAcceptedFailure = { notificationLiveSpeed.settle(update, false, SystemClock.elapsedRealtime()) },
+            onAcceptedFailure = { settle(false) },
         ) {
             var published = false
             try {
                 published = runCatching {
                     AndroidVpnNotificationSpeedPreference.enabled(this) &&
                         runtimeMonitorCoordinator.isCurrentActiveRequest(request) &&
+                        notificationLiveSpeed.isPending(update) &&
                         updateNotificationSpeedSubtext(update.subtext)
                 }.getOrDefault(false)
             } finally {
-                notificationLiveSpeed.settle(update, published, SystemClock.elapsedRealtime())
+                settle(published)
             }
-            if (published && !update.idle) scheduleNotificationIdleRefresh()
         }
-        if (!accepted) notificationLiveSpeed.settle(update, false, SystemClock.elapsedRealtime())
+        if (!accepted) settle(false)
         return accepted
     }
 

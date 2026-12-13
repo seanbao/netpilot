@@ -19,7 +19,7 @@ void main() {
             state: 'closed',
             outbound: 'Proxy',
             suspect: true,
-            reason: 'closed without downstream traffic',
+            reason: 'timeout',
             observedAt: 300,
           ),
           observation(
@@ -72,13 +72,7 @@ void main() {
       'blocked.example.com',
     ]);
     expect(
-        model.problemDomains.map((item) => item.host),
-        containsAll([
-          'blocked.example.com',
-          'active.example.com',
-        ]));
-    expect(model.problemDomains.map((item) => item.host),
-        isNot(contains('ok.example.com')));
+        model.problemDomains.map((item) => item.host), ['blocked.example.com']);
     expect(model.insight, isNull);
   });
 
@@ -120,9 +114,7 @@ void main() {
       filterText: 'blocked',
     );
 
-    expect(model.observations.map((item) => item.host), [
-      'blocked.example.com',
-    ]);
+    expect(model.observations, isEmpty);
     expect(model.samples.map((item) => item.matchValue), [
       'blocked.example.com',
     ]);
@@ -130,6 +122,41 @@ void main() {
     expect(model.insight!.severity, DomainTroubleshootSeverity.error);
     expect(model.insight!.smartRouting, isFalse);
     expect(model.insight!.keywordQuery, isTrue);
+  });
+
+  test(
+      'historical upload-only rows remain inspectable outside the issue filter',
+      () {
+    final config = runtimeConfig(observations: [
+      observation(
+          host: 'oneway.example',
+          outbound: 'Proxy',
+          suspect: true,
+          reason: 'closed without downstream traffic',
+          observedAt: 100),
+    ], metricSamples: [
+      metricSample(
+          matchValue: 'oneway.example',
+          path: path(type: 'selector', name: 'Proxy'),
+          success: false,
+          failureReason: 'active_without_downstream_traffic',
+          recordedAt: 100),
+    ]);
+    RuntimeObservationPanelModel build(String mode) =>
+        buildRuntimeObservationPanelModel(
+          config: config,
+          smartRouting: true,
+          filterMode: mode,
+          filterText: '',
+        );
+    final all = build('all');
+    expect(all.suspectObservationCount, 0);
+    expect(all.normalObservations.single.suspect, isTrue);
+    expect(all.samples.single.success, isFalse);
+    expect(all.problemDomains, isEmpty);
+    final problems = build('suspect');
+    expect(problems.observations, isEmpty);
+    expect(problems.samples, isEmpty);
   });
 
   test('active and samples modes expose the expected sides only', () {
@@ -226,7 +253,7 @@ void main() {
               host: 'host$index.example.com',
               outbound: 'Proxy',
               suspect: true,
-              reason: 'closed without downstream traffic',
+              reason: 'timeout',
               observedAt: index,
             ),
         ],

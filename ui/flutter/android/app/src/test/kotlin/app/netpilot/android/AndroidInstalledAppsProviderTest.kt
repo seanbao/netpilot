@@ -72,6 +72,36 @@ class AndroidInstalledAppsProviderTest {
         assertEquals(5, scans)
     }
 
+    @Test fun slowInventoryDoesNotBlockLabelsOrPackageInvalidationAndCannotRepublishStaleApps() {
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val reads = AtomicInteger()
+        val provider = AndroidInstalledAppsProvider("fixture.self", readLabel = { 123 to "Fast" }) {
+            if (reads.incrementAndGet() == 1) {
+                entered.countDown()
+                assertTrue(release.await(5, TimeUnit.SECONDS))
+                listOf(AndroidLauncherEntry("fixture.old", "Old"))
+            } else listOf(AndroidLauncherEntry("fixture.new", "New"))
+        }
+        val pool = Executors.newFixedThreadPool(2)
+        try {
+            val original = pool.submit<String> { provider.listInstalledApps().appsList.single().label }
+            assertTrue(entered.await(3, TimeUnit.SECONDS))
+            val replacement = pool.submit<String> {
+                assertEquals("Fast", provider.appLabelForPackage("fixture.fast", 123))
+                provider.clearCaches()
+                provider.installedAppKinds().keys.single()
+            }
+            assertEquals("fixture.new", replacement.get(3, TimeUnit.SECONDS))
+            release.countDown()
+            assertEquals("New", original.get(3, TimeUnit.SECONDS))
+            assertEquals(2, reads.get())
+        } finally {
+            release.countDown()
+            pool.shutdownNow()
+        }
+    }
+
     @Test fun oneLoadPerPackageDoesNotBlockOtherIconsAndChecksEachCallersUid() {
         val cache = AndroidPackageCache<String>(192)
         val entered = CountDownLatch(1)

@@ -124,14 +124,18 @@ class _OrdinaryBackupPickerState extends State<_OrdinaryBackupPicker> {
                 SliverToBoxAdapter(
                   child: ListTile(
                     title: Text(
-                      zh
-                          ? '其余直连流量的备用代理组'
-                          : 'Backup group for remaining direct traffic',
-                      style: theme.textTheme.titleLarge,
+                      zh ? '选择备用代理组' : 'Choose a backup group',
+                      style: theme.textTheme.titleMedium?.copyWith(
+                        color: NetPilotTheme.graphInk,
+                        fontWeight: FontWeight.w800,
+                      ),
                     ),
-                    subtitle: Text(zh
-                        ? '其余流量直连表现不佳时，可改走所选代理组。代理可见连接目标。'
-                        : 'Remaining direct traffic may use this group when direct access performs poorly. The proxy can see the destination.'),
+                    subtitle: Text(
+                        zh
+                            ? '其余流量直连表现不佳时可使用此组。代理可见连接目标。'
+                            : 'Remaining traffic may use this group when direct access performs poorly. The proxy can see the destination.',
+                        style: theme.textTheme.bodySmall?.copyWith(
+                            color: NetPilotTheme.graphMuted, height: 1.4)),
                     trailing: IconButton(
                       key: const Key('backup-group-close'),
                       tooltip:
@@ -156,8 +160,8 @@ class _OrdinaryBackupPickerState extends State<_OrdinaryBackupPicker> {
                               : 'Keep remaining traffic on YAML default'),
                           subtitle: Text(otherChanges),
                           selected: keepYaml,
-                          selectedTileColor:
-                              colors.primaryContainer.withValues(alpha: .52),
+                          selectedColor: NetPilotTheme.healthy,
+                          selectedTileColor: NetPilotTheme.healthySurface,
                           onTap: () =>
                               choose(const _DefaultRouteChoice.keepYaml()),
                         ),
@@ -176,6 +180,14 @@ class _OrdinaryBackupPickerState extends State<_OrdinaryBackupPicker> {
                         decoration: InputDecoration(
                           labelText: zh ? '查找代理组' : 'Find a proxy group',
                           prefixIcon: const Icon(Icons.search),
+                          suffixIcon: _search.text.isEmpty
+                              ? null
+                              : IconButton(
+                                  key: const Key('backup-clear-search'),
+                                  tooltip: zh ? '清除搜索' : 'Clear search',
+                                  icon: const Icon(Icons.close),
+                                  onPressed: () => setState(_search.clear),
+                                ),
                         ),
                         onChanged: (_) => setState(() {}),
                       ),
@@ -190,16 +202,22 @@ class _OrdinaryBackupPickerState extends State<_OrdinaryBackupPicker> {
                   itemBuilder: (context, index) {
                     final group = names[index];
                     final groupSelected = group == selected;
-                    return ListTile(
-                      key: ValueKey('backup-group-$group'),
-                      leading: Icon(groupSelected
-                          ? Icons.radio_button_checked
-                          : Icons.radio_button_unchecked),
-                      selected: groupSelected,
-                      selectedTileColor:
-                          colors.primaryContainer.withValues(alpha: .52),
-                      title: Text(group),
-                      onTap: () => choose(_DefaultRouteChoice.useGroup(group)),
+                    return Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 12),
+                      child: ListTile(
+                        key: ValueKey('backup-group-$group'),
+                        leading: Icon(groupSelected
+                            ? Icons.radio_button_checked
+                            : Icons.radio_button_unchecked),
+                        selected: groupSelected,
+                        selectedColor: NetPilotTheme.selectedRoute,
+                        selectedTileColor: NetPilotTheme.selectedRouteSurface,
+                        shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(16)),
+                        title: Text(group),
+                        onTap: () =>
+                            choose(_DefaultRouteChoice.useGroup(group)),
+                      ),
                     );
                   },
                 ),

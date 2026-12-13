@@ -46,19 +46,63 @@ String targetAddressFamily(BuildContext context, String family) =>
 String targetProtocol(BuildContext context, TargetIdentityView target) =>
     '${target.protocol.toUpperCase()} · ${targetAddressFamily(context, target.family)}';
 
+/// A local, decorative mark for a domain. Never fetch a favicon for a record,
+/// and keep the full endpoint in the surrounding row's accessible label.
+class TargetDomainMark extends StatelessWidget {
+  const TargetDomainMark({super.key, required this.host, this.size = 19});
+
+  final String host;
+  final double size;
+
+  static const _palette = [
+    Color(0xff1056d9),
+    Color(0xff008677),
+    Color(0xff7145c9),
+    Color(0xffbc4155),
+    Color(0xff0b2949),
+  ];
+
+  @override
+  Widget build(BuildContext context) {
+    final name =
+        host.startsWith('www.') && host.length > 4 ? host.substring(4) : host;
+    final color = _palette[
+        name.codeUnits.fold<int>(0, (a, b) => a + b) % _palette.length];
+    return ExcludeSemantics(
+      child: name.isEmpty
+          ? Icon(Icons.public_rounded, color: color, size: size)
+          : Text(name.characters.first.toUpperCase(),
+              textScaler: TextScaler.noScaling,
+              style: TextStyle(
+                  fontSize: size, fontWeight: FontWeight.w800, color: color)),
+    );
+  }
+}
+
 /// Keep the port together and the complete endpoint available to assistive
 /// technology, independently of the visual host/metadata layout.
 class TargetAddress extends StatelessWidget {
   const TargetAddress(
-      {super.key, required this.target, this.style, this.showProtocol = true});
+      {super.key,
+      required this.target,
+      this.style,
+      this.showProtocol = true,
+      this.inlineProtocol = false,
+      this.observedPath});
 
   final TargetIdentityView target;
   final TextStyle? style;
   final bool showProtocol;
+  final bool inlineProtocol;
+  final String? observedPath;
 
   @override
   Widget build(BuildContext context) => Semantics(
-      label: '${targetEndpoint(target)} · ${targetProtocol(context, target)}',
+      label: [
+        '${targetEndpoint(target)} · ${targetProtocol(context, target)}',
+        if (observedPath case final path?)
+          '${targetText(context, '观察路径', 'Observed path')}: $path',
+      ].join(' · '),
       excludeSemantics: true,
       child: DefaultTextStyle(
           style: Theme.of(context)
@@ -69,44 +113,60 @@ class TargetAddress extends StatelessWidget {
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Wrap(
-                    spacing: 10,
-                    runSpacing: 4,
-                    crossAxisAlignment: WrapCrossAlignment.center,
-                    children: [
-                      Text(target.value,
-                          style:
-                              style ?? Theme.of(context).textTheme.titleMedium),
-                      DecoratedBox(
-                        decoration: BoxDecoration(
-                          color: Theme.of(context).colorScheme.surfaceContainer,
-                          borderRadius: BorderRadius.circular(6),
-                        ),
-                        child: Padding(
-                          padding: const EdgeInsets.symmetric(
-                              horizontal: 6, vertical: 1.5),
-                          child: Text(
-                            targetText(context, '端口 ${target.port}',
-                                'Port ${target.port}'),
-                            softWrap: false,
-                            style: Theme.of(context)
-                                .textTheme
-                                .labelSmall
-                                ?.copyWith(
-                                  color: Theme.of(context)
-                                      .colorScheme
-                                      .onSurfaceVariant,
-                                  fontWeight: FontWeight.w600,
-                                ),
+                if (observedPath case final path?) ...[
+                  Text(target.value,
+                      style: style ?? Theme.of(context).textTheme.titleMedium),
+                  const SizedBox(height: 4),
+                  Wrap(spacing: 10, runSpacing: 2, children: [
+                    Text('${target.protocol.toUpperCase()} · ${target.port}',
+                        softWrap: false),
+                    Text(path),
+                  ]),
+                ] else
+                  Wrap(
+                      spacing: 10,
+                      runSpacing: 4,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        Text(target.value,
+                            style: style ??
+                                Theme.of(context).textTheme.titleMedium),
+                        DecoratedBox(
+                          decoration: BoxDecoration(
+                            color:
+                                Theme.of(context).colorScheme.surfaceContainer,
+                            borderRadius: BorderRadius.circular(6),
+                          ),
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 6, vertical: 1.5),
+                            child: Text(
+                              inlineProtocol && showProtocol
+                                  ? '${target.protocol.toUpperCase()} · ${target.port}'
+                                  : targetText(context, '端口 ${target.port}',
+                                      'Port ${target.port}'),
+                              softWrap: false,
+                              style: Theme.of(context)
+                                  .textTheme
+                                  .labelSmall
+                                  ?.copyWith(
+                                    color: Theme.of(context)
+                                        .colorScheme
+                                        .onSurfaceVariant,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                            ),
                           ),
                         ),
-                      ),
-                    ]),
-                if (showProtocol) ...[
+                      ]),
+                if (showProtocol &&
+                    (!inlineProtocol || target.family != 'any')) ...[
                   const SizedBox(height: 4),
-                  Text(target.family == 'any'
-                      ? target.protocol.toUpperCase()
-                      : targetProtocol(context, target)),
+                  Text(inlineProtocol
+                      ? targetAddressFamily(context, target.family)
+                      : target.family == 'any'
+                          ? target.protocol.toUpperCase()
+                          : targetProtocol(context, target)),
                 ],
               ])));
 }
@@ -251,7 +311,13 @@ String targetSource(BuildContext context, String source) => switch (source) {
 /// Scope freshness and evidence strength are independent facts.
 class TargetScopeMessage extends StatelessWidget {
   const TargetScopeMessage(
-      {super.key, required this.page, this.compact = false});
+      {super.key,
+      required this.page,
+      this.compact = false,
+      this.summary,
+      this.listSummary = false});
+  final bool listSummary;
+  final Widget? summary;
   final bool compact;
   final TargetEvidencePageView page;
 
@@ -266,6 +332,47 @@ class TargetScopeMessage extends StatelessWidget {
       final limited = page.retention.capacitySaturated ||
           page.retention.historyTrimmed ||
           page.retention.rawRetentionSaturated;
+      if (compact && listSummary) {
+        final caption = [
+          if (!page.currentNetworkVerified)
+            targetText(context, '网络未核对', 'Network unverified')
+          else
+            targetText(context, '仅记录连接', 'Connections only'),
+          if (limited)
+            targetText(context, '记录可能不完整', 'Records may be incomplete'),
+        ].join(' · ');
+        final theme = Theme.of(context);
+        return ExpansionTile(
+          key: const Key('target-scope-message'),
+          tilePadding: const EdgeInsets.symmetric(horizontal: 4),
+          minTileHeight: 48,
+          visualDensity: VisualDensity.compact,
+          shape: const Border(),
+          collapsedShape: const Border(),
+          title: Row(children: [
+            Icon(Icons.info_outline_rounded,
+                size: 16, color: theme.colorScheme.onSurfaceVariant),
+            const SizedBox(width: 7),
+            Expanded(
+                child: Text(caption,
+                    style: theme.textTheme.bodySmall
+                        ?.copyWith(color: theme.colorScheme.onSurfaceVariant))),
+          ]),
+          childrenPadding: const EdgeInsets.fromLTRB(4, 0, 8, 12),
+          expandedCrossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(
+                targetText(context, '连接记录无法确认应用是否访问成功。请在原应用中核实。',
+                    'A connection does not confirm access. Check in the app.'),
+                style: theme.textTheme.bodySmall),
+            if (limited)
+              Text(
+                  targetText(context, '部分较早的记录可能已移除。',
+                      'Older records may have been removed.'),
+                  style: theme.textTheme.bodySmall),
+          ],
+        );
+      }
       if (compact) {
         return Padding(
           padding: const EdgeInsets.symmetric(vertical: 4),
@@ -360,8 +467,7 @@ class TargetScopeMessage extends StatelessWidget {
           'These records do not describe the current configuration.'),
       'network_changed' => targetText(context, '这些记录不代表当前网络。',
           'These records do not describe the current network.'),
-      _ => targetText(context, '这条记录与当前网络的关系待确认。',
-          'This record hasn’t been matched to the current network.'),
+      _ => targetText(context, '记录所属网络未核对', 'Network unverified'),
     };
     final limited = page.retention.capacitySaturated ||
         page.retention.historyTrimmed ||
@@ -379,8 +485,10 @@ class TargetScopeMessage extends StatelessWidget {
       minTileHeight: 48,
       tilePadding: EdgeInsets.symmetric(
           horizontal: compact ? 0 : 12, vertical: compact ? 0 : 4),
-      title: Text(compact ? (limited ? partialHint : hint) : title,
-          style: compact ? Theme.of(context).textTheme.bodySmall : null),
+      showTrailingIcon: summary == null,
+      title: summary ??
+          Text(compact ? (limited ? partialHint : hint) : title,
+              style: compact ? Theme.of(context).textTheme.bodySmall : null),
       subtitle: compact ? null : Text(limited ? partialHint : hint),
       childrenPadding: const EdgeInsets.fromLTRB(12, 0, 12, 16),
       expandedCrossAxisAlignment: CrossAxisAlignment.stretch,

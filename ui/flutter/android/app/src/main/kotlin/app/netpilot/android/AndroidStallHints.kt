@@ -27,18 +27,16 @@ internal class StallHintThrottle {
     }
 }
 
-internal fun stallHintText(fallbackRecorded: Boolean, zh: Boolean): String = when {
-    fallbackRecorded && zh -> "连接没有响应，已记录此次异常。重试时，新连接可按授权尝试备用线路。"
-    fallbackRecorded -> "This connection stopped responding. The stall was recorded. A retry may use an available backup path if your rules allow it."
-    zh -> "连接暂时没有响应。可以重试，或在 NetPilot 中查看这条连接的线路和应用分流设置。"
-    else -> "This connection is not responding. Try again or check its route and app VPN settings in NetPilot."
-}
+internal fun stallHintText(zh: Boolean): String =
+    if (zh) "原线路未收到响应。重试时，新连接可按授权尝试备用线路。"
+    else "No response on the original route. A retry may use a backup route if your rules allow it."
 
 internal class AndroidStallHints(private val context: Context) {
     private val throttle = StallHintThrottle()
 
     fun show(snapshot: RuntimeConnectionSnapshot, languageTag: String) {
-        if (visibleActivities.get() > 0 || !enabled(context) ||
+        if (!snapshot.stallFallbackRecorded || !RuntimeConnectionEventMapper.isSuspect(snapshot) ||
+            visibleActivities.get() > 0 || !enabled(context) ||
             !NotificationManagerCompat.from(context).areNotificationsEnabled()) return
         val manager = context.getSystemService(NotificationManager::class.java) ?: return
         val zh = languageTag.startsWith("zh", ignoreCase = true)
@@ -52,7 +50,7 @@ internal class AndroidStallHints(private val context: Context) {
             if (manager.getNotificationChannel(CHANNEL)?.importance == NotificationManager.IMPORTANCE_NONE) return
         }
         if (!throttle.admit(snapshot.host, snapshot.destinationPort, SystemClock.elapsedRealtime())) return
-        val message = stallHintText(snapshot.stallFallbackRecorded, zh)
+        val message = stallHintText(zh)
         val notification = NotificationCompat.Builder(context, CHANNEL)
             .setSmallIcon(R.drawable.ic_quick_settings_netpilot)
             .setContentTitle("NetPilot").setContentText(message)

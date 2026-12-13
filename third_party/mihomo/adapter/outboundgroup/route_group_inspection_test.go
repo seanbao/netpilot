@@ -257,8 +257,8 @@ func TestRouteNativeGroupInspectionSemanticsAndManualABA(t *testing.T) {
 	before := ruleauthority.Read()
 	s.ForceSet("second")
 	manual, err := s.RouteNativeGroupInspection()
-	if err != nil || manual.RawSelected != "second" || manual.SemanticsSHA256 == initial.SemanticsSHA256 {
-		t.Fatal("manual selection omitted")
+	if err != nil || manual.RawSelected != "second" || manual.SemanticsSHA256 != initial.SemanticsSHA256 || ruleauthority.Current(before) {
+		t.Fatal("selector preference must update the live choice and retire execution without changing the configured group")
 	}
 	s.ForceSet("")
 	after, err := s.RouteNativeGroupInspection()
@@ -303,6 +303,32 @@ func TestRouteNativeGroupInspectionSemanticsAndManualABA(t *testing.T) {
 		got, err := other.RouteNativeGroupInspection()
 		if err != nil || got.SemanticsSHA256 == base.SemanticsSHA256 {
 			t.Fatal("algorithm parameters omitted")
+		}
+	}
+}
+
+func TestRouteNativeAutomaticOverrideStillChangesAlgorithmSemantics(t *testing.T) {
+	first, _, pd := routeInspectionFixture(t)
+	option := GroupCommonOption{Name: "auto", URL: "https://inspection.invalid/check"}
+	f, _ := NewFallback(option, FallbackOption{}, first, []P.ProxyProvider{pd})
+	u, _ := NewURLTest(option, URLTestOption{}, first, []P.ProxyProvider{pd})
+	for _, group := range []interface {
+		C.RouteNativeGroupInspector
+		ForceSet(string)
+	}{f, u} {
+		baseline, err := group.RouteNativeGroupInspection()
+		if err != nil {
+			t.Fatal(err)
+		}
+		group.ForceSet("first")
+		pinned, err := group.RouteNativeGroupInspection()
+		if err != nil || pinned.SelectionMode != "manual_override" || pinned.SemanticsSHA256 == baseline.SemanticsSHA256 {
+			t.Fatal("manual override of an automatic algorithm was treated as a selector preference")
+		}
+		group.ForceSet("second")
+		moved, err := group.RouteNativeGroupInspection()
+		if err != nil || moved.SemanticsSHA256 == pinned.SemanticsSHA256 {
+			t.Fatal("automatic group manual override lost its chosen member identity")
 		}
 	}
 }

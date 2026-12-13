@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:ui' show CheckedState;
 
 import 'package:fixnum/fixnum.dart';
@@ -11,7 +12,7 @@ import 'package:netpilot/bridge/gen/netpilot/v1/control.pb.dart' as pb;
 import 'package:netpilot/bridge/gen/netpilot/v1/common.pb.dart' as common;
 import 'ordinary_traffic_setup_test.dart' show OrdinaryHost, rule;
 import 'enhancement_grants_page_test.dart'
-    show show, h, version, GrantSourceAuthority;
+    show show, h, version, GrantSourceAuthority, status;
 import 'support/product_test_fonts.dart';
 
 String hashOf(int n) => 'sha256:${n.toRadixString(16).padLeft(64, "0")}';
@@ -161,8 +162,43 @@ class DailyHost extends OrdinaryHost {
   }
 }
 
+class _DelayedReadbackHost extends DailyHost {
+  final first = Completer<void>(), second = Completer<void>();
+
+  @override
+  Future<pb.ReadEnhancementGrantsResponse> read(String profile) async {
+    if (committed.length == 1) await first.future;
+    if (committed.length == 2) await second.future;
+    return super.read(profile);
+  }
+}
+
 void main() {
   setUpAll(loadProductTestFonts);
+  for (final language in [AppLanguage.zh, AppLanguage.en]) {
+    testWidgets('MATCH grant explains direct sampling is optional ($language)',
+        (t) async {
+      final host = DailyHost();
+      await show(t, host,
+          ordinaryTraffic: true,
+          language: language,
+          viewport: const Size(360, 640),
+          textScale: 1.3);
+      final row = find.byKey(const Key('daily-rule-2'));
+      final explanation = find.descendant(
+          of: row,
+          matching: find.textContaining(language == AppLanguage.zh
+              ? '新 TCP 连接可用直连取样，也可沿用原代理'
+              : 'New TCP connections may sample a direct route or keep the proxy'));
+      expect(explanation, findsNothing);
+      await t.ensureVisible(row);
+      await t.tap(row);
+      await t.pumpAndSettle();
+      expect(explanation, findsOneWidget);
+      expect(host.sends, 0);
+      expect(t.takeException(), isNull);
+    });
+  }
   for (final (kind, mode, count, direct, eligible) in [
     ('Selector', 'selector', 2, false, true),
     ('Fallback', 'native_auto', 3, false, true),
@@ -203,6 +239,11 @@ void main() {
       await t.tap(row);
       await t.pumpAndSettle();
       final disclosure = find.byKey(const Key('daily-failover-disclosure'));
+      expect(
+          find.textContaining(language == AppLanguage.zh
+              ? '新 TCP 连接可用直连取样'
+              : 'New TCP connections may sample a direct route'),
+          findsNothing);
       expect(disclosure, eligible ? findsOneWidget : findsNothing);
       if (eligible) {
         expect(
@@ -262,6 +303,11 @@ void main() {
     await t.tap(row);
     await t.pumpAndSettle();
     expect(find.byKey(const Key('daily-failover-disclosure')), findsNothing);
+    expect(find.textContaining('新 TCP 连接可用直连取样'), findsNothing);
+    expect(find.descendant(of: row, matching: find.text('原出口 Primary')),
+        findsOneWidget);
+    expect(
+        find.descendant(of: row, matching: find.text('备选 直连')), findsOneWidget);
     await t.tap(find.byKey(const Key('daily-save')));
     await t.pumpAndSettle();
     expect(host.choiceReads, 0);
@@ -529,7 +575,15 @@ void main() {
 
     await t.tap(save);
     await t.pumpAndSettle();
-    await t.enterText(find.byKey(const Key('backup-group-search')), '日常');
+    final backupSearch = find.byKey(const Key('backup-group-search'));
+    await t.enterText(backupSearch, 'not-a-proxy');
+    await t.pumpAndSettle();
+    expect(find.text('没有匹配的代理组'), findsOneWidget);
+    await t.tap(find.byKey(const Key('backup-clear-search')));
+    await t.pumpAndSettle();
+    expect(t.widget<TextField>(backupSearch).controller?.text, isEmpty);
+    expect(t.widget<FilledButton>(confirm).onPressed, isNull);
+    await t.enterText(backupSearch, '日常');
     await t.pumpAndSettle();
     await t.tap(find.byKey(const ValueKey('backup-group-日常代理')));
     await t.pumpAndSettle();
@@ -543,6 +597,10 @@ void main() {
     expect(host.records[8]!.record.permissions.otherGroups, isEmpty);
     expect(host.records[9]!.record.permissions.directToProxy, isTrue);
     expect(host.records[9]!.record.permissions.otherGroups.single.name, '日常代理');
+    expect(find.text('已授权规则 · 2'), findsOneWidget);
+    expect(find.text('原出口 直连'), findsOneWidget);
+    expect(find.text('备选 日常代理'), findsOneWidget);
+    expect(find.text('备选 直连'), findsOneWidget);
 
     await t.pumpWidget(const SizedBox());
     await show(t, host, ordinaryTraffic: true, viewport: size);
@@ -758,6 +816,34 @@ void main() {
     await t.pumpWidget(const SizedBox());
   });
 
+  testWidgets('review selected hides unchecked defaults and retained rules',
+      (t) async {
+    final host = DailyHost(rows: [
+      for (var n = 0; n < 7; n++) rule(n),
+      rule(7, exit: 'Fixed'),
+      rule(8, kind: 'Match'),
+    ]);
+    await show(t, host, ordinaryTraffic: true);
+    final fallback = find.byKey(const Key('daily-rule-8'));
+    final chosen = find.byKey(const Key('daily-rule-0'));
+    final filter = find.byKey(const Key('daily-selected-only'));
+    final retained = find.text('继续按 YAML · 1 条规则');
+    expect(fallback, findsOneWidget);
+    expect(retained, findsOneWidget);
+    await t.tap(chosen);
+    await t.pumpAndSettle();
+    await t.tap(filter);
+    await t.pumpAndSettle();
+    expect(t.widget<CheckboxListTile>(chosen).value, isTrue);
+    expect(fallback, findsNothing);
+    expect(retained, findsNothing);
+    await t.tap(filter);
+    await t.pumpAndSettle();
+    expect(fallback, findsOneWidget);
+    expect(retained, findsOneWidget);
+    expect(host.sends, 0);
+  });
+
   testWidgets('review exposes every rule that keeps its YAML route', (t) async {
     t.view.physicalSize = const Size(1080, 1800);
     t.view.devicePixelRatio = 1;
@@ -859,7 +945,9 @@ void main() {
       await show(t, host,
           ordinaryTraffic: true,
           onOrdinarySetupFinished: () => finished++,
+          scoped: status(now + 17000, udpEnabled: true),
           nowMs: () => now);
+      expect(find.textContaining('新 UDP/QUIC'), findsOneWidget);
       final selectedRule = find.byKey(const Key('daily-rule-0'));
       final save = find.byKey(const Key('daily-save'));
       await t.tap(selectedRule);
@@ -868,6 +956,7 @@ void main() {
       const wait = Duration(seconds: 45);
       now += wait.inMilliseconds;
       await t.pump(wait);
+      expect(find.textContaining('新 UDP/QUIC'), findsNothing);
       expect(t.widget<CheckboxListTile>(selectedRule).value, isTrue);
       expect(t.widget<FilledButton>(save).onPressed, isNotNull);
       expect(host.previews, 0);
@@ -903,6 +992,34 @@ void main() {
       await t.pumpWidget(const SizedBox());
     });
   }
+
+  testWidgets('batch progress counts verified grants, not sent commands',
+      (t) async {
+    final host = _DelayedReadbackHost();
+    await show(t, host, ordinaryTraffic: true, onOrdinarySetupFinished: () {});
+    for (final n in [0, 1]) {
+      await t.tap(find.byKey(ValueKey('daily-rule-$n')));
+      await t.pumpAndSettle();
+    }
+    final save = find.byKey(const Key('daily-save'));
+    await t.tap(save);
+    await t.pump();
+    final progress = find.byKey(const Key('daily-saving-progress'));
+    expect(host.committed, [0]);
+    expect(t.widget<LinearProgressIndicator>(progress).value, 0);
+    expect(t.widget<FilledButton>(save).onPressed, isNull);
+    host.first.complete();
+    await t.pump();
+    expect(host.committed, [0, 1]);
+    expect(t.widget<LinearProgressIndicator>(progress).value, .5);
+    expect(find.text('已核对并保存 1 / 2 项'), findsOneWidget);
+    expect(find.text('已授权规则 · 2'), findsNothing);
+    host.second.complete();
+    await t.pumpAndSettle();
+    expect(progress, findsNothing);
+    expect(find.text('已授权规则 · 2'), findsOneWidget);
+    expect(host.sends, 2);
+  });
 
   testWidgets('setup stays incomplete when only part of the choice is saved',
       (t) async {

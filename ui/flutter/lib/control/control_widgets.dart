@@ -17,6 +17,7 @@ class ReadinessCard extends StatelessWidget {
     required this.tunnelStatus,
     required this.notificationPermission,
     required this.onOpenAppSettings,
+    this.compactLabels = false,
   });
 
   final ProfileView? profile;
@@ -24,6 +25,7 @@ class ReadinessCard extends StatelessWidget {
   final TunnelStatusView tunnelStatus;
   final NotificationPermissionView? notificationPermission;
   final VoidCallback onOpenAppSettings;
+  final bool compactLabels;
 
   @override
   Widget build(BuildContext context) {
@@ -39,24 +41,39 @@ class ReadinessCard extends StatelessWidget {
     final rows = [
       ReadinessRow(
         ok: readiness.hasProfile,
-        title: readiness.hasProfile ? t.profileReady : t.profileMissing,
+        title: !readiness.hasProfile
+            ? t.profileMissing
+            : compactLabels
+                ? (t.isZh ? '当前配置' : 'Profile')
+                : t.profileReady,
         value:
             readiness.hasProfile ? readiness.profileSourceName : t.needsAction,
       ),
       ReadinessRow(
         ok: readiness.hasPaths,
-        title: readiness.hasPaths ? t.pathsReady : t.pathsMissing,
+        title: !readiness.hasPaths
+            ? t.pathsMissing
+            : compactLabels
+                ? (t.isZh ? '候选线路' : 'Candidate routes')
+                : t.pathsReady,
         value: readiness.hasPaths ? '${readiness.pathCount}' : t.needsAction,
       ),
       if (!t.isDesktop)
         ReadinessRow(
           ok: readiness.notification.ok,
-          title: _notificationReadinessTitle(t, readiness.notification),
+          title: compactLabels &&
+                  readiness.notification.state ==
+                      NotificationReadinessState.ready
+              ? (t.isZh ? '通知权限' : 'Notifications')
+              : _notificationReadinessTitle(t, readiness.notification),
           value: _notificationReadinessValue(t, readiness.notification),
         ),
       ReadinessRow(
         ok: readiness.vpn.ok,
-        title: _vpnReadinessTitle(t, readiness.vpn),
+        title: compactLabels &&
+                readiness.vpn.state == VpnReadinessState.runningHealthy
+            ? (t.isDesktop ? (t.isZh ? '本机代理' : 'Local proxy') : 'VPN')
+            : _vpnReadinessTitle(t, readiness.vpn),
         value: _vpnReadinessValue(t, readiness),
       ),
     ];

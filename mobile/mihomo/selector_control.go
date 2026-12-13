@@ -131,22 +131,33 @@ func applySelectorGroupSelection(service *appservice.Service, ownerEpoch, groupN
 	var receipt selectorSelectionReceipt
 	var switchStarted time.Time
 	var owner *routeAuthorityOwner
-	err := service.ApplyRuntimeSelectorChange(func() (appservice.RuntimeCatalogPublication, error) {
+	err := service.ApplyRuntimeSelectorChange(func() (previous, next appservice.RuntimeCatalogPublication, err error) {
 		operations.Lock()
 		defer operations.Unlock()
 		owner = currentRouteAuthorityOwner.Load()
 		if owner == nil || owner.OwnerEpoch != ownerEpoch || !owner.currentLocked() {
-			return appservice.RuntimeCatalogPublication{}, errRouteAuthorityReadStale
+			return previous, next, errRouteAuthorityReadStale
 		}
 		switchStarted = time.Now()
-		source := ruleauthority.Read().Source()
-		var err error
+		before := ruleauthority.Read().Source()
 		receipt, err = applySelectorGroupSelectionLocked(groupName, memberName, resetToDefault, resetAll)
-		if err != nil || len(receipt.AppliedGroups) == 0 || source.NativeEpoch == 0 {
-			return appservice.RuntimeCatalogPublication{}, err
+		if err != nil || len(receipt.AppliedGroups) == 0 || before.NativeEpoch == 0 {
+			return previous, next, err
 		}
-		return appservice.RuntimeCatalogPublication{OwnerEpoch: owner.OwnerEpoch, ArtifactSHA256: owner.ArtifactSHA256,
-			NativeEpoch: source.NativeEpoch, RuleRevision: source.RuleRevision, ProxyRevision: source.ProxyRevision}, nil
+		previous = appservice.RuntimeCatalogPublication{OwnerEpoch: owner.OwnerEpoch, ArtifactSHA256: owner.ArtifactSHA256,
+			NativeEpoch: before.NativeEpoch, RuleRevision: before.RuleRevision, ProxyRevision: before.ProxyRevision}
+		// Each successful Set/Reset owns exactly one Begin/End pair. An
+		// intervening provider, rule or config write must retire the previous
+		// publication without attributing that change to the manual selection.
+		token := ruleauthority.Read()
+		after := token.Source()
+		if after.NativeEpoch > before.NativeEpoch && after.NativeEpoch-before.NativeEpoch == 2*uint64(len(receipt.AppliedGroups)) &&
+			after.RuleRevision == before.RuleRevision && after.ProxyRevision != before.ProxyRevision &&
+			currentRouteAuthorityOwner.Load() == owner && owner.currentLocked() && ruleauthority.Current(token) {
+			next = appservice.RuntimeCatalogPublication{OwnerEpoch: owner.OwnerEpoch, ArtifactSHA256: owner.ArtifactSHA256,
+				NativeEpoch: after.NativeEpoch, RuleRevision: after.RuleRevision, ProxyRevision: after.ProxyRevision}
+		}
+		return previous, next, nil
 	})
 	if err != nil {
 		return "", err

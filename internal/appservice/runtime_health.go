@@ -128,6 +128,23 @@ func runtimeMetricSampleEligibleForPathLearning(sample model.MetricSample) bool 
 	if source == "reactive_probe" || source == "warm_probe" {
 		return false
 	}
+	// Old Android monitors could emit a negative sample for the *winning*
+	// path just because another candidate failed and the winner had no
+	// downstream bytes. A transfer size, generation or latency on that
+	// record does not make it a failed dial. Keep the raw diagnostic but
+	// exclude it from both health and legacy cache rebuilds.
+	reason := strings.ToLower(strings.TrimSpace(sample.FailureReason))
+	if sample.Success && reason != "" || provisionalNoReply(reason) {
+		return false
+	}
+	switch reason {
+	case routing.TargetFailureZeroDownloadStall, routing.TargetFailureTCPResponseTimeout, "zero_download_stall_fallback_recorded",
+		"canceled", "cancelled", "context canceled", "context cancelled",
+		"capacity_unavailable", "native_unavailable", "invalid_native_result":
+		// Neither a target-specific fallback nor a local cancellation is
+		// evidence of a generally unhealthy outbound.
+		return false
+	}
 	if sample.Provenance != nil {
 		switch sample.Provenance.Producer.Kind {
 		case model.RuntimeEvidenceProducerAutomaticProbe, model.RuntimeEvidenceProducerManualProbe:
@@ -137,14 +154,6 @@ func runtimeMetricSampleEligibleForPathLearning(sample model.MetricSample) bool 
 				sample.NetworkContextID != strings.TrimSpace(sample.NetworkContextID) || len(sample.NetworkContextID) > 256 {
 				return false
 			}
-		}
-	}
-	if !sample.Success {
-		switch strings.ToLower(strings.TrimSpace(sample.FailureReason)) {
-		case "canceled", "capacity_unavailable", "native_unavailable", "invalid_native_result":
-			// Local scheduling, cancellation and bridge failures are diagnostic
-			// facts, not evidence that an outbound path is unavailable.
-			return false
 		}
 	}
 	return true

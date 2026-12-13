@@ -731,6 +731,7 @@ func TestTemporaryScopedActualIndependentTargetSurvivesOtherPendingApply(t *test
 	if err != nil || len(pending.Records) != 1 || pending.ExecutionStatuses[pending.Records[0].Scoped.RecordID].State != "pending_install" {
 		t.Fatal("pending A gained actor/empty acknowledgement", err, pending)
 	}
+	assertStaleDeclaration(t, first.native.Facts().Resolution, selectTemporaryTargetScopedRoute)
 	_ = temporaryScopedRealApply(t, f, first, grant, 49863)
 	checkSecond("pending replacement")
 	read, err := f.service.ReadRuntimeTemporaryTargetRoute(t.Context(), appservice.RuntimeTemporaryTargetRouteReadRequest{ProfileID: f.profile.ID, Target: &first.target.Identity})

@@ -42,6 +42,8 @@ RuntimeObservationView _connection(
   bool suspect = false,
   int? downloadBytes,
   bool probe = false,
+  String rule = 'MATCH',
+  int created = 1000,
   int at = 1004,
   bool closed = false,
   String reason = '',
@@ -53,13 +55,13 @@ RuntimeObservationView _connection(
       network: network,
       host: host,
       destination: destination,
-      rule: 'MATCH',
+      rule: rule,
       outbound: outbound,
       outboundType: outbound == 'DIRECT' ? 'direct' : 'proxy',
       chain: chain,
       uploadBytes: 8,
       downloadBytes: downloadBytes ?? (suspect ? 0 : 32),
-      createdAt: 1000,
+      createdAt: created,
       observedAt: at,
       closedAt: closed ? at : 0,
       suspect: suspect,
@@ -78,6 +80,23 @@ RuntimeObservationView _connection(
         producerKind: probe ? 'manual_probe' : 'connection_monitor',
       ),
     );
+
+const _sustained = 'sustained_without_downstream_traffic';
+const _fallback = 'zero_download_stall_fallback_recorded';
+
+RuntimeObservationView _wait(String id, int at,
+        {String host = 'example.test', String reason = _sustained}) =>
+    _connection(id,
+        host: host,
+        created: at - 7,
+        at: at,
+        closed: true,
+        suspect: true,
+        reason: reason);
+
+HomeNetworkScene _scene(List<RuntimeObservationView> rows, int now) =>
+    HomeNetworkScene.build(
+        owner: _owner, snapshot: _snapshot(rows), nowSeconds: now);
 
 RuntimeConfigView _snapshot(List<RuntimeObservationView> rows) =>
     RuntimeConfigView(
@@ -162,7 +181,7 @@ void main() {
   test(
       'slowdown requires an absolute low rate and sustained demand for a stall',
       () {
-    bool warned(int lateRate, bool demand) {
+    bool warned(int lateRate, bool demand, {bool burst = false}) {
       final raw = _wireTransfer();
       var down = 0, up = 0;
       for (var i = 0; i < 4; i++) {
@@ -170,7 +189,7 @@ void main() {
         w.elapsedNs = Int64(_second);
         w.downloadStartBytes = Int64(down);
         w.uploadStartBytes = Int64(up);
-        down += i < 2 ? 10 * 1024 * 1024 : lateRate;
+        down += i < 2 ? (burst && i == 1 ? 0 : 10 * 1024 * 1024) : lateRate;
         if (i < 2 || demand) up += 100;
         w.downloadEndBytes = Int64(down);
         w.uploadEndBytes = Int64(up);
@@ -180,6 +199,7 @@ void main() {
         ..uploadBytes = Int64(up);
       return HomeNetworkScene.build(
               owner: _owner,
+              nowSeconds: 1004,
               snapshot: _snapshot([controlV1RuntimeObservationView(raw)]))
           .connections
           .single
@@ -191,17 +211,66 @@ void main() {
     expect(warned(0, true), isTrue);
     expect(warned(128, true), isTrue);
     expect(warned(0, false), isFalse);
+    expect(warned(8192, false), isFalse);
+    expect(warned(8192, true, burst: true), isFalse);
   });
 
-  test('an active stalled connection clears attention on its first response',
+  test('the live map ages only terminal observations, keeping history intact',
+      () {
+    final scene = _scene([
+      _wait('media', 1000, host: 'media.test'),
+      _connection('issue',
+          host: 'issue.test',
+          closed: true,
+          at: 1000,
+          suspect: true,
+          reason: 'timeout'),
+      _connection('old-active',
+          host: 'active.test',
+          at: 1000,
+          outbound: 'DIRECT',
+          chain: const ['DIRECT']),
+      _connection('success',
+          host: 'media.test',
+          closed: true,
+          at: 1020,
+          outbound: 'DIRECT',
+          chain: const ['DIRECT']),
+    ], 1120);
+    expect(scene.unresolvedSuspects, hasLength(1));
+    final boundary = scene.recentAt(1120);
+    expect(boundary.connections, hasLength(4));
+    expect(boundary.nextAttentionExpiry, 1121);
+    final current = scene.recentAt(1121);
+    expect(current.connections.map((line) => line.observation.id),
+        ['old-active', 'success']);
+    expect(current.nodes, isEmpty);
+    expect(current.unresolvedSuspects, isEmpty);
+    expect(current.nextAttentionExpiry, 1141);
+    final quiet = scene.recentAt(2000);
+    expect(quiet.connections.single.observation.id, 'old-active');
+    expect(quiet.nextAttentionExpiry, isNull);
+    expect(scene.connections, hasLength(4));
+    expect(scene.nodes, isNotEmpty);
+    expect(scene.unresolvedSuspects, hasLength(1));
+  });
+
+  test(
+      'a single no-reply signal remains neutral and a late reply clears it even on close',
       () {
     HomeNetworkScene sample(List<int> bytes) => HomeNetworkScene.build(
         owner: _owner,
         snapshot: _snapshot([
           for (final down in bytes)
-            _connection('stall', suspect: true, downloadBytes: down)
+            _connection('stall',
+                suspect: true,
+                downloadBytes: down,
+                reason: 'active_without_downstream_traffic',
+                closed: down > 0)
         ]));
-    expect(sample([0]).unresolvedSuspects, hasLength(1));
+    expect(sample([0]).unresolvedSuspects, isEmpty);
+    expect(sample([0]).connections.single.quality,
+        HomeNetworkConnectionQuality.unconfirmed);
     for (final bytes in [
       [1],
       [0, 1],
@@ -214,10 +283,132 @@ void main() {
     }
   });
 
+  test('only a sequential pair on the exact path promotes the newest close',
+      () {
+    final first = _wait('one', 1008);
+    final second = _wait('two', 1017);
+    for (final rows in [
+      [first, second],
+      [second, first]
+    ]) {
+      final scene = _scene(rows, 1018);
+      final issue =
+          scene.connections.singleWhere((l) => l.observation.id == 'two');
+      expect(scene.unresolvedSuspects, {issue.id});
+      expect(issue.quality, HomeNetworkConnectionQuality.needsAttention);
+      expect(scene.nextAttentionExpiry, 1068);
+      expect(_scene(rows, 1068).unresolvedSuspects, isEmpty);
+      expect(_scene(rows, 1016).unresolvedSuspects, isEmpty);
+    }
+    for (final other in [
+      _wait('two', 1017),
+      _wait('one', 1013),
+      _wait('one', 1010),
+      _wait('one', 1008, reason: 'closed without downstream traffic'),
+      _wait('one', 1008, reason: 'closed_without_downstream_traffic'),
+      _wait('one', 1008, reason: ''),
+      _wait('one', 1008, host: 'other.test'),
+      _connection('one', suspect: true, at: 1008, reason: _sustained),
+      _connection('one',
+          suspect: true,
+          at: 1008,
+          closed: true,
+          reason: _sustained,
+          destination: '192.0.2.10:80'),
+      _connection('one',
+          suspect: true,
+          at: 1008,
+          closed: true,
+          reason: _sustained,
+          network: 'udp'),
+      _connection('one',
+          suspect: true,
+          at: 1008,
+          closed: true,
+          reason: _sustained,
+          rule: 'DOMAIN,example.test'),
+      _connection('one',
+          suspect: true,
+          at: 1008,
+          closed: true,
+          reason: _sustained,
+          chain: ['Other', 'Office']),
+      _connection('one',
+          suspect: true,
+          at: 1008,
+          closed: true,
+          reason: _sustained,
+          producerGeneration: 2),
+    ]) {
+      expect(_scene([other, second], 1018).unresolvedSuspects, isEmpty,
+          reason: other.reason);
+    }
+    for (final at in [1008, 1012, 1017, 1018]) {
+      expect(
+          _scene([first, second, _connection('ok', at: at)], 1019)
+              .unresolvedSuspects,
+          isEmpty);
+    }
+    expect(
+        _scene([
+          first,
+          second,
+          _connection('ok', at: 1019, destination: '192.0.2.10:80')
+        ], 1019)
+            .unresolvedSuspects,
+        hasLength(1));
+  });
+
+  test('active and close snapshots of one attempt never count as two retries',
+      () {
+    final scene = _scene([
+      _connection('one', at: 1008, suspect: true, reason: _sustained),
+      _wait('one', 1017),
+      _wait('one', 1017),
+    ], 1018);
+    expect(scene.connections, hasLength(1));
+    expect(scene.unresolvedSuspects, isEmpty);
+  });
+
+  test('all known no-reply reasons recover without masking a separate error',
+      () {
+    for (final reason in [
+      _sustained,
+      _fallback,
+      'active_without_downstream_traffic',
+      'closed without downstream traffic',
+      'closed_without_downstream_traffic'
+    ]) {
+      final recovered = _scene([
+        _wait('a', 1008),
+        _connection('b',
+            created: 1010,
+            at: 1017,
+            suspect: true,
+            reason: reason,
+            closed: true,
+            downloadBytes: 3600)
+      ], 1017);
+      expect(recovered.connections.last.quality,
+          HomeNetworkConnectionQuality.twoWay);
+      expect(recovered.unresolvedSuspects, isEmpty);
+    }
+    final failure = _scene([
+      _connection('b',
+          at: 1017,
+          suspect: true,
+          reason: 'connection reset',
+          closed: true,
+          downloadBytes: 3600)
+    ], 1017);
+    expect(failure.unresolvedSuspects, hasLength(1));
+  });
+
   test(
       'only a newer two-way observation on the same target and route resolves live attention',
       () {
-    final stall = _connection('stall', suspect: true, at: 1007);
+    final stall = _connection('stall',
+        suspect: true, at: 1007, reason: 'connection reset');
     for (final (success, clears) in [
       (_connection('old', at: 1006), false),
       (_connection('tie', at: 1007), false),
@@ -270,7 +461,7 @@ void main() {
   });
 
   testWidgets(
-      'stall hints rate-limit by target and globally, fade at four seconds and pass taps through',
+      'only repeated waits with recorded fallback show a fresh, throttled, non-blocking hint',
       (tester) async {
     final hints = LiveStallHintController();
     var taps = 0;
@@ -284,42 +475,49 @@ void main() {
                     child: GestureDetector(
                         behavior: HitTestBehavior.opaque,
                         onTap: () => taps++))))));
-    void observe(String host, int at, {bool recorded = false}) {
-      final row = _connection('flow-$host',
-          host: host,
-          suspect: true,
-          closed: recorded,
-          at: at,
-          reason: recorded
-              ? 'zero_download_stall_fallback_recorded'
-              : 'active_without_downstream_traffic');
-      hints.observe(
-          HomeNetworkScene.build(owner: _owner, snapshot: _snapshot([row])),
-          '$_producer:1',
-          at * 1000);
+    void observe(String host, int at,
+        {bool recorded = true,
+        bool pair = true,
+        int? now,
+        int generation = 1}) {
+      final rows = [
+        if (pair) _wait('first-$host', at - 10, host: host),
+        _wait('flow-$host', at,
+            host: host, reason: recorded ? _fallback : _sustained),
+      ];
+      hints.observe(_scene(rows, now ?? at), '$_producer:$generation',
+          (now ?? at) * 1000);
     }
 
+    observe('one.test', 970, pair: false);
+    observe('one.test', 980, recorded: false);
+    observe('one.test', 990, now: 1002);
+    observe('one.test', 1004, generation: 2);
+    expect(hints.value, isNull);
     observe('one.test', 1006);
     await tester.pump();
     await tester.pump(LiveStallHintController.fade);
-    expect(
-        find.text(LiveStallHint.unresponsive.message(false)), findsOneWidget);
-    await tester.tapAt(const Offset(100, 20));
+    final hint = find.text(LiveStallHint.recordedFallback.message(false));
+    expect(hint, findsOneWidget);
+    expect(tester.getRect(hint).top, greaterThan(144));
+    await tester.tapAt(tester.getCenter(hint));
     expect(taps, 1);
     await tester.pump(const Duration(milliseconds: 3640));
     expect(hints.fading, isTrue);
     await tester.pump(LiveStallHintController.fade);
     await tester.pump();
-    expect(find.text(LiveStallHint.unresponsive.message(false)), findsNothing);
+    expect(hint, findsNothing);
     observe('two.test', 1015);
     expect(hints.value, isNull);
     observe('one.test', 1017);
     expect(hints.value, isNull);
-    observe('two.test', 1017, recorded: true);
+    observe('two.test', 1017);
     expect(hints.value, LiveStallHint.recordedFallback);
-    hints.hide();
+    hints.observe(
+        _scene([_connection('ok', at: 1018)], 1018), '$_producer:1', 1018000);
+    expect(hints.value, isNull);
     observe('one.test', 1066);
-    expect(hints.value, LiveStallHint.unresponsive);
+    expect(hints.value, LiveStallHint.recordedFallback);
     await tester.pumpWidget(const SizedBox.shrink());
     hints.dispose();
   });
@@ -405,7 +603,7 @@ void main() {
     expect(connections['direct']!.target.value, '2001:db8::1');
     expect(connections['direct']!.target.port, 8443);
     expect(connections['direct']!.quality,
-        HomeNetworkConnectionQuality.needsAttention);
+        HomeNetworkConnectionQuality.unconfirmed);
     expect(connections['provider']!.exitNodeId, 'observedExit:Provider leaf');
     expect(scene.connectionsForNode('group:Office'), hasLength(3));
     expect(scene.connectionsForNode('proxy:Idle'), isEmpty);
@@ -415,20 +613,33 @@ void main() {
   test('native adapter windows produce a time-weighted average and recent dip',
       () {
     final row = controlV1RuntimeObservationView(_wireTransfer());
-    final scene =
-        HomeNetworkScene.build(snapshot: _snapshot([row]), owner: _owner);
+    final scene = _scene([row], 1004);
     final transfer = scene.connections.single.transfer!;
     expect(transfer.averageDownloadBytesPerSecond, closeTo(640000 / 6, .001));
     expect(transfer.peakDownloadBytesPerSecond, 256000);
     expect(transfer.windowCount, 4);
     expect(transfer.recentDownloadRateDropped, isTrue);
+    expect(scene.nextAttentionExpiry, 1016);
+    expect(
+        _scene([row], 1016)
+            .connections
+            .single
+            .transfer!
+            .recentDownloadRateDropped,
+        isFalse);
+    expect(
+        _scene([row], 1003)
+            .connections
+            .single
+            .transfer!
+            .recentDownloadRateDropped,
+        isFalse);
   });
 
   testWidgets('live evidence exposes measured download rate and slowdown',
       (tester) async {
     final row = controlV1RuntimeObservationView(_wireTransfer());
-    final scene =
-        HomeNetworkScene.build(snapshot: _snapshot([row]), owner: _owner);
+    final scene = _scene([row], 1004);
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = const Size(393, 873);
     addTearDown(tester.view.reset);
@@ -459,17 +670,19 @@ void main() {
     expect(find.text('1 connection needs attention'), findsOneWidget);
     await tester.tap(find.text('1 connection needs attention'));
     expect(inspected?.target, scene.connections.single.target);
-    expect(find.text('Live paths'), findsOneWidget);
+    expect(find.byKey(const Key('route-legend')), findsOneWidget);
+    expect(find.byTooltip('Open full path map'), findsOneWidget);
     final all = find.text('View all');
     await tester.ensureVisible(all);
     await tester.pumpAndSettle();
     expect(all.hitTestable(), findsOneWidget);
     expect(tester.getCenter(all).dy,
-        closeTo(tester.getCenter(find.text('Live connection evidence')).dy, 1));
+        closeTo(tester.getCenter(find.text('Connection activity')).dy, 1));
     await tester.tap(all);
     expect(browsed, 1);
-    await tester.ensureVisible(find.text('Filter now'));
-    await tester.tap(find.text('Filter now'));
+    await tester.ensureVisible(find.text('Show issues'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Show issues'));
     await tester.pumpAndSettle();
     final rate = find.text('↓ 853.3 Kbps');
     expect(rate, findsOneWidget);

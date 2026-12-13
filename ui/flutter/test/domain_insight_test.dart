@@ -4,7 +4,7 @@ import 'package:netpilot/diagnostics/domain_insight.dart';
 import 'package:netpilot/diagnostics/rule_explanation.dart';
 
 void main() {
-  test('classifies suspect runtime observations as domain errors', () {
+  test('treats old upload-only flags as inconclusive', () {
     final insight = DomainTroubleshootInsight.fromConfig(
       config: _runtimeConfig(
         observations: [
@@ -27,8 +27,114 @@ void main() {
     );
 
     expect(insight.host, 'blocked.example.invalid');
-    expect(insight.suspectCount, 1);
-    expect(insight.severity, DomainTroubleshootSeverity.error);
+    expect(insight.suspectCount, 0);
+    expect(insight.severity, DomainTroubleshootSeverity.neutral);
+  });
+
+  test(
+      'preserves weak records without turning them into failed or successful samples',
+      () {
+    const host = 'oneway.example.invalid';
+    const inconclusive = [
+      '',
+      'active_without_downstream_traffic',
+      'closed_without_downstream_traffic',
+      'closed without downstream traffic',
+      'sustained_without_downstream_traffic',
+      'zero_download_stall',
+      'zero_download_stall_fallback_recorded',
+      'canceled',
+      'cancelled',
+      'cancelled_before_admission',
+      'context canceled',
+      'inactive',
+      'vpn_inactive',
+      'capacity_unavailable',
+      'native_unavailable',
+      'invalid_native_result',
+    ];
+    final insight = DomainTroubleshootInsight.fromConfig(
+      config: _runtimeConfig(
+        observations: [
+          for (final reason in inconclusive)
+            {
+              'state': 'closed',
+              'host': host,
+              'upload_bytes': 392,
+              'download_bytes': 0,
+              'suspect': true,
+              'reason': reason,
+            },
+        ],
+        samples: [
+          for (final reason in inconclusive)
+            {
+              'match_kind': 'DOMAIN',
+              'match_value': host,
+              'path': {'type': 'direct'},
+              'success': false,
+              'failure_reason': reason,
+            },
+        ],
+        decisionCache: [
+          {
+            'match_kind': 'DOMAIN',
+            'match_value': host,
+            'selected_path': {'type': 'direct'},
+          },
+        ],
+      ),
+      smartRouting: true,
+      query: host,
+      pathProbeResult: null,
+    );
+    expect(insight.observations, hasLength(inconclusive.length));
+    expect(insight.observations.every((row) => row.suspect), isTrue);
+    expect(insight.samples, hasLength(inconclusive.length));
+    expect(insight.samples.every((sample) => sample.inconclusive), isTrue);
+    expect(insight.cachedPathHasRecentFailure, isFalse);
+    expect(insight.suspectCount, 0);
+    expect(insight.failedSampleCount, 0);
+    expect(insight.successSampleCount, 0);
+    expect(insight.severity, DomainTroubleshootSeverity.neutral);
+  });
+
+  test('later downloads clear old direction flags but preserve genuine errors',
+      () {
+    for (final reason in [
+      '',
+      'closed without downstream traffic',
+      'zero_download_stall_fallback_recorded',
+      'timeout'
+    ]) {
+      final row = RuntimeObservationView.fromJson({
+        'upload_bytes': 392,
+        'download_bytes': 3600,
+        'suspect': true,
+        'reason': reason,
+      });
+      expect(row.recoveredReply, reason != 'timeout', reason: reason);
+      expect(row.actionableFailure, reason == 'timeout', reason: reason);
+    }
+  });
+
+  test(
+      'preserves explicit failure codes and rejects contradictory sample outcomes',
+      () {
+    for (final reason in [
+      'tcp_response_timeout',
+      'connection refused',
+      'pre-connect candidate failed before winner'
+    ]) {
+      final sample = MetricSampleView.fromJson(
+          {'success': false, 'failure_reason': reason});
+      expect(sample.actionableFailure, isTrue, reason: reason);
+      expect(sample.inconclusive, isFalse, reason: reason);
+      final contradictory = MetricSampleView.fromJson(
+          {'success': true, 'failure_reason': reason});
+      expect(contradictory.inconclusive, isTrue, reason: reason);
+    }
+    expect(MetricSampleView.fromJson({}).inconclusive, isTrue);
   });
 
   test('detects cached path with recent failure sample', () {

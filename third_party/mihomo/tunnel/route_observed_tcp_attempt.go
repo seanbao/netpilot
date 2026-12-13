@@ -185,7 +185,8 @@ func (a *RouteObservedTCPAttempt) NativeChainCurrent() bool {
 }
 
 func sameObservedGroupSource(current, original C.RouteNativeGroupInspection) bool {
-	if current.SemanticsSHA256 != original.SemanticsSHA256 || len(current.EffectiveMembers) != len(original.EffectiveMembers) || len(current.Providers) != len(original.Providers) {
+	if current.SemanticsSHA256 != original.SemanticsSHA256 || current.RawSelected != original.RawSelected ||
+		len(current.EffectiveMembers) != len(original.EffectiveMembers) || len(current.Providers) != len(original.Providers) {
 		return false
 	}
 	for i, member := range current.EffectiveMembers {
@@ -245,18 +246,8 @@ func (a *RouteObservedTCPAttempt) NativeSourceCurrent() (current bool) {
 			return false
 		}
 		current, err := a.adapter.(C.RouteNativeGroupInspector).RouteNativeGroupInspection()
-		if err != nil || current.SemanticsSHA256 != a.group.SemanticsSHA256 || len(current.EffectiveMembers) != len(a.group.EffectiveMembers) || len(current.Providers) != len(a.group.Providers) {
+		if err != nil || !sameObservedGroupSource(current, *a.group) {
 			return false
-		}
-		for i, member := range current.EffectiveMembers {
-			if member != a.group.EffectiveMembers[i] {
-				return false
-			}
-		}
-		for i, provider := range current.Providers {
-			if provider != a.group.Providers[i] {
-				return false
-			}
 		}
 	}
 	return true

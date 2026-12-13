@@ -4,7 +4,12 @@ import 'package:netpilot/app/netpilot_theme.dart';
 import 'package:netpilot/app_operation_state.dart';
 import 'package:netpilot/app_route.dart';
 import 'package:netpilot/app_strings.dart';
+import 'package:netpilot/bridge/mock_bridge.dart';
 import 'package:netpilot/bridge/models.dart';
+import 'package:netpilot/bridge/netpilot_bridge.dart';
+import 'package:netpilot/fixtures/sample_config.dart';
+import 'package:netpilot/home/home_connection_controls.dart';
+import 'package:netpilot/home/home_controller.dart';
 import 'package:netpilot/diagnostics/tunnel_status_refresh_coordinator.dart';
 import 'package:netpilot/help/netpilot_help_center.dart';
 import 'package:netpilot/home/advanced_workspace.dart';
@@ -12,9 +17,226 @@ import 'package:netpilot/home/app_settings_sheet.dart';
 import 'package:netpilot/home/home_shell.dart';
 import 'package:netpilot/design/experience_navigation.dart';
 
+import 'support/control_v1_test_support.dart';
 import 'support/tunnel_status_fixtures.dart';
 
 void main() {
+  testWidgets('access and profiles advance only the visible session clock',
+      (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(854, 604);
+    addTearDown(tester.view.reset);
+    MockBridge.reset();
+    final bridge = _StatusBridge();
+    final saved =
+        await bridge.saveProfile(sampleConfig, sourceName: 'Daily.yaml');
+    final controller = HomeController(
+        bridge: bridge, tunnelSampleClock: tester.binding.clock.stopwatch());
+    addTearDown(controller.dispose);
+    await controller.start();
+    final session = TunnelSessionCursorView(
+        opaqueId: 'a' * 64, generation: 1, revision: 1, updatedAt: 1);
+    var reads = 0;
+    var millis = 101000;
+    bridge.read = () async {
+      reads++;
+      return tunnelStatusFixture(
+          state: TunnelLifecycleStateView.running,
+          profileId: saved.profileId,
+          session: session,
+          hostRuntimeActive: true,
+          ingressActive: true,
+          controlEndpointActive: true,
+          nativeOwnerConfirmed: true,
+          activeElapsedMs: millis);
+    };
+    await controller.syncTunnelStatus();
+    controller.selectDestination(HomeRoute.activity);
+    var builds = 0;
+    await tester.pumpWidget(_wrap(
+        language: AppLanguage.zh,
+        child: ListenableBuilder(
+            listenable: controller.presentationChanges,
+            builder: (context, _) {
+              builds++;
+              return HomeShell(
+                  route: controller.state.route,
+                  page: const SizedBox.expand(),
+                  operation: controller.state.operation,
+                  hasProfile: true,
+                  connectionIdentity: HomeConnectionIdentity(
+                      controller: controller, onShowEvidence: () {}),
+                  connectionAction: HomeConnectionControls(
+                      controller: controller, actionOnly: true),
+                  onRouteSelected: controller.selectDestination);
+            })));
+    expect(find.text('00:01:41'), findsOneWidget);
+    final initialBuilds = builds;
+    await tester.pump(const Duration(seconds: 4));
+    expect(find.text('00:01:45'), findsOneWidget);
+    expect(builds, initialBuilds);
+    expect(reads, 1);
+    controller.selectDestination(HomeRoute.advancedProfiles);
+    await tester.pump();
+    expect(find.text('00:01:45'), findsOneWidget);
+    await tester.pump(const Duration(seconds: 1));
+    expect(find.text('00:01:46'), findsOneWidget);
+    millis = 135000;
+    await controller.syncTunnelStatus();
+    await tester.pump();
+    expect(find.text('00:02:15'), findsOneWidget);
+    await tester.pump(const Duration(seconds: 2));
+    expect(find.text('00:02:17'), findsOneWidget);
+    expect(reads, 2);
+    bridge.read = () async => throw StateError('status unavailable');
+    await controller.syncTunnelStatus();
+    await tester.pumpAndSettle();
+    expect(find.textContaining(RegExp(r'\d+:\d\d:\d\d')), findsNothing);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets(
+      'only the session duration follows counter reads and hides unconfirmed samples',
+      (tester) async {
+    MockBridge.reset();
+    final bridge = _StatusBridge();
+    final saved =
+        await bridge.saveProfile(sampleConfig, sourceName: 'Daily.yaml');
+    final controller = HomeController(bridge: bridge);
+    addTearDown(controller.dispose);
+    await controller.start();
+    final session = TunnelSessionCursorView(
+        opaqueId: 'a' * 64, generation: 1, revision: 1, updatedAt: 1);
+    Future<void> sample(int? elapsed, {String? profileId}) async {
+      bridge.read = () async => tunnelStatusFixture(
+            state: TunnelLifecycleStateView.running,
+            profileId: profileId ?? saved.profileId,
+            session: session,
+            hostRuntimeActive: true,
+            ingressActive: true,
+            controlEndpointActive: true,
+            nativeOwnerConfirmed: true,
+            activeElapsedMs: elapsed,
+          );
+      await controller.syncTunnelStatus();
+      await tester.pump();
+    }
+
+    await sample(1200);
+    var builds = 0;
+    await tester.pumpWidget(_wrap(
+      language: AppLanguage.zh,
+      child: ListenableBuilder(
+        listenable: controller.presentationChanges,
+        builder: (context, _) {
+          builds++;
+          return HomeShell(
+            route: HomeRoute.home,
+            page: const SizedBox.expand(),
+            operation: controller.state.operation,
+            hasProfile: true,
+            connectionIdentity: HomeConnectionIdentity(
+                controller: controller, onShowEvidence: () {}),
+            connectionAction: HomeConnectionControls(
+                controller: controller, actionOnly: true),
+            onRouteSelected: (_) {},
+          );
+        },
+      ),
+    ));
+    final clock = find.textContaining(RegExp(r'\d+:\d\d:\d\d'));
+    expect(find.text('00:00:01'), findsOneWidget);
+    final initial = builds;
+    await sample(3723987);
+    expect(find.text('01:02:03'), findsOneWidget);
+    await tester.pump(const Duration(seconds: 4));
+    expect(find.text('01:02:03'), findsOneWidget);
+    await sample(null);
+    expect(clock, findsNothing);
+    await sample(-1);
+    expect(clock, findsNothing);
+    await sample(3728000);
+    expect(find.text('01:02:08'), findsOneWidget);
+    expect(builds, initial);
+
+    bridge.read = () async => throw StateError('status unavailable');
+    await controller.syncTunnelStatus();
+    await tester.pumpAndSettle();
+    expect(controller.state.tunnelStatusUnconfirmed, isTrue);
+    expect(clock, findsNothing);
+    await sample(3731000);
+    expect(find.text('01:02:11'), findsOneWidget);
+    await sample(3732000, profileId: 'another-profile');
+    expect(clock, findsNothing);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('folding preserves one independent status, action and navigation',
+      (tester) async {
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    MockBridge.reset();
+    final bridge = testNetPilotBridge();
+    final profile =
+        await bridge.saveProfile(sampleConfig, sourceName: 'Daily.yaml');
+    MockBridge.startTunnelSnapshot(profile.profileId);
+    final controller = HomeController(bridge: bridge);
+    await controller.start();
+    var opens = 0;
+    await tester.pumpWidget(_wrap(
+      language: AppLanguage.zh,
+      child: HomeShell(
+        route: HomeRoute.home,
+        page: const SizedBox.expand(),
+        operation: const UiOperationState.idle(),
+        hasProfile: true,
+        connectionIdentity: HomeConnectionIdentity(
+            controller: controller, onShowEvidence: () => opens++),
+        connectionAction:
+            HomeConnectionControls(controller: controller, actionOnly: true),
+        onRouteSelected: (_) {},
+      ),
+    ));
+    final details = find.bySemanticsIdentifier('netpilot.home.status.explain');
+    final stop = find.bySemanticsIdentifier('netpilot.stop_tunnel');
+    final nav = find.byType(ExperienceNavigation);
+    for (final size in [
+      const Size(393, 873),
+      const Size(780, 840),
+      const Size(1140, 760),
+      const Size(320, 760)
+    ]) {
+      tester.view.physicalSize = size;
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      expect(find.text('VPN 已连接'), findsOneWidget);
+      expect(find.text('Daily'), findsOneWidget);
+      expect(find.text('00:00:01'), findsOneWidget);
+      expect(find.text('NetPilot'), findsOneWidget);
+      expect(stop.hitTestable(), findsOneWidget);
+      expect(details.hitTestable(), findsOneWidget);
+      expect(tester.getSize(stop).height, greaterThanOrEqualTo(48));
+      expect(tester.getSize(details).height, greaterThanOrEqualTo(48));
+      expect(tester.getRect(stop).overlaps(tester.getRect(details)), isFalse);
+      final body =
+          tester.getRect(find.byKey(const ValueKey('home-workspace-body')));
+      expect(body.width, size.width);
+      expect(tester.getRect(nav).center.dx, closeTo(size.width / 2, .1));
+      if (size.width < 600) {
+        expect(tester.getRect(nav).top, greaterThanOrEqualTo(body.bottom));
+      } else {
+        expect(tester.getRect(nav).bottom,
+            lessThanOrEqualTo(tester.getRect(details).top));
+      }
+      await tester.tap(details);
+      expect(controller.state.tunnelStatus.lifecycle.state,
+          TunnelLifecycleStateView.running);
+    }
+    expect(opens, 4);
+    await tester.pumpWidget(const SizedBox.shrink());
+    controller.dispose();
+  });
+
   testWidgets(
       'keyboard collapses mounted navigation and route chrome stays 52 pixels high',
       (tester) async {
@@ -886,6 +1108,19 @@ void main() {
     await tester.tap(find.text('重试'));
     expect(retries, 1);
   });
+}
+
+class _StatusBridge extends NetPilotBridge {
+  _StatusBridge()
+      : super(
+            controlV1Client: testMockControlV1Client(),
+            inlineProfileSourceName: 'test-inline');
+
+  Future<TunnelStatusView> Function()? read;
+
+  @override
+  Future<TunnelStatusView> tunnelStatus() =>
+      read?.call() ?? super.tunnelStatus();
 }
 
 class _CountPaints extends CustomPainter {

@@ -100,6 +100,25 @@ internal class AndroidFrameworkActivityRequestPort(
             activity.checkSelfPermission(POST_NOTIFICATIONS_PERMISSION) ==
             PackageManager.PERMISSION_GRANTED
 
+    // This install-scoped preference cannot grant permission or affect VPN consent.
+    // The app's backup and transfer exclusions keep it local to the installation.
+    private fun promptPreferences() =
+        activity.applicationContext.getSharedPreferences("netpilot_notification_permission", Context.MODE_PRIVATE)
+
+    override fun notificationPromptAnswered(): Boolean = try {
+        promptPreferences().getBoolean(PROMPT_ANSWERED, false)
+    } catch (_: RuntimeException) {
+        true // An unavailable preference store must not block Connect.
+    }
+
+    override fun markNotificationPromptAnswered() {
+        try {
+            promptPreferences().edit().putBoolean(PROMPT_ANSWERED, true).apply()
+        } catch (_: RuntimeException) {
+            // The system result remains valid even if local preferences are unavailable.
+        }
+    }
+
     override fun requestNotificationPermission(requestCode: Int): Boolean = mainThread.run {
         if (activity.isFinishing || activity.isDestroyed) return@run false
         activity.requestPermissions(
@@ -166,6 +185,7 @@ internal class AndroidFrameworkActivityRequestPort(
 }
 
 private const val POST_NOTIFICATIONS_PERMISSION = "android.permission.POST_NOTIFICATIONS"
+private const val PROMPT_ANSWERED = "prompt_answered"
 
 /** Android can end the prompt with empty arrays when the permission interaction is interrupted. */
 internal fun notificationPermissionDecision(

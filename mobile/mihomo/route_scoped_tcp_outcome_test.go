@@ -501,6 +501,23 @@ func scopedTCPExchangeInitialReadForTerminalContention(t *testing.T, initialRead
 
 func TestScopedEnhancementActualTerminalHasReservedCustodyWhenRealEventQueueFull(t *testing.T) {
 	drainScopedTCPQueueForTest()
+	// The matched UDP drain leaves setup failures from a preceding fixture
+	// in this shared budget. A retired owner can retain them for 500 ms.
+	// Let the ordinary consumer expire them before opening any TCP sockets.
+	deadline := time.Now().Add(time.Second)
+	for {
+		DrainScopedEnhancementUDPObservations(MaxScopedEnhancementTCPOutcomeDrain)
+		scopedTCPOutcomeQueue.mu.Lock()
+		udp := len(scopedTCPOutcomeQueue.udpRows) + len(scopedTCPOutcomeQueue.udpPending)
+		scopedTCPOutcomeQueue.mu.Unlock()
+		if udp == 0 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("prior UDP fixture still occupies %d shared queue slots", udp)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
 	f, socks, planning := scopedSocketFixture(t)
 	_ = scopedEnhancementIssue(t, f, scopedSocketReview(t, f, false, true), 49002)
 	core := scopedCollectionCore(t, f, planning)
@@ -518,8 +535,11 @@ func TestScopedEnhancementActualTerminalHasReservedCustodyWhenRealEventQueueFull
 			t.Fatal("real capacity setup", i, err)
 		}
 	}
-	if len(scopedTCPOutcomeQueue.rows) != MaxScopedEnhancementTCPOutcomeQueue {
-		t.Fatal("actual ordinary queue not saturated")
+	scopedTCPOutcomeQueue.mu.Lock()
+	ordinary, total := len(scopedTCPOutcomeQueue.rows), scopedEnhancementOutcomeQueueLengthLocked()
+	scopedTCPOutcomeQueue.mu.Unlock()
+	if ordinary != MaxScopedEnhancementTCPOutcomeQueue || total != MaxScopedEnhancementTCPOutcomeQueue {
+		t.Fatalf("actual ordinary queue not saturated: tcp=%d total=%d", ordinary, total)
 	}
 	_, learner := scopedMigrationRefresh(t, f, planning, old)
 	body, _, err := scopedTCPExchange(t, "scope.example")

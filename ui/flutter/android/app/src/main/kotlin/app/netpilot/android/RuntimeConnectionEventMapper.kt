@@ -51,6 +51,8 @@ internal data class RuntimeConnectionSnapshot(
     val routeChangeReason: String = "",
     val routeGrantSHA256: String = "",
     val stallFallbackRecorded: Boolean = false,
+    // Only for suppressing stale Android hints. Never sent to Core or used for learning.
+    val stallPresentation: RuntimeRoutePresentation? = null,
     val appOwner: AndroidLiveConnectionOwner? = null,
     // Android inspection only. Never included in Core observation payloads.
     val ownerQuery: AndroidConnectionOwnerQuery? = null,
@@ -70,11 +72,37 @@ internal object RuntimeConnectionEventMapper {
 
     fun isSuspect(snapshot: RuntimeConnectionSnapshot, nowMs: Long = snapshot.closedAt): Boolean {
         val end = if (snapshot.closed) snapshot.closedAt else nowMs
-        val minimumMs = if (snapshot.closed) 2_000L else 6_000L
-        return snapshot.createdAt > 0 && end >= snapshot.createdAt && end - snapshot.createdAt >= minimumMs &&
-            snapshot.host.isNotBlank() && snapshot.network.equals("tcp", ignoreCase = true) &&
-            snapshot.upload > 0 && snapshot.download == 0L &&
-            !rejected(snapshot.outbound) && !rejected(snapshot.outboundType) && snapshot.chain.none(::rejected)
+        if (snapshot.createdAt <= 0 || end < snapshot.createdAt || end > nowMs ||
+            snapshot.host.isBlank() || !snapshot.network.equals("tcp", ignoreCase = true) ||
+            snapshot.upload <= 0 || snapshot.download != 0L ||
+            rejected(snapshot.outbound) || rejected(snapshot.outboundType) || snapshot.chain.any(::rejected)
+        ) return false
+        // The native callback checks the exact attempt, scope and alternative path.
+        // It can be present even when an optional transfer window was dropped.
+        if (snapshot.stallFallbackRecorded) return snapshot.closed && end - snapshot.createdAt >= 5_000L
+        if (snapshot.transferWindowIssue.isNotEmpty() || end - snapshot.createdAt < 6_000L) return false
+
+        // A TCP stream can carry one-way reports. Record only a weak observation
+        // after six measured seconds *after* the last write. Do not count idle
+        // time before the first write, time spent uploading, or delivery lag.
+        // The native sampler keeps a sliding tail; only a contiguous suffix counts.
+        val windows = snapshot.transferWindows
+        val last = windows.lastOrNull() ?: return false
+        if (last.terminal != snapshot.closed || last.observedUnixNS / 1_000_000L > end) return false
+        var remainingNS = 6_000_000_000L
+        var cursor = last.observedUnixNS
+        for (i in windows.indices.reversed()) {
+            val w = windows[i]
+            if (w.uploadStartBytes != snapshot.upload || w.uploadEndBytes != snapshot.upload ||
+                w.downloadStartBytes != 0L || w.downloadEndBytes != 0L ||
+                w.startedUnixNS / 1_000_000L < snapshot.createdAt || w.observedUnixNS != cursor ||
+                w.elapsedNS <= 0L || w.startedUnixNS >= cursor
+            ) return false
+            remainingNS -= minOf(w.elapsedNS, cursor - w.startedUnixNS)
+            if (remainingNS <= 0L) return true
+            cursor = w.startedUnixNS
+        }
+        return false
     }
 
     private fun rejected(adapter: String) = adapter.equals("REJECT", true) || adapter.equals("REJECT-DROP", true)
@@ -128,8 +156,7 @@ internal object RuntimeConnectionEventMapper {
             .setReason(when {
                 !suspect -> ""
                 snapshot.closed && snapshot.stallFallbackRecorded -> STALL_FALLBACK_RECORDED
-                snapshot.closed -> CLOSED_WITHOUT_DOWNSTREAM_TRAFFIC
-                else -> "active_without_downstream_traffic"
+                else -> SUSTAINED_WITHOUT_DOWNSTREAM_TRAFFIC
             })
             .setRouteSource(routeSource)
             .apply {
@@ -205,7 +232,9 @@ internal object RuntimeConnectionEventMapper {
             failedTags.forEach { tag ->
                 add(RouteMetricSampleSpec(tag, success = false, PRECONNECT_CANDIDATE_FAILED))
             }
-            winnerTags.forEach { tag ->
+            // An actual pre-connect failure on a different candidate does not
+            // turn an unconfirmed one-way winner into a second failure.
+            if (success || confirmedSuspect) winnerTags.forEach { tag ->
                 add(
                     RouteMetricSampleSpec(
                         tag,
@@ -269,6 +298,7 @@ internal fun stableEvidenceID(prefix: String, vararg parts: String): String {
 }
 
 internal const val CLOSED_WITHOUT_DOWNSTREAM_TRAFFIC = "closed without downstream traffic"
+internal const val SUSTAINED_WITHOUT_DOWNSTREAM_TRAFFIC = "sustained_without_downstream_traffic"
 internal const val PRECONNECT_CANDIDATE_FAILED = "pre-connect candidate failed before winner"
 
 internal const val STALL_FALLBACK_RECORDED = "zero_download_stall_fallback_recorded"

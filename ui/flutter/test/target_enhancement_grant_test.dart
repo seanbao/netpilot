@@ -19,6 +19,7 @@ import 'package:netpilot/bridge/target_evidence_models.dart';
 import 'package:netpilot/bridge/target_operation_intent_models.dart';
 import 'package:netpilot/design/experience_components.dart';
 import 'package:netpilot/rules/enhancement_grants_page.dart';
+import 'package:netpilot/rules/routing_layout.dart';
 import 'support/control_v1_test_support.dart';
 import 'support/enhancement_cache_fixtures.dart';
 import 'support/tunnel_status_fixtures.dart';
@@ -1342,7 +1343,7 @@ void main() {
     expect(find.textContaining('Saved state: Authorized'), findsOneWidget);
     final savedCard = find.ancestor(
         of: find.textContaining('Saved state: Authorized'),
-        matching: find.byType(ExperienceSection));
+        matching: find.byType(RoutingPanel));
     expect(savedCard, findsOneWidget);
     expect(
         find.descendant(

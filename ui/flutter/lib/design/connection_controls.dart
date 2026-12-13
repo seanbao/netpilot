@@ -6,6 +6,7 @@ import '../bridge/models.dart';
 import '../diagnostics/connection_readiness.dart';
 import '../widgets/tunnel_presentation.dart';
 import 'experience_components.dart';
+import 'relief_background.dart';
 
 const connectionControlsSemanticsIdentifier = 'netpilot.connection.controls';
 const connectionStatusRecheckSemanticsIdentifier =
@@ -125,6 +126,42 @@ ButtonStyle connectionDockActionStyle(BuildContext context,
     tapTargetSize: MaterialTapTargetSize.padded,
     visualDensity: VisualDensity.standard,
     textStyle: WidgetStatePropertyAll(Theme.of(context).textTheme.labelLarge),
+  );
+}
+
+ButtonStyle _headerActionStyle(BuildContext context,
+    {required bool secondary, required bool compact}) {
+  final colors = Theme.of(context).colorScheme;
+  final narrow = compact ||
+      MediaQuery.sizeOf(context).width < 340 ||
+      NetPilotLayout.compactControlsOf(MediaQuery.sizeOf(context));
+  final height = narrow ? 36.0 : 42.0;
+  final base = secondary
+      ? OutlinedButton.styleFrom(
+          backgroundColor:
+              compact ? colors.primaryContainer : colors.surfaceContainerLowest,
+          foregroundColor:
+              compact ? NetPilotTheme.navigation : colors.onSurface,
+          side: BorderSide.none,
+        )
+      : FilledButton.styleFrom(
+          backgroundColor: colors.primary, foregroundColor: colors.onPrimary);
+  return base.copyWith(
+    shape: const WidgetStatePropertyAll(StadiumBorder()),
+    minimumSize: WidgetStatePropertyAll(Size(48, height)),
+    maximumSize: WidgetStatePropertyAll(Size(double.infinity, height)),
+    padding: WidgetStatePropertyAll(
+        EdgeInsets.symmetric(horizontal: narrow ? 13 : 18, vertical: 5)),
+    tapTargetSize: MaterialTapTargetSize.padded,
+    visualDensity: VisualDensity.standard,
+    elevation: WidgetStatePropertyAll(compact ? 0 : 3),
+    shadowColor: const WidgetStatePropertyAll(Color(0x3821508a)),
+    textStyle:
+        WidgetStatePropertyAll(Theme.of(context).textTheme.labelLarge?.copyWith(
+              fontSize: narrow ? 13 : 14,
+              height: 1,
+              fontWeight: FontWeight.w700,
+            )),
   );
 }
 
@@ -317,13 +354,31 @@ class ConnectionControlBar extends StatelessWidget {
             ? tunnelStopSemanticsIdentifier
             : tunnelStartSemanticsIdentifier;
     Widget actionButton(String label, ButtonStyle style) {
+      final text = Text(
+        label,
+        textAlign: TextAlign.center,
+        maxLines: actionOnly ? 1 : null,
+        overflow: actionOnly ? TextOverflow.ellipsis : null,
+      );
+      final showPower = actionOnly &&
+          (label == t.disconnect || label == t.connect) &&
+          MediaQuery.textScalerOf(context).scale(1) <= 1.1 &&
+          (t.isZh || MediaQuery.sizeOf(context).width >= 360);
       final child = ExcludeSemantics(
-        child: Text(
-          label,
-          textAlign: TextAlign.center,
-          maxLines: actionOnly ? 1 : null,
-          overflow: actionOnly ? TextOverflow.ellipsis : null,
-        ),
+        child: showPower
+            ? Row(mainAxisSize: MainAxisSize.min, children: [
+                Icon(Icons.power_settings_new_rounded,
+                    size: NetPilotLayout.compactControlsOf(
+                            MediaQuery.sizeOf(context))
+                        ? 18
+                        : 21,
+                    color: outlined && onPressed != null
+                        ? NetPilotTheme.brand
+                        : null),
+                const SizedBox(width: 7),
+                Flexible(child: text),
+              ])
+            : text,
       );
       return Tooltip(
         message: fullActionLabel,
@@ -367,26 +422,16 @@ class ConnectionControlBar extends StatelessWidget {
                           .clamp(80, 176)
                           .toDouble(),
                     ),
-                    child: Center(
-                      widthFactor: 1,
-                      child: actionButton(
-                        fullActionLabel,
-                        connectionDockActionStyle(context, secondary: outlined)
-                            .copyWith(
-                          minimumSize:
-                              const WidgetStatePropertyAll(Size(48, 34)),
-                          maximumSize: const WidgetStatePropertyAll(
-                              Size(double.infinity, 34)),
-                          padding: const WidgetStatePropertyAll(
-                              EdgeInsets.symmetric(
-                                  horizontal: 13, vertical: 6)),
-                          textStyle: WidgetStatePropertyAll(Theme.of(context)
-                              .textTheme
-                              .labelMedium
-                              ?.copyWith(
-                                  fontSize: 12,
-                                  height: 1,
-                                  fontWeight: FontWeight.w700)),
+                    child: LayoutBuilder(
+                      builder: (context, box) => Center(
+                        widthFactor: 1,
+                        child: actionButton(
+                          fullActionLabel,
+                          _headerActionStyle(context,
+                              secondary: outlined,
+                              compact: compact ||
+                                  box.maxHeight <
+                                      NetPilotLayout.sessionHeaderHeight),
                         ),
                       ),
                     ),
@@ -640,16 +685,17 @@ class ConnectionPageBody extends StatelessWidget {
   Widget build(BuildContext context) {
     final builder = controlsBuilder;
     if (builder == null) return child;
-    return LayoutBuilder(
-        builder: (context, constraints) => Column(children: [
-              ConstrainedBox(
-                  constraints: const BoxConstraints(
-                      maxWidth: NetPilotLayout.maximumContentWidth),
-                  child: builder(context,
-                      localOperationInProgress: localOperationInProgress,
-                      compact: compact || constraints.maxHeight < 500)),
-              Expanded(child: child),
-            ]));
+    return AtlasWorkspaceBackdrop(
+        child: LayoutBuilder(
+            builder: (context, constraints) => Column(children: [
+                  ConstrainedBox(
+                      constraints: const BoxConstraints(
+                          maxWidth: NetPilotLayout.maximumContentWidth),
+                      child: builder(context,
+                          localOperationInProgress: localOperationInProgress,
+                          compact: compact || constraints.maxHeight < 500)),
+                  Expanded(child: child),
+                ])));
   }
 }
 

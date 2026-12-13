@@ -61,7 +61,13 @@ func shortRequestProxyPort(t *testing.T, origin, name, source string, delay time
 }
 
 func TestScopedShortRequestsLearnDistinctRoutesForTwoSites(t *testing.T) {
-	inScopedDirectNamespace(t, runScopedShortRequestsForTwoSites)
+	inScopedDirectNamespace(t, func(t *testing.T) { runScopedShortRequestsForTwoSites(t, true) })
+}
+
+// A rule may allow a direct alternative but forbid switching proxy members.
+// Keep the third socket available so a permission leak is visible at the origin.
+func TestScopedShortRequestsMatchDirectPermissionOnly(t *testing.T) {
+	inScopedDirectNamespace(t, func(t *testing.T) { runScopedShortRequestsForTwoSites(t, false) })
 }
 
 func TestScopedShortHTTPSRaceWinnerStillExploresThirdRoute(t *testing.T) {
@@ -176,9 +182,15 @@ func runScopedShortHTTPSRace(t *testing.T) {
 	t.Logf("18 verified HTTPS exchanges, %d joined DIRECT race closes, %d naturally explored HK requests", directRaceCloses, hkSamples)
 }
 
-func runScopedShortRequestsForTwoSites(t *testing.T) {
+func runScopedShortRequestsForTwoSites(t *testing.T, within bool) {
 	drainScopedTCPQueueForTest()
-	const directSite, hkSite = "direct-fast.example", "hk-fast.example"
+	directSite, proxySite := "one.example", "two.example"
+	fastProxy := "US"
+	if within {
+		// Reverse the fast paths for the same names and destination IP.
+		directSite, proxySite = proxySite, directSite
+		fastProxy = "HK"
+	}
 	public := netip.MustParseAddr("8.8.8.8") // Present only on the isolated loopback.
 	origin, err := net.Listen("tcp4", net.JoinHostPort(public.String(), "0"))
 	if err != nil {
@@ -188,7 +200,7 @@ func runScopedShortRequestsForTwoSites(t *testing.T) {
 	routeByPeer := map[string]string{public.String(): "DIRECT", "127.0.0.2": "HK", "127.0.0.3": "US"}
 	server := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		peer, err := netip.ParseAddrPort(r.RemoteAddr)
-		if err != nil || (r.Host != directSite && r.Host != hkSite) || r.URL.Path != "/fixture" {
+		if err != nil || (r.Host != directSite && r.Host != proxySite) || r.URL.Path != "/fixture" {
 			http.Error(w, "unexpected request", http.StatusBadRequest)
 			return
 		}
@@ -198,7 +210,7 @@ func runScopedShortRequestsForTwoSites(t *testing.T) {
 			return
 		}
 		delay := 200 * time.Millisecond
-		if r.Host == directSite && path == "DIRECT" || r.Host == hkSite && path == "HK" {
+		if r.Host == directSite && path == "DIRECT" || r.Host == proxySite && path == fastProxy {
 			delay = 5 * time.Millisecond
 		}
 		time.Sleep(delay)
@@ -224,18 +236,19 @@ rules:
 	originalHosts := resolver.DefaultHosts
 	resolver.DefaultHosts = resolver.NewHosts(trie.New[resolver.HostValue]())
 	t.Cleanup(func() { resolver.DefaultHosts = originalHosts })
-	for _, host := range []string{directSite, hkSite} {
+	for _, host := range []string{directSite, proxySite} {
 		if err := resolver.DefaultHosts.Insert(host, resolver.HostValue{IPs: []netip.Addr{public}}); err != nil {
 			t.Fatal(err)
 		}
 	}
-	issueProxyRuleGrant(t, f, 0, true, false)
+	issueProxyRulePermissions(t, f, 0, within, true, false)
 	collection, learner := scopedMigrationRefresh(t, f, planning, nil)
 	if collection.Len() != 1 {
 		t.Fatal("expected one passive rule grant for both targets")
 	}
 
 	port := uint16(origin.Addr().(*net.TCPAddr).Port)
+	visits := map[string]int{}
 	request := func(host string) string {
 		t.Helper()
 		before := served.Load()
@@ -260,6 +273,22 @@ rules:
 				t.Fatal("expected one independent first-response receipt per request")
 			}
 			leaf = facts.AdapterChain[0]
+			visits[host]++
+			if !within {
+				switch visits[host] {
+				case 1:
+					if leaf != "US" {
+						t.Fatalf("cold request bypassed the original member: %s", leaf)
+					}
+				case 2:
+					if leaf != "DIRECT" || facts.Selection == nil || facts.Selection.RankBasis != "short_connection_exploration" || facts.Selection.ActualAttemptLane != "rank_selected" || m.RoutePlanHedged {
+						t.Fatalf("second request did not measure the sole alternative: leaf=%s candidates=%d selection=%+v", leaf, len(facts.Query.Candidates), facts.Selection)
+					}
+				}
+			}
+		}
+		if !within && leaf == "HK" {
+			t.Fatal("unapproved proxy member received business traffic")
 		}
 		if !slices.Contains([]string{"DIRECT", "HK", "US"}, leaf) || string(body) != host+" via "+leaf {
 			t.Fatalf("native terminal chain and origin TCP source disagree for %s: leaf=%q body=%q", host, leaf, body)
@@ -268,14 +297,14 @@ rules:
 		return leaf
 	}
 
-	bySite := map[string]map[string]int{directSite: {}, hkSite: {}}
+	bySite := map[string]map[string]int{directSite: {}, proxySite: {}}
 	// Ordinary business may run between candidate samples. Bound the number
 	// of distinct client requests, never replay a request or inject a sample.
 	for range 25 {
 		complete := true
-		for _, site := range []string{directSite, hkSite} {
+		for _, site := range []string{directSite, proxySite} {
 			count := bySite[site]
-			if count["DIRECT"] < 3 || count["HK"] < 3 || count["US"] < 3 {
+			if count["DIRECT"] < 3 || (within && count["HK"] < 3) || count["US"] < 3 {
 				count[request(site)]++
 				complete = false
 			}
@@ -285,15 +314,15 @@ rules:
 		}
 	}
 	for _, count := range bySite {
-		if count["DIRECT"] < 3 || count["HK"] < 3 || count["US"] < 3 {
+		if count["DIRECT"] < 3 || (within && count["HK"] < 3) || count["US"] < 3 {
 			t.Fatalf("sites did not naturally sample every authorized route: %v", bySite)
 		}
 	}
 	for range 3 {
-		direct, hk := request(directSite), request(hkSite)
-		if direct != "DIRECT" || hk != "HK" || f.outer.Now() != "US" {
-			t.Fatalf("warm routes direct-site=%s hk-site=%s manual=%s", direct, hk, f.outer.Now())
+		direct, proxy := request(directSite), request(proxySite)
+		if direct != "DIRECT" || proxy != fastProxy || f.outer.Now() != "US" {
+			t.Fatalf("warm routes direct-site=%s proxy-site=%s manual=%s", direct, proxy, f.outer.Now())
 		}
 	}
-	t.Logf("natural samples %v; subsequent direct-site=DIRECT and hk-site=HK for 3 requests each; total source requests=%d", bySite, served.Load())
+	t.Logf("natural samples %v; subsequent direct-site=DIRECT and proxy-site=%s for 3 requests each; total source requests=%d", bySite, fastProxy, served.Load())
 }

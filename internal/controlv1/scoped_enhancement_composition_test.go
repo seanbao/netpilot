@@ -177,6 +177,24 @@ func TestScopedCompositionHookCannotBeSelectedBySnapshotWithoutNativePort(t *tes
 }
 
 func TestScopedCompositionDurableEvidenceVersionAdvanceRequiresFreshCallerCASBeforeNativeRead(t *testing.T) {
+	testScopedCompositionVersionAdvance(t, false, nil)
+}
+
+func TestScopedCompositionVersionAdvanceBetweenBuildAndRefreshRequiresNewCAS(t *testing.T) {
+	testScopedCompositionVersionAdvance(t, true, nil)
+}
+
+func TestScopedCompositionConcurrentCommitDoesNotMaskRefreshFailures(t *testing.T) {
+	t.Run("authority", func(t *testing.T) {
+		testScopedCompositionVersionAdvance(t, true, appservice.ErrRuntimeEnhancementExecution)
+	})
+	t.Run("learning", func(t *testing.T) {
+		testScopedCompositionVersionAdvance(t, true, appservice.ErrRuntimeEnhancementTargetLearning)
+	})
+}
+
+func testScopedCompositionVersionAdvance(t *testing.T, duringRefresh bool, refreshFailure error) {
+	t.Helper()
 	f := newEnhancementControlFixture(t, false)
 	config, err := f.svc.RuntimeConfig(context.Background(), model.ListRuntimeConfigRequest{ProfileID: f.profile})
 	if err != nil {
@@ -188,7 +206,7 @@ func TestScopedCompositionDurableEvidenceVersionAdvanceRequiresFreshCallerCASBef
 			NetworkContext: &contractv1.RuntimeNetworkContextSnapshot{AndroidNetworkGeneration: 7, Revision: 3, Transport: contractv1.RuntimeNetworkTransport_RUNTIME_NETWORK_TRANSPORT_WIFI, Ipv4Available: true, DnsEpoch: 3, RouteEpoch: 3}}}
 	originalVersion := proto.Clone(q.Context.ExpectedStateVersion)
 	flushed, installed := false, 0
-	f.e.BeforeScopedEnhancementCatalogAdmission = func(ctx context.Context, svc *appservice.Service) error {
+	advance := func(ctx context.Context, svc *appservice.Service) error {
 		if flushed {
 			return nil
 		}
@@ -206,15 +224,47 @@ func TestScopedCompositionDurableEvidenceVersionAdvanceRequiresFreshCallerCASBef
 		flushed = true
 		return nil
 	}
-	f.e.RefreshScopedEnhancements = func(context.Context, *appservice.Service, appservice.RuntimeEnhancementExecutionCollectionRequest, appservice.RuntimeRoutePlanSnapshotResult) error {
+	if !duringRefresh {
+		f.e.BeforeScopedEnhancementCatalogAdmission = advance
+	}
+	f.e.RefreshScopedEnhancements = func(ctx context.Context, svc *appservice.Service, req appservice.RuntimeEnhancementExecutionCollectionRequest, _ appservice.RuntimeRoutePlanSnapshotResult) error {
+		if duringRefresh {
+			// Interleave a real commit after the planner returned its own version
+			// and before the controller acquires the collection preparation lock.
+			if err := advance(ctx, svc); err != nil {
+				return err
+			}
+			if refreshFailure != nil {
+				return refreshFailure
+			}
+			collection, err := svc.PrepareRuntimeEnhancementExecutionCollection(ctx, req)
+			if err != nil {
+				return err
+			}
+			if collection == nil || collection.Binding().SourceStateVersion != req.ExpectedStateVersion {
+				t.Fatal("Core silently updated a stale collection request")
+			}
+		}
 		installed++
 		return nil
 	}
 	beforeReads := f.reader.catalogReads
 	envelope := coreReadEnvelopeForTest(time.Now(), "durable-preflush-build", &contractv1.ExecuteRequest{Operation: &contractv1.ExecuteRequest_BuildRoutePlanSnapshot{BuildRoutePlanSnapshot: q}})
 	r := executeEnvelopeForTest(t, f.e, envelope)
-	if r.GetError().GetCode() != contractv1.ErrorCode_ERROR_CODE_CONFLICT || r.GetExecute() != nil || f.reader.catalogReads != beforeReads || installed != 0 || !proto.Equal(q.Context.ExpectedStateVersion, originalVersion) {
-		t.Fatal("preflush silently upgraded CAS, replaced capture or published stale scope", r)
+	failure := r.GetError()
+	fields := failure.GetFieldViolations()
+	if refreshFailure != nil {
+		if !flushed || installed != 0 || r.GetExecute() != nil || failure.GetCode() != contractv1.ErrorCode_ERROR_CODE_INTERNAL ||
+			failure.GetRetryable() || len(fields) != 0 {
+			t.Fatal("an unrelated commit masked a genuine scoped failure", r)
+		}
+		return
+	}
+	if failure.GetCode() != contractv1.ErrorCode_ERROR_CODE_CONFLICT || failure.GetOrigin() != contractv1.ErrorOrigin_ERROR_ORIGIN_CORE ||
+		failure.GetRetryable() || len(fields) != 1 || fields[0].GetField() != "build_route_plan_snapshot.context.expected_state_version" ||
+		r.GetExecute() != nil || !flushed || (!duringRefresh && f.reader.catalogReads != beforeReads) ||
+		installed != 0 || !proto.Equal(q.Context.ExpectedStateVersion, originalVersion) {
+		t.Fatal("OP133 did not require a fresh caller CAS after a scoped commit", r)
 	}
 	fresh, err := f.svc.RuntimeConfig(context.Background(), model.ListRuntimeConfigRequest{ProfileID: f.profile})
 	if err != nil || fresh.StateVersion.Generation <= config.StateVersion.Generation || fresh.ConfigurationRevision != config.ConfigurationRevision {

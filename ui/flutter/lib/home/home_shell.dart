@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 
 import '../app/netpilot_theme.dart';
 import '../design/netpilot_mark.dart';
+import '../design/relief_background.dart';
+import '../design/atlas_viewport.dart';
 import '../app_operation_state.dart';
 import '../app_route.dart';
 import '../app_strings.dart';
@@ -44,9 +46,10 @@ class HomeShell extends StatelessWidget {
     this.onPointerCancel,
     this.appDiagnostics,
     this.pendingTargetOperation,
+    this.hasProfile = false,
+    this.liveAtlas = false,
     this.connectionIdentity,
     this.connectionAction,
-    this.onShowConnectionEvidence,
     this.onBack,
   });
 
@@ -68,9 +71,10 @@ class HomeShell extends StatelessWidget {
   final VoidCallback? onPointerCancel;
   final HostApplicationDiagnosticsView? appDiagnostics;
   final Widget? pendingTargetOperation;
-  final Widget Function(Widget previewBadge)? connectionIdentity;
+  final bool hasProfile;
+  final bool liveAtlas;
+  final Widget? connectionIdentity;
   final Widget? connectionAction;
-  final VoidCallback? onShowConnectionEvidence;
   final VoidCallback? onBack;
 
   @override
@@ -83,21 +87,55 @@ class HomeShell extends StatelessWidget {
         (stopAwaitingConfirmation
             ? t.connectionStopAwaitingConfirmationBody
             : null);
-    final textScaler = MediaQuery.textScalerOf(context);
-    final textScale = textScaler.scale(1);
-    final largeText = textScale > 1.3;
-    final width = MediaQuery.sizeOf(context).width;
-    final narrowScaled = width < 400 && textScale > 1;
-    final wrapTitle = route.isSecondary && narrowScaled;
-    final compactReleaseBadge = largeText || width < 340 || narrowScaled;
-    final compactBusy =
-        operation.busy && MediaQuery.sizeOf(context).height < 440;
-    final wide = homeNavigationRailWidth(context) > 0;
+    final media = MediaQuery.of(context);
+    final largeText = media.textScaler.scale(1) > 1.3;
+    final width = media.size.width - media.padding.horizontal;
+    final wide = width >= NetPilotLayout.navigationRailMinWidth;
+    final short = media.size.height - media.viewInsets.bottom < 440;
     final paired = FoldableWorkspace.hasCompanionOf(context);
     final identity = route.isSecondary ? null : connectionIdentity;
-    // A standalone brand header shares its last two pixels with the page
-    // gutter. Both shell styles reserve the same toolbar on every route.
-    final brandGutter = connectionIdentity == null ? 2.0 : 0.0;
+    final compact = NetPilotLayout.compactControlsOf(media.size);
+    final landscape = media.size.height <= width && wide;
+    final inlineSession =
+        route == HomeRoute.home && hasProfile && landscape && !largeText;
+    final toolbarHeight = compact
+        ? 48.0
+        : wide && !short
+            ? (landscape ? 52.0 : 58.0)
+            : liveAtlas && !short
+                ? (width < 380 ? 48.0 : 54.0)
+                : 52.0;
+    final expandedStatus = route == HomeRoute.home &&
+        hasProfile &&
+        !short &&
+        !largeText &&
+        !inlineSession &&
+        !(liveAtlas &&
+            media.size.height - media.padding.vertical <
+                (compact && !wide ? 504 : 590));
+    final statusHeight = identity == null
+        ? 0.0
+        : expandedStatus
+            ? NetPilotLayout.sessionHeaderHeight
+            : 58.0;
+    final inset = wide
+        ? 28.0
+        : width < 380
+            ? 16.0
+            : 20.0;
+    final navigationWidth =
+        (width - 336).clamp(240.0, t.isZh ? (compact ? 274.0 : 310.0) : 342.0);
+    final brandWidth =
+        wide ? (width - navigationWidth) / 2 - inset : width - 2 * inset - 88;
+    final compactReleaseBadge =
+        largeText || brandWidth < 47 + media.textScaler.scale(126);
+    const sky = Color(0xffeef7ff);
+    // AppBar infers system icon brightness from its base color, not the gradient.
+    final background = liveAtlas
+        ? sky
+        : route == HomeRoute.home
+            ? NetPilotTheme.graphDeep
+            : colors.surface;
     final title = paired
         ? switch (route.primaryDestination) {
             HomeRoute.home => t.connectionWorkspace,
@@ -113,10 +151,22 @@ class HomeShell extends StatelessWidget {
         child: compactReleaseBadge
             ? const Icon(Icons.science_outlined,
                 size: 15, color: NetPilotTheme.graphMuted)
-            : Text(t.previewLabel,
-                style: theme.textTheme.labelSmall?.copyWith(
-                    color: NetPilotTheme.graphMuted,
-                    fontWeight: FontWeight.w600)),
+            : DecoratedBox(
+                decoration: BoxDecoration(
+                  border:
+                      Border.all(color: colors.outline.withValues(alpha: .3)),
+                  borderRadius: BorderRadius.circular(6),
+                ),
+                child: Padding(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 5, vertical: 2),
+                  child: Text(t.previewLabel,
+                      style: theme.textTheme.labelSmall?.copyWith(
+                          color: NetPilotTheme.graphMuted,
+                          fontSize: 10,
+                          fontWeight: FontWeight.w600)),
+                ),
+              ),
       ),
     );
     void openSettings() => showNetPilotSettingsSheet(context,
@@ -150,291 +200,311 @@ class HomeShell extends StatelessWidget {
           ),
           child: child,
         );
-    AppBar toolbar(double leadingWidth) => AppBar(
-          key: const ValueKey('home-connection-ribbon'),
-          toolbarHeight: 52,
-          automaticallyImplyLeading: false,
-          leadingWidth: leadingWidth,
-          titleSpacing: identity == null ? null : 10,
-          backgroundColor: colors.surfaceContainerLowest,
-          shape: brandGutter == 0
-              ? Border(bottom: BorderSide(color: colors.outlineVariant))
-              : const Border(),
-          bottom: brandGutter == 0
-              ? null
-              : PreferredSize(
-                  preferredSize: Size.fromHeight(brandGutter),
-                  child: Container(
-                      height: brandGutter,
-                      decoration: BoxDecoration(
-                        color: theme.scaffoldBackgroundColor,
-                        boxShadow: [
-                          BoxShadow(
-                              color: colors.outlineVariant,
-                              offset: const Offset(0, -1)),
-                        ],
-                      )),
+    final brand = switchToolbar(route.isSecondary
+        ? Row(
+            key: ValueKey(route),
+            children: [
+              if (hasBack)
+                Semantics(
+                  identifier: homeBackSemanticsIdentifier,
+                  child: BackButton(onPressed: onBack),
                 ),
-          flexibleSpace: Padding(
-              padding: EdgeInsets.only(bottom: brandGutter),
-              child: Align(
-                  alignment: Alignment.bottomCenter,
-                  child: ExperienceProgressSlot(
-                      busy: operation.busy && !compactBusy,
-                      label: t.operationInProgress))),
-          leading: ClipRect(
-              child: switchToolbar(hasBack
-                  ? Semantics(
-                      identifier: homeBackSemanticsIdentifier,
-                      child: BackButton(onPressed: onBack),
-                    )
-                  : const SizedBox.shrink())),
-          title: switchToolbar(route.isSecondary
-              ? Text(
-                  switch (route) {
-                    HomeRoute.advancedPolicy => t.routingWorkspaceTitle,
-                    HomeRoute.advancedRules => t.rulesWorkspaceTitle,
-                    _ => t.diagnostics,
-                  },
-                  key: ValueKey(route),
-                  maxLines: wrapTitle ? 2 : 1,
-                  overflow: TextOverflow.ellipsis)
-              : Row(
-                  key: ValueKey(title),
-                  mainAxisSize: MainAxisSize.min,
+              Flexible(
+                child: Text(
+                    switch (route) {
+                      HomeRoute.advancedPolicy => t.routingWorkspaceTitle,
+                      HomeRoute.advancedRules => t.rulesWorkspaceTitle,
+                      _ => t.diagnostics,
+                    },
+                    style: theme.appBarTheme.titleTextStyle
+                        ?.copyWith(height: 1.12),
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis),
+              ),
+            ],
+          )
+        : Row(
+            key: ValueKey(title),
+            children: [
+              if (!largeText && !paired && width >= 300) ...[
+                NetPilotMark(
+                    size: compact
+                        ? 24
+                        : compactReleaseBadge
+                            ? 26
+                            : 30),
+                const SizedBox(width: 9),
+              ],
+              Flexible(
+                child: Text(
+                  title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: theme.textTheme.titleLarge?.copyWith(
+                    fontSize: compact || compactReleaseBadge
+                        ? 18
+                        : landscape
+                            ? 20
+                            : 22,
+                    letterSpacing: -.8,
+                    fontWeight: FontWeight.w800,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              previewBadge,
+            ],
+          ));
+    final tools = Row(
+      mainAxisSize: MainAxisSize.min,
+      mainAxisAlignment: MainAxisAlignment.end,
+      children: [
+        Semantics(
+          identifier: homeHelpSemanticsIdentifier,
+          button: true,
+          child: IconButton(
+            tooltip: t.helpCenter,
+            onPressed: () => showNetPilotHelpCenter(context),
+            icon: Icon(Icons.help_outline_rounded, size: compact ? 20 : null),
+          ),
+        ),
+        Semantics(
+          identifier: homeSettingsSemanticsIdentifier,
+          button: true,
+          child: IconButton(
+            tooltip: t.settings,
+            onPressed: onOpenSettings ?? openSettings,
+            icon: Icon(Icons.settings_outlined, size: compact ? 20 : null),
+          ),
+        ),
+      ],
+    );
+    final header = identity == null
+        ? null
+        : Container(
+            key: const Key('home-session-header'),
+            width: double.infinity,
+            height: statusHeight,
+            padding: EdgeInsets.symmetric(
+                horizontal: inset, vertical: expandedStatus ? 0 : 5),
+            child: Material(
+              color: expandedStatus || inlineSession
+                  ? Colors.transparent
+                  : colors.surfaceContainerLowest,
+              borderRadius: BorderRadius.circular(NetPilotRadii.card),
+              child: Padding(
+                padding: expandedStatus || inlineSession
+                    ? EdgeInsets.zero
+                    : const EdgeInsetsDirectional.only(start: 12, end: 5),
+                child: Row(
                   children: [
-                    if (!largeText &&
-                        !narrowScaled &&
-                        !paired &&
-                        (!compactReleaseBadge || identity != null)) ...[
-                      const NetPilotMark(size: 26),
-                      const SizedBox(width: 9),
-                    ],
-                    Flexible(
-                      child: identity?.call(previewBadge) ??
-                          Text(title,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: theme.textTheme.titleLarge?.copyWith(
-                                fontSize: 18,
-                                letterSpacing: -0.5,
-                                fontWeight: FontWeight.w800,
-                              )),
-                    ),
-                    if (identity == null) ...[
-                      const SizedBox(width: 8),
-                      previewBadge,
+                    Expanded(child: identity),
+                    if (connectionAction case final action?) ...[
+                      const SizedBox(width: 6),
+                      action,
                     ],
                   ],
-                )),
-          actions: [
-            if (compactBusy && identity == null)
-              Semantics(
-                label: t.operationInProgress,
-                liveRegion: true,
-                child: Tooltip(
-                  message: t.operationInProgress,
-                  child: const Padding(
-                    padding: EdgeInsets.symmetric(horizontal: 8),
-                    child: Icon(Icons.hourglass_top_rounded, size: 20),
-                  ),
                 ),
               ),
-            if (onShowConnectionEvidence != null && width >= 600 && !largeText)
-              Semantics(
-                identifier: 'netpilot.home.status.explain',
-                child: Center(
-                  widthFactor: 1,
-                  child: Tooltip(
-                    message: t.openStatusDetails,
-                    child: TextButton(
-                      onPressed: onShowConnectionEvidence,
-                      style: TextButton.styleFrom(
-                        foregroundColor: NetPilotTheme.graphMuted,
-                        visualDensity: VisualDensity.standard,
-                        tapTargetSize: MaterialTapTargetSize.padded,
-                        minimumSize: const Size(48, 30),
-                        padding: const EdgeInsets.symmetric(
-                            horizontal: 8, vertical: 3),
-                        textStyle: theme.textTheme.labelSmall?.copyWith(
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                      child: Text(t.openStatusDetails),
-                    ),
-                  ),
-                ),
-              ),
-            Semantics(
-              identifier: homeHelpSemanticsIdentifier,
-              button: true,
-              child: IconButton(
-                tooltip: t.helpCenter,
-                onPressed: () => showNetPilotHelpCenter(context),
-                icon: const Icon(Icons.help_outline_rounded),
-              ),
             ),
-            Semantics(
-              identifier: homeSettingsSemanticsIdentifier,
-              button: true,
-              child: IconButton(
-                tooltip: t.settings,
-                onPressed: onOpenSettings ?? openSettings,
-                icon: const Icon(Icons.settings_outlined),
-              ),
-            ),
-            if (connectionAction case final action?)
-              Padding(
-                padding: const EdgeInsetsDirectional.only(end: 4),
-                child: action,
-              ),
-            const SizedBox(width: 4),
-          ],
-        );
-    final workspace = SafeArea(
+          );
+    final toolbarRow = Padding(
+      padding: EdgeInsets.symmetric(horizontal: inset - 13),
       child: Row(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          if (wide)
-            ExperienceNavigation(
-              route: route,
-              onSelected: onRouteSelected,
-              rail: true,
-              extended: false,
-            ),
           Expanded(
-              key: const ValueKey('home-workspace-body'),
-              child: LayoutBuilder(
-                  builder: (context, constraints) => Column(
-                        children: [
-                          if (pendingTargetOperation != null)
-                            pendingTargetOperation!,
-                          Expanded(
-                            child: ExperienceViewTransition(
-                              position: route.navigationOrder,
-                              child: page,
-                            ),
-                          ),
-                          // Keep the page's top connection controls anchored when a
-                          // notice appears or expires. Feedback stays visible above
-                          // navigation and scrollable when several notices need space.
-                          noticeDock(hasNotices
-                              ? ConstrainedBox(
-                                  constraints: BoxConstraints(
-                                      maxHeight: constraints.maxHeight *
-                                          (largeText ? 0.34 : 0.25)),
-                                  child: SingleChildScrollView(
-                                    key: const Key('home-status-notices'),
-                                    child: Column(
-                                        mainAxisSize: MainAxisSize.min,
-                                        children: [
-                                          if (tunnelStatusNotice != null)
-                                            Padding(
-                                              padding:
-                                                  const EdgeInsets.fromLTRB(
-                                                      16, 8, 16, 0),
-                                              child: Semantics(
-                                                identifier: readWarning != null
-                                                    ? 'netpilot.tunnel_status_read_warning'
-                                                    : 'netpilot.tunnel_stop_awaiting_confirmation',
-                                                container: true,
-                                                child: Column(
-                                                  crossAxisAlignment:
-                                                      CrossAxisAlignment
-                                                          .stretch,
-                                                  children: [
-                                                    StatusBanner(
-                                                        message:
-                                                            tunnelStatusNotice,
-                                                        isError: false),
-                                                    if (onRetryTunnelAuthority !=
-                                                        null)
-                                                      Align(
-                                                        alignment: Alignment
-                                                            .centerRight,
-                                                        child: TextButton.icon(
-                                                          key: const Key(
-                                                              'tunnel-read-warning-recheck'),
-                                                          onPressed:
-                                                              onRetryTunnelAuthority,
-                                                          icon: const Icon(
-                                                              Icons.refresh),
-                                                          label: Text(
-                                                              t.recheckStatus),
-                                                        ),
-                                                      ),
-                                                  ],
-                                                ),
-                                              ),
-                                            ),
-                                          if (operation.error case final error?)
-                                            HomeOperationFeedback(
-                                                message: error, isError: true),
-                                          if (tunnelAuthorityState !=
-                                              TunnelAuthoritySyncState.ready)
-                                            Padding(
-                                              padding:
-                                                  const EdgeInsets.fromLTRB(
-                                                      16, 8, 16, 0),
-                                              child: Column(
-                                                crossAxisAlignment:
-                                                    CrossAxisAlignment.stretch,
-                                                children: [
-                                                  StatusBanner(
-                                                    message: tunnelAuthorityState ==
-                                                            TunnelAuthoritySyncState
-                                                                .failed
-                                                        ? t.tunnelAuthorityUnavailable
-                                                        : t.tunnelAuthoritySyncing,
-                                                    isError: tunnelAuthorityState ==
-                                                        TunnelAuthoritySyncState
-                                                            .failed,
-                                                  ),
-                                                  if (tunnelAuthorityState ==
-                                                          TunnelAuthoritySyncState
-                                                              .failed &&
-                                                      onRetryTunnelAuthority !=
-                                                          null)
-                                                    Align(
-                                                      alignment:
-                                                          Alignment.centerRight,
-                                                      child: TextButton.icon(
-                                                        onPressed:
-                                                            onRetryTunnelAuthority,
-                                                        icon: const Icon(
-                                                            Icons.refresh),
-                                                        label: Text(t.retry),
-                                                      ),
-                                                    ),
-                                                ],
-                                              ),
-                                            ),
-                                          if (operation.notice
-                                              case final notice?)
-                                            HomeOperationFeedback(
-                                                message: notice),
-                                        ]),
-                                  ),
-                                )
-                              : const SizedBox.shrink()),
-                        ],
-                      ))),
+              child: Padding(
+            padding: EdgeInsetsDirectional.only(start: hasBack ? 0 : 13),
+            child: brand,
+          )),
+          if (wide)
+            SizedBox(
+              width: navigationWidth,
+              child: ExperienceNavigation(
+                route: route,
+                onSelected: onRouteSelected,
+                inToolbar: true,
+              ),
+            ),
+          if (wide) Expanded(child: tools) else tools,
         ],
       ),
     );
-    Widget shell = Scaffold(
-      appBar: PreferredSize(
-        preferredSize: const Size.fromHeight(52),
-        child: TweenAnimationBuilder<double>(
-          tween: Tween(end: hasBack ? kToolbarHeight : 0),
-          duration: duration,
-          curve: ExperienceMotion.curve,
-          builder: (_, leadingWidth, __) => toolbar(leadingWidth),
+    // Share the whitespace below the wordmark with the status hit area.
+    // The right-side tools and the stop action stay in separate rows, and
+    // both left-side actions retain their own full 48 dp touch targets.
+    final joinRows = liveAtlas &&
+        !wide &&
+        expandedStatus &&
+        header != null &&
+        media.textScaler.scale(1) <= 1.1;
+    final barHeight = joinRows
+        ? toolbarHeight + statusHeight - (width < 380 ? 15 : 12)
+        : toolbarHeight;
+    final toolbar = AppBar(
+      key: const ValueKey('home-connection-ribbon'),
+      toolbarHeight: barHeight,
+      automaticallyImplyLeading: false,
+      titleSpacing: 0,
+      centerTitle: false,
+      backgroundColor: background,
+      shape: const Border(),
+      title: joinRows
+          ? SizedBox(
+              height: barHeight,
+              child: Stack(children: [
+                Positioned(left: 0, right: 0, bottom: 0, child: header),
+                Positioned(
+                    left: 0,
+                    right: 0,
+                    top: 0,
+                    height: toolbarHeight,
+                    child: toolbarRow),
+              ]),
+            )
+          : toolbarRow,
+      flexibleSpace: DecoratedBox(
+        decoration: BoxDecoration(
+          gradient: liveAtlas || route != HomeRoute.home
+              ? const LinearGradient(
+                  begin: Alignment.topCenter,
+                  end: Alignment.bottomCenter,
+                  colors: [Color(0xfff9fcff), Color(0xfff6fbff), sky],
+                  stops: [0, .45, 1],
+                )
+              : null,
+        ),
+        child: Align(
+          alignment: Alignment.bottomCenter,
+          child: ExperienceProgressSlot(
+            busy: operation.busy,
+            label: t.operationInProgress,
+          ),
         ),
       ),
-      body: Stack(clipBehavior: Clip.none, children: [
-        Positioned.fill(top: -brandGutter, child: workspace),
-      ]),
+      bottom: header == null || joinRows
+          ? null
+          : PreferredSize(
+              preferredSize: Size.fromHeight(statusHeight),
+              child: header,
+            ),
+    );
+    // Keep status controls outside the page's scrollable viewport. Both
+    // columns then share one clip boundary after a resize or scroll restore.
+    Widget viewport(BuildContext context, BoxConstraints constraints) =>
+        AtlasViewport(
+          height: liveAtlas ? constraints.maxHeight : 0,
+          child: ExperienceViewTransition(
+            position: route.navigationOrder,
+            child: page,
+          ),
+        );
+    final workspace = SafeArea(
+      child: LayoutBuilder(
+          key: const ValueKey('home-workspace-body'),
+          builder: (context, constraints) => Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  if (pendingTargetOperation != null) pendingTargetOperation!,
+                  Expanded(child: LayoutBuilder(builder: viewport)),
+                  // Keep the page's top connection controls anchored when a
+                  // notice appears or expires. Feedback stays visible above
+                  // navigation and scrollable when several notices need space.
+                  noticeDock(hasNotices
+                      ? ConstrainedBox(
+                          constraints: BoxConstraints(
+                              maxHeight: constraints.maxHeight *
+                                  (largeText ? 0.34 : 0.25)),
+                          child: SingleChildScrollView(
+                            key: const Key('home-status-notices'),
+                            child: Column(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  if (tunnelStatusNotice != null)
+                                    Padding(
+                                      padding: const EdgeInsets.fromLTRB(
+                                          16, 8, 16, 0),
+                                      child: Semantics(
+                                        identifier: readWarning != null
+                                            ? 'netpilot.tunnel_status_read_warning'
+                                            : 'netpilot.tunnel_stop_awaiting_confirmation',
+                                        container: true,
+                                        child: Column(
+                                          crossAxisAlignment:
+                                              CrossAxisAlignment.stretch,
+                                          children: [
+                                            StatusBanner(
+                                                message: tunnelStatusNotice,
+                                                isError: false),
+                                            if (onRetryTunnelAuthority != null)
+                                              Align(
+                                                alignment:
+                                                    Alignment.centerRight,
+                                                child: TextButton.icon(
+                                                  key: const Key(
+                                                      'tunnel-read-warning-recheck'),
+                                                  onPressed:
+                                                      onRetryTunnelAuthority,
+                                                  icon:
+                                                      const Icon(Icons.refresh),
+                                                  label: Text(t.recheckStatus),
+                                                ),
+                                              ),
+                                          ],
+                                        ),
+                                      ),
+                                    ),
+                                  if (operation.error case final error?)
+                                    HomeOperationFeedback(
+                                        message: error, isError: true),
+                                  if (tunnelAuthorityState !=
+                                      TunnelAuthoritySyncState.ready)
+                                    Padding(
+                                      padding: const EdgeInsets.fromLTRB(
+                                          16, 8, 16, 0),
+                                      child: Column(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.stretch,
+                                        children: [
+                                          StatusBanner(
+                                            message: tunnelAuthorityState ==
+                                                    TunnelAuthoritySyncState
+                                                        .failed
+                                                ? t.tunnelAuthorityUnavailable
+                                                : t.tunnelAuthoritySyncing,
+                                            isError: tunnelAuthorityState ==
+                                                TunnelAuthoritySyncState.failed,
+                                          ),
+                                          if (tunnelAuthorityState ==
+                                                  TunnelAuthoritySyncState
+                                                      .failed &&
+                                              onRetryTunnelAuthority != null)
+                                            Align(
+                                              alignment: Alignment.centerRight,
+                                              child: TextButton.icon(
+                                                onPressed:
+                                                    onRetryTunnelAuthority,
+                                                icon: const Icon(Icons.refresh),
+                                                label: Text(t.retry),
+                                              ),
+                                            ),
+                                        ],
+                                      ),
+                                    ),
+                                  if (operation.notice case final notice?)
+                                    HomeOperationFeedback(message: notice),
+                                ]),
+                          ),
+                        )
+                      : const SizedBox.shrink()),
+                ],
+              )),
+    );
+    Widget shell = Scaffold(
+      appBar: toolbar,
+      backgroundColor: liveAtlas ? NetPilotTheme.canvas : null,
+      body: AtlasWorkspaceBackdrop(
+          enabled: route != HomeRoute.home, child: workspace),
       bottomNavigationBar: wide
           ? null
           : ClipRect(

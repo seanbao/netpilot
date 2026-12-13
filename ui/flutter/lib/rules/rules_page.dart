@@ -1,5 +1,5 @@
 import 'package:flutter/material.dart';
-import '../app/netpilot_theme.dart';
+import '../design/atlas_sections.dart';
 import '../app_strings.dart';
 
 import '../bridge/models.dart';
@@ -8,6 +8,7 @@ import '../profile/profile_hydration_state.dart';
 import '../profile/profile_widgets.dart';
 import 'runtime_config_panel.dart';
 import 'routing_policy_workspace.dart';
+import 'routing_layout.dart';
 import 'rule_draft_store.dart';
 import 'rule_drafts_card.dart';
 import '../bridge/persistent_repair_models.dart';
@@ -166,105 +167,108 @@ class RulesPage extends StatelessWidget {
       );
     }
     return ExperiencePageContent(
-      child: Semantics(
-        identifier: rulesPageScrollSemanticsIdentifier,
-        child: ListView(
-          keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
-          key: rulesPageScrollKey,
-          restorationId: rulesPageScrollSemanticsIdentifier,
-          padding: NetPilotLayout.pagePadding,
-          children: [
-            if (config == null) ...[
-              if (!hasSavedProfiles &&
-                  (profileHydration == null ||
-                      profileHydration!.status ==
-                          ProfileHydrationStatus.noActiveProfile))
-                SetupCard(
-                  busy: busy,
-                  onPickFile: onPickFile,
-                  onOpenConfig: onOpenConfig,
-                )
-              else if (profileHydration != null)
-                ProfileHydrationCard(
-                  state: profileHydration!,
-                  hasSavedProfiles: hasSavedProfiles,
-                  onRetry: onRetryProfileHydration,
-                )
-            ] else ...[
-              if (showReadiness) ...[
-                ReadinessCard(
-                  profile: profile,
-                  runtimeConfig: config,
-                  tunnelStatus: tunnelStatus,
-                  notificationPermission: notificationPermission,
-                  onOpenAppSettings: onOpenAppSettings,
-                ),
-                const SizedBox(height: 10),
-              ],
-              if (section == RuntimeConfigSection.rules &&
-                  onOpenSmartRouting != null) ...[
-                ExperienceSection(
-                    child: ListTile(
-                  key: const Key('rules-open-smart-routing'),
-                  leading: const Icon(Icons.alt_route_rounded),
-                  title: Text(context.t.routingWorkspaceTitle),
-                  subtitle: Text(context.t.isZh
-                      ? '换线授权和排序偏好在这里管理。下方的静态覆盖规则先于 YAML 匹配。'
-                      : 'Manage rerouting permissions and ranking here. Static overrides below match before YAML rules.'),
-                  trailing: const Icon(Icons.chevron_right_rounded),
-                  onTap: onOpenSmartRouting,
-                )),
-                const SizedBox(height: 10),
-              ],
-              runtimePanel(),
-              const SizedBox(height: 10),
-              if (section != RuntimeConfigSection.policy &&
-                  profile != null &&
-                  persistentRepairs != null)
-                PersistentRepairsPanel(
-                    hideWhenEmpty: true,
-                    showPendingOperation: false,
-                    operations: targetOperations,
-                    connectionControlsBuilder: connectionControlsBuilder,
-                    profileDisplayName: profile!.sourceName,
-                    key: ValueKey('repairs:${config.profileId}'),
-                    client: persistentRepairs!,
-                    profileId: config.profileId),
-              if (section != RuntimeConfigSection.policy &&
-                  !(targetOperations?.persistentDrafts != null &&
-                      connectionControlsBuilder != null &&
-                      onContinueRepairDraft != null) &&
-                  ruleDraftStore != null &&
-                  onResumeRuleDraft != null)
-                RuleDraftsCard(
-                  hideWhenEmpty: true,
-                  key: ValueKey('drafts:${config.profileId}'),
-                  store: ruleDraftStore!,
-                  profileId: config.profileId,
-                  configurationRevision: config.configurationRevision,
-                  busy: busy,
-                  onResume: onResumeRuleDraft!,
-                ),
-              if (section != RuntimeConfigSection.policy &&
-                  targetOperations?.persistentDrafts != null &&
-                  connectionControlsBuilder != null &&
-                  onContinueRepairDraft != null)
-                RepairDraftsSection(
-                    hideEmptyDrafts: true,
-                    key: ValueKey('repair-draft-section:${config.profileId}'),
-                    ruleDraftStore: ruleDraftStore,
-                    onResumeRule: onResumeRuleDraft,
+      child: LayoutBuilder(builder: (context, constraints) {
+        final layout = AtlasPageLayout(constraints.maxWidth);
+        return Semantics(
+          identifier: rulesPageScrollSemanticsIdentifier,
+          child: ListView(
+            keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+            key: rulesPageScrollKey,
+            restorationId: rulesPageScrollSemanticsIdentifier,
+            padding: layout.padding.copyWith(top: layout.gap),
+            children: [
+              if (config == null) ...[
+                if (!hasSavedProfiles &&
+                    (profileHydration == null ||
+                        profileHydration!.status ==
+                            ProfileHydrationStatus.noActiveProfile))
+                  SetupCard(
                     busy: busy,
-                    profileId: config.profileId,
+                    onPickFile: onPickFile,
+                    onOpenConfig: onOpenConfig,
+                  )
+                else if (profileHydration != null)
+                  ProfileHydrationCard(
+                    state: profileHydration!,
+                    hasSavedProfiles: hasSavedProfiles,
+                    onRetry: onRetryProfileHydration,
+                  )
+              ] else ...[
+                if (showReadiness) ...[
+                  ReadinessCard(
                     profile: profile,
+                    runtimeConfig: config,
+                    tunnelStatus: tunnelStatus,
+                    notificationPermission: notificationPermission,
+                    onOpenAppSettings: onOpenAppSettings,
+                  ),
+                  const SizedBox(height: 10),
+                ],
+                if (section == RuntimeConfigSection.rules &&
+                    onOpenSmartRouting != null)
+                  RoutingColumns(
+                    primary: RoutingSummaryCard(
+                      buttonKey: const Key('rules-open-smart-routing'),
+                      icon: Icons.alt_route_rounded,
+                      title: context.t.routingWorkspaceTitle,
+                      body: context.t.isZh
+                          ? '管理换线授权和排序偏好。本页的静态覆盖规则先于 YAML 匹配。'
+                          : 'Manage rerouting permissions and ranking here. Static overrides match before YAML rules.',
+                      onTap: onOpenSmartRouting,
+                    ),
+                    secondary: runtimePanel(),
+                  )
+                else
+                  runtimePanel(),
+                SizedBox(height: layout.gap),
+                if (section != RuntimeConfigSection.policy &&
+                    profile != null &&
+                    persistentRepairs != null)
+                  PersistentRepairsPanel(
+                      hideWhenEmpty: true,
+                      showPendingOperation: false,
+                      operations: targetOperations,
+                      connectionControlsBuilder: connectionControlsBuilder,
+                      profileDisplayName: profile!.sourceName,
+                      key: ValueKey('repairs:${config.profileId}'),
+                      client: persistentRepairs!,
+                      profileId: config.profileId),
+                if (section != RuntimeConfigSection.policy &&
+                    !(targetOperations?.persistentDrafts != null &&
+                        connectionControlsBuilder != null &&
+                        onContinueRepairDraft != null) &&
+                    ruleDraftStore != null &&
+                    onResumeRuleDraft != null)
+                  RuleDraftsCard(
+                    hideWhenEmpty: true,
+                    key: ValueKey('drafts:${config.profileId}'),
+                    store: ruleDraftStore!,
+                    profileId: config.profileId,
                     configurationRevision: config.configurationRevision,
-                    operations: targetOperations!,
-                    connectionControlsBuilder: connectionControlsBuilder!,
-                    onContinue: onContinueRepairDraft!),
+                    busy: busy,
+                    onResume: onResumeRuleDraft!,
+                  ),
+                if (section != RuntimeConfigSection.policy &&
+                    targetOperations?.persistentDrafts != null &&
+                    connectionControlsBuilder != null &&
+                    onContinueRepairDraft != null)
+                  RepairDraftsSection(
+                      hideEmptyDrafts: true,
+                      key: ValueKey('repair-draft-section:${config.profileId}'),
+                      ruleDraftStore: ruleDraftStore,
+                      onResumeRule: onResumeRuleDraft,
+                      busy: busy,
+                      profileId: config.profileId,
+                      profile: profile,
+                      configurationRevision: config.configurationRevision,
+                      operations: targetOperations!,
+                      connectionControlsBuilder: connectionControlsBuilder!,
+                      onContinue: onContinueRepairDraft!),
+              ],
             ],
-          ],
-        ),
-      ),
+          ),
+        );
+      }),
     );
   }
 }

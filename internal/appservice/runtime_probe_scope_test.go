@@ -46,6 +46,39 @@ func TestRuntimePointProbeScopeCannotBeGrantedByReasonSourceOrID(t *testing.T) {
 	}
 }
 
+func TestRuntimeUnansweredAndLocalFailuresCannotDegradeAnExit(t *testing.T) {
+	svc, req, _, _ := runtimeCatalogTestFixture(t)
+	config := runtimeConfigForMutationTest(t, svc, req.ProfileID)
+	before := runtimeProbeScopeHealth(t, config, req.NetworkContext, req.NowUnixMS)
+	template := model.MetricSample{ProfileID: req.ProfileID, MatchKind: "DOMAIN", MatchValue: "example.test",
+		Path: model.PathRef{Type: "direct"}, AttemptSource: "passive", TransferBytes: 392, LatencyMS: 45,
+		RecordedAt: req.NowUnixMS/1000 - 1, NetworkContextID: before.ContextID, RoutePlanGeneration: config.StateVersion.Generation,
+		Provenance: runtimeEvidenceProvenanceForAppserviceTest(svc, req.ProfileID, model.RuntimeEvidenceProducerConnectionMonitor)}
+	for i, reason := range []string{"closed without downstream traffic", "closed_without_downstream_traffic", "active_without_downstream_traffic",
+		"sustained_without_downstream_traffic", "zero_download_stall", "tcp_response_timeout", "zero_download_stall_fallback_recorded",
+		"context canceled", "cancelled", "capacity_unavailable", "native_unavailable", "invalid_native_result"} {
+		sample := template
+		sample.ID = string(rune('a' + i))
+		sample.FailureReason = reason
+		if runtimeMetricSampleEligibleForPathLearning(sample) {
+			t.Fatal("ambiguous failure gained path authority", reason)
+		}
+		config.MetricSamples = append(config.MetricSamples, sample)
+	}
+	after := runtimeProbeScopeHealth(t, config, req.NetworkContext, req.NowUnixMS)
+	if !reflect.DeepEqual(before, after) {
+		t.Fatal("diagnostic history changed path health")
+	}
+	template.FailureReason = "pre-connect candidate failed before winner"
+	if !runtimeMetricSampleEligibleForPathLearning(template) {
+		t.Fatal("lost distinct pre-connect failure")
+	}
+	template.Success = true
+	if runtimeMetricSampleEligibleForPathLearning(template) {
+		t.Fatal("contradictory result admitted")
+	}
+}
+
 func TestRuntimeConnectionMonitorWithoutContextCustodyIsDiagnosticOnly(t *testing.T) {
 	for _, tc := range []struct {
 		context    string

@@ -1,5 +1,6 @@
 import 'package:flutter/widgets.dart';
 
+import 'diagnostics/runtime_monitor_failure.dart';
 import 'diagnostics/system_diagnostics.dart';
 
 enum AppLanguage { en, zh }
@@ -178,8 +179,6 @@ class AppStrings {
   String get savedReroutingPermission => isZh
       ? '换线授权已保存。后续连接是否使用了它，可在「访问」中查看。'
       : 'Permission saved. Check Access to see whether a new connection used it.';
-  String get targetReroutingPermission =>
-      isZh ? '为此目标设置换线授权' : 'Set rerouting permission for this target';
   String get technicalDetails => isZh ? '技术细节' : 'Technical details';
   String get openStatusDetails => isZh ? '状态说明' : 'Status details';
   String get closeSettings => isZh ? '关闭设置' : 'Close settings';
@@ -190,15 +189,14 @@ class AppStrings {
       : 'Master connection controls, access checks, and profile setup';
   String get closeHelp => isZh ? '关闭帮助' : 'Close help';
   String get helpGettingStarted => isZh ? '开始使用' : 'Getting started';
-  String get helpGettingStartedSummary => isZh
-      ? '从导入配置到验证实际访问'
-      : 'From importing a profile to verifying real traffic';
+  String get helpGettingStartedSummary =>
+      isZh ? '导入、连接与验证' : 'Import, connect and verify';
   String get helpStepImport => isZh
       ? '在「配置」添加 Clash/Mihomo YAML、HTTPS 订阅或备份。预览后确认保存。'
       : 'In Setup, add a Clash/Mihomo YAML, HTTPS subscription, or backup. Review it before saving.';
   String get helpStepChooseStrategy => isZh
-      ? '在「连接」核对当前配置。默认按原规则选路，自动换线需要授权。'
-      : 'Check the active profile in Connect. Routing follows its rules by default. Rerouting requires permission.';
+      ? '在「连接」核对配置。智能选线需要单独授权。'
+      : 'Check your profile in Connect. Smart routing needs separate permission.';
   String get helpStepStart => isDesktop
       ? (isZh
           ? '点「连接」，在应用的代理设置中填入 NetPilot 显示的地址。'
@@ -209,129 +207,116 @@ class AppStrings {
   String get helpStepVerify => isZh
       ? '在「访问」查看记录或检查地址。VPN 和系统问题可打开「访问 > 系统诊断」。'
       : 'Open a record or check an address. For VPN or system issues, open Access > System diagnostics.';
-  String get helpUnderstandStatus => isZh ? '看懂当前状态' : 'Understand status';
-  String get helpUnderstandStatusSummary => isZh
-      ? '区分 VPN 资源、配置预估与真实连接证据'
-      : 'Distinguish VPN resources, configuration estimates, and real evidence';
+  String get helpUnderstandStatus => isZh ? '读懂线路图' : 'Reading the route map';
+  String get helpUnderstandStatusSummary =>
+      isZh ? '线路标记与访问状态' : 'Colors, route choices and alerts';
   String get helpStatusAuthority => isDesktop
       ? (isZh
-          ? '连接状态来自本机桌面服务。'
-          : 'The local desktop service reports the connection state.')
+          ? '代理就绪后，请用已设置代理的应用验证访问。'
+          : 'When the proxy is ready, test access in an app configured to use it.')
       : isZh
-          ? '连接状态来自 Android 实际持有的 VPN 资源；配置、策略和规则来自本机已确认的最新记录。页面不会把未知状态猜成成功。'
-          : 'Connection status comes from Android VPN resources. Profiles, policies, and rules come from the latest confirmed local records; unknown state is never guessed as success.';
-  String get helpStatusRuntimeBoundary => isDesktop
-      ? (isZh
-          ? '代理就绪后，可用配置了代理的应用验证访问。'
-          : 'When the proxy is ready, check access in an app configured to use it.')
-      : isZh
-          ? '“连接运行中”只表示 Android VPN 接口和本机代理内核已启动，不保证每个网站、节点或 DNS 请求都能成功。'
-          : '“Connection running” means the Android VPN interface and local proxy engine are ready. It does not guarantee every site, node, or DNS request works.';
+          ? '「VPN 已连接」表示本机 VPN 正在运行。网站是否可用，请在原应用确认。'
+          : 'VPN connected means the local VPN is running. Verify access in the original app.';
+  String get helpStatusRuntimeBoundary => isZh
+      ? '点开目标可对比原配置和实际出口。紫色标记表示 NetPilot 改选了出口。'
+      : 'Select the destination to compare the original and actual exits. Purple marks a route changed by NetPilot.';
   String get helpStatusEvidenceBoundary => isZh
-      ? '规则层级可以在连接前预估；只有实际连接产生的匹配规则、出口和链路才是运行证据。未知或过期状态会明确标记，不由界面猜测。'
-      : 'Rule layers can be estimated before a connection. Only matched rules, outbounds, and chains from actual connections are runtime evidence. Unknown or stale state is labeled rather than guessed.';
+      ? '「仅见发送」可能是单向上报。若显示「需关注」，点开目标查看原因，再回原应用验证。'
+      : 'Sent only can be normal for one-way reports. For an alert, open the destination to see why, then retry in the app.';
   String get helpRoutingAndYaml =>
       isZh ? 'YAML 与 NetPilot 选路' : 'YAML and NetPilot routing';
-  String get helpRoutingAndYamlSummary => isZh
-      ? '了解哪些流量保持原路径，哪些流量允许自动选择'
-      : 'See which traffic keeps its original path and which may adapt';
+  String get helpRoutingAndYamlSummary =>
+      isZh ? '原配置与授权的关系' : 'Profile rules and permissions';
   String get helpRoutingYaml => isZh
-      ? '节点、代理组、DNS 和原始静态规则仍由导入配置提供；NetPilot 不修改源文件。'
-      : 'Nodes, proxy groups, DNS, and original static rules still come from the imported profile. NetPilot does not modify the source.';
+      ? '节点、策略组、DNS 和规则来自配置。源文件保持不变。'
+      : 'The profile supplies nodes, groups, DNS and rules. Your source file stays unchanged.';
   String get helpRoutingRules => isZh
-      ? '你明确创建的固定或候选规则可以排在 YAML 规则之前；未命中的流量继续交给原 YAML。'
-      : 'Explicit fixed or candidate rules you create may run before YAML rules. Unmatched traffic continues through the original YAML.';
+      ? '覆盖规则先匹配，未命中时按原配置执行。'
+      : 'Overrides run first. Other traffic follows the profile.';
   String get helpRoutingPlan => isZh
-      ? '原配置默认决定出口。只有明确授权的规则、目标或策略组才可根据目标证据调整新连接；跨组与直连/代理互切需独立授权。拒绝、固定路径和本地访问边界始终有效。'
-      : 'Original profile rules control routing by default. Only explicitly authorized rules, targets or groups may adapt new connections; cross-group and DIRECT/proxy changes require separate permission. Rejection, fixed paths and local access boundaries remain enforced.';
+      ? '原配置默认决定出口。只有明确授权的规则、目标或策略组才可调整新连接。跨组与直连/代理互切需独立授权。拒绝、固定路径和本地访问边界始终有效。'
+      : 'Original profile rules control routing by default. Only explicitly authorized rules, targets or groups may adapt new connections. Cross-group and DIRECT/proxy changes require separate permission. Rejection, fixed paths and local access boundaries remain enforced.';
   String get helpRoutingTiming => isZh
-      ? '路径顺序变化通常不会中断 VPN；新增或修改规则时可能重新载入运行配置。两者都只影响之后建立的新连接。'
-      : 'Path-order changes normally do not interrupt the VPN. Adding or editing rules may reload the runtime configuration. Both affect only subsequent connections.';
+      ? '设置只影响新连接。更改规则可能重新加载配置。'
+      : 'Changes apply to new connections. Editing rules may reload the profile.';
   String get helpStrategiesAndRules => isZh ? '策略与规则' : 'Strategies and rules';
-  String get helpStrategiesAndRulesSummary => isZh
-      ? '区分策略参数、规则和增强授权'
-      : 'Distinguish strategy parameters, rules, and enhancement permissions';
+  String get helpStrategiesAndRulesSummary =>
+      isZh ? '固定出口、候选范围与回退' : 'Fixed exits, candidate routes and fallback';
   String get helpStrategies => isZh
-      ? '原配置默认决定选路。策略只在明确获准的范围内调整偏好和失败回退，不会因选择预设就获得增强权限。在“配置 → 智能选路”管理换线授权、安全边界和授权范围内的排序偏好。“覆盖规则”管理先于 YAML 匹配的静态规则、持久修复和规则草稿。高级参数单独修改后保存为自定义策略。TCP 只在发送业务数据前尝试有限的备用路径，可在 TLS 握手开始时比较候选路径。普通 UDP 会话沿用一条路径。只有 QUIC 初始握手可在关闭原套接字后依次重试，遇到 0-RTT 即停止重试。'
-      : 'The original profile controls routing by default. Strategies adjust preferences and fallback only within explicitly permitted scope; choosing a preset does not grant enhancement permission. Manage rerouting scopes, boundaries and ranking preferences in Setup → Smart routing. Use Rule overrides to manage static rules, saved repairs, and drafts. Editing advanced parameters saves a custom strategy. TCP can try alternatives before sending application data, including during the initial TLS handshake. Ordinary UDP keeps one association. A QUIC Initial can retry after the old socket closes. Seeing 0-RTT disables the retry.';
+      ? '排序偏好不会增加授权。TCP 可在发送业务数据前尝试备用线路。普通 UDP 会话沿用一条路径。仅 QUIC 初始握手可在关闭原套接字后依次重试，遇到 0-RTT 即停止重试。'
+      : 'Preferences do not expand permission. TCP can try a backup before sending app data. Ordinary UDP keeps one association. Only a QUIC Initial may retry after the old socket closes. Seeing 0-RTT disables the retry.';
   String get helpFixedRule => isZh
-      ? '固定规则命中后只允许指定路径，适合必须直连或必须走某个出口的目标。该路径不可用时不会自动越界。'
-      : 'A fixed rule allows only one specified path. Use it when a target must be direct or use a particular outbound; failure does not permit an out-of-scope path.';
+      ? '固定规则只用指定出口。线路不可用时也不会越过限制。'
+      : 'A fixed rule uses one exit, even when it fails.';
   String get helpCandidateRule => isZh
-      ? '候选规则限定一组允许路径，并可让选路方案在其中排序，适合需要在多个已授权出口之间选择的目标。'
-      : 'A candidate rule limits routing to an allowed set and lets RoutePlan rank within it. Use it to choose among several authorized outbounds.';
+      ? '候选规则列出可用出口。NetPilot 只在授权范围内选择。'
+      : 'A candidate rule lists possible exits. NetPilot chooses only within your permissions.';
   String get helpExpertParameters => isZh
-      ? '连接日志、失败阈值和探测参数属于专家设置。除非正在定位具体问题，否则保留默认值。'
-      : 'Connection logging, failure thresholds, and probe settings are expert controls. Keep defaults unless diagnosing a specific issue.';
+      ? '在「配置」管理智能选路和覆盖规则。只想调整优先顺序时，修改排序偏好即可。'
+      : 'Use Setup for smart routing and rule overrides. Adjust ranking preferences to change the order.';
   String get helpDiagnosticsAndRecovery =>
-      isZh ? '诊断与恢复' : 'Diagnostics and recovery';
-  String get helpDiagnosticsAndRecoverySummary => isZh
-      ? '从复现问题到验证恢复结果'
-      : 'From reproducing a problem to verifying recovery';
+      isZh ? '访问遇到问题' : 'Trouble connecting';
+  String get helpDiagnosticsAndRecoverySummary =>
+      isZh ? '检查目标、DNS 与 VPN' : 'Check destinations, DNS or the VPN';
   String get helpDiagnosticsReproduce => isZh
-      ? '保持当前配置和网络环境，重新访问失败目标，让 NetPilot 记录实际连接。'
-      : 'Keep the current profile and network, then access the failing target again so NetPilot can record the connection.';
+      ? '在原应用重试，打开「访问」找到该域名。'
+      : 'Retry in the app, then find its domain under Access.';
   String get helpDiagnosticsRefresh => isZh
-      ? '刷新运行数据，先看错误和警告，再展开连接证据；不要只依据配置预估判断实际出口。'
-      : 'Refresh runtime data, review errors and warnings, then inspect connection evidence. Do not infer the actual outbound from a configuration estimate alone.';
+      ? '选中目标，核对实际出口和命中规则。点「检查访问」并确认后发起检查。'
+      : 'Select the destination to see its exit and rule. Open Check access and confirm the check.';
   String get helpDiagnosticsProbe => isZh
-      ? '对同一个 URL 探测允许的候选路径，比较哪些路径可达；探测结果不能替代真实业务访问。'
-      : 'Probe allowed paths for the same URL to compare reachability. Probe results do not replace real application traffic.';
+      ? '若域名无法解析，打开「DNS 解析」查看结果。VPN 异常时查「系统诊断」。'
+      : 'Use DNS lookups for name resolution issues or System diagnostics for VPN issues.';
   String get helpDiagnosticsExport => isZh
-      ? '仍无法判断时导出诊断。先用摘要；完整证据可能包含敏感上下文，分享前检查接收方。'
-      : 'Export diagnostics if the cause remains unclear. Start with the summary; full evidence may contain sensitive context, so verify the recipient.';
+      ? '需要分享诊断时，优先导出摘要。完整记录可能包含域名和 IP 地址。'
+      : 'Share a summary first. Full diagnostics may contain domains and IP addresses.';
   String get helpGlossary => isZh ? '术语表' : 'Glossary';
   String get helpGlossarySummary =>
-      isZh ? '快速理解页面中的技术名词' : 'Quick definitions for technical terms in the UI';
-  String get helpGlossaryProfile => isZh
-      ? '保存在 NetPilot 中的一份已校验配置及其身份；通常来源于一个 YAML 文件。'
-      : 'A validated configuration and identity saved in NetPilot, usually imported from a YAML file.';
+      isZh ? '配置、内核与网络术语' : 'Profiles, network terms and the core';
+  String get helpGlossaryProfile =>
+      isZh ? '保存在 NetPilot 中的连接设置。' : 'Connection settings saved in NetPilot.';
   String get helpGlossaryYaml => isZh
-      ? '包含节点、代理组、DNS 和静态规则的原始配置格式，是运行配置的基础。'
-      : 'The source format containing nodes, proxy groups, DNS, and static rules; it is the base runtime configuration.';
+      ? '记录节点、策略组、DNS 和规则的文件格式。'
+      : 'A file format for nodes, groups, DNS and rules.';
   String get helpGlossaryMihomo => isZh
-      ? '实际执行代理、DNS 和规则匹配的数据平面内核。'
-      : 'The data-plane engine that executes proxying, DNS, and rule matching.';
+      ? '执行代理、DNS 解析和规则匹配的内核。'
+      : 'The engine that handles proxies, DNS and rule matching.';
   String get helpGlossaryTun => isZh
-      ? 'Android VPN 接管设备流量所使用的虚拟网络接口。'
-      : 'The virtual network interface used by Android VPN to capture device traffic.';
+      ? '将设备流量引入本地代理的虚拟网络接口。'
+      : 'A virtual network interface that directs traffic to the local proxy.';
   String get helpGlossaryRoutePlan => isZh
-      ? 'NetPilot 为允许范围内的后续新连接发布的轻量主、备用路径方案。'
-      : 'A lightweight primary and backup path plan published by NetPilot for subsequent connections within an allowed scope.';
+      ? '为新连接安排的主线路与备用线路。'
+      : 'Primary and backup routes for new connections.';
   String get helpNewConnection => isZh ? '新连接' : 'New connection';
   String get helpGlossaryNewConnection => isZh
-      ? '修改生效后重新建立的 TCP、UDP 或应用会话；已经建立的连接通常不会被迁移。'
-      : 'A TCP, UDP, or application session established after a change. Existing connections are normally not migrated.';
+      ? '应用重新建立的连接。已有连接通常继续使用原线路。'
+      : 'A connection opened by an app. Existing connections usually keep their route.';
   String get quickSettings => isZh ? '快捷设置' : 'Quick Settings';
-  String get quickSettingsSummary => isZh
-      ? '在系统控制中心一键启停 VPN'
-      : 'Start or stop the VPN right from Quick Settings';
+  String get quickSettingsSummary => isZh ? '在控制中心开关 VPN' : 'Add the VPN tile';
   String get quickSettingsHintTitle =>
-      isZh ? '以后可从系统下拉启停' : 'Connect from the system shade next time';
+      isZh ? '从控制中心开关 VPN' : 'Control your VPN from Quick Settings';
   String get quickSettingsHintBody => isZh
-      ? '将 NetPilot 磁贴加入 Android 控制中心，无需打开应用即可随时连接或断开。'
+      ? '添加 NetPilot 磁贴，下拉控制中心就能连接或断开 VPN。'
       : 'Add the NetPilot tile to Android Quick Settings to connect or disconnect anytime without opening the app.';
   String get quickSettingsViewGuide => isZh ? '查看添加方法' : 'View setup';
   String get quickSettingsAcknowledge => isZh ? '知道了' : 'Got it';
-  String get quickSettingsSettingsBenefit => isZh
-      ? '添加后，无需打开 App，也可从系统下拉面板启动或停止连接。'
-      : 'Once added, start or stop the connection from the system shade without opening the app.';
+  String get quickSettingsSettingsBenefit =>
+      isZh ? '下拉并展开系统控制中心。' : 'Swipe down to expand Quick Settings.';
   String get quickSettingsSettingsSteps => isZh
-      ? '添加方法：展开系统控制中心，进入“编辑磁贴”或铅笔入口，找到 NetPilot，并拖到常用区域。不同品牌的入口名称可能不同。'
-      : 'To add it, expand Quick Settings, open Edit tiles (often a pencil icon), find NetPilot, and drag it into the active area. Labels vary by device.';
+      ? '点“编辑”或铅笔图标，将 NetPilot 拖到常用区域。'
+      : 'Tap Edit or the pencil icon. Drag NetPilot to your active tiles.';
   String get quickSettingsSettingsBoundary => isZh
-      ? '磁贴与 App 共用同一连接状态。这里记录“你已看过说明”，不代表系统已经确认磁贴位置。'
-      : 'The tile and app share one connection state. Acknowledging this guide does not mean Android has confirmed where the tile is placed.';
+      ? '保存后，点 NetPilot 磁贴即可连接或断开 VPN。'
+      : 'Save, then tap the NetPilot tile to connect or disconnect.';
   String get privacyAndData => isZh ? '数据与隐私' : 'Data and privacy';
-  String get privacySummary => isZh
-      ? '了解本地存储、远程访问与导出边界'
-      : 'Review local storage, remote access, and export boundaries';
+  String get privacySummary =>
+      isZh ? '了解本地存储、远程访问与导出边界' : 'Storage, requests and exports';
   String get privacyLocalStorage => isZh
       ? '配置、规则和运行记录默认写入 App 私有存储。'
       : 'Profiles, rules, and runtime records are written to app-private storage by default.';
   String get privacyRemoteFlows => isZh
-      ? '实际流量、DNS、配置中的远程规则来源、路径探测和你主动导出的诊断文件，可能访问远程端点或离开设备。'
-      : 'Traffic, DNS, remote rule sources in a profile, path probes, and diagnostics you explicitly export may reach remote endpoints or leave the device.';
+      ? '实际流量、DNS、远程规则和路径探测可能访问外部服务。你导出的诊断文件可能离开设备。'
+      : 'Traffic, DNS, remote rules and path checks may contact external services. Exported files can leave this device.';
   String get privacyRedactionBoundary => isZh
       ? '原始 YAML 展开后可能显示节点密钥或订阅凭据；访问记录、系统诊断和完整诊断导出可能显示逐条域名、目标地址与路由证据。摘要导出不含这些逐条连接字段；脱敏不等于匿名化。'
       : 'Expanded raw YAML may reveal node secrets or subscription credentials. Access records, System diagnostics, and full exports may show per-record domains, target addresses, and routing evidence. Summary exports omit those connection-level fields. Redaction is not anonymization.';
@@ -353,14 +338,14 @@ class AppStrings {
       : 'This software comes with no warranty; see GPL-3.0-only for details.';
   String get previewLabel => isZh ? '预览版' : 'Preview';
   String get previewStageNotice => isZh
-      ? 'NetPilot 目前处于预览发布阶段，测试覆盖仍不全面。请勿用于关键生产网络；升级前请备份配置，并以实际访问结果为准。'
-      : 'NetPilot is a preview release with incomplete test coverage. Do not use it on critical production networks; back up profiles before upgrades and verify with real traffic.';
+      ? '预览版测试覆盖仍不全面。升级前请备份配置，勿用于关键生产网络。'
+      : 'Preview testing is incomplete. Back up profiles before upgrading and avoid critical production networks.';
   String get productAdvantage => isZh
-      ? 'NetPilot 以“让所有网络请求走最合适的路径，获得最好的网络体验”为目标，结合目标、当前网络与实际访问结果，减少等待、手动切换和盲目重试。选择有依据，问题可定位，恢复有入口。'
-      : 'NetPilot aims to give every network request the most suitable path for the best network experience. It combines the destination, current network and actual access results to reduce waiting, manual switching and blind retries, with explainable choices and clear recovery actions.';
+      ? 'NetPilot 的目标是让所有网络请求走最合适的路径，帮助你获得最好的网络体验。'
+      : 'NetPilot uses connection history to choose routes within your permissions.';
   String get productBoundary => isZh
-      ? 'NetPilot 不提供节点、订阅市场或代理服务；它管理你已有的有效配置。'
-      : 'NetPilot does not provide nodes, a subscription marketplace, or a proxy service. It manages a valid profile you already have.';
+      ? 'NetPilot 不提供节点、订阅市场或代理服务。'
+      : 'NetPilot does not sell subscriptions or provide nodes or proxy services.';
   String get versionInformation => isZh ? '版本信息' : 'Version';
   String get versionInformationUnavailable =>
       isZh ? '版本信息暂不可用' : 'Version information unavailable';
@@ -1597,35 +1582,26 @@ class AppStrings {
       ? '还没有执行路径探测。遇到无法访问时，可在访问页按当前规则检查目标 URL，并结合实际访问结果排障。'
       : 'No path probe has run yet. If access fails, open Access and check the target URL using its current rules, then compare the result with actual access.';
   String diagnosticPathOk(int ok, int total) => isZh
-      ? '$ok/$total 条候选路径可访问当前 URL。'
-      : '$ok/$total candidate paths can reach the current URL.';
+      ? '$ok/$total 条线路通过上次测试。'
+      : '$ok/$total routes passed the last test.';
   String diagnosticPathPartial(int ok, int total) => isZh
-      ? '$ok/$total 条候选路径可访问当前 URL，失败项只代表这些路径不适合该 URL。'
-      : '$ok/$total candidate paths can reach the current URL; failed items are path-level mismatches.';
+      ? '$total 条线路中 ${total - ok} 条未通过上次测试。'
+      : '${total - ok} of $total routes failed the last test.';
   String diagnosticPathAllFailed(int total) => isZh
-      ? '0/$total 条候选路径可访问当前 URL。'
-      : '0/$total candidate paths can reach the current URL.';
+      ? '已测的 $total 条线路均未通过测试。'
+      : 'None of the $total tested routes passed for this address.';
   String diagnosticPathTruncated(int ok, int tested, int total) => isZh
       ? '已探测 $tested/$total 条候选路径，其中 $ok 条通过；未探测路径的结果未知。'
       : 'Probed $tested/$total candidate paths; $ok tested paths passed. Unprobed path results are unknown.';
   String get diagnosticRuntimeCheck => isZh ? '实时连接' : 'Live connections';
-  String diagnosticRuntimeSuspect(
-    int count,
-    int targetCount, {
-    required int tcpCount,
-    required int unrecordedTransportCount,
-  }) {
-    final transport = unrecordedTransportCount == 0
-        ? (isZh ? '$tcpCount 次 TCP 连接' : '$tcpCount TCP connection attempt(s)')
-        : (isZh
-            ? '$tcpCount 次 TCP 连接、$unrecordedTransportCount 次未记录传输协议的连接'
-            : '$tcpCount TCP and $unrecordedTransportCount transport-unrecorded connection attempt(s)');
-    return isZh
-        ? '有 $transport在收到下行前关闭，涉及 $targetCount 个目标；这是排查线索，不是已确认的路径故障。'
-        : 'Found $transport across $targetCount target(s) that closed before receiving downstream traffic. '
-            'These are troubleshooting clues, not confirmed path failures.';
-  }
-
+  String diagnosticRuntimeSuspect(int count, int targetCount) => isZh
+      ? '$targetCount 个目标有 $count 条连接报错。'
+      : 'Connection errors · $count across $targetCount destinations.';
+  String get diagnosticRuntimeInconclusive => isZh
+      ? '现有记录不足以判断访问结果。仅发送数据也可能是正常行为。'
+      : 'The result is uncertain. One-way traffic can be normal.';
+  String get runtimeReplyObserved =>
+      isZh ? '此连接已收到下行数据。' : 'This connection received data.';
   String diagnosticRuntimeDataStale(int ageSeconds) => isZh
       ? '运行数据最近更新在 ${_formatSeconds(ageSeconds)} 前，可能是上一次运行留下的历史记录。'
       : 'Runtime data was last updated ${_formatSeconds(ageSeconds)} ago and may be from an earlier run.';
@@ -1644,12 +1620,70 @@ class AppStrings {
       ? 'NetPilot 会通过持久化恢复任务替换异常进程。若仍看到此状态，请重新打开应用并导出诊断日志。'
       : 'NetPilot will replace the unhealthy process through its durable recovery job. If this state remains, reopen the app and export diagnostics.';
   String diagnosticRuntimeMonitorReportFailures(int count, String error) {
-    final detail = error.isEmpty
-        ? ''
-        : statusMessage(error).replaceFirst(RegExp(r'[。.]+$'), '');
-    return isZh
-        ? '连接记录有 $count 次处理失败${detail.isEmpty ? '' : '：$detail'}。VPN 可继续运行，但本次诊断或自动选路证据可能不完整。'
-        : 'Connection monitoring had $count processing failure(s)${detail.isEmpty ? '' : ': $detail'}. The VPN can continue, but diagnostics or routing evidence may be incomplete.';
+    final countLabel = isZh
+        ? '连接记录有 $count 次处理失败。'
+        : 'Connection monitoring had $count processing failure(s). ';
+    final detail = _monitorFailureDetail(runtimeMonitorFailureKind(error));
+    if (detail != null) {
+      return isZh
+          ? '$countLabel最近一次，$detail$runtimeTelemetryDegraded'
+          : 'Connection monitoring recorded $count ${count == 1 ? 'failure' : 'failures'}. Most recently, $detail $runtimeTelemetryDegraded';
+    }
+    final impact = isZh
+        ? 'VPN 可继续运行，但本次诊断或自动选路证据可能不完整。'
+        : 'The VPN can continue, but diagnostics or routing evidence may be incomplete.';
+    return '$countLabel$impact';
+  }
+
+  String? _monitorFailureDetail(RuntimeMonitorFailureKind kind) {
+    String label(String zh, String en) => isZh ? zh : en;
+    return switch (kind) {
+      RuntimeMonitorFailureKind.catalogSourceUnavailable => label(
+          '未能读取或确认当前线路信息。',
+          'the current route information could not be verified.'),
+      RuntimeMonitorFailureKind.catalogStateChanged => label('线路配置或授权状态与记录不一致。',
+          'the route configuration or permission no longer matched the record.'),
+      RuntimeMonitorFailureKind.catalogCapacity =>
+        label('线路记录已达到容量上限。', 'the route catalog reached its capacity limit.'),
+      RuntimeMonitorFailureKind.planningSnapshotMismatch => label(
+          '未能取得与连接记录匹配的选路配置。',
+          'no routing configuration matching the connection record was available.'),
+      RuntimeMonitorFailureKind.routePlanSourceUnavailable =>
+        label('选路数据不可用或已过期。', 'routing data was unavailable or out of date.'),
+      RuntimeMonitorFailureKind.routePlanScheduling =>
+        label('未能安排选路更新。', 'a routing update could not be scheduled.'),
+      RuntimeMonitorFailureKind.routePlanRetryExhausted =>
+        label('选路更新无法继续重试。', 'the routing update could not be retried.'),
+      RuntimeMonitorFailureKind.admissionRejected =>
+        label('监控任务未能启动。', 'a monitoring task could not start.'),
+      RuntimeMonitorFailureKind.startDeadlineExceeded =>
+        label('监控任务等待启动超时。', 'a monitoring task timed out before starting.'),
+      RuntimeMonitorFailureKind.runningDeadlineExceeded => label(
+          '监控任务超时，结果尚未确认。',
+          'a monitoring task timed out with an unknown outcome.'),
+      RuntimeMonitorFailureKind.deadlineUnavailable => label('监控任务无法设置超时，未执行。',
+          'a monitoring task could not set a time limit and did not run.'),
+      RuntimeMonitorFailureKind.eventActionFailed =>
+        label('连接事件处理失败。', 'a connection event could not be processed.'),
+      RuntimeMonitorFailureKind.probeActionFailed =>
+        label('线路检查任务未完成。', 'a route check did not finish.'),
+      RuntimeMonitorFailureKind.metricActionFailed =>
+        label('线路指标处理失败。', 'route measurements could not be processed.'),
+      RuntimeMonitorFailureKind.observationReportFailed => label(
+          '未能确认连接记录已保存。', 'saving connection records could not be confirmed.'),
+      RuntimeMonitorFailureKind.targetReportFailed => label(
+          '未能确认目标记录已保存。', 'saving destination records could not be confirmed.'),
+      RuntimeMonitorFailureKind.dnsReportFailed =>
+        label('未能确认 DNS 记录已保存。', 'saving DNS records could not be confirmed.'),
+      RuntimeMonitorFailureKind.monitorDisconnected =>
+        label('连接监控已断开。', 'the connection monitor disconnected.'),
+      RuntimeMonitorFailureKind.shutdownReportFailed => label(
+          '停止监控时未能确认最后一批记录已保存。',
+          'the final batch of records could not be confirmed at shutdown.'),
+      RuntimeMonitorFailureKind.missing ||
+      RuntimeMonitorFailureKind.unknown =>
+        null,
+    };
   }
 
   String diagnosticRuntimeMonitorDroppedEvents(int count) => isZh
@@ -1825,7 +1859,7 @@ class AppStrings {
   }
 
   String get diagnosticFilterSuspectAction =>
-      isZh ? '在实时连接中查看这些排查线索。' : 'Review these clues in Live connections.';
+      isZh ? '查看报错连接' : 'Review connection errors';
   String get diagnosticExportAction => isZh
       ? '导出诊断日志后继续排查。'
       : 'Export the diagnostics log for further troubleshooting.';
@@ -2068,6 +2102,7 @@ class AppStrings {
   }
 
   String get domainInsightTitle => isZh ? '访问问题摘要' : 'Access issue summary';
+  String get domainActivityTitle => isZh ? '访问记录摘要' : 'Access activity summary';
   String domainInsightFor(String host) => isZh ? '目标：$host' : 'Target: $host';
   String domainInsightCounts(int observations, int samples, int caches) => isZh
       ? '$observations 条连接，$samples 条样本，$caches 条缓存'
@@ -2093,14 +2128,14 @@ class AppStrings {
       ? '路径探测显示只有部分路径失败，可以把规则或缓存调整到成功路径。'
       : 'Path diagnostics show only some paths failed. Route this domain to one of the successful paths.';
   String get domainInsightActiveConnections => isZh
-      ? '这个域名有连接仍在进行。如果页面卡住，通常说明请求已进入 NetPilot，但尚未收到有效下行或尚未关闭。'
-      : 'This domain has active connections. If the page is stuck, the request has entered NetPilot but has not received useful downstream traffic or has not closed yet.';
+      ? '这个域名仍有活跃连接。连接保持打开是正常现象。'
+      : 'This domain has active connections. Connections can stay open during normal use.';
   String get domainInsightSuspectTraffic => isZh
-      ? '运行观察显示连接有上行但没有下行，并在随后关闭。这可能是出口未完成访问，也可能是并发竞速、主动取消等未产生响应的尝试；请结合失败样本和路径探测判断。'
-      : 'Runtime observations show upload without downstream traffic before close. The outbound may have failed, but a raced or cancelled attempt can look the same; check failed samples and path probes.';
+      ? '部分连接报告了错误。请查看具体原因，并结合路径探测判断。'
+      : 'Some connections reported errors. Check the reported reasons and path probe results.';
   String get domainInsightFailedSamples => isZh
-      ? '最近样本对这个域名均失败，当前选择的路径大概率不可用。'
-      : 'Recent samples for this domain failed, so the selected path is likely unavailable.';
+      ? '有连接尝试失败，暂未记录到成功样本。请核对当时使用的线路。'
+      : 'Some attempts failed. No successful samples were recorded. Check the paths used for those attempts.';
   String domainInsightCachedFailedPath(String path) => isZh
       ? '路径学习记录曾选择 $path，但该路径最近有失败记录，建议清除学习记录或调整规则。'
       : 'Path learning previously selected $path, but that path has recent failures. Clear the learning record or adjust the rule.';
@@ -2108,8 +2143,8 @@ class AppStrings {
       ? '已有成功路径记录。若浏览器仍失败，通常是浏览器实际命中的路径和成功路径不同，或静态 YAML 规则优先级不符合预期。'
       : 'A successful path exists. If the browser still fails, it may be using a different path than the successful one, or the YAML rule priority is not what you expect.';
   String get domainInsightNoClearFailure => isZh
-      ? '没有看到明确失败。请刷新运行数据、复现访问失败，或对该 URL 执行路径探测。'
-      : 'No clear failure is visible. Refresh runtime data, reproduce the failure, or run path diagnostics for this URL.';
+      ? '没有看到明确失败。如访问受阻，可刷新记录或对该 URL 执行路径探测。'
+      : 'No clear failure was observed. If access is affected, refresh the records or run a path probe for this URL.';
   String get domainInsightOverrideDisabled => isZh
       ? 'NetPilot 选路已关闭：手工规则和自动选路方案不会改变当前 YAML 路由。'
       : 'NetPilot routing is off: manual rules and RoutePlan do not change the active YAML routing.';
@@ -2156,15 +2191,15 @@ class AppStrings {
                   : 'The UDP connection closed without download. UDP permits one-way datagrams and raced attempts, so byte direction alone does not prove failure.')
               : suspect
                   ? (isZh
-                      ? '连接已关闭且关闭前没有下行，已列为待核对线索；这不等同于确定失败，请结合失败原因和路径探测判断。'
-                      : 'The connection closed without download and is listed as a clue to review. This is not proof of failure; check its failure reason and path probe.')
+                      ? '此连接报告了错误。仅凭上行流量无法判断访问结果，请查看具体原因。'
+                      : 'This connection reported an error. Check the recorded reason. Uploads alone cannot establish the outcome.')
                   : network.isEmpty
                       ? (isZh
                           ? '连接已关闭且没有下行，但本条记录没有传输协议信息；不能据此判断 TCP 失败或 UDP 异常。'
                           : 'The connection closed without download, but its transport was not recorded. This does not establish either a TCP failure or a UDP fault.')
                       : (isZh
-                          ? 'TCP 连接已关闭且没有下行，但没有明确失败证据；请结合失败原因和路径探测判断。'
-                          : 'The TCP connection closed without download, but there is no explicit failure evidence. Check its failure reason and path probe.');
+                          ? '连接关闭前仅见上行。单向上报、请求取消或并发连接都可能出现这种情况。'
+                          : 'Only uploads were observed before close. One-way reporting, cancelled requests and parallel connections can all produce this pattern.');
   String runtimeReturnedTrafficSummary({
     required int classified,
     required int sourceTotal,
@@ -2397,23 +2432,61 @@ class AppStrings {
     return '$bytes B';
   }
 
+  String ruleDistributionLabel(String kind) {
+    final zh = isZh;
+    return switch (kind) {
+      '' => zh ? '其他' : 'Other',
+      'DOMAIN' => zh ? '精确域名' : 'Exact domain',
+      'DOMAIN-SUFFIX' => zh ? '域名后缀' : 'Domain suffix',
+      'DOMAIN-KEYWORD' => zh ? '域名关键词' : 'Domain keyword',
+      'DOMAIN-REGEX' => zh ? '域名正则' : 'Domain regex',
+      'DOMAIN-WILDCARD' => zh ? '通配域名' : 'Wildcard domain',
+      'IP-CIDR' => zh ? 'IP 网段' : 'IP range',
+      'IP-SUFFIX' => zh ? 'IP 后缀' : 'IP suffix',
+      'IP-ASN' => zh ? '自治系统' : 'Autonomous system',
+      'GEOIP' => zh ? 'IP 地区' : 'IP region',
+      'GEOSITE' => zh ? '站点分类' : 'Site category',
+      'GEOIP/SITE' => zh ? '地理规则' : 'Geographic rules',
+      'SRC-GEOIP' => zh ? '来源 IP 地区' : 'Source IP region',
+      'SRC-IP-ASN' => zh ? '来源自治系统' : 'Source autonomous system',
+      'SRC-IP-SUFFIX' => zh ? '来源 IP 后缀' : 'Source IP suffix',
+      'FINAL' => zh ? '其余流量' : 'Remaining traffic',
+      'PROCESS-NAME' => zh ? '进程名称' : 'Process name',
+      'PROCESS-PATH' => zh ? '进程路径' : 'Process path',
+      'PROCESS-NAME-REGEX' => zh ? '进程名称正则' : 'Process name regex',
+      'PROCESS-PATH-REGEX' => zh ? '进程路径正则' : 'Process path regex',
+      'PROCESS-NAME-WILDCARD' => zh ? '通配进程名称' : 'Wildcard process name',
+      'PROCESS-PATH-WILDCARD' => zh ? '通配进程路径' : 'Wildcard process path',
+      'SRC-IP-CIDR' => zh ? '来源 IP 网段' : 'Source IP range',
+      'DST-PORT' => zh ? '目标端口' : 'Destination port',
+      'SRC-PORT' => zh ? '来源端口' : 'Source port',
+      'NETWORK' => zh ? '网络协议' : 'Network protocol',
+      'DSCP' => zh ? '差分服务代码点' : 'Differentiated services code point',
+      'UID' => zh ? '用户标识' : 'User ID',
+      'IN-PORT' => zh ? '入站端口' : 'Inbound port',
+      'IN-TYPE' => zh ? '入站类型' : 'Inbound type',
+      'IN-USER' => zh ? '入站用户' : 'Inbound user',
+      'IN-NAME' => zh ? '入站名称' : 'Inbound name',
+      'REMATCH-NAME' => zh ? '重新匹配名称' : 'Rematch name',
+      'AND' => zh ? '全部条件匹配' : 'All conditions',
+      'OR' => zh ? '任一条件匹配' : 'Any condition',
+      'NOT' => zh ? '反向匹配' : 'Negated condition',
+      'SUB-RULE' => zh ? '子规则' : 'Subrule',
+      'RULE-SET' => zh ? '规则集' : 'Rule set',
+      'RULE' => zh ? '未标明类型' : 'Unspecified type',
+      _ => zh ? '规则类型（$kind）' : kind,
+    };
+  }
+
   String matchKindLabel(String value) {
-    switch (value) {
-      case 'DOMAIN-SUFFIX':
-        return isZh ? '域名后缀' : 'Domain suffix';
-      case 'DOMAIN':
-        return isZh ? '精确域名' : 'Exact domain';
-      case 'DOMAIN-KEYWORD':
-        return isZh ? '域名关键词' : 'Domain keyword';
-      case 'IP-CIDR':
-        return isZh ? 'IP CIDR' : 'IP CIDR';
-      case 'IP-CIDR6':
-        return isZh ? 'IPv6 CIDR' : 'IPv6 CIDR';
-      case 'MATCH':
-        return isZh ? '其余流量（MATCH）' : 'Remaining traffic (MATCH)';
-      default:
-        return unknown;
-    }
+    final kind = value.trim().toUpperCase();
+    return switch (kind) {
+      '' => unknown,
+      'IP-CIDR' => 'IP CIDR',
+      'IP-CIDR6' => 'IPv6 CIDR',
+      'MATCH' => isZh ? '其余流量（MATCH）' : 'Remaining traffic (MATCH)',
+      _ => ruleDistributionLabel(kind),
+    };
   }
 
   String strategy(String value) {
@@ -2432,6 +2505,8 @@ class AppStrings {
         return unknown;
     }
   }
+
+  String get connectionSampling => isZh ? '新连接取样' : 'New connection sample';
 
   String cacheReason(String value) {
     switch (value) {
@@ -2461,8 +2536,8 @@ class AppStrings {
         return isZh ? '由固定路径规则指定' : 'Selected by a fixed-path rule';
       case 'short_connection_exploration':
         return isZh
-            ? '使用本次短连接比较授权线路'
-            : 'Comparing an authorized route on this connection';
+            ? '用新连接比较已授权线路，暂不能判断哪条更快。'
+            : 'New connections help compare authorized routes. It’s too early to tell which is faster.';
       case 'highest_weighted_score':
         return isZh ? '当前综合评分最高' : 'Highest current weighted score';
       case 'preference_tie_break':
@@ -2802,13 +2877,44 @@ class AppStrings {
     final normalized = _stripErrorPrefix(value).toLowerCase();
     switch (normalized) {
       case 'closed without downstream traffic':
+      case 'closed_without_downstream_traffic':
         return isZh
-            ? '连接关闭前没有收到下行数据；这是一条待核对线索，不等同于确定失败'
-            : 'The connection closed without receiving download data. This is a clue to review, not proof of failure';
+            ? '连接关闭前仅见上行，不等同于确定失败'
+            : 'Only uploads were observed before close. The outcome is uncertain.';
+      case 'active_without_downstream_traffic':
+      case 'sustained_without_downstream_traffic':
+      case 'zero_download_stall':
+      case 'zero_download_stall_fallback_recorded':
+        return isZh
+            ? '采样时仅见上行，访问结果未知'
+            : 'Only uploads were observed at sampling time. The outcome is unknown.';
+      case 'canceled':
+      case 'cancelled':
+      case 'cancelled_before_admission':
+      case 'context canceled':
+      case 'context cancelled':
+        return isZh ? '已取消，访问结果未知' : 'Cancelled. The outcome is unknown.';
+      case 'inactive':
+      case 'vpn_inactive':
+      case 'capacity_unavailable':
+      case 'native_unavailable':
+      case 'invalid_native_result':
+        return isZh ? '未获取到有效结果' : 'No valid result was available.';
       case 'pre-connect candidate failed before winner':
         return isZh
             ? '并发尝试中的这条候选路径未胜出；其他路径可能已经成功'
             : 'This candidate lost a concurrent connection race; another path may have succeeded';
+      case 'connection refused':
+        return isZh ? '连接被拒绝' : 'The connection was refused';
+      case 'tcp_response_timeout':
+        return isZh
+            ? '等待 TLS 首次响应超时'
+            : 'Timed out waiting for the first TLS response';
+      case 'quic_initial_timeout':
+        return isZh
+            ? '等待 QUIC 首次响应超时'
+            : 'Timed out waiting for the first QUIC response';
+      case 'deadline exceeded':
       case 'timeout':
         return isZh ? '连接或探测超时' : 'Connection or probe timed out';
       case '':
@@ -2826,6 +2932,12 @@ class AppStrings {
   String get profileFilePickerUnavailable => isZh
       ? '暂时无法打开系统文件选择器。请回到 NetPilot 后重试。'
       : 'The system file picker could not open. Return to NetPilot and try again.';
+  String get profileFilePickerTimedOut => isZh
+      ? '等待选择文件超时。请重新选择文件。'
+      : 'Timed out waiting for a file. Please select the file again.';
+  String get profileFilePickerExpired => isZh
+      ? '本次文件选择已过期。请重新选择文件。'
+      : 'This file selection expired. Please select the file again.';
   String get profileFileTypeUnsupported => isZh
       ? '仅支持 .yaml 或 .yml 配置文件。'
       : 'Only .yaml or .yml profile files are supported.';
@@ -2851,8 +2963,8 @@ class AppStrings {
       ? '连接状态暂时未读到，不代表操作失败。当前显示的是上次已确认状态；请刷新确认，启动请求仍会按原回执恢复。'
       : 'Connection status could not be read yet; this does not mean the operation failed. The last confirmed state is shown. Refresh to confirm; any pending start will recover its original receipt.';
   String get runtimeTelemetryDegraded => isZh
-      ? '部分连接记录或自动选路更新未完成；VPN 仍在运行，但本页证据可能不完整。请刷新，若持续出现请导出诊断日志。'
-      : 'Some connection records or adaptive-routing updates did not finish. The VPN is still running, but evidence on this page may be incomplete. Refresh, then export diagnostics if it persists.';
+      ? '诊断记录或选路依据可能不完整，请刷新。'
+      : 'Diagnostics or routing evidence may be incomplete. Refresh to check again.';
 
   String errorMessage(Object error) {
     return bridgeError(_stripErrorPrefix(error.toString()));
@@ -3006,20 +3118,15 @@ class AppStrings {
   }
 
   String statusMessage(String value) {
-    if (value.startsWith('event: terminal=') ||
-        value.startsWith('metric: terminal=') ||
-        value.startsWith('probe: terminal=')) {
-      final separator = value.indexOf(';');
-      if (separator >= 0 && separator + 1 < value.length) {
-        final cause = value.substring(separator + 1).trim();
-        if (cause.isNotEmpty && cause != value) {
-          final mapped = statusMessage(cause);
-          return mapped == operationFailedWithDiagnostics
-              ? runtimeTelemetryDegraded
-              : mapped;
-        }
-      }
-      return runtimeTelemetryDegraded;
+    if (value.startsWith('event: ') ||
+        value.startsWith('metric: ') ||
+        value.startsWith('probe: ') ||
+        value.startsWith('runtime catalog: ')) {
+      final detail = _monitorFailureDetail(runtimeMonitorFailureKind(value));
+      if (detail == null) return runtimeTelemetryDegraded;
+      return isZh
+          ? '$detail$runtimeTelemetryDegraded'
+          : '${detail[0].toUpperCase()}${detail.substring(1)} $runtimeTelemetryDegraded';
     }
     if (value ==
             'runtime planning snapshot did not cover the reported Core state' ||

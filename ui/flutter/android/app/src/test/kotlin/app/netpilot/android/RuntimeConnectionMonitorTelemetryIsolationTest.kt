@@ -74,6 +74,7 @@ class RuntimeConnectionMonitorTelemetryIsolationTest {
     @Test
     fun `observe snapshot installs after monitor connection without owning VPN failure`() {
         val installed = CountDownLatch(1)
+        val clock = AtomicLong(500L)
         val native = object : TestOwnerAwareRoutePlanNative() {
             override fun install(payload: String): String {
                 installed.countDown()
@@ -125,12 +126,14 @@ class RuntimeConnectionMonitorTelemetryIsolationTest {
             connectProbe = { error("probe must not run") },
             routePlanSnapshotCore = core,
             routePlanSnapshotInstaller = AndroidMihomoRoutePlanSnapshotInstaller(native),
+            nowMs = clock::get,
         )
 
         fixture.monitor.start()
 
         assertTrue(installed.await(5, TimeUnit.SECONDS))
         awaitCondition { telemetry.snapshot().activeTasks.isEmpty() }
+        clock.set(3_000L)
         fixture.monitor.writeConnectionSnapshots(
             listOf(
                 nonSuspectClosure("route.example", "route-outcome", 1_000L).copy(
@@ -1252,13 +1255,18 @@ class RuntimeConnectionMonitorTelemetryIsolationTest {
                 destination = old.destination, rule = old.rule, upload = old.upload)
         }
         fixture.monitor.writeConnectionSnapshots(flows)
-        fixture.monitor.writeConnectionSnapshots(flows.map { it.copy(state = "closed", closed = true, closedAt = it.createdAt + 2_000L) })
+        fixture.monitor.writeConnectionSnapshots(flows.map {
+            it.copy(state = "closed", closed = true, closedAt = it.createdAt + 6_000L).withMeasuredWait()
+        })
     }
 
-    private fun suspectClosures() = listOf(
-        suspectClosure("cdn-b.example.com", "connection-a", 1_000L),
-        suspectClosure("cdn-b.example.com", "connection-b", 2_000L),
-    )
+    private fun suspectClosures(): List<RuntimeConnectionSnapshot> {
+        val now = System.currentTimeMillis()
+        return listOf(
+            suspectClosure("cdn-b.example.com", "connection-a", now - 13_000L),
+            suspectClosure("cdn-b.example.com", "connection-b", now - 6_000L),
+        )
+    }
 
     private fun nonSuspectClosure(
         host: String,

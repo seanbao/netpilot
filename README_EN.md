@@ -2,13 +2,44 @@
 
 [中文](README.md) | [English](README_EN.md)
 
-> **NetPilot's product goal**: give every network request the most suitable path for the best network experience.
+**See which path each connection takes. Let NetPilot choose among the exits you trust.**
 
-NetPilot combines the destination, current network, path health and actual access results to choose suitable
-paths for future connections. It aims to reduce manual benchmarking, switching and blind retries,
-while making each choice understandable and recoverable.
+NetPilot is an Android-first VPN client. Import a Clash/mihomo profile and follow connections from
+your device to their destinations. New connections follow your rules by default. Once you grant
+permission, NetPilot can use recent results for that destination on the current network to choose
+among the exits you allowed. You supply the nodes and subscription.
 
-See the [Product PRD](docs/product-v2-prd.md) and [current capability audit](docs/current-capability-audit.md).
+**Android Preview** · The only installer attached to GitHub Releases is a signed **ARM64
+(`arm64-v8a`) APK** for Android 7.0 (API 24) or later. Check the file's SHA-256 against the release
+notes before installing. The app is in Preview and test coverage is not yet comprehensive. Back up
+your profile before upgrading and keep critical networks on a verified setup.
+
+<p align="center">
+  <img src="ui/flutter/test/goldens/atlas_passport_landscape_home.png" width="72%" alt="Wide foldable with a route map, live traffic and recent destinations">
+  <img src="ui/flutter/test/goldens/atlas_slab_changed.png" width="23.4%" alt="Phone comparing the original exit with the exit used">
+</p>
+
+*Sample connections rendered by the Flutter UI tests. Violet marks an exit change. Tap the badge to compare paths.*
+
+[First connection](#your-first-connection) · [Privacy](PRIVACY.md) · [Corresponding source](SOURCE.md) · [Capabilities and limits](docs/current-capability-audit.md)
+
+## Your first connection
+
+1. Choose **Setup → Add profile**. Import YAML, an HTTPS subscription or a NetPilot backup, review the preview and save.
+2. Tap **Connect** and approve Android's VPN request. Open a site or app and tap its path on the map to inspect the rule and exit.
+3. Tap **Choose rules** to review which rules and exits can use smart routing, or tap **Use original rules for now**. Choosing a group default keeps smart routing active within existing permissions. Use a fixed rule when you need a specific exit.
+4. If a request fails, search **Access** for the domain, IP or URL. Open a record and tap **Check access**, or choose **Check this address** if there is no match. Review the host and port, tap **Start check**, then retry in the original app.
+
+## Platforms
+
+| Platform | What you can use |
+| --- | --- |
+| Android | Primary VPN client with `VpnService` and an external TUN. Choose which apps enter the VPN. On Android 10+, YAML `UID` and `PROCESS-NAME` rules can select an exit when Android can verify the connection owner. System Always-on VPN and Android-managed lockdown are integrated. Reboot and lockdown still need physical-device acceptance. |
+| Ubuntu Linux amd64 · build from source | Local HTTP/SOCKS5 proxy, GNOME/KDE system proxy, tray and close-to-tray. The `.deb` provides the optional per-user Polkit grant for `netpilot-tun-launch`. TUN mode reports live `systemd-resolved` DNS status. |
+| Windows x64 · build from source | Local HTTP/SOCKS5 proxy, system proxy and Win32 tray in a portable ZIP. The Inno Setup installer places the bundle in Program Files for elevated Wintun TUN mode. The app can register `clash://` and `netpilot://` links. |
+| macOS | No client is currently available. |
+
+Host tests exercise the code. Package checks inspect the built files. Native installation, OS integration, privilege prompts and real traffic need acceptance on the target OS with that exact package.
 
 ## Pain points NetPilot addresses
 
@@ -19,41 +50,13 @@ See the [Product PRD](docs/product-v2-prd.md) and [current capability audit](doc
 | Android reports that the VPN is running, but an enterprise domain is unreachable and the user cannot tell whether TUN, DNS, Mihomo, the path, or the remote service is responsible. | NetPilot separates VPN/TUN/Mihomo state, candidate probes, and real connection evidence, then presents a next diagnostic action. |
 | A YAML or subscription rule covers a destination, but its selected outbound cannot serve it. | Without permission, preserve the original outbound and offer diagnostics. Explicitly granted concrete rules or final fallback may improve within actual group constraints and separate cross-boundary permissions; rejection, locks and local boundaries remain enforced. |
 
-> **Preview release**: NetPilot is not a stable production release, and test coverage is not yet
-> comprehensive. Do not use it on critical production networks. Back up profiles before upgrading
-> and verify network availability with real application traffic.
-
-NetPilot is an Android-first, local network path manager and VPN app. It imports an existing
-Clash/mihomo YAML profile, preserves nodes, proxy groups, and static rules, and creates explainable,
-reversible route plans for new connections within explicit rule boundaries.
-
-NetPilot does not provide nodes, a subscription marketplace, or a proxy service, and it does not
-replace Mihomo. Mihomo executes traffic; NetPilot supplies the product UI, policy model, path
-health, Android lifecycle, runtime feedback, and diagnostics.
-
-## Platforms
-
-| Platform | What you can use |
-| --- | --- |
-| Android | Primary VPN client with `VpnService` and an external TUN. Choose which apps enter the VPN. On Android 10+, YAML `UID` and `PROCESS-NAME` rules can select an exit when Android can verify the connection owner. System Always-on VPN and Android-managed lockdown are integrated. Reboot and lockdown still need physical-device acceptance. |
-| Ubuntu Linux amd64 · Desktop Preview | Local HTTP/SOCKS5 proxy, GNOME/KDE system proxy, tray and close-to-tray. The `.deb` provides the optional per-user Polkit grant for `netpilot-tun-launch`. TUN mode reports live `systemd-resolved` DNS status. |
-| Windows x64 · Desktop Preview | Local HTTP/SOCKS5 proxy, system proxy and Win32 tray in a portable ZIP. The Inno Setup installer places the bundle in Program Files for elevated Wintun TUN mode. The app can register `clash://` and `netpilot://` links. |
-| macOS | No client is currently available. |
-
-Host tests exercise the code. Package checks inspect the built files. Native installation, OS integration, privilege prompts and real traffic need acceptance on the target OS with that exact package.
-
-## Your first connection
-
-1. Open **Setup → Add profile** and choose a Clash/mihomo YAML file, an HTTPS subscription, or a NetPilot profile backup. Review the preview and confirm to save.
-2. After you save a newly imported YAML file, the home screen guides you to connect with that profile. Tap **Connect**, then approve Android's VPN request if it appears.
-3. Once you're connected, the guide offers a choice of connections that can use another path. Review the selected rules and allowed exits, then confirm and return to the map. Choose **Set up later** to continue with your current settings. A newly imported profile follows its YAML rules until you authorize a scope. Open a site or app to see its connection on the map. Tap a line to review that destination’s routing permission. Tap a group or pinch to zoom when several lines overlap.
-4. If the task fails, search **Access** for the domain, IP address, or port, or paste the web URL. Open a matching record and choose **Check access**. If there is no match, choose **Check this address** to carry the host and port into the form. The first-use screen offers **Check an address**. Review the destination, tap **Start check**, and retry in the original app after reading the result.
-
 ## Core advantages
 
 ### Preserve the original profile semantics
 
 A new profile follows its original rules. Fixed exits, manual selections and automatic groups keep working as configured. To let NetPilot try another exit, review the rule, destination or group and confirm the allowed paths. Rejection rules, local-network boundaries and your locks take precedence. Choosing a preset or importing an older profile never grants new permissions.
+
+Picking a member or the fastest node sets the group default across reconnects. NetPilot can still use another group member or a direct path when your existing permissions allow it. Resetting the default restores the profile's choice and keeps those permissions.
 
 ### Connect, Access and Setup share the same settings
 
@@ -99,10 +102,12 @@ When the Profile already provides multiple paths, NetPilot can combine candidate
 connection results to update the order used by later connections. Candidate selection never leaves
 the paths authorized by the profile and matching rule.
 
-For example, a single `MATCH` rule can send several sites to the same proxy group. When you
-allow switching within that group and separately allow direct connections, NetPilot learns each
-destination’s performance from subsequent visits. For short requests it measures the wait for the
-first bytes. When both paths have enough single-request TLS samples, it can also compare the
+For example, a single `MATCH` rule can send several sites to the same proxy group. You can allow a
+direct path while keeping the selected proxy member. Switching members requires separate permission.
+NetPilot compares authorized paths for each destination on the current network. Vendor and region
+do not affect the score. The original proxy can win. When direct is the only authorized alternative, a new connection
+may sample it after a timed, small two-way exchange closes normally on the original proxy. Comparing first-byte latency requires
+multiple independent samples. When both paths have enough single-request TLS samples, it can also compare the
 wait for the service to respond after the handshake.
 Once independent downloads provide enough throughput measurements, later connections can use
 the faster exit. A download already in progress keeps its connection.
@@ -143,7 +148,7 @@ See [Product capabilities](docs/product-capabilities.md) and the
 
 The UI always uses one NetPilot brand theme. It does not offer day/night, follow-system, or manual
 theme switching. A light canvas, white surfaces, and blue actions carry across
-the workspace. Green, amber, and red mark healthy, warning, and failed states. The mark traces a white N
+the workspace. On the home map, blue shows proxy paths and green shows direct paths. Icons flag problems and rate drops. The mark traces a white N
 on dark blue, with a sky-blue dot marking the route’s endpoint.
 Color, iconography, and text jointly communicate runtime state; language is changed only in
 Settings so one global preference does not have duplicate entry points. Development tests may
@@ -151,6 +156,8 @@ explicitly inject a sample Profile, but the production entry point never present
 configuration.
 
 ### Connect
+
+Tap a path to see the observed exit, byte counts and routing evidence. Tap a violet branch’s badge to compare the original and actual exits. Filter by Smart routes or connections to check, then pinch out to open the full map. On narrow screens, follow the lines upward from your device. When space allows, wide layouts use a left-to-right map with details on the right. Resizing preserves the selected connection.
 
 - current Profile;
 - current policy;
@@ -378,12 +385,18 @@ See [Feedback and diagnostic logs](docs/product-feedback-debugging.md).
 
 ## Formal release and legal status
 
-A formal Release requires external signing material:
+The Android Preview uses the standard ARM64 Release build with external signing credentials.
+Keep the keystore and credentials outside the repository.
 
 ```bash
 make release-signing-env
 make release-apk-arm64
 ```
+
+Attach only `ui/flutter/build/app/outputs/flutter-apk/app-arm64-v8a-release.apk` (renaming is fine).
+Put the checksum and an immutable link to the matching source in the release notes. Keep Debug,
+test APKs, AARs, desktop packages and build evidence out of the attachment list.
+See the [Android distribution checklist](docs/third-party-release-gate.md).
 
 NetPilot-owned code and documentation use `GPL-3.0-only`; third-party material remains under its
 respective license. See:
@@ -394,7 +407,7 @@ respective license. See:
 - [Preview privacy notice](PRIVACY.md)
 - [Contribution terms](CONTRIBUTING.md)
 
-GitHub Releases is the planned distribution channel. The project license is selected, but accurate
+The project license is selected. Accurate
 privacy and support information, a complete SBOM, copyright-ownership review, and the formal
 release matrix still need to be completed independently. See
 [LEGAL.md](LEGAL.md) and the [third-party release gate](docs/third-party-release-gate.md).

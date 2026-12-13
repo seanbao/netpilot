@@ -141,10 +141,12 @@ Future<void> render(WidgetTester t, pb.RuntimeEnhancementTargetCacheEntry value,
   await t.pumpAndSettle();
 }
 
-Future<void> openTechnical(WidgetTester tester) async {
-  final details = find.byWidgetPredicate((w) =>
-      w is ExpansionTile &&
-      w.key.toString().contains('scoped-technical-details:'));
+Future<void> openTechnical(WidgetTester tester) =>
+    openDetails(tester, 'scoped-technical-details:');
+
+Future<void> openDetails(WidgetTester tester, String prefix) async {
+  final details = find.byWidgetPredicate(
+      (w) => w is ExpansionTile && w.key.toString().contains(prefix));
   await tester.ensureVisible(details);
   await tester.pumpAndSettle();
   await tester
@@ -368,8 +370,8 @@ void main() {
           expect(find.byType(AlertDialog), findsNothing);
           expect(
               find.textContaining(language == AppLanguage.zh
-                  ? '以下是传输历史，不是当前执行、网站或下载成功证明。'
-                  : 'The following is transfer history, not proof of current execution, website access or download success.'),
+                  ? '连接对象或字节进展不能证明'
+                  : 'A connection object or byte progress cannot establish'),
               findsOneWidget);
         }
         expect(value, before);
@@ -402,6 +404,62 @@ void main() {
       expect(value, before);
     });
   }
+  for (final language in [AppLanguage.zh, AppLanguage.en]) {
+    testWidgets(
+        'a new connection samples a route without claiming a speed win ($language)',
+        (t) async {
+      final zh = language == AppLanguage.zh;
+      final value = entry(value: sampledTransfer());
+      await render(t, value,
+          language: language, summarizeConfirmedOutcome: true);
+      expect(
+          find.text(
+              zh ? 'NetPilot · 新连接取样' : 'NetPilot · New connection sample'),
+          findsOneWidget);
+      expect(find.text(zh ? '实际出口' : 'Actual route'), findsOneWidget);
+      expect(find.text(zh ? '直连' : 'Direct'), findsOneWidget);
+      expect(
+          find.textContaining(
+              zh ? '暂不能判断哪条更快' : 'too early to tell which is faster'),
+          findsOneWidget);
+      expect(
+          find.text(zh ? '已按传输表现选路' : 'Route selected using transfer evidence'),
+          findsNothing);
+      await render(t, value, language: language);
+      expect(
+          find.textContaining(
+              zh ? '新连接取样 · 直连' : 'New connection sample · Direct'),
+          findsOneWidget);
+      expect(
+          find.textContaining(zh
+              ? '排序依据: 用新连接比较已授权线路'
+              : 'Rank basis: New connections help compare authorized routes'),
+          findsOneWidget);
+      expect(t.takeException(), isNull);
+    });
+  }
+  testWidgets('fallback and inconclusive attempts cannot claim a sampled route',
+      (t) async {
+    final fallback = sampledTransfer(originalProxy: true);
+    fallback.adoptions.single.selection
+      ..actualAttemptLane = 'ordered_prebusiness_fallback'
+      ..selectedCandidateIdentity = 'DIRECT';
+    await render(t, entry(value: fallback), summarizeConfirmedOutcome: true);
+    expect(find.text('NetPilot · Backup path'), findsOneWidget);
+    expect(find.text('Actual route'), findsOneWidget);
+    expect(find.text('Original Proxy → Node 1'), findsOneWidget);
+    expect(find.textContaining('New connection sample'), findsNothing);
+    for (final incomplete in [
+      sampledTransfer()..adoptions.single.clearDownloadBytes(),
+      sampledTransfer()..adoptions.single.stage = 'adapter_return',
+      sampledTransfer()..adoptions.single.adapterChain.clear(),
+    ]) {
+      await render(t, entry(value: incomplete),
+          summarizeConfirmedOutcome: true);
+      expect(find.textContaining('New connection sample'), findsNothing);
+      expect(find.text('Actual route'), findsNothing);
+    }
+  });
   testWidgets('proxy fallback names the observed chain and pre-business cause',
       (t) async {
     final value = transfer(
@@ -420,6 +478,35 @@ void main() {
     await render(t, entry(value: value), language: AppLanguage.zh);
     expect(find.textContaining('本次改走'), findsNothing);
   });
+
+  for (final delay in [0, 1]) {
+    testWidgets(
+        'a later or simultaneous failure cannot inherit a fallback ($delay)',
+        (t) async {
+      final v = actualDirectFallbackTransfer();
+      final failed = v.adoptions.single.deepCopy()
+        ..attemptId = 'newer-failure'
+        ..observedAtUnixMs = Int64(cacheNow + 21000 + delay)
+        ..stage = 'adapter_error'
+        ..clearUploadBytes()
+        ..clearDownloadBytes()
+        ..adapterChain.clear();
+      v.adoptions.add(failed);
+      await render(t, entry(value: v), summarizeConfirmedOutcome: true);
+      expect(find.text('NetPilot · Backup path'), findsNothing);
+      expect(find.text('Actual route'), findsNothing);
+      expect(
+          find.textContaining(
+              delay == 0 ? 'Several attempts share' : 'Could not connect'),
+          findsOneWidget);
+      expect(find.textContaining('This connection used Direct'), findsNothing);
+      await openDetails(t, 'scoped-transfer-details:');
+      expect(find.textContaining('This attempt did not obtain a connection'),
+          findsOneWidget);
+      expect(
+          find.textContaining('This connection used Direct'), findsOneWidget);
+    });
+  }
   testWidgets('transfer preference needs observed traffic and exact comparison',
       (t) async {
     final value = transfer(
@@ -454,11 +541,9 @@ void main() {
       final record = entry(value: consistentDownload());
       await render(t, record,
           language: language, summarizeConfirmedOutcome: true);
+      expect(find.text(strings.isZh ? '实际出口' : 'Actual route'), findsOneWidget);
       expect(
-          find.textContaining(strings.isZh
-              ? '实际出口 · Original Proxy → actual-observed-leaf'
-              : 'Actual route · Original Proxy → actual-observed-leaf'),
-          findsOneWidget);
+          find.text('Original Proxy → actual-observed-leaf'), findsOneWidget);
       expect(
           find.textContaining(
               strings.isZh ? '访问结果待确认' : 'Access result unconfirmed'),
@@ -502,9 +587,13 @@ void main() {
       change(value.adoptions.single);
       await render(t, entry(value: value), summarizeConfirmedOutcome: true);
       expect(find.text('Route selected using transfer evidence'), findsNothing);
-      expect(find.textContaining('Actual route ·'), findsNothing);
-      expect(find.textContaining('Rank basis: Higher typical download rate'),
-          findsOneWidget);
+      expect(find.text('Actual route'), findsNothing);
+      final reason =
+          find.textContaining('Rank basis: Higher typical download rate');
+      if (reason.evaluate().isEmpty) {
+        await openDetails(t, 'scoped-transfer-details:');
+      }
+      expect(reason, findsOneWidget);
     }
   });
   test('a typical rate with an invalid comparison or candidate is rejected',
@@ -528,11 +617,18 @@ void main() {
         language: AppLanguage.zh,
         capturedSnapshot: true,
         summarizeConfirmedOutcome: true);
-    expect(find.text('已确认换线'), findsOneWidget);
+    expect(find.text('NetPilot · 备用接管'), findsOneWidget);
     expect(find.textContaining('首选线路未能连接，这次用了获准的备用线路。'), findsOneWidget);
-    expect(find.textContaining('原配置出口 · Original Proxy'), findsOneWidget);
-    expect(find.textContaining('实际出口 · 直连'), findsOneWidget);
-    expect(find.textContaining('记录时间 ·'), findsOneWidget);
+    expect(find.text('Original Proxy'), findsOneWidget);
+    expect(find.text('直连'), findsOneWidget);
+    expect(find.text('原配置出口'), findsOneWidget);
+    expect(find.text('实际出口'), findsOneWidget);
+    expect(
+        find.text(DateTime.fromMillisecondsSinceEpoch(cacheNow + 21000)
+            .toLocal()
+            .toString()
+            .substring(11, 19)),
+        findsOneWidget);
     expect(find.textContaining('访问结果待确认'), findsOneWidget);
     final details = find.byKey(ValueKey('scoped-transfer-details:${value.id}'));
     expect(find.textContaining('读取时的回执有效性'), findsNothing);
@@ -545,7 +641,7 @@ void main() {
     expect(find.textContaining('尝试方式: 业务发送前的有序备选'), findsOneWidget);
     await openTechnical(t);
     expect(find.textContaining('读取时的回执有效性'), findsOneWidget);
-    expect(find.textContaining('原配置出口 · Original Proxy'), findsOneWidget);
+    expect(find.text('Original Proxy'), findsOneWidget);
     expect(t.takeException(), isNull);
   });
   testWidgets(
@@ -553,7 +649,7 @@ void main() {
       (t) async {
     await render(t, entry(), summarizeConfirmedOutcome: true);
     expect(find.text('A finite trial was issued'), findsOneWidget);
-    expect(find.text('Route change confirmed'), findsNothing);
+    expect(find.text('NetPilot · Backup path'), findsNothing);
     expect(find.text('Route selected using transfer evidence'), findsNothing);
     expect(find.textContaining('No correlated actual-use receipt'),
         findsOneWidget);

@@ -64,9 +64,54 @@ class NetpilotPathDiagnosticsRunnerTest {
         assertOperation(PathProbeOperation.RuntimePlan, "omitted scoped RoutePlan") {
             fixture.runner.probePaths(PathProbeRequest(recordSamples = true))
         }
+        assertTrue(fixture.probe.requests.isEmpty())
 
         val startup = fixture.runner.probePaths(PathProbeRequest(recordSamples = false))
         assertFalse(startup.samplesRecorded)
+    }
+
+    @Test
+    fun `manual and startup probes reject a mismatched running profile before dialing`() {
+        val fixture = fixture()
+        for (manual in listOf(true, false)) {
+            assertOperation(PathProbeOperation.ProfilePrecondition, "does not own") {
+                fixture.runner.probePaths(PathProbeRequest(profileID = "other", recordSamples = manual))
+            }
+        }
+        val stale = fixture(authority = FakeRuntimeAuthority(access(),
+            listOf(runtimeData().copy(profileID = "other")), plan()))
+        assertOperation(PathProbeOperation.RuntimeSnapshot, "profile changed") {
+            stale.runner.probePaths(PathProbeRequest())
+        }
+        assertTrue(fixture.probe.requests.isEmpty())
+        assertTrue(stale.probe.requests.isEmpty())
+    }
+
+    @Test
+    fun `a switched network or stopped owner aborts the batch before the next dial and final report`() {
+        for (paths in listOf(1, 2)) {
+            for (handover in listOf(true, false)) {
+                val runtime = FakeRuntimeAuthority(access(), listOf(runtimeData()),
+                    plan(listOf(AndroidRuntimePath("direct"), AndroidRuntimePath("proxy_group", "Proxy"))))
+                val reporter = RecordingMetricReporter(PathMetricSampleReport(recorded = true))
+                var calls = 0
+                val runner = NetpilotPathDiagnosticsRunner(runtime, {
+                    calls++
+                    if (handover) runtime.network = CUSTODY_CELL else runtime.accessValue = access(vpnStatus = "stopped")
+                    PathDelayResult(success = true)
+                }, reporter)
+                assertOperation(PathProbeOperation.RuntimeAccess, "physical network changed") {
+                    runner.probePaths(PathProbeRequest(maxPaths = paths))
+                }
+                assertEquals(1, calls)
+                assertTrue(reporter.samples.isEmpty())
+            }
+        }
+        val missing = fixture(plan = plan().copy(networkContext = null))
+        assertOperation(PathProbeOperation.RuntimeAccess, "physical network changed") {
+            missing.runner.probePaths(PathProbeRequest())
+        }
+        assertTrue(missing.probe.requests.isEmpty())
     }
 
     @Test
@@ -293,7 +338,7 @@ class NetpilotPathDiagnosticsRunnerTest {
 
     private fun access(
         vpnStatus: String = "running",
-        defaultProfileID: String = "profile-default",
+        defaultProfileID: String = "profile-1",
         clashPort: Int = 39_100,
     ): PathProbeRuntimeAccess {
         val owner = exactRuntimeTestOwner()
@@ -313,6 +358,7 @@ class NetpilotPathDiagnosticsRunnerTest {
     ) = PathProbePlan(
         paths = paths,
         source = source,
+        networkContext = CUSTODY_WIFI,
         matchKey = RuntimeMatchKey("DOMAIN-SUFFIX", "google.com"),
         policy = RuntimeProbePolicy(
             enabled = true,
@@ -390,7 +436,7 @@ class NetpilotPathDiagnosticsRunnerTest {
 }
 
 private class FakeRuntimeAuthority(
-    private val accessValue: PathProbeRuntimeAccess,
+    var accessValue: PathProbeRuntimeAccess,
     private val snapshots: List<AndroidRuntimeSnapshot?>,
     private val planValue: PathProbePlan,
     private val snapshotFailure: Exception? = null,
@@ -401,6 +447,8 @@ private class FakeRuntimeAuthority(
         get() = snapshotIndex
 
     override fun access(): PathProbeRuntimeAccess = accessValue
+    var network = CUSTODY_WIFI
+    override fun currentNetwork(): AndroidRoutingNetworkContext = network
 
     override fun snapshot(profileID: String): AndroidRuntimeSnapshot? {
         snapshotFailure?.let { throw it }

@@ -3,6 +3,7 @@ import 'package:fixnum/fixnum.dart';
 import 'package:flutter/material.dart';
 
 import '../app/netpilot_theme.dart';
+import 'activity_review_layout.dart';
 import '../bridge/control_v1_adapters.dart';
 import '../bridge/control_v1_enhancement_target_cache.dart';
 import '../bridge/gen/netpilot/v1/control.pb.dart' as pb;
@@ -50,6 +51,7 @@ class _EnhancementTargetCachePageState
     with WidgetsBindingObserver {
   Timer? _expiryTimer;
   bool _foreground = true;
+  bool _audit = false;
   EnhancementTargetCachePage? _page;
   final _entries = <pb.RuntimeEnhancementTargetCacheEntry>[];
   bool _reading = false, _sending = false, _stale = false;
@@ -99,6 +101,7 @@ class _EnhancementTargetCachePageState
         oldWidget.client != widget.client ||
         oldWidget.operations != widget.operations) {
       _epoch++;
+      _audit = false;
       _page = null;
       _entries.clear();
       _transferControls.clear();
@@ -127,6 +130,7 @@ class _EnhancementTargetCachePageState
       deadlines.add(page.facts.restoreValidUntilUnixMs.toInt());
     }
     for (final entry in _entries) {
+      deadlines.add(entry.validUntilUnixMs.toInt());
       if (entry.hasTransfer()) {
         deadlines.add(entry.transfer.createdAtUnixMs.toInt());
         deadlines.add(entry.transfer.validUntilUnixMs.toInt());
@@ -562,135 +566,202 @@ class _EnhancementTargetCachePageState
   Widget build(BuildContext context) {
     final page = _page;
     final singleExact = widget.target != null && _entries.length == 1;
-    const mono = TextStyle(fontFamily: 'monospace');
+    final theme = Theme.of(context).textTheme;
+    final meta = theme.bodySmall?.copyWith(color: NetPilotTheme.graphMuted);
+    Widget stamp(String label, int value) => Wrap(
+            alignment: WrapAlignment.spaceBetween,
+            spacing: 6,
+            runSpacing: 3,
+            children: [
+              Text(label, style: meta),
+              Text(_time(value), style: theme.labelMedium)
+            ]);
+    Widget record(pb.RuntimeEnhancementTargetCacheEntry entry) => Padding(
+        key: ValueKey('cache-record:${entry.id}'),
+        padding: const EdgeInsets.only(bottom: 8),
+        child: ExperienceSection(
+            padding: const EdgeInsets.all(12),
+            child: Column(
+                spacing: 4,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Padding(
+                      padding: const EdgeInsets.fromLTRB(3, 3, 3, 8),
+                      child: Row(children: [
+                        const Icon(Icons.language_rounded,
+                            size: 19, color: NetPilotTheme.navigation),
+                        const SizedBox(width: 8),
+                        Expanded(
+                            child: Text(
+                                _endpointLabel(
+                                    enhancementCacheTargetView(entry.target)),
+                                style: theme.titleSmall)),
+                      ])),
+                  if (_audit) ...[
+                    stamp(text('观察时间', 'Observed'),
+                        entry.observedAtUnixMs.toInt()),
+                    stamp(text('记录保留至', 'History retained until'),
+                        entry.validUntilUnixMs.toInt()),
+                    if (entry.validUntilUnixMs.toInt() <= _now)
+                      ExperienceStatusPill(
+                          tone: ExperienceTone.caution,
+                          label: text('已过保留期', 'Retention ended')),
+                    for (final path in entry.paths)
+                      Text(
+                          '${path.path.type == 'direct' ? text('直连路径', 'Direct path') : text('已审阅代理路径', 'Reviewed proxy path')} · ${targetLevel(context, path.level)} · ${path.retainedEventCount} ${text('条观察', path.retainedEventCount == 1 ? 'observation' : 'observations')}',
+                          style: meta),
+                  ],
+                  ScopedTargetResultPanel(
+                      key: ValueKey('cache-decision:${entry.id}'),
+                      summarizeConfirmedOutcome: !_audit,
+                      record: ScopedTargetTransferRecordView(entry),
+                      showReadTimestamp: false,
+                      capturedSnapshot: true,
+                      readUnixMs: page!.readUnixMs,
+                      nowUnixMs: _now),
+                  // An exact-target change applies to every source and grant.
+                  // Offer it once, never as if it only affected one record.
+                  if (widget.target == null || singleExact) ...[
+                    const Divider(height: 8, color: NetPilotTheme.hairline),
+                    Wrap(
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        spacing: 8,
+                        children: [
+                          KeyedSubtree(
+                              key: singleExact
+                                  ? ValueKey(
+                                      'cache-transfer-control:${entry.id}')
+                                  : null,
+                              child: _transferAction(
+                                  enhancementCacheTargetView(entry.target),
+                                  singleExact
+                                      ? const Key(
+                                          'cache-transfer-control-exact')
+                                      : ValueKey(
+                                          'cache-transfer-control:${entry.id}'))),
+                          KeyedSubtree(
+                              key: singleExact
+                                  ? ValueKey('cache-clear:${entry.id}')
+                                  : null,
+                              child: TextButton(
+                                  key: singleExact
+                                      ? const Key('cache-clear-exact')
+                                      : ValueKey('cache-clear:${entry.id}'),
+                                  onPressed: _canWrite
+                                      ? () => _change(
+                                          target: enhancementCacheTargetView(
+                                              entry.target))
+                                      : null,
+                                  child: Text(text('清除这个目标的增强学习',
+                                      'Clear enhancement learning for this target')))),
+                        ]),
+                  ],
+                ])));
     Widget body = ExperiencePageContent(
-        child: ListView(padding: NetPilotLayout.pagePadding, children: [
+        child: ListView(padding: activityReviewPadding(context), children: [
       TargetOperationPendingCard(
           coordinator: widget.operations,
           connectionControlsBuilder: widget.connectionControlsBuilder),
-      ExperienceSection(
-        tone: ExperienceTone.action,
-        padding: const EdgeInsets.all(14),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          spacing: 4,
-          children: [
-            ExperienceSectionHeading(
-                widget.target == null
-                    ? (widget.profileName.isEmpty
-                        ? widget.profileId
-                        : widget.profileName)
-                    : targetEndpoint(widget.target!),
-                compact: true),
-            Text(text('这里查看增强学习的历史，不代表当前线路健康或网站、下载已成功。',
-                'This is enhancement learning history, not proof of current route health, website access or download completion.')),
-            if (page != null) ...[
+      ActivityReviewColumns(overview: [
+        ExperienceSection(
+          radius: 22,
+          padding: const EdgeInsets.all(18),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Row(children: [
+                const ExperienceIconTile(Icons.history_rounded,
+                    size: 38, tone: ExperienceTone.action),
+                const SizedBox(width: 10),
+                Expanded(
+                    child: Text(
+                        widget.target == null
+                            ? (widget.profileName.isEmpty
+                                ? widget.profileId
+                                : widget.profileName)
+                            : targetEndpoint(widget.target!),
+                        style: Theme.of(context).textTheme.titleLarge)),
+              ]),
+              const SizedBox(height: 10),
               Text(
-                  '${text('快照采集时间', 'Snapshot captured')}: ${_time(page.readUnixMs)} · ${_entries.length}/${page.facts.totalEntries}',
-                  style: mono),
-              Text(
-                  '${text('本页最近接收', 'Page last received')}: ${_time(page.receivedUnixMs)}',
-                  style: mono),
-              Text(text('续页保留采集时的原记录与核验，不刷新当前权限或健康；修改前会重新读取并审阅。',
-                  'Continuations preserve captured records and checks, not current permission or health. Changes require a fresh read and review.')),
-            ],
-          ],
-        ),
-      ),
-      const SizedBox(height: 8),
-      if (!_current)
-        ExperienceMessage(
-            icon: Icons.info_outline,
-            title: text('原配置记录已保留', 'Original configuration history retained'),
-            body: text('当前配置已变化。此页不能提交新操作，请返回并重新选择配置。',
-                'Configuration changed. Return and select the configuration again before a new action.')),
-      if (_error != null)
-        ExperienceMessage(
-            key: const Key('cache-read-error'),
-            icon: Icons.info_outline,
-            title: text('暂未取得完整结果', 'Complete result not available'),
-            body: _error == 'transfer'
-                ? text('尚未取得这个目标的完整控制结果。缺失状态不代表未暂停；已发送操作只查询原回执，不自动重发。',
-                    'A complete control result for this target is unavailable. Missing state does not mean unpaused. Sent operations only query their original receipt and are never automatically resubmitted.')
-                : _error == 'mutation'
-                    ? text('操作记录已保留。只查询原回执，不会重新提交；不要把超时当作未清除。',
-                        'The operation record is retained. Only its original receipt may be queried; a timeout does not mean clearing failed.')
-                    : text('已读取的历史仍保留，不能据此提交修改。请重新读取第一页；记录或有效期变化不会自动更新清除请求。',
-                        'Previously read history is retained, but writes are paused. Reload the first page; changed records or expiry do not automatically update a clearing request.')),
-      if (_reading) const LinearProgressIndicator(),
-      if (page != null && _entries.isEmpty && !_reading && _error == null)
-        ExperienceMessage(
-            key: const Key('cache-empty'),
-            icon: Icons.history_outlined,
-            title: text(
-                '没有可显示的增强学习记录', 'No enhancement learning history to display'),
-            body: text('这不是“网络没有问题”。未授权、记录到期或尚无合格样本都可能没有记录。',
-                'This does not mean the network is healthy. No authorization, expired history or no qualifying samples may leave this list empty.')),
-      for (final entry in _entries)
-        Padding(
-            padding: const EdgeInsets.only(bottom: 8),
-            child: ExperienceSection(
-                padding: const EdgeInsets.all(12),
-                child: Column(
-                    spacing: 4,
-                    crossAxisAlignment: CrossAxisAlignment.start,
+                  text('按目标查看选线记录。访问结果请在原应用确认。',
+                      'Past routing decisions are not proof of app success.'),
+                  style: meta),
+              if (page != null) ...[
+                const SizedBox(height: 10),
+                Wrap(
+                    alignment: WrapAlignment.spaceBetween,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    spacing: 12,
+                    runSpacing: 4,
                     children: [
                       Text(
-                          _endpointLabel(
-                              enhancementCacheTargetView(entry.target)),
-                          style: Theme.of(context)
-                              .textTheme
-                              .titleSmall
-                              ?.merge(mono)),
-                      ExperienceStatusPill(
-                        tone: entry.validUntilUnixMs.toInt() > _now
-                            ? ExperienceTone.neutral
-                            : ExperienceTone.caution,
-                        label: entry.validUntilUnixMs.toInt() > _now
-                            ? text('保留的观察', 'Retained observation')
-                            : text('已过保留期', 'Retention ended'),
+                          text(
+                              '已读 ${_entries.length} / ${page.facts.totalEntries} 条',
+                              '${_entries.length} of ${page.facts.totalEntries} records'),
+                          style: theme.labelLarge),
+                      TextButton.icon(
+                        key: const Key('cache-history-mode'),
+                        onPressed: () => setState(() => _audit = !_audit),
+                        icon: Icon(
+                            _audit
+                                ? Icons.unfold_less_rounded
+                                : Icons.unfold_more_rounded,
+                            size: 17),
+                        label: Text(_audit
+                            ? text('收起明细', 'Hide details')
+                            : text('展开明细', 'Show details')),
                       ),
-                      Text(
-                          '${text('观察时间', 'Observed')}: ${_time(entry.observedAtUnixMs.toInt())}',
-                          style: mono),
-                      Text(
-                          '${text('记录保留至', 'History retained until')}: ${_time(entry.validUntilUnixMs.toInt())}',
-                          style: mono),
-                      for (final path in entry.paths)
-                        Text(
-                            '${path.path.type == 'direct' ? text('直连路径', 'Direct path') : text('已审阅代理路径', 'Reviewed proxy path')} · ${targetLevel(context, path.level)} · ${path.retainedEventCount} ${text('条观察', path.retainedEventCount == 1 ? 'observation' : 'observations')}'),
-                      ScopedTargetResultPanel(
-                          record: ScopedTargetTransferRecordView(entry),
-                          showReadTimestamp: false,
-                          capturedSnapshot: true,
-                          readUnixMs: page!.readUnixMs,
-                          nowUnixMs: _now),
-                      KeyedSubtree(
-                          key: singleExact
-                              ? ValueKey('cache-transfer-control:${entry.id}')
-                              : null,
-                          child: _transferAction(
-                              enhancementCacheTargetView(entry.target),
-                              singleExact
-                                  ? const Key('cache-transfer-control-exact')
-                                  : ValueKey(
-                                      'cache-transfer-control:${entry.id}'))),
-                      KeyedSubtree(
-                          key: singleExact
-                              ? ValueKey('cache-clear:${entry.id}')
-                              : null,
-                          child: TextButton(
-                              key: singleExact
-                                  ? const Key('cache-clear-exact')
-                                  : ValueKey('cache-clear:${entry.id}'),
-                              onPressed: _canWrite
-                                  ? () => _change(
-                                      target: enhancementCacheTargetView(
-                                          entry.target))
-                                  : null,
-                              child: Text(text('清除这个目标的增强学习',
-                                  'Clear enhancement learning for this target')))),
-                    ]))),
+                    ]),
+                if (_audit) ...[
+                  const Divider(height: 16),
+                  stamp(text('快照采集时间', 'Snapshot captured'), page.readUnixMs),
+                  const SizedBox(height: 6),
+                  stamp(text('本页最近接收', 'Page last received'),
+                      page.receivedUnixMs),
+                  const SizedBox(height: 8),
+                  Text(
+                      text('翻页沿用采集时的记录。修改前会重新核对授权。',
+                          'Pages share one snapshot. Permissions are checked again before changes.'),
+                      style: meta),
+                ],
+              ],
+            ],
+          ),
+        ),
+      ], details: [
+        if (!_current)
+          ExperienceMessage(
+              icon: Icons.info_outline,
+              title:
+                  text('原配置记录已保留', 'Original configuration history retained'),
+              body: text('当前配置已变化。此页不能提交新操作，请返回并重新选择配置。',
+                  'Configuration changed. Return and select the configuration again before a new action.')),
+        if (_error != null)
+          ExperienceMessage(
+              key: const Key('cache-read-error'),
+              icon: Icons.info_outline,
+              title: text('暂未取得完整结果', 'Complete result not available'),
+              body: _error == 'transfer'
+                  ? text('尚未取得这个目标的完整控制结果。缺失状态不代表未暂停；已发送操作只查询原回执，不自动重发。',
+                      'A complete control result for this target is unavailable. Missing state does not mean unpaused. Sent operations only query their original receipt and are never automatically resubmitted.')
+                  : _error == 'mutation'
+                      ? text('操作记录已保留。只查询原回执，不会重新提交；不要把超时当作未清除。',
+                          'The operation record is retained. Only its original receipt may be queried; a timeout does not mean clearing failed.')
+                      : text('已读取的历史仍保留，不能据此提交修改。请重新读取第一页；记录或有效期变化不会自动更新清除请求。',
+                          'Previously read history is retained, but writes are paused. Reload the first page; changed records or expiry do not automatically update a clearing request.')),
+        if (_reading) const LinearProgressIndicator(),
+        if (page != null && _entries.isEmpty && !_reading && _error == null)
+          ActivityEmptyState(
+              key: const Key('cache-empty'),
+              icon: Icons.history_outlined,
+              title: text('还没有选线记录', 'No route history yet'),
+              body: text('确认选线范围后，回到原应用发起新连接。这里会显示已记录的选线依据。',
+                  'Check your routing permissions, then open a new connection in the app.')),
+        if (_entries.isNotEmpty) record(_entries.first),
+      ]),
+      const SizedBox(height: 12),
+      for (final entry in _entries.skip(1)) record(entry),
       if (page != null && !page.complete)
         TextButton(
             key: const Key('cache-more'),
@@ -706,9 +777,16 @@ class _EnhancementTargetCachePageState
             child: Text(text(
                 '清除这个目标的增强学习', 'Clear enhancement learning for this target'))),
       ],
-      if (widget.target == null)
+      if (widget.target == null &&
+          !(page != null &&
+              page.complete &&
+              page.facts.totalEntries == 0 &&
+              _error == null &&
+              !_reading))
         TextButton(
             key: const Key('cache-clear-all'),
+            style: TextButton.styleFrom(
+                foregroundColor: Theme.of(context).colorScheme.error),
             onPressed: _canWrite ? () => _change() : null,
             child: Text(text('清除这个配置的全部增强学习',
                 'Clear all enhancement learning in this configuration'))),
@@ -737,8 +815,8 @@ class _EnhancementTargetCachePageState
           child: body);
     }
     return Scaffold(
-        appBar: AppBar(
-            title: Text(text('增强学习记录', 'Enhancement learning')),
+        appBar: activityReviewBar(
+            context, text('增强学习记录', 'Enhancement learning'),
             actions: [
               IconButton(
                   key: const Key('cache-refresh'),

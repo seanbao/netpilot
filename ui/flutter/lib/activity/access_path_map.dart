@@ -9,9 +9,13 @@ import '../bridge/models/runtime_models.dart';
 import '../bridge/target_evidence_models.dart';
 import '../bridge/target_verification_models.dart';
 import '../design/connection_controls.dart';
+import '../design/relief_background.dart';
+import '../design/target_brand.dart';
 import '../design/experience_components.dart';
 import 'target_evidence_presentation.dart';
 import 'target_recent_result.dart';
+
+part 'access_path_circuit.dart';
 
 typedef AccessPathTarget = ({
   TargetIdentityView identity,
@@ -90,6 +94,7 @@ class AccessPathMap extends StatefulWidget {
       this.recordAction,
       this.onInspectLine,
       this.onCheckLine,
+      this.hasQuicEvidence,
       this.onAdjustRouting,
       this.onInspectRelay,
       this.onBrowseRelays,
@@ -120,6 +125,7 @@ class AccessPathMap extends StatefulWidget {
   final VoidCallback? Function(TargetIdentityView)? recordAction;
   final ValueChanged<TargetIdentityView>? onInspectLine;
   final ValueChanged<TargetIdentityView>? onCheckLine;
+  final bool Function(TargetIdentityView)? hasQuicEvidence;
   final ValueChanged<TargetIdentityView>? onAdjustRouting;
   final ValueChanged<String>? onInspectRelay;
   final VoidCallback? onBrowseRelays;
@@ -612,6 +618,28 @@ class _AccessPathMapState extends State<AccessPathMap>
     _restoreZoomFocus(expanded: false);
   }
 
+  Widget _recordBadge(TargetIdentityView target, bool selected) {
+    final domain = target.kind == 'domain';
+    return ExcludeSemantics(
+        child: Container(
+      width: 32,
+      height: 32,
+      alignment: Alignment.center,
+      decoration: BoxDecoration(
+        shape: BoxShape.circle,
+        color: Colors.white,
+        border: Border.all(
+            color: selected ? NetPilotTheme.brand : Colors.white, width: 2),
+        boxShadow: _mapShadow,
+      ),
+      child: domain
+          ? TargetBrand.lookup(target.value)?.icon(19) ??
+              TargetDomainMark(host: target.value, size: 16)
+          : const Icon(Icons.language_rounded,
+              size: 18, color: NetPilotTheme.brand),
+    ));
+  }
+
   Widget _endpointLabel(TargetIdentityView identity,
       {required bool showPort, required TextStyle? style}) {
     return Row(
@@ -680,10 +708,13 @@ class _AccessPathMapState extends State<AccessPathMap>
     final focusedRelayId = relay == null ? null : relayId;
     final canCheck = focusedTarget != null &&
         selectedBranch.indices.length == 1 &&
-        canVerifyObservedTarget(selected.identity) &&
         widget.onCheckLine != null &&
         (selected.result.category == TargetResultCategory.needsAttention ||
-            selectedBranch.group.lowerRate);
+            selectedBranch.group.lowerRate) &&
+        canVerifyObservedTarget(selected.identity,
+            observedQuic: selected.identity.protocol == 'udp'
+                ? widget.hasQuicEvidence?.call(selected.identity)
+                : null);
     final canAdjust = focusedTarget != null &&
         selectedBranch.indices.length == 1 &&
         widget.onAdjustRouting != null &&
@@ -710,13 +741,14 @@ class _AccessPathMapState extends State<AccessPathMap>
           RuntimeRouteSource.netpilot when viaNode => text('改走节点', 'To node'),
           RuntimeRouteSource.netpilot when path == text('直连', 'Direct') =>
             text('改走直连', 'To direct'),
-          RuntimeRouteSource.netpilot => text('已换线', 'Rerouted'),
+          RuntimeRouteSource.netpilot => text('智能选线', 'Smart routes'),
           RuntimeRouteSource.yaml => text('按原配置', 'Original'),
           RuntimeRouteSource.unknown => path,
         };
       }
       return switch (target.result.routeSource) {
-        RuntimeRouteSource.netpilot => text('换线 · $path', 'Rerouted · $path'),
+        RuntimeRouteSource.netpilot =>
+          text('NetPilot 选线 · $path', 'NetPilot · $path'),
         RuntimeRouteSource.yaml => text('原配置 · $path', 'Original · $path'),
         RuntimeRouteSource.unknown => path,
       };
@@ -1232,9 +1264,18 @@ class _AccessPathMapState extends State<AccessPathMap>
                               TargetResultCategory.checkPassed;
                       final compactLabels = widget.liveSession &&
                           visible.length > 3 &&
-                          box.width < 490;
+                          box.width < 430;
+                      final recordMarks =
+                          (widget.liveSession || !widget.startInOverview) &&
+                              box.width >= 310 &&
+                              !compactLabels;
                       final labelWidth = math.min(
-                          110.0,
+                          recordMarks && box.width >= 600
+                              ? 152.0
+                              : widget.liveSession && visible.length > 3
+                                  ? math.min(110.0,
+                                      (box.width - 60) / (visible.length - 1))
+                                  : 110.0,
                           compactLabels
                               ? math.max(20.0,
                                   (box.width - 60) / (visible.length - 1) - 4)
@@ -1338,10 +1379,11 @@ class _AccessPathMapState extends State<AccessPathMap>
                             const Positioned.fill(
                               child: IgnorePointer(
                                 child: RepaintBoundary(
-                                  child: CustomPaint(
+                                  child: ReliefBackground(
+                                      child: CustomPaint(
                                     painter: _FlowGridPainter(),
                                     isComplex: true,
-                                  ),
+                                  )),
                                 ),
                               ),
                             ),
@@ -1423,7 +1465,9 @@ class _AccessPathMapState extends State<AccessPathMap>
                                       top: end.dy -
                                           (slice[i].indices.length > 1
                                               ? 40
-                                              : 25),
+                                              : recordMarks
+                                                  ? 40
+                                                  : 25),
                                       height: 22,
                                       child: Opacity(
                                         opacity: labelOpacity,
@@ -1469,7 +1513,15 @@ class _AccessPathMapState extends State<AccessPathMap>
                                                       style: theme
                                                           .textTheme.labelSmall
                                                           ?.copyWith(
-                                                        fontFamily: 'monospace',
+                                                        fontFamily:
+                                                            recordMarks ||
+                                                                    compactLabels
+                                                                ? null
+                                                                : 'monospace',
+                                                        fontSize: recordMarks &&
+                                                                box.width >= 600
+                                                            ? 13
+                                                            : null,
                                                         color:
                                                             i == focusedTarget
                                                                 ? _flowColor(
@@ -1480,7 +1532,11 @@ class _AccessPathMapState extends State<AccessPathMap>
                                                         fontWeight: i ==
                                                                 focusedTarget
                                                             ? FontWeight.w700
-                                                            : FontWeight.w500,
+                                                            : recordMarks
+                                                                ? FontWeight
+                                                                    .w600
+                                                                : FontWeight
+                                                                    .w500,
                                                       ),
                                                     ),
                                             ),
@@ -1612,7 +1668,12 @@ class _AccessPathMapState extends State<AccessPathMap>
                                                       visible[i], visuals[i]),
                                                 ),
                                               )
-                                            : const SizedBox.expand(),
+                                            : recordMarks
+                                                ? Center(
+                                                    child: _recordBadge(
+                                                        visible[i].identity,
+                                                        i == focusedTarget))
+                                                : const SizedBox.expand(),
                                       ),
                                     ),
                                   ),
@@ -1709,7 +1770,7 @@ class _AccessPathMapState extends State<AccessPathMap>
         color: theme.colorScheme.surfaceContainerLowest,
         child: LayoutBuilder(builder: (context, constraints) {
           final sideBySide = widget.liveSession &&
-              widget.startInOverview &&
+              (widget.startInOverview || widget.closeButton != null) &&
               constraints.maxWidth >= NetPilotLayout.dashboardColumnsMinWidth &&
               MediaQuery.textScalerOf(context).scale(1) <= 1.3;
           final readings = Column(
@@ -1725,9 +1786,7 @@ class _AccessPathMapState extends State<AccessPathMap>
               (constraints.maxWidth * .38).clamp(230.0, 330.0);
           final minimumHeight = widget.closeButton == null
               ? 0.0
-              : MediaQuery.textScalerOf(context).scale(1) > 1
-                  ? 310.0
-                  : 288.0;
+              : (MediaQuery.sizeOf(context).height * .47).clamp(288.0, 410.0);
           return Stack(children: [
             PositionedDirectional(
               top: 0,
@@ -2143,7 +2202,7 @@ class _ConnectionMapSummary extends StatelessWidget {
         (text('连接', 'Connections'), traffic.connections),
         (text('直连', 'Direct'), traffic.direct),
         (text('经节点', 'Via node'), traffic.viaNode),
-        (text('已换线', 'Rerouted'), traffic.rerouted),
+        (text('智能选线', 'Smart routes'), traffic.rerouted),
         if (unresolved > 0) (text('出口待确认', 'Exit unconfirmed'), unresolved),
       ],
     ];
@@ -2471,9 +2530,8 @@ Color _flowColor(AccessPathTarget target, AccessPathRouteVisual? visual) =>
     switch (target.result.category) {
       TargetResultCategory.needsAttention => NetPilotTheme.problem,
       _ when visual?.lowerRate == true => _lowerRateColor,
-      TargetResultCategory.checkPassed
-          when target.result.routeSource == RuntimeRouteSource.netpilot =>
-        NetPilotTheme.brand,
+      _ when target.result.routeSource == RuntimeRouteSource.netpilot =>
+        NetPilotTheme.selectedRoute,
       final category => _pathColor(category),
     };
 
@@ -2933,7 +2991,7 @@ class _FlowPainter extends CustomPainter {
             ..style = PaintingStyle.stroke
             ..strokeCap = StrokeCap.round
             ..strokeWidth = ink.strokeWidth + 2
-            ..color = NetPilotTheme.brand.withValues(alpha: .21));
+            ..color = NetPilotTheme.selectedRoute.withValues(alpha: .21));
     }
     canvas.drawPath(route, ink);
   }
@@ -2969,732 +3027,4 @@ class _FlowPainter extends CustomPainter {
     }
     return false;
   }
-}
-
-typedef AccessCircuitPath = ({
-  String destination,
-  String compactDestination,
-  String relay,
-  String relayDetail,
-  Color color,
-  bool active,
-  (String, int)? packet,
-  bool direct,
-  bool problematic,
-  bool rerouted,
-  VoidCallback? onRelay,
-  VoidCallback onDestination,
-});
-
-typedef AccessCircuitTopology = ({
-  String destination,
-  String? relay,
-  bool rerouted,
-  bool problematic,
-});
-
-/// A compact circuit over the same observed paths as the detailed map.
-class AccessPathCircuit extends StatefulWidget {
-  const AccessPathCircuit({
-    super.key,
-    required this.paths,
-    required this.deviceLabel,
-    required this.deviceDetail,
-    required this.engineLabel,
-    required this.engineDetail,
-    required this.height,
-    this.onDevice,
-    this.motionScope,
-    this.motionTopology,
-    this.liveReadings,
-    this.readPacket,
-    this.readDeviceDetail,
-  });
-
-  final List<AccessCircuitPath> paths;
-  final String deviceLabel, deviceDetail, engineLabel, engineDetail;
-  final double height;
-  final VoidCallback? onDevice;
-  final Object? motionScope;
-  final ValueListenable<Object?>? liveReadings;
-  final (String, int)? Function(int pathIndex)? readPacket;
-  (String, int)? packetAt(int pathIndex) =>
-      readPacket?.call(pathIndex) ?? paths[pathIndex].packet;
-  final String Function()? readDeviceDetail;
-
-  /// The full topology when [paths] is a limited recent selection.
-  final Set<AccessCircuitTopology>? motionTopology;
-
-  @override
-  State<AccessPathCircuit> createState() => _AccessPathCircuitState();
-}
-
-typedef _CircuitEdge = (String?, String?);
-
-class _AccessPathCircuitState extends State<AccessPathCircuit> {
-  final _motion = GlobalKey<_CircuitMotionLayerState>();
-
-  @override
-  Widget build(BuildContext context) {
-    final paths = widget.paths;
-    final theme = Theme.of(context);
-    final relays = <String, AccessCircuitPath>{};
-    for (final path in paths) {
-      final previous = relays[path.relay];
-      if (previous == null ||
-          (path.rerouted && !previous.rerouted) ||
-          (path.active && !previous.active && !previous.rerouted)) {
-        relays[path.relay] = path;
-      }
-    }
-    return Container(
-      height: widget.height,
-      decoration: BoxDecoration(
-        color: const Color(0xfff8fafd),
-        border: Border.all(color: const Color(0xffe7ecf4)),
-        borderRadius: BorderRadius.circular(10),
-      ),
-      clipBehavior: Clip.antiAlias,
-      child: LayoutBuilder(builder: (context, constraints) {
-        final width = constraints.maxWidth;
-        final compact = width < 440;
-        final (deviceEnd, engineEnd, relayEnd) = !compact
-            ? (.18, .38, .69)
-            : MediaQuery.textScalerOf(context).scale(11.5) > 11.5
-                ? (.21, .43, .68)
-                : (.18, .37, .63);
-        final bands = [
-          0.0,
-          width * deviceEnd,
-          width * engineEnd,
-          width * relayEnd,
-          width
-        ];
-        const columnHeadHeight = 20.0;
-        Rect cell(int column, double y) {
-          final span = bands[column + 1] - bands[column];
-          final inset = compact ? 2.5 : math.max(8.0, span * .12);
-          return Rect.fromCenter(
-            center: Offset(bands[column] + span / 2, y),
-            width: math.min(span - inset * 2, column < 2 ? 110 : 170),
-            height: column < 2 ? constraints.maxHeight - columnHeadHeight : 48,
-          );
-        }
-
-        double row(int index, int size) =>
-            columnHeadHeight +
-            (constraints.maxHeight - columnHeadHeight) * (index + .5) / size;
-        final relayRects = {
-          for (final (i, relay) in relays.keys.indexed)
-            relay: cell(2, row(i, relays.length)),
-        };
-        final device = cell(0, row(0, 1));
-        final engine = cell(1, row(0, 1));
-        final endpoints = [
-          for (final (i, _) in paths.indexed) cell(3, row(i, paths.length)),
-        ];
-        final active = paths.any((path) => path.active);
-        final links = <_CircuitLink>[
-          (
-            edge: (null, null),
-            start: device.centerRight,
-            end: engine.centerLeft,
-            color: NetPilotTheme.brand,
-            direct: false,
-            gradient: active,
-            active: active
-          ),
-          for (final path in relays.values)
-            (
-              edge: (path.relay, null),
-              start: engine.centerRight,
-              end: relayRects[path.relay]!.centerLeft,
-              color: path.color,
-              direct: path.direct,
-              gradient: path.active && !path.direct && !path.problematic,
-              active: path.active
-            ),
-          for (final (i, path) in paths.indexed)
-            (
-              edge: (path.relay, path.destination),
-              start: relayRects[path.relay]!.centerRight,
-              end: endpoints[i].centerLeft,
-              color: path.color,
-              direct: path.direct,
-              gradient: path.active && !path.direct && !path.problematic,
-              active: path.active
-            ),
-        ];
-        Widget chip(
-          Rect rect,
-          String label, {
-          String? detail,
-          String? tooltip,
-          Color surface = Colors.white,
-          Gradient? surfaceGradient,
-          Color border = const Color(0xffdce3ee),
-          Color ink = const Color(0xff0b1324),
-          Color detailInk = const Color(0xff475569),
-          double borderWidth = 1,
-          List<BoxShadow>? shadows,
-          bool monoLabel = false,
-          bool monoDetail = false,
-          bool wrap = false,
-          double radius = 8,
-          VoidCallback? onTap,
-        }) =>
-            Positioned.fromRect(
-              rect: rect,
-              child: Tooltip(
-                message:
-                    tooltip ?? (detail == null ? label : '$label · $detail'),
-                child: ExperienceTactile(
-                  enabled: onTap != null,
-                  pressedScale: 0.96,
-                  child: Material(
-                    type: MaterialType.transparency,
-                    child: InkWell(
-                      borderRadius: BorderRadius.circular(radius),
-                      onTap: onTap,
-                      child: Center(
-                        child: AnimatedContainer(
-                          duration: ExperienceMotion.transition(context),
-                          curve: ExperienceMotion.curve,
-                          width: double.infinity,
-                          padding: EdgeInsets.symmetric(
-                              horizontal: compact ? 4 : 8,
-                              vertical: detail == null ? 6 : 5),
-                          constraints: BoxConstraints(
-                              minHeight: detail == null ? 29 : 37),
-                          decoration: BoxDecoration(
-                            color: surfaceGradient == null ? surface : null,
-                            gradient: surfaceGradient,
-                            borderRadius: BorderRadius.circular(radius),
-                            border:
-                                Border.all(color: border, width: borderWidth),
-                            boxShadow: shadows ??
-                                [
-                                  BoxShadow(
-                                    color: NetPilotTheme.ink
-                                        .withValues(alpha: .04),
-                                    blurRadius: 4,
-                                    offset: const Offset(0, 1),
-                                  ),
-                                ],
-                          ),
-                          child: Column(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Text(
-                                label,
-                                maxLines: wrap ? null : 1,
-                                overflow: wrap
-                                    ? TextOverflow.clip
-                                    : TextOverflow.ellipsis,
-                                textAlign: TextAlign.center,
-                                style: theme.textTheme.labelSmall?.copyWith(
-                                  fontFamily: monoLabel ? 'monospace' : null,
-                                  fontSize: monoLabel
-                                      ? (compact ? 9.5 : 10.5)
-                                      : (detail == null && compact
-                                          ? 10.5
-                                          : 11.5),
-                                  height: 1.15,
-                                  fontWeight: FontWeight.w700,
-                                  color: ink,
-                                ),
-                              ),
-                              if (detail != null) ...[
-                                const SizedBox(height: 3),
-                                Text(detail,
-                                    maxLines: wrap ? null : 1,
-                                    overflow: wrap
-                                        ? TextOverflow.clip
-                                        : TextOverflow.ellipsis,
-                                    textAlign: TextAlign.center,
-                                    style: theme.textTheme.labelSmall?.copyWith(
-                                        fontFamily:
-                                            monoDetail ? 'monospace' : null,
-                                        fontSize: 9.8,
-                                        height: 1,
-                                        fontWeight: FontWeight.w600,
-                                        color: detailInk)),
-                              ],
-                            ],
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-            );
-        final columns = [
-          targetText(context, '本机', 'Device'),
-          targetText(context, '引擎', 'Engine'),
-          targetText(context, '出口', 'Outbound'),
-          targetText(context, '目标', 'Target'),
-        ];
-        final motion = ExperienceMotion.inspection(context);
-        return Stack(children: [
-          Positioned.fill(
-            child: IgnorePointer(
-              child: RepaintBoundary(
-                child: CustomPaint(
-                  painter: _CircuitPainter(bands, links),
-                  isComplex: true,
-                ),
-              ),
-            ),
-          ),
-          Positioned.fill(
-            child: _liveReading(
-                widget.liveReadings,
-                () => _CircuitMotionLayer(
-                      key: _motion,
-                      packets: {
-                        for (final (i, path) in paths.indexed)
-                          (path.relay, path.destination): widget.packetAt(i)
-                      },
-                      scope: _CircuitMotionKey(
-                        widget.motionScope,
-                        widget.motionTopology ??
-                            {
-                              for (final path in paths)
-                                (
-                                  destination: path.destination,
-                                  relay: path.relay,
-                                  rerouted: path.rerouted,
-                                  problematic: path.problematic,
-                                ),
-                            },
-                      ),
-                      links: links,
-                      animate: motion != Duration.zero &&
-                          TickerMode.valuesOf(context).enabled,
-                    )),
-          ),
-          Positioned.fill(
-              child: GestureDetector(
-            excludeFromSemantics: true,
-            behavior: HitTestBehavior.opaque,
-            onTapUp: (tap) {
-              _CircuitEdge? nearest;
-              var distance = 24.0;
-              for (final link in links) {
-                final metric = _circuitLinkPath(link.start, link.end)
-                    .computeMetrics()
-                    .firstOrNull;
-                if (metric == null) continue;
-                for (var offset = 0.0; offset <= metric.length; offset += 3) {
-                  final point = metric.getTangentForOffset(offset)?.position;
-                  if (point == null) continue;
-                  final d = (tap.localPosition - point).distance;
-                  if (d < distance) {
-                    nearest = link.edge;
-                    distance = d;
-                  }
-                }
-              }
-              if (nearest != null) _motion.currentState?.select(nearest);
-            },
-          )),
-          for (final (index, title) in columns.indexed)
-            Positioned(
-              top: 5,
-              left: bands[index],
-              width: bands[index + 1] - bands[index],
-              child: Text(title,
-                  textAlign: TextAlign.center,
-                  style: theme.textTheme.labelSmall?.copyWith(
-                      fontSize: 10,
-                      fontWeight: FontWeight.w600,
-                      letterSpacing: 0.3,
-                      color: NetPilotTheme.graphMuted)),
-            ),
-          _liveReading(
-              widget.liveReadings,
-              () => chip(device, widget.deviceLabel,
-                  detail:
-                      widget.readDeviceDetail?.call() ?? widget.deviceDetail,
-                  wrap: true,
-                  border: const Color(0xffcbd5e1),
-                  borderWidth: 1.3,
-                  detailInk: NetPilotTheme.brand,
-                  radius: 9,
-                  onTap: widget.onDevice)),
-          chip(engine, widget.engineLabel,
-              detail: widget.engineDetail,
-              wrap: true,
-              surface: NetPilotTheme.engineNavy,
-              surfaceGradient: const LinearGradient(
-                begin: Alignment.topLeft,
-                end: Alignment.bottomRight,
-                colors: [Color(0xff0d254c), Color(0xff133875)],
-              ),
-              border: const Color(0xff38bdf8).withValues(alpha: .42),
-              borderWidth: 1.2,
-              shadows: [
-                BoxShadow(
-                  color: NetPilotTheme.engineNavy.withValues(alpha: .26),
-                  blurRadius: 10,
-                  offset: const Offset(0, 3),
-                ),
-              ],
-              ink: Colors.white,
-              detailInk: const Color(0xff7dd3fc),
-              radius: 9),
-          for (final path in relays.values)
-            chip(relayRects[path.relay]!, path.relay,
-                detail: path.relayDetail,
-                surface: path.problematic
-                    ? NetPilotTheme.problemSurface
-                    : path.direct
-                        ? NetPilotTheme.healthySurface
-                        : const Color(0xffeff6ff),
-                border: path.problematic
-                    ? NetPilotTheme.problemBorder
-                    : path.direct
-                        ? NetPilotTheme.healthyBorder
-                        : path.active
-                            ? NetPilotTheme.brand
-                            : const Color(0xff93c5fd),
-                ink: path.problematic
-                    ? NetPilotTheme.problem
-                    : path.direct
-                        ? NetPilotTheme.healthy
-                        : NetPilotTheme.ink,
-                detailInk: path.problematic
-                    ? NetPilotTheme.problem
-                    : path.active
-                        ? NetPilotTheme.healthy
-                        : NetPilotTheme.graphMuted,
-                borderWidth: path.active && !path.direct && !path.problematic
-                    ? 1.5
-                    : 1.2,
-                shadows: path.active && !path.direct && !path.problematic
-                    ? [
-                        BoxShadow(
-                          color: NetPilotTheme.brand.withValues(alpha: .14),
-                          blurRadius: 8,
-                          offset: const Offset(0, 2),
-                        ),
-                      ]
-                    : null,
-                radius: 8,
-                onTap: path.onRelay == null
-                    ? null
-                    : () {
-                        _motion.currentState?.select((path.relay, null));
-                        path.onRelay!();
-                      }),
-          for (final (i, path) in paths.indexed)
-            chip(endpoints[i],
-                compact ? path.compactDestination : path.destination,
-                surface: path.problematic
-                    ? NetPilotTheme.problemSurface
-                    : Colors.white,
-                border: path.problematic
-                    ? NetPilotTheme.problemBorder
-                    : const Color(0xffdce3ee),
-                ink: path.problematic
-                    ? NetPilotTheme.problem
-                    : path.direct
-                        ? NetPilotTheme.healthy
-                        : NetPilotTheme.ink,
-                monoLabel: true,
-                radius: 6,
-                tooltip: path.destination, onTap: () {
-              _motion.currentState?.select((path.relay, path.destination));
-              path.onDestination();
-            }),
-        ]);
-      }),
-    );
-  }
-}
-
-typedef _CircuitLink = ({
-  _CircuitEdge edge,
-  Offset start,
-  Offset end,
-  Color color,
-  bool direct,
-  bool gradient,
-  bool active,
-});
-
-class _CircuitPainter extends CustomPainter {
-  const _CircuitPainter(this.bands, this.links);
-
-  final List<double> bands;
-  final List<_CircuitLink> links;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    _paintDotMatrix(canvas, size,
-        top: 26, color: const Color(0xffdce3ee).withValues(alpha: .72));
-    final guide = Paint()
-      ..color = const Color(0xffe7edf5)
-      ..strokeWidth = 1;
-    for (final x in bands.skip(1).take(3)) {
-      canvas.drawLine(Offset(x, 0), Offset(x, size.height), guide);
-    }
-    final portRing = Paint()..color = Colors.white;
-    for (final link in links) {
-      final start = link.start;
-      final end = link.end;
-      final path = _circuitLinkPath(start, end);
-      if (link.gradient) {
-        canvas.drawPath(
-          path,
-          Paint()
-            ..color = NetPilotTheme.brand.withValues(alpha: .10)
-            ..style = PaintingStyle.stroke
-            ..strokeCap = StrokeCap.round
-            ..strokeWidth = 6,
-        );
-      }
-      final ink = Paint()
-        ..color = link.color
-        ..style = PaintingStyle.stroke
-        ..strokeCap = StrokeCap.round
-        ..strokeWidth = link.gradient ? 2.3 : 1.85;
-      if (link.gradient) {
-        ink.shader = const LinearGradient(
-          colors: [NetPilotTheme.brand, NetPilotTheme.cyan],
-        ).createShader(
-            Rect.fromLTWH(start.dx, 0, end.dx - start.dx, size.height));
-      }
-      if (link.direct) {
-        for (final metric in path.computeMetrics()) {
-          for (double offset = 0; offset < metric.length; offset += 7) {
-            canvas.drawPath(
-                metric.extractPath(offset, math.min(offset + 4, metric.length)),
-                ink);
-          }
-        }
-      } else {
-        canvas.drawPath(path, ink);
-      }
-      // Precision PCB terminal junction ports at start and end of each wire.
-      final portFill = Paint()
-        ..color = link.gradient ? NetPilotTheme.cyan : link.color;
-      final startFill = Paint()
-        ..color = link.gradient ? NetPilotTheme.brand : link.color;
-      canvas.drawCircle(start, 3.2, portRing);
-      canvas.drawCircle(start, 2.0, startFill);
-      canvas.drawCircle(end, 3.2, portRing);
-      canvas.drawCircle(end, 2.0, portFill);
-    }
-  }
-
-  @override
-  bool shouldRepaint(covariant _CircuitPainter old) {
-    if (!listEquals(bands, old.bands) || links.length != old.links.length) {
-      return true;
-    }
-    for (final (index, link) in links.indexed) {
-      final previous = old.links[index];
-      if (link.start != previous.start ||
-          link.end != previous.end ||
-          link.color != previous.color ||
-          link.direct != previous.direct ||
-          link.gradient != previous.gradient) {
-        return true;
-      }
-    }
-    return false;
-  }
-}
-
-Path _circuitLinkPath(Offset start, Offset end) {
-  final bend = (end.dx - start.dx) * .55;
-  return Path()
-    ..moveTo(start.dx, start.dy)
-    ..cubicTo(start.dx + bend, start.dy, end.dx - bend, end.dy, end.dx, end.dy);
-}
-
-class _CircuitMotionKey {
-  const _CircuitMotionKey(this.scope, this.topology);
-
-  final Object? scope;
-  final Set<AccessCircuitTopology> topology;
-
-  @override
-  bool operator ==(Object other) =>
-      other is _CircuitMotionKey &&
-      scope == other.scope &&
-      setEquals(topology, other.topology);
-
-  @override
-  int get hashCode => Object.hash(scope, Object.hashAllUnordered(topology));
-}
-
-class _CircuitMotionLayer extends StatefulWidget {
-  const _CircuitMotionLayer({
-    required super.key,
-    required this.links,
-    required this.packets,
-    required this.scope,
-    required this.animate,
-  });
-
-  final List<_CircuitLink> links;
-  final Map<_CircuitEdge, (String, int)?> packets;
-  final _CircuitMotionKey scope;
-  final bool animate;
-
-  @override
-  State<_CircuitMotionLayer> createState() => _CircuitMotionLayerState();
-}
-
-class _CircuitMotionLayerState extends State<_CircuitMotionLayer>
-    with SingleTickerProviderStateMixin, WidgetsBindingObserver {
-  late final AnimationController _controller;
-  late final Animation<double> _progress;
-  Set<_CircuitEdge> _edges = {};
-  bool _foreground = true;
-
-  @override
-  void initState() {
-    super.initState();
-    final binding = WidgetsBinding.instance;
-    binding.addObserver(this);
-    _foreground = binding.lifecycleState == null ||
-        binding.lifecycleState == AppLifecycleState.resumed;
-    _controller = AnimationController(
-        vsync: this, duration: const Duration(milliseconds: 1350))
-      ..addStatusListener((status) {
-        if (status == AnimationStatus.completed) setState(_edges.clear);
-      });
-    _progress = _controller.drive(CurveTween(curve: Curves.easeInOutCubic));
-    _updatePackets(null);
-  }
-
-  void _play(Set<_CircuitEdge> edges) {
-    _edges = edges;
-    if (edges.isEmpty || !_foreground || !widget.animate) {
-      _controller.stop();
-    } else {
-      _controller.forward(from: 0);
-    }
-  }
-
-  void select(_CircuitEdge edge) {
-    if (widget.animate && _foreground) setState(() => _play({edge}));
-  }
-
-  void _updatePackets(_CircuitMotionLayer? old) {
-    final fresh = <_CircuitEdge>{};
-    final eligible = <_CircuitEdge>{};
-    for (final entry in widget.packets.entries) {
-      if (entry.value == null) continue;
-      final route = {(null, null), (entry.key.$1, null), entry.key};
-      eligible.addAll(route);
-      if (old == null ||
-          old.scope != widget.scope ||
-          old.packets.containsKey(entry.key) &&
-              old.packets[entry.key] != entry.value) {
-        fresh.addAll(route);
-      }
-    }
-    if (fresh.isNotEmpty || old?.scope != widget.scope || !widget.animate) {
-      _play(fresh);
-    } else if (old != null && !mapEquals(old.packets, widget.packets)) {
-      _edges = _edges.intersection(eligible);
-      if (_edges.isEmpty) _controller.stop();
-    }
-  }
-
-  @override
-  void didUpdateWidget(_CircuitMotionLayer oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    _updatePackets(oldWidget);
-  }
-
-  @override
-  void didChangeAppLifecycleState(AppLifecycleState state) {
-    _foreground = state == AppLifecycleState.resumed;
-    if (!_foreground && _controller.isAnimating) setState(() => _play({}));
-  }
-
-  @override
-  void dispose() {
-    WidgetsBinding.instance.removeObserver(this);
-    _controller.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    if (!widget.animate || !_controller.isAnimating) {
-      return const SizedBox.expand();
-    }
-    return IgnorePointer(
-      child: RepaintBoundary(
-        child: CustomPaint(
-          painter: _CircuitCometPainter(widget.links, _edges, _progress),
-          willChange: true,
-        ),
-      ),
-    );
-  }
-}
-
-typedef _CircuitComet = ({Offset start, Offset end, Color color, int stagger});
-
-class _CircuitCometPainter extends CustomPainter {
-  _CircuitCometPainter(
-      List<_CircuitLink> links, Set<_CircuitEdge> edges, this.progress)
-      : comets = [
-          for (final (index, link) in links.indexed)
-            if (edges.contains(link.edge))
-              (
-                start: link.start,
-                end: link.end,
-                color: link.gradient ? const Color(0xff38bdf8) : link.color,
-                stagger: index % 3,
-              ),
-        ],
-        super(repaint: progress);
-
-  final Animation<double> progress;
-  final List<_CircuitComet> comets;
-  late final _trails = [
-    for (final comet in comets)
-      for (final metric
-          in _circuitLinkPath(comet.start, comet.end).computeMetrics())
-        (comet, metric),
-  ];
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final value = progress.value;
-    if (value >= 1) return;
-    final arc = Paint()
-      ..style = PaintingStyle.stroke
-      ..strokeCap = StrokeCap.round
-      ..strokeWidth = 3.2;
-    final glow = Paint();
-    for (final (comet, metric) in _trails) {
-      final phase = value * 1.12 - comet.stagger * .06;
-      if (phase <= .02 || phase >= .98) continue;
-      final head = metric.length * phase;
-      final tail = math.max(0.0, head - 24);
-      final alpha = math.min(1.0, math.min(phase, 1 - phase) * 5.0);
-      canvas.drawPath(metric.extractPath(tail, head),
-          arc..color = comet.color.withValues(alpha: .72 * alpha));
-      if (metric.getTangentForOffset(head)?.position case final point?) {
-        canvas.drawCircle(
-            point, 5, glow..color = comet.color.withValues(alpha: .28 * alpha));
-        canvas.drawCircle(
-            point, 2.5, glow..color = Colors.white.withValues(alpha: alpha));
-      }
-    }
-  }
-
-  @override
-  bool shouldRepaint(covariant _CircuitCometPainter old) =>
-      progress != old.progress || !listEquals(comets, old.comets);
 }

@@ -148,7 +148,7 @@ func TestEnhancementTargetLearningOneTCPFailureChangesNextSelection(t *testing.T
 		{"rejected", "adapter_error", "proxy_connect_rejected", "proxy_connect_rejected", 10, routing.TargetEvidenceDial, 10000},
 		{"timeout", "adapter_error", "dial_timeout", "dial_timeout", 2000, routing.TargetEvidenceDial, 10000},
 		{"hello_stream_failure", "adapter_error", "hello_transport_error", "dial_error", 10, routing.TargetEvidenceDial, 10000},
-		{"terminal_stall", "transport_closed", "", routing.TargetFailureZeroDownloadStall, 5000, routing.TargetEvidenceBidirectional, 8500},
+		{"one_way_close", "transport_closed", "", "", 5000, routing.TargetEvidenceBidirectional, 0},
 		{"quick_cancel", "transport_closed", "", "", 250, routing.TargetEvidenceBidirectional, 0},
 		{"below_threshold", "transport_closed", "", "", 4999, routing.TargetEvidenceBidirectional, 0},
 	} {
@@ -454,6 +454,34 @@ func TestEnhancementTargetLearningLateOldFlowCloseCannotClearNewConnectCooldown(
 	enhancementLearningIngest(t, l, lease, q, clock, "later-window-success", q.Candidates[1].Identity, "two_way", "")
 	if window := l.CandidateWindow(lease, q, 3, nil); window != 3 {
 		t.Fatal("cooling window displaced a live backup window", window)
+	}
+}
+
+func TestCandidateWindowLegacyUploadOnlyCannotMoveOrRefreshRetry(t *testing.T) {
+	_, learner, lease, q, _, clock := enhancementLearningFixture(t)
+	enhancementLearningIngest(t, learner, lease, q, clock, "legacy", q.Candidates[0].Identity, "two_way", "")
+	now := clock.Load()
+	key, _ := learner.private.key(lease, q, now)
+	entry := learner.private.cache.view.Load().entries[key]
+	// Work on detached records only. A persisted upload-only receipt was
+	// marked as a failure, but it may not refresh or reorder today's retries.
+	snapshot, err := runtimeEnhancementTargetEvidenceAt(entry.snapshot, now)
+	if err != nil || len(snapshot.Records) != 1 {
+		t.Fatal("missing original observation", err)
+	}
+	entry.snapshot = snapshot
+	old := &snapshot.Records[0].Events[0]
+	old.Outcome, old.FailureCode = routing.TargetEvidenceFailure, routing.TargetFailureZeroDownloadStall
+	if healthy, failedAt := entry.candidateWindowEvidence(q, now); healthy || failedAt != 0 {
+		t.Fatal("legacy event moved retry window", healthy, failedAt)
+	}
+	real := *old
+	real.RequestID, real.AttemptID = "confirmed", "confirmed:1"
+	real.FailureCode = routing.TargetFailureTCPResponseTimeout
+	real.ObservedAtUnixMS--
+	record := routing.TargetEvidenceRecord{Events: []routing.TargetObservation{real, *old}, Summary: routing.TargetEvidenceSummary{UnknownCount: 1, FailureCount: 1, LastObservedUnixMS: now}}
+	if got := targetRankSummary(record, now).LastObservedUnixMS; got != real.ObservedAtUnixMS {
+		t.Fatal("legacy event refreshed failure", got)
 	}
 }
 
@@ -971,11 +999,15 @@ func TestEnhancementTargetLearningPostPersistWitnessRevocationPreservesOtherTarg
 func TestGrantRecordedTCPStallFallbackRequiresExactRetainedFailureAndAlternate(t *testing.T) {
 	_, learner, lease, q, _, clock := enhancementLearningFixture(t)
 	a, b := q.Candidates[0].Identity, q.Candidates[1].Identity
+	q.OriginalCandidateIdentity = a
 	enhancementLearningIngest(t, learner, lease, q, clock, "alternate", b, "two_way", "")
 	for _, id := range []string{"stall1", "stall2"} {
-		now := clock.Add(5000)
-		w := &enhancementLearningTestWitness{lease: lease, current: true, facts: RuntimeEnhancementTargetOutcome{
-			Query: q, CandidateIdentity: a, AttemptID: id, Kind: "transport_closed", StartedAtUnixMS: now - 5000, ObservedAtUnixMS: now, ElapsedMS: 5000, UploadBytes: 123}}
+		flow := scopedTransferOpened(t, learner, lease, q, clock, id, a, nil)
+		facts := scopedTerminalFacts(flow, 5*time.Second)
+		facts.UploadBytes = 392
+		facts.Windows[0].UploadEndBytes, facts.Windows[0].DownloadEndBytes = 392, 0
+		clock.Store(facts.ObservedAtUnixMS)
+		w := &testResponseTimeoutWitness{&enhancementLearningTestWitness{lease: lease, current: true, facts: facts}, 5 * time.Second, true}
 		got, err := learner.Ingest(t.Context(), []RuntimeEnhancementTargetOutcomeWitness{w})
 		if err != nil || got.Accepted != 1 {
 			t.Fatal(got, err)
@@ -985,7 +1017,7 @@ func TestGrantRecordedTCPStallFallbackRequiresExactRetainedFailureAndAlternate(t
 		h, _ := learner.Read(lease, q, clock.Load())
 		t.Fatalf("missing latest failure with alternate %v", h.Health)
 	}
-	for _, which := range [][2]string{{a, "stall1"}, {a, "other"}, {b, "stall2"}} {
+	for _, which := range [][2]string{{a, "stall1"}, {a, "stall2:1"}, {a, "other"}, {b, "stall2"}} {
 		if learner.RecordedTCPStallFallback(lease, q, which[0], which[1], clock.Load()) {
 			t.Fatal("unrelated or superseded stall accepted", which)
 		}

@@ -471,7 +471,9 @@ func (entry runtimeEnhancementTargetLearningEntry) candidateWindowEvidence(q Run
 			case routing.TargetEvidenceSuccess:
 				hasSuccess = true
 			case routing.TargetEvidenceFailure:
-				latestFailure = max(latestFailure, event.ObservedAtUnixMS)
+				if event.FailureCode != routing.TargetFailureZeroDownloadStall {
+					latestFailure = max(latestFailure, event.ObservedAtUnixMS)
+				}
 			}
 		}
 	}
@@ -544,7 +546,9 @@ func (l *RuntimeEnhancementTargetLearner) RecordedTCPStallFallback(lease *Runtim
 			continue
 		}
 		for _, event := range record.Events {
-			if event.AttemptID == attempt && event.FailureCode == routing.TargetFailureZeroDownloadStall &&
+			// Transfer events suffix AttemptID with the window sequence.
+			// RequestID is the exact original socket attempt from the monitor.
+			if event.RequestID == attempt && event.FailureCode == routing.TargetFailureTCPResponseTimeout &&
 				event.ObservedAtUnixMS == record.Summary.LastObservedUnixMS && event.ValidUntilUnixMS > now {
 				return view == l.private.cache.view.Load() && l.Current()
 			}
@@ -1035,7 +1039,7 @@ func (l *RuntimeEnhancementTargetLearner) Ingest(ctx context.Context, witnesses 
 				base = &flow.private.stream
 			}
 			stream := cloneScopedTransferStream(base)
-			updated, accepted := flow.private.learner.transferOutcome(entry, facts, now, stream)
+			updated, accepted := flow.private.learner.transferOutcome(entry, facts, now, stream, w)
 			if !accepted || !enhancementLearningWitnessCurrent(w) {
 				result.Ignored++
 				continue
@@ -1834,12 +1838,14 @@ func (p *runtimeEnhancementTargetLearner) newEntry(key runtimeEnhancementLearnin
 	return runtimeEnhancementTargetLearningEntry{candidates: candidates, paths: paths, snapshot: snapshot, lastUsed: now, order: string(keyBytes)}, err
 }
 
-func scopedBidirectionalOutcome(protocol routing.TargetProtocol, terminal bool, up, down uint64, elapsedMS int64) (routing.TargetEvidenceOutcome, string, uint16) {
+// Byte counts do not describe the protocol's reply semantics. Only the
+// original native flow can attest an independently observed read timeout.
+func scopedBidirectionalOutcome(up, down uint64, timedOut bool) (routing.TargetEvidenceOutcome, string, uint16) {
 	switch {
 	case up > 0 && down > 0:
 		return routing.TargetEvidenceSuccess, "", 8500
-	case protocol == routing.TargetTCP && terminal && up > 0 && down == 0 && elapsedMS >= 5000:
-		return routing.TargetEvidenceFailure, routing.TargetFailureZeroDownloadStall, 8500
+	case up > 0 && down == 0 && timedOut:
+		return routing.TargetEvidenceFailure, routing.TargetFailureTCPResponseTimeout, 8500
 	default:
 		return routing.TargetEvidenceUnknown, "", 0
 	}
@@ -1922,7 +1928,7 @@ func (p *runtimeEnhancementTargetLearner) observation(lease *RuntimeEnhancementE
 		}
 	case "transport_closed":
 		level = routing.TargetEvidenceBidirectional
-		outcome, code, confidence = scopedBidirectionalOutcome(facts.Query.Target.Identity.Protocol, true, facts.UploadBytes, facts.DownloadBytes, facts.ElapsedMS)
+		outcome, code, confidence = scopedBidirectionalOutcome(facts.UploadBytes, facts.DownloadBytes, false)
 	case "datagram_bidirectional":
 		if facts.Query.Target.Identity.Protocol != routing.TargetUDP || facts.UploadBytes == 0 || facts.DownloadBytes == 0 {
 			return routing.TargetObservation{}, ErrRuntimeEnhancementTargetLearning

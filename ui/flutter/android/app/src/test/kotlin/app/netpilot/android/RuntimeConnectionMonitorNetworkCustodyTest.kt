@@ -51,8 +51,81 @@ class RuntimeConnectionMonitorNetworkCustodyTest {
             val oldSamples = fixture.samples.filter { it.success }
             assertEquals(listOf("network:wifi"), oldSamples.map { it.networkContextId })
             assertTrue(oldSamples.all { it.routePlanGeneration == 1L })
-            assertEquals("network:cell", fixture.samples.last().networkContextId)
+            // Threshold permits the diagnostic probe, not a failure score or notification.
+            assertTrue(fixture.samples.all { it.success })
+            assertTrue(fixture.notified.isEmpty())
             assertEquals(8, fixture.observations.size)
+        } finally { fixture.monitor.stop() }
+    }
+
+    @Test
+    fun `a recorded native fallback can notify but a measured one-way report cannot`() {
+        val fixture = CustodyMonitorFixture()
+        try {
+            fixture.open("one-way")
+            fixture.close("one-way", success = false)
+            assertTrue(fixture.notified.isEmpty())
+            assertTrue(fixture.samples.isEmpty())
+            fixture.open("fallback")
+            fixture.close("fallback", success = false, recorded = true)
+            assertEquals(listOf("fallback"), fixture.notified)
+            assertEquals("network:wifi", fixture.samples.single().networkContextId)
+        } finally { fixture.monitor.stop() }
+    }
+
+    @Test
+    fun `scoped fallback without legacy custody requires the same publication across native poll and reporting`() {
+        val fixture = CustodyMonitorFixture()
+        try {
+            fixture.open("poll", known = false)
+            val wifi = checkNotNull(fixture.monitor.currentPresentation())
+            fixture.switchToCellular()
+            fixture.refresh()
+            fixture.close("poll", success = false, recorded = true, presentation = wifi)
+
+            fixture.open("current", known = false)
+            fixture.close("current", success = false, recorded = true)
+            fixture.open("revoked", known = false)
+            fixture.onReport = {
+                fixture.configurationRevision = custodyHash('d')
+                fixture.refresh()
+            }
+            fixture.close("revoked", success = false, recorded = true)
+            fixture.onReport = {}
+
+            assertEquals(listOf("current"), fixture.notified)
+            assertEquals(6, fixture.observations.size)
+            assertTrue(fixture.samples.isEmpty())
+        } finally { fixture.monitor.stop() }
+    }
+
+    @Test
+    fun `network changes during OP117 suppress queued scoped notifications before reinstall`() {
+        val fixture = CustodyMonitorFixture()
+        try {
+            fixture.open("queued", known = false)
+            fixture.onReport = { fixture.switchToCellular() }
+            fixture.close("queued", success = false, recorded = true)
+            assertTrue(fixture.notified.isEmpty())
+            assertEquals(2, fixture.observations.size)
+        } finally { fixture.monitor.stop() }
+    }
+
+    @Test
+    fun `late old flow cannot replace the current outcome when new network reuses the generation`() {
+        val fixture = CustodyMonitorFixture()
+        try {
+            fixture.open("old", winner = "Wifi")
+            fixture.open("manual", known = false, winner = "Manual")
+            assertEquals("Manual", fixture.monitor.statusSnapshot().adaptiveRoutePlanOutcome?.winnerAdapter)
+            fixture.switchToCellular()
+            assertEquals(null, fixture.monitor.statusSnapshot().adaptiveRoutePlanOutcome)
+            fixture.refresh()
+            fixture.open("new", winner = "Cell")
+            fixture.close("old", success = true)
+            fixture.close("manual", success = true)
+            assertEquals(1L, fixture.monitor.statusSnapshot().adaptiveRoutePlan?.generation)
+            assertEquals("Cell", fixture.monitor.statusSnapshot().adaptiveRoutePlanOutcome?.winnerAdapter)
         } finally { fixture.monitor.stop() }
     }
 
@@ -96,9 +169,14 @@ private class CustodyMonitorFixture {
     init { NetpilotLog.setLevel("error") }
     var network = CUSTODY_WIFI
     var onPlan: () -> Unit = {}
+    var onReport: () -> Unit = {}
+    var configurationRevision = custodyHash('c')
     private var boundOwner = ""
     private var installed: AndroidCoreRoutePlanSnapshot? = null
     private val opened = mutableMapOf<String, RuntimeConnectionSnapshot>()
+    private var clock = 1_000L
+    private val validUntil = 100_000L
+    val notified = mutableListOf<String>()
     val samples = mutableListOf<MetricSample>()
     val observations = mutableListOf<RuntimeObservation>()
     private val version = testCoreStateVersion(1)
@@ -107,7 +185,7 @@ private class CustodyMonitorFixture {
     private fun planID() = if (network == CUSTODY_WIFI) custodyHash('3') else custodyHash('5')
     private fun snapshot() = AndroidRuntimeSnapshot(CUSTODY_PROFILE, version,
         AndroidRuntimePolicySnapshot(true, paths, "balanced", "debug", 60, 2, 5_000, "auto", 0),
-        paths, emptyList(), emptyList(), custodyHash('c'))
+        paths, emptyList(), emptyList(), configurationRevision)
 
     private val native = object : AndroidMihomoRoutePlanSnapshotNativePort {
         override fun install(payload: String): String = error("exact owner API required")
@@ -121,7 +199,7 @@ private class CustodyMonitorFixture {
         override fun status(): String {
             val built = installed ?: return """{"installed":false}"""
             val expected = built.expectation
-            return JSONObject().put("installed", true).put("valid_until_unix_ms", 11_000L)
+            return JSONObject().put("installed", true).put("valid_until_unix_ms", validUntil)
                 .put("android_network_generation", expected.androidNetworkGeneration).put("network_generation", expected.networkGeneration)
                 .put("generation", 1).put("content_sha256", CUSTODY_ROOT_HASH).put("default_entry_absent", true)
                 .put("default_plan", JSONObject.NULL).put("catalog_identity_sha256", custodyHash('f'))
@@ -142,11 +220,13 @@ private class CustodyMonitorFixture {
         }
         override fun reportRuntimeObservations(profileID: String, observations: List<RuntimeObservation>): AndroidRuntimeObservationReportReceipt {
             this@CustodyMonitorFixture.observations += observations
+            onReport()
             return AndroidRuntimeObservationReportReceipt("observations", AndroidRuntimeEvidenceCounts(observations.size, 0, 0), version)
         }
     }
     private val core = AndroidRuntimeRoutePlanSnapshotPort {
-        custodyBuilt(owner = boundOwner, network = network, contextID = contextID(), planID = planID()).also { installed = it }
+        custodyBuilt(owner = boundOwner, network = network, contextID = contextID(), planID = planID(),
+            deadline = validUntil).copy(configurationRevision = configurationRevision).also { installed = it }
     }
     private val owner = exactRuntimeTestOwner(smartRouting = true)
     val monitor = RuntimeConnectionMonitor(
@@ -160,7 +240,7 @@ private class CustodyMonitorFixture {
             RuntimePathPlanDecision(RuntimePathSelection(paths, RuntimePathPlanSource.RUNTIME_PATH_PLAN_SOURCE_RUNTIME_POLICY),
                 RuntimeMatchKey("MATCH", ""), RuntimeProbePolicy(true, "debug", 2, 5_000, "auto"),
                 RuntimeRoutePlanEvidence(paths.first(), paths.last(), 250, 0,
-                    RoutePlanReasonCode.ROUTE_PLAN_REASON_CODE_HIGHEST_WEIGHTED_SCORE, 11_000, 8, 1,
+                    RoutePlanReasonCode.ROUTE_PLAN_REASON_CODE_HIGHEST_WEIGHTED_SCORE, validUntil, 8, 1,
                     custodyHash('b'), custodyHash('c'), 2, id), plannedNetwork)
         },
         commandClientFactory = RuntimeCommandClientFactory { error("manual connected fixture") },
@@ -174,7 +254,8 @@ private class CustodyMonitorFixture {
         },
         routePlanNetworkContextProvider = { network },
         routePlanDeadlines = TestRoutePlanSnapshotDeadlines(),
-        nowMs = { 1_000L }, logWarning = {}, logError = { _, _ -> },
+        nowMs = { clock }, logWarning = {}, logError = { _, _ -> },
+        onStallObserved = { notified += it.id },
     )
 
     init {
@@ -183,16 +264,29 @@ private class CustodyMonitorFixture {
         check(boundOwner.isNotEmpty() && installed != null) { monitor.statusSnapshot().lastError }
     }
 
-    fun open(id: String, known: Boolean = true) {
-        val flow = custodyFlow(id, if (known) custodyRef(owner = boundOwner, planID = planID()) else null)
+    fun refresh() = check(monitor.requestRoutePlanSnapshotRefresh(version))
+
+    fun open(id: String, known: Boolean = true, winner: String? = null) {
+        val base = custodyFlow(id, if (known) custodyRef(owner = boundOwner, planID = planID(),
+            deadline = validUntil) else null).copy(createdAt = ++clock)
+        val flow = if (winner == null) base else base.copy(
+            routePlanApplied = true, routePlanGeneration = 1L, routePlanWinnerAdapter = winner,
+        )
         opened[id] = flow
         monitor.writeConnectionSnapshots(listOf(flow))
     }
 
-    fun close(id: String, success: Boolean) {
+    fun close(
+        id: String,
+        success: Boolean,
+        recorded: Boolean = false,
+        presentation: RuntimeRoutePresentation? = monitor.currentPresentation(),
+    ) {
         val flow = checkNotNull(opened.remove(id))
-        monitor.writeConnectionSnapshots(listOf(flow.copy(state = "closed", closed = true, closedAt = flow.createdAt + 2_100L,
-            download = if (success) 2_048L else 0L)))
+        clock += 6_000L
+        val closed = flow.copy(state = "closed", closed = true, closedAt = clock,
+            download = if (success) 2_048L else 0L, stallFallbackRecorded = recorded)
+        monitor.writeConnectionSnapshots(listOf(if (success) closed else closed.withMeasuredWait()), presentation)
     }
 
     fun switchToCellular() { network = CUSTODY_CELL }

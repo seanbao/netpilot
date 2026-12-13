@@ -88,7 +88,7 @@ RuntimeConfigView trafficSnapshot(
                 observedAt: 999,
                 closedAt: closed ? 999 : 0,
                 suspect: row.concern,
-                reason: '',
+                reason: row.concern ? 'timeout' : '',
                 routeSource: rerouted.containsKey(row.host)
                     ? RuntimeRouteSource.netpilot
                     : routeSource,
@@ -151,10 +151,16 @@ void main() {
     expect(wins.reroutes, 2);
     await tester.pumpWidget(const SizedBox());
     await show(trafficSnapshot(owner, []), epoch);
-    expect(find.text('Rerouted 2'), findsOneWidget);
+    expect(find.text('Smart routes 0'), findsOneWidget);
+    expect(find.text('0 active now · 2 rerouted this session'), findsOneWidget);
+    expect(wins.reroutes, 2);
     await tester.pumpWidget(const SizedBox());
     await show(trafficSnapshot(owner, []), 'rm1:${'e' * 32}:1');
-    expect(find.text('Rerouted 2'), findsNothing);
+    // A new empty session has no filter strip or previous session totals.
+    expect(find.byKey(const ValueKey('live-connections-filter-rerouted')),
+        findsNothing);
+    expect(find.text('Smart routes 2'), findsNothing);
+    expect(find.text('0 active now · 2 rerouted this session'), findsNothing);
     expect(wins.reroutes, 0);
   });
 
@@ -196,19 +202,33 @@ void main() {
       (false, true)
     ]) {
       await show(enabled: true, active: granted, busy: busy, guide: guide);
-      expect(find.text('View topology'), findsOneWidget);
-      expect(find.text('Enable smart routing'), findsNothing);
+      expect(find.text('Expand map'), findsOneWidget);
+      expect(find.byKey(const Key('live-connections-enable-adaptive')),
+          findsNothing);
     }
     for (final (enabled, active, busy, guide) in [
       (false, granted, false, false),
       (true, <pb.EnhancementGrantRecord>[], false, false),
       (true, <pb.EnhancementGrantRecord>[], true, false),
-      (true, null, false, true)
+      (true, null, false, false)
     ]) {
       await show(enabled: enabled, active: active, busy: busy, guide: guide);
-      expect(find.text('Enable smart routing'), findsOneWidget);
-      expect(find.text('View topology'), findsNothing);
+      final setup = find.byKey(const Key('live-connections-enable-adaptive'));
+      expect(
+          find.descendant(
+              of: setup,
+              matching:
+                  find.text(enabled ? 'Choose rules' : 'Routing settings')),
+          findsOneWidget);
+      expect(tester.widget<TextButton>(setup).onPressed == null, busy);
+      expect(find.text('Expand map'), findsNothing);
     }
+    // The onboarding card already contains the actionable rule picker.
+    // The status strip keeps topology reachable, including during refresh.
+    await show(enabled: true, active: null, guide: true);
+    expect(find.text('Expand map'), findsOneWidget);
+    expect(find.byKey(const Key('live-connections-enable-adaptive')),
+        findsNothing);
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
@@ -839,7 +859,7 @@ void main() {
           host: 'sent.example',
           sent: 50,
           received: 0,
-          zh: '只记录到发送，未见回传',
+          zh: '仅见发送，结果待确认',
           en: 'Sent data. No reply recorded.',
         ),
         (
@@ -1084,7 +1104,7 @@ void main() {
     expect(tester.getRect(canvas), before);
     expect(inside('20 B'), findsOneWidget);
     expect(inside('Sent'), findsOneWidget);
-    expect(inside('NetPilot rerouted'), findsOneWidget);
+    expect(inside('Selected by NetPilot'), findsOneWidget);
     final relay =
         find.byKey(const ValueKey(('access-map-relay', 'proxy:Gateway')));
     final device = find.byKey(const Key('access-map-device'));
@@ -1132,7 +1152,7 @@ void main() {
     expect(
         find.descendant(
             of: find.byType(BottomSheet),
-            matching: find.text('NetPilot rerouted')),
+            matching: find.text('Selected by NetPilot')),
         findsOneWidget);
     final viewRoutingRecords = find.byKey(const Key('network-line-target'));
     expect(find.text('View routing records'), findsOneWidget);

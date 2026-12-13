@@ -154,6 +154,10 @@ void main() {
       ),
     );
 
+    final details = find.byType(ExpansionTile).first;
+    await tester.ensureVisible(details);
+    await tester.tap(details);
+    await tester.pumpAndSettle();
     expect(
       find.text(
         '当前连接已完整读取：0 条连接记录、0 条测试样本。',
@@ -314,6 +318,10 @@ void main() {
 
       expect(find.text('complete-connection.example'), findsOneWidget);
       expect(_runtimeObservationSemanticsFinder(), findsOneWidget);
+      final details = find.byType(ExpansionTile).first;
+      await tester.ensureVisible(details);
+      await tester.tap(details);
+      await tester.pumpAndSettle();
       expect(
         find.text(language == AppLanguage.zh
             ? '当前连接已完整读取：1 条连接记录、1 条测试样本。'
@@ -390,7 +398,7 @@ void main() {
             rule: 'DOMAIN,compact.example.com',
             chain: ['Proxy', 'node-a'],
             suspect: true,
-            reason: 'closed without downstream traffic',
+            reason: 'timeout',
             observedAt: 30,
           ),
         ]),
@@ -571,7 +579,7 @@ void main() {
                 downloadBytes: 0,
               ),
               _observation(
-                host: 'failed.example',
+                host: 'oneway.example',
                 network: 'tcp',
                 uploadBytes: 256,
                 downloadBytes: 0,
@@ -582,6 +590,22 @@ void main() {
                 network: 'udp',
                 uploadBytes: 64,
                 downloadBytes: 0,
+              ),
+              _observation(
+                host: 'recovered.example',
+                network: 'tcp',
+                uploadBytes: 392,
+                downloadBytes: 3600,
+                suspect: true,
+                reason: 'active_without_downstream_traffic',
+              ),
+            ],
+            metricSamples: [
+              _metricSample(
+                matchValue: 'oneway.example',
+                path: _path(type: 'direct', name: ''),
+                success: false,
+                failureReason: 'sustained_without_downstream_traffic',
               ),
             ],
           ),
@@ -601,14 +625,14 @@ void main() {
     expect(find.textContaining('↑ 128 B · ↓ 0 B'), findsOneWidget);
     expect(find.textContaining('传输协议: TCP'), findsNothing);
     final suspectRow = find.ancestor(
-      of: find.text('failed.example'),
+      of: find.text('oneway.example'),
       matching: _runtimeObservationSemanticsFinder(),
     );
     expect(suspectRow, findsOneWidget);
     expect(
       find.descendant(
         of: suspectRow,
-        matching: find.byIcon(Icons.warning_amber_outlined),
+        matching: find.byIcon(Icons.info_outline),
       ),
       findsOneWidget,
     );
@@ -617,11 +641,18 @@ void main() {
     await _expandConnectionEvidence(tester);
     expect(find.textContaining('连接仍在进行，暂未收到下行，不能据此判定失败。', findRichText: true),
         findsOneWidget);
-    expect(find.textContaining('已列为待核对线索', findRichText: true), findsOneWidget);
+    expect(
+        find.textContaining('连接关闭前仅见上行', findRichText: true), findsOneWidget);
+    expect(
+        find.textContaining('此连接已收到下行数据', findRichText: true), findsOneWidget);
+    expect(find.textContaining('仍未确认 · 原因: 采样时仅见上行'), findsOneWidget);
+    expect(find.text('需关注目标'), findsNothing);
+    expect(find.byIcon(Icons.error_outline), findsNothing);
+    expect(find.byIcon(Icons.warning_amber_outlined), findsNothing);
     expect(
         find.textContaining('UDP 允许单向报文', findRichText: true), findsOneWidget);
     expect(
-        find.textContaining('传输协议: TCP', findRichText: true), findsNWidgets(2));
+        find.textContaining('传输协议: TCP', findRichText: true), findsNWidgets(3));
     expect(
         find.textContaining('传输协议: UDP', findRichText: true), findsOneWidget);
   });
@@ -930,6 +961,10 @@ void main() {
       ),
     );
 
+    final details = find.byType(ExpansionTile).first;
+    await tester.ensureVisible(details);
+    await tester.tap(details);
+    await tester.pumpAndSettle();
     expect(
       find.text(
         '当前连接匹配 1 条连接记录、0 条测试样本；本次只读取了 40/75 条连接记录和'
@@ -941,7 +976,7 @@ void main() {
       find.text('另有 39 条连接和 12 条样本与当前会话或已应用配置不完全一致，已排除。'),
       findsOneWidget,
     );
-    expect(find.text('当前显示 1/1 条匹配连接，0/0 条匹配样本。'), findsOneWidget);
+    expect(find.text('筛选结果：1 条观察，0 条样本'), findsOneWidget);
   });
 
   testWidgets(
@@ -1028,7 +1063,7 @@ void main() {
                 host: 'blocked.example.com',
                 outbound: 'Proxy',
                 suspect: true,
-                reason: 'closed without downstream traffic',
+                reason: 'timeout',
                 observedAt: 300,
               ),
               _observation(
@@ -1195,7 +1230,7 @@ void main() {
     await tester.tap(secondMore);
     await tester.pump();
 
-    expect(find.text('当前显示 17/17 条匹配连接，0/0 条匹配样本。'), findsOneWidget);
+    expect(find.text('筛选结果：17 条观察，0 条样本'), findsOneWidget);
     expect(find.text('page-0.example.com'), findsOneWidget);
     expect(find.widgetWithText(OutlinedButton, '显示更多（剩余'), findsNothing);
   });

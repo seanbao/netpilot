@@ -2,8 +2,10 @@ import 'package:flutter/material.dart';
 
 import '../app/netpilot_theme.dart';
 import '../app_strings.dart';
-import '../design/connection_controls.dart';
 import '../design/experience_components.dart';
+import '../design/relief_background.dart';
+import '../home/home_network_inspector.dart'
+    show HomeNetworkInspectionCloseButton, showHomeNetworkInspectionSheet;
 
 const netPilotHelpCenterSemanticsIdentifier = 'netpilot.help.center';
 const netPilotHelpCenterCloseSemanticsIdentifier = 'netpilot.help.close';
@@ -28,20 +30,12 @@ Future<void> showNetPilotHelpCenter(
   BuildContext context, {
   NetPilotHelpTopic? initialTopic,
 }) {
-  final controls = ConnectionControlsScope.maybeOf(context);
-  return showModalBottomSheet<void>(
-    context: context,
+  return showHomeNetworkInspectionSheet<void>(
+    context,
     barrierLabel: context.t.closeHelp,
-    isScrollControlled: true,
-    useSafeArea: true,
-    showDragHandle: false,
-    backgroundColor: NetPilotTheme.canvas,
+    backgroundColor: const Color(0xfff6fbff),
     constraints: const BoxConstraints(maxWidth: 760),
-    builder: (sheetContext) => connectionAwareBottomSheet(
-      sheetContext,
-      controlsBuilder: controls,
-      child: NetPilotHelpCenterSheet(initialTopic: initialTopic),
-    ),
+    builder: (_) => NetPilotHelpCenterSheet(initialTopic: initialTopic),
   );
 }
 
@@ -58,308 +52,360 @@ class NetPilotHelpCenterSheet extends StatefulWidget {
 }
 
 class _HelpCenterState extends State<NetPilotHelpCenterSheet> {
-  final _heading = GlobalKey();
-  NetPilotHelpTopic get initialTopic =>
+  late NetPilotHelpTopic _active =
       widget.initialTopic ?? NetPilotHelpTopic.gettingStarted;
+  final _headings = {
+    for (final topic in NetPilotHelpTopic.values) topic: GlobalKey()
+  };
+  bool? _wasSplit;
+  bool _collapsed = false;
 
-  @override
-  void initState() {
-    super.initState();
-    if (widget.initialTopic != null) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        final heading = _heading.currentContext;
-        if (heading == null) return;
-        Focus.of(heading).requestFocus();
-        Scrollable.ensureVisible(heading, alignment: 0.04);
-      });
-    }
+  void _reveal(NetPilotHelpTopic topic, {bool focus = false}) {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || topic != _active) return;
+      final heading = _headings[topic]!.currentContext;
+      if (heading == null) return;
+      if (focus) Focus.of(heading).requestFocus();
+      Scrollable.ensureVisible(heading,
+          alignment: 0.04,
+          duration:
+              focus ? Duration.zero : ExperienceMotion.transition(context),
+          curve: ExperienceMotion.curve);
+    });
+  }
+
+  _HelpTopic _topic(AppStrings t, NetPilotHelpTopic topic) {
+    String label(String zh, String en) => t.isZh ? zh : en;
+    return switch (topic) {
+      NetPilotHelpTopic.gettingStarted => _HelpTopic(
+            netPilotHelpGettingStartedSemanticsIdentifier,
+            Icons.rocket_launch_outlined,
+            t.helpGettingStarted,
+            t.helpGettingStartedSummary, [
+          _NumberedHelpStep(number: 1, text: t.helpStepImport),
+          _NumberedHelpStep(number: 2, text: t.helpStepChooseStrategy),
+          _NumberedHelpStep(number: 3, text: t.helpStepStart),
+          _NumberedHelpStep(number: 4, text: t.helpStepVerify, last: true),
+        ]),
+      NetPilotHelpTopic.status => _HelpTopic(
+            netPilotHelpStatusSemanticsIdentifier,
+            Icons.route_outlined,
+            t.helpUnderstandStatus,
+            t.helpUnderstandStatusSummary, [
+          const _MapKey(),
+          _HelpDefinition(
+              term: label('原配置与实际出口', 'Original and actual exit'),
+              definition: t.helpStatusRuntimeBoundary),
+          _HelpDefinition(
+              term: label('仅见发送', 'Sent only'),
+              definition: t.helpStatusEvidenceBoundary),
+          _HelpDefinition(
+              term: label('连接状态', 'Connection status'),
+              definition: t.helpStatusAuthority,
+              last: true),
+        ]),
+      NetPilotHelpTopic.routing => _HelpTopic(
+            netPilotHelpRoutingSemanticsIdentifier,
+            Icons.alt_route_rounded,
+            t.helpRoutingAndYaml,
+            t.helpRoutingAndYamlSummary, [
+          _HelpDefinition(
+              term: label('导入配置', 'Imported profile'),
+              definition: t.helpRoutingYaml),
+          _HelpDefinition(
+              term: label('匹配规则', 'Rule matching'),
+              definition: t.helpRoutingRules),
+          _HelpDefinition(
+              term: label('智能选线', 'Smart routing'),
+              definition: t.helpRoutingPlan),
+          _HelpDefinition(
+              term: label('生效时间', 'When changes apply'),
+              definition: t.helpRoutingTiming,
+              last: true),
+        ]),
+      NetPilotHelpTopic.strategies => _HelpTopic(
+            netPilotHelpStrategiesSemanticsIdentifier,
+            Icons.tune_rounded,
+            t.helpStrategiesAndRules,
+            t.helpStrategiesAndRulesSummary, [
+          _HelpDefinition(
+              term: label('管理入口', 'Where to edit'),
+              definition: t.helpExpertParameters),
+          _HelpDefinition(
+              term: label('固定出口', 'Fixed exit'), definition: t.helpFixedRule),
+          _HelpDefinition(
+              term: label('候选范围', 'Candidates'),
+              definition: t.helpCandidateRule),
+          _HelpDefinition(
+              term: label('备用线路', 'Fallback'),
+              definition: t.helpStrategies,
+              last: true),
+        ]),
+      NetPilotHelpTopic.diagnostics => _HelpTopic(
+            netPilotHelpDiagnosticsSemanticsIdentifier,
+            Icons.monitor_heart_outlined,
+            t.helpDiagnosticsAndRecovery,
+            t.helpDiagnosticsAndRecoverySummary, [
+          _NumberedHelpStep(number: 1, text: t.helpDiagnosticsReproduce),
+          _NumberedHelpStep(number: 2, text: t.helpDiagnosticsRefresh),
+          _NumberedHelpStep(number: 3, text: t.helpDiagnosticsProbe),
+          _NumberedHelpStep(
+              number: 4, text: t.helpDiagnosticsExport, last: true),
+        ]),
+      NetPilotHelpTopic.glossary => _HelpTopic(
+            netPilotHelpGlossarySemanticsIdentifier,
+            Icons.menu_book_outlined,
+            t.helpGlossary,
+            t.helpGlossarySummary, [
+          _HelpDefinition(term: t.profile, definition: t.helpGlossaryProfile),
+          _HelpDefinition(term: 'YAML', definition: t.helpGlossaryYaml),
+          _HelpDefinition(term: 'Mihomo', definition: t.helpGlossaryMihomo),
+          _HelpDefinition(term: 'TUN', definition: t.helpGlossaryTun),
+          _HelpDefinition(
+              term: 'RoutePlan', definition: t.helpGlossaryRoutePlan),
+          _HelpDefinition(
+              term: t.helpNewConnection,
+              definition: t.helpGlossaryNewConnection,
+              last: true),
+        ]),
+    };
   }
 
   @override
   Widget build(BuildContext context) {
     final t = context.t;
+    final header = Row(children: [
+      Expanded(
+          child: Semantics(
+              header: true,
+              child: Text(
+                t.helpCenter,
+                style: Theme.of(context)
+                    .textTheme
+                    .headlineSmall
+                    ?.copyWith(fontSize: 22, height: 1.3),
+              ))),
+      HomeNetworkInspectionCloseButton(
+        identifier: netPilotHelpCenterCloseSemanticsIdentifier,
+        label: t.closeHelp,
+      ),
+    ]);
     return Semantics(
       identifier: netPilotHelpCenterSemanticsIdentifier,
       container: true,
-      child: FractionallySizedBox(
-        heightFactor: 0.92,
-        child: SafeArea(
-          top: false,
-          child: Center(
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(
-                maxWidth: NetPilotLayout.maximumContentWidth,
-              ),
+      child: SafeArea(
+        top: false,
+        child: LayoutBuilder(builder: (context, constraints) {
+          final scale = MediaQuery.textScalerOf(context).scale(1);
+          final split = constraints.maxWidth >= 660 && scale <= 1.2;
+          final available = constraints.maxHeight * .92;
+          return SizedBox(
+            height: split
+                ? available.clamp(0.0, 640 * scale.clamp(1.0, 1.2))
+                : available,
+            child: AtlasWorkspaceBackdrop(
               child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  ExperienceSheetHeader(
-                    icon: Icons.explore_outlined,
-                    title: Text(t.helpCenter),
-                    trailing: Semantics(
-                      identifier: netPilotHelpCenterCloseSemanticsIdentifier,
-                      button: true,
-                      child: IconButton(
-                        tooltip: t.closeHelp,
-                        onPressed: () => Navigator.of(context).pop(),
-                        icon: const Icon(Icons.close),
-                      ),
-                    ),
-                  ),
-                  Expanded(
-                    child: SingleChildScrollView(
-                      restorationId: netPilotHelpCenterSemanticsIdentifier,
-                      padding: const EdgeInsets.fromLTRB(
-                        NetPilotSpacing.md,
-                        0,
-                        NetPilotSpacing.md,
-                        NetPilotSpacing.lg,
-                      ),
-                      child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          children: [
-                            Padding(
-                              padding: const EdgeInsets.fromLTRB(4, 0, 4, 10),
-                              child: Text(
-                                t.helpCenterSummary,
-                                style: Theme.of(context)
-                                    .textTheme
-                                    .bodyMedium
-                                    ?.copyWith(
-                                      color: Theme.of(context)
-                                          .colorScheme
-                                          .onSurfaceVariant,
-                                    ),
-                              ),
-                            ),
-                            _HelpTopicCard(
-                              headingKey: _heading,
-                              identifier:
-                                  netPilotHelpGettingStartedSemanticsIdentifier,
-                              icon: Icons.rocket_launch_outlined,
-                              title: t.helpGettingStarted,
-                              summary: t.helpGettingStartedSummary,
-                              initiallyExpanded: initialTopic ==
-                                  NetPilotHelpTopic.gettingStarted,
-                              children: [
-                                _NumberedHelpStep(
-                                  number: 1,
-                                  text: t.helpStepImport,
-                                ),
-                                _NumberedHelpStep(
-                                  number: 2,
-                                  text: t.helpStepChooseStrategy,
-                                ),
-                                _NumberedHelpStep(
-                                  number: 3,
-                                  text: t.helpStepStart,
-                                ),
-                                _NumberedHelpStep(
-                                  number: 4,
-                                  text: t.helpStepVerify,
-                                  last: true,
-                                ),
-                              ],
-                            ),
-                            const SizedBox(height: NetPilotSpacing.sm),
-                            _HelpTopicCard(
-                              headingKey: _heading,
-                              identifier: netPilotHelpStatusSemanticsIdentifier,
-                              icon: Icons.shield_outlined,
-                              title: t.helpUnderstandStatus,
-                              summary: t.helpUnderstandStatusSummary,
-                              initiallyExpanded:
-                                  initialTopic == NetPilotHelpTopic.status,
-                              children: [
-                                _HelpParagraph(text: t.helpStatusAuthority),
-                                _HelpParagraph(
-                                    text: t.helpStatusRuntimeBoundary),
-                                _HelpParagraph(
-                                  text: t.helpStatusEvidenceBoundary,
-                                  last: true,
-                                ),
-                              ],
-                            ),
-                            const SizedBox(height: NetPilotSpacing.sm),
-                            _HelpTopicCard(
-                              headingKey: _heading,
-                              identifier:
-                                  netPilotHelpRoutingSemanticsIdentifier,
-                              icon: Icons.account_tree_outlined,
-                              title: t.helpRoutingAndYaml,
-                              summary: t.helpRoutingAndYamlSummary,
-                              initiallyExpanded:
-                                  initialTopic == NetPilotHelpTopic.routing,
-                              children: [
-                                _FlowHelpStep(
-                                  label: t.routingInterventionYamlTitle,
-                                  text: t.helpRoutingYaml,
-                                ),
-                                _FlowHelpStep(
-                                  label: t.routingInterventionRulesTitle,
-                                  text: t.helpRoutingRules,
-                                ),
-                                _FlowHelpStep(
-                                  label: t.routingInterventionPlanTitle,
-                                  text: t.helpRoutingPlan,
-                                ),
-                                _FlowHelpStep(
-                                  label: t.routingInterventionEffectTitle,
-                                  text: t.helpRoutingTiming,
-                                  last: true,
-                                ),
-                              ],
-                            ),
-                            const SizedBox(height: NetPilotSpacing.sm),
-                            _HelpTopicCard(
-                              headingKey: _heading,
-                              identifier:
-                                  netPilotHelpStrategiesSemanticsIdentifier,
-                              icon: Icons.tune_outlined,
-                              title: t.helpStrategiesAndRules,
-                              summary: t.helpStrategiesAndRulesSummary,
-                              initiallyExpanded:
-                                  initialTopic == NetPilotHelpTopic.strategies,
-                              children: [
-                                _HelpParagraph(text: t.helpStrategies),
-                                _HelpParagraph(text: t.helpFixedRule),
-                                _HelpParagraph(text: t.helpCandidateRule),
-                                _HelpParagraph(
-                                  text: t.helpExpertParameters,
-                                  last: true,
-                                ),
-                              ],
-                            ),
-                            const SizedBox(height: NetPilotSpacing.sm),
-                            _HelpTopicCard(
-                              headingKey: _heading,
-                              identifier:
-                                  netPilotHelpDiagnosticsSemanticsIdentifier,
-                              icon: Icons.health_and_safety_outlined,
-                              title: t.helpDiagnosticsAndRecovery,
-                              summary: t.helpDiagnosticsAndRecoverySummary,
-                              initiallyExpanded:
-                                  initialTopic == NetPilotHelpTopic.diagnostics,
-                              children: [
-                                _NumberedHelpStep(
-                                  number: 1,
-                                  text: t.helpDiagnosticsReproduce,
-                                ),
-                                _NumberedHelpStep(
-                                  number: 2,
-                                  text: t.helpDiagnosticsRefresh,
-                                ),
-                                _NumberedHelpStep(
-                                  number: 3,
-                                  text: t.helpDiagnosticsProbe,
-                                ),
-                                _NumberedHelpStep(
-                                  number: 4,
-                                  text: t.helpDiagnosticsExport,
-                                  last: true,
-                                ),
-                              ],
-                            ),
-                            const SizedBox(height: NetPilotSpacing.sm),
-                            _HelpTopicCard(
-                              headingKey: _heading,
-                              identifier:
-                                  netPilotHelpGlossarySemanticsIdentifier,
-                              icon: Icons.menu_book_outlined,
-                              title: t.helpGlossary,
-                              summary: t.helpGlossarySummary,
-                              initiallyExpanded:
-                                  initialTopic == NetPilotHelpTopic.glossary,
-                              children: [
-                                _HelpDefinition(
-                                  term: t.profile,
-                                  definition: t.helpGlossaryProfile,
-                                ),
-                                _HelpDefinition(
-                                  term: 'YAML',
-                                  definition: t.helpGlossaryYaml,
-                                ),
-                                _HelpDefinition(
-                                  term: 'Mihomo',
-                                  definition: t.helpGlossaryMihomo,
-                                ),
-                                _HelpDefinition(
-                                  term: 'TUN',
-                                  definition: t.helpGlossaryTun,
-                                ),
-                                _HelpDefinition(
-                                  term: 'RoutePlan',
-                                  definition: t.helpGlossaryRoutePlan,
-                                ),
-                                _HelpDefinition(
-                                  term: t.helpNewConnection,
-                                  definition: t.helpGlossaryNewConnection,
-                                  last: true,
-                                ),
-                              ],
-                            ),
-                          ]),
-                    ),
-                  ),
-                ],
-              ),
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Padding(
+                        padding: const EdgeInsets.fromLTRB(18, 0, 12, 6),
+                        child: header),
+                    Expanded(
+                        child:
+                            _workspace(context, constraints.maxWidth, split)),
+                  ]),
             ),
-          ),
-        ),
+          );
+        }),
       ),
     );
   }
-}
 
-class _HelpTopicCard extends StatelessWidget {
-  const _HelpTopicCard({
-    required this.headingKey,
-    required this.identifier,
-    required this.icon,
-    required this.title,
-    required this.summary,
-    required this.initiallyExpanded,
-    required this.children,
-  });
-
-  final GlobalKey headingKey;
-  final String identifier;
-  final IconData icon;
-  final String title;
-  final String summary;
-  final bool initiallyExpanded;
-  final List<Widget> children;
-
-  @override
-  Widget build(BuildContext context) {
-    return Semantics(
-      identifier: identifier,
-      container: true,
-      child: ExperienceSection(
-        child: ExpansionTile(
-          dense: true,
-          minTileHeight: 52,
-          initiallyExpanded: initiallyExpanded,
-          leading: ExperienceIconTile(
-            icon,
-            tone: ExperienceTone.action,
-            size: 34,
-          ),
-          title: Text(title, key: initiallyExpanded ? headingKey : null),
-          subtitle: Text(summary),
-          shape: const Border(),
-          collapsedShape: const Border(),
-          childrenPadding: const EdgeInsets.fromLTRB(
-            NetPilotSpacing.md,
-            4,
-            NetPilotSpacing.md,
-            NetPilotSpacing.md,
-          ),
-          expandedCrossAxisAlignment: CrossAxisAlignment.stretch,
-          children: children,
-        ),
+  Widget _workspace(BuildContext context, double width, bool split) {
+    if (_wasSplit != split) {
+      if (_wasSplit == null && widget.initialTopic != null) {
+        _reveal(_active, focus: true);
+      } else if (_wasSplit != null && (split || !_collapsed)) {
+        _reveal(_active);
+      }
+      _wasSplit = split;
+    }
+    final topics = {
+      for (final id in NetPilotHelpTopic.values) id: _topic(context.t, id)
+    };
+    final menu = SingleChildScrollView(
+      restorationId: netPilotHelpCenterSemanticsIdentifier,
+      padding: EdgeInsets.fromLTRB(14, 0, split ? 10 : 14, 10),
+      child: Column(children: [
+        for (final entry in topics.entries)
+          _menuEntry(context, entry.key, entry.value, split: split),
+      ]),
+    );
+    if (!split) return menu;
+    final selected = topics[_active]!;
+    final detail = SingleChildScrollView(
+      key: ValueKey(_active),
+      primary: false,
+      padding: const EdgeInsets.all(18),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(children: [
+            ExperienceIconTile(selected.icon,
+                size: 34, tone: ExperienceTone.action),
+            const SizedBox(width: 10),
+            Expanded(
+                child: Semantics(
+                    header: true,
+                    child: Text(selected.summary,
+                        style: Theme.of(context)
+                            .textTheme
+                            .titleMedium
+                            ?.copyWith(
+                                fontWeight: FontWeight.w800,
+                                color: NetPilotTheme.graphInk)))),
+          ]),
+          const SizedBox(height: 18),
+          selected.content(context),
+        ],
       ),
     );
+    return Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      SizedBox(width: width * .405, child: menu),
+      Expanded(
+          child: Padding(
+        padding: const EdgeInsets.fromLTRB(2, 0, 14, 18),
+        child: Material(
+            color: Colors.white,
+            borderRadius: BorderRadius.circular(20),
+            clipBehavior: Clip.antiAlias,
+            child: detail),
+      )),
+    ]);
+  }
+
+  Widget _menuEntry(
+      BuildContext context, NetPilotHelpTopic topic, _HelpTopic data,
+      {required bool split}) {
+    final selected = _active == topic && (split || !_collapsed);
+    final inline = selected && !split;
+    final highlighted = selected && split;
+    final titleColor = highlighted ? Colors.white : NetPilotTheme.graphInk;
+    final subtitleColor = highlighted ? Colors.white : NetPilotTheme.graphMuted;
+    final textTheme = Theme.of(context).textTheme;
+    final heading = Row(children: [
+      ExperienceIconTile(data.icon, size: 34, tone: ExperienceTone.action),
+      const SizedBox(width: 10),
+      Expanded(
+          child:
+              Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Text(data.title,
+            style: textTheme.titleSmall?.copyWith(
+                fontSize: 15, fontWeight: FontWeight.w700, color: titleColor)),
+        if (!inline) ...[
+          const SizedBox(height: 2),
+          Text(data.summary,
+              style: textTheme.bodySmall?.copyWith(color: subtitleColor)),
+        ],
+      ])),
+      // Keep text wrapping identical when the selection arrow appears.
+      if (split && !selected)
+        const SizedBox(width: 20)
+      else
+        Icon(
+            split
+                ? Icons.chevron_right_rounded
+                : selected
+                    ? Icons.keyboard_arrow_up_rounded
+                    : Icons.keyboard_arrow_down_rounded,
+            size: 20,
+            color: subtitleColor),
+    ]);
+    return Padding(
+        padding: const EdgeInsets.only(bottom: 8),
+        child: Material(
+          color: highlighted ? NetPilotTheme.navigation : Colors.white,
+          borderRadius: BorderRadius.circular(18),
+          clipBehavior: Clip.antiAlias,
+          child:
+              Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            Semantics(
+              identifier: data.identifier,
+              button: true,
+              selected: split ? selected : null,
+              expanded: split ? null : selected,
+              child: InkWell(
+                onTap: () {
+                  setState(() {
+                    _active = topic;
+                    _collapsed = inline;
+                  });
+                  if (!inline && !split) {
+                    _reveal(topic);
+                  }
+                },
+                child: Padding(
+                    key: _headings[topic],
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 12, vertical: 11),
+                    child: heading),
+              ),
+            ),
+            if (inline)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 6, 16, 18),
+                child: data.content(context),
+              ),
+          ]),
+        ));
+  }
+}
+
+class _HelpTopic {
+  const _HelpTopic(
+      this.identifier, this.icon, this.title, this.summary, this.body);
+  final String identifier;
+  final IconData icon;
+  final String title, summary;
+  final List<Widget> body;
+
+  Widget content(BuildContext context) => DefaultTextStyle.merge(
+      style: Theme.of(context)
+          .textTheme
+          .bodyMedium
+          ?.copyWith(height: 1.5, color: NetPilotTheme.brandDeep),
+      child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch, children: body));
+}
+
+class _MapKey extends StatelessWidget {
+  const _MapKey();
+  @override
+  Widget build(BuildContext context) {
+    final zh = context.t.isZh;
+    Widget legend(IconData icon, Color color, String label) =>
+        Row(mainAxisSize: MainAxisSize.min, children: [
+          Icon(icon, color: color, size: 16),
+          const SizedBox(width: 4),
+          Flexible(
+              child: Text(label,
+                  style: Theme.of(context)
+                      .textTheme
+                      .labelMedium
+                      ?.copyWith(color: color))),
+        ]);
+    return Padding(
+        padding: const EdgeInsets.only(bottom: 14),
+        child: Wrap(spacing: 12, runSpacing: 6, children: [
+          legend(Icons.horizontal_rule_rounded, NetPilotTheme.navigation,
+              zh ? '代理' : 'Proxy'),
+          legend(Icons.horizontal_rule_rounded, NetPilotTheme.healthy,
+              zh ? '直连' : 'Direct'),
+          legend(Icons.auto_awesome_rounded, NetPilotTheme.selectedRoute,
+              zh ? '智能选线' : 'Smart routing'),
+          legend(Icons.error_outline_rounded, NetPilotTheme.problem,
+              zh ? '需关注' : 'Check'),
+        ]));
   }
 }
 
@@ -378,7 +424,7 @@ class _NumberedHelpStep extends StatelessWidget {
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
     return Padding(
-      padding: EdgeInsets.only(bottom: last ? 0 : NetPilotSpacing.xs),
+      padding: EdgeInsets.only(bottom: last ? 0 : 12),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -387,86 +433,14 @@ class _NumberedHelpStep extends StatelessWidget {
             height: 24,
             alignment: Alignment.center,
             decoration: BoxDecoration(
-              color: colors.secondaryContainer,
+              color: colors.primaryContainer,
               shape: BoxShape.circle,
             ),
             child: Text(
               '$number',
               style: Theme.of(context).textTheme.labelMedium?.copyWith(
-                    color: colors.onSecondaryContainer,
+                    color: colors.primary,
                   ),
-            ),
-          ),
-          const SizedBox(width: NetPilotSpacing.sm),
-          Expanded(child: Text(text)),
-        ],
-      ),
-    );
-  }
-}
-
-class _FlowHelpStep extends StatelessWidget {
-  const _FlowHelpStep({
-    required this.label,
-    required this.text,
-    this.last = false,
-  });
-
-  final String label;
-  final String text;
-  final bool last;
-
-  @override
-  Widget build(BuildContext context) {
-    return Padding(
-      padding: EdgeInsets.only(bottom: last ? 0 : NetPilotSpacing.md),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Icon(
-            last ? Icons.flag_outlined : Icons.arrow_downward,
-            size: 20,
-            color: Theme.of(context).colorScheme.primary,
-          ),
-          const SizedBox(width: NetPilotSpacing.sm),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(label, style: Theme.of(context).textTheme.labelLarge),
-                const SizedBox(height: NetPilotSpacing.xxs),
-                Text(text),
-              ],
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _HelpParagraph extends StatelessWidget {
-  const _HelpParagraph({required this.text, this.last = false});
-
-  final String text;
-  final bool last;
-
-  @override
-  Widget build(BuildContext context) {
-    return Padding(
-      padding: EdgeInsets.only(bottom: last ? 0 : NetPilotSpacing.sm),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Padding(
-            padding: const EdgeInsets.only(top: 7),
-            child: Container(
-              width: 5,
-              height: 5,
-              decoration: BoxDecoration(
-                color: Theme.of(context).colorScheme.primary,
-                shape: BoxShape.circle,
-              ),
             ),
           ),
           const SizedBox(width: NetPilotSpacing.sm),
@@ -491,11 +465,14 @@ class _HelpDefinition extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Padding(
-      padding: EdgeInsets.only(bottom: last ? 0 : NetPilotSpacing.sm),
+      padding: EdgeInsets.only(bottom: last ? 0 : 14),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text(term, style: Theme.of(context).textTheme.labelLarge),
+          Text(term,
+              style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                  color: NetPilotTheme.navigation,
+                  fontWeight: FontWeight.w700)),
           const SizedBox(height: NetPilotSpacing.xxs),
           Text(definition),
         ],

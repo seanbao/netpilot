@@ -26,6 +26,62 @@ void main() {
   });
 
   for (final language in AppLanguage.values) {
+    testWidgets(
+        'atlas shows actual byte rates and chart height ${language.name}',
+        (tester) async {
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final zh = language == AppLanguage.zh;
+      final graph = find.byType(ThroughputSparkline);
+      final plot =
+          find.descendant(of: graph, matching: find.byType(CustomPaint));
+      final label = find.bySemanticsLabel(zh ? '实时速率' : 'Live throughput');
+      const latest = (upBytesPerSec: 884736, downBytesPerSec: 13421773);
+      const idle = (upBytesPerSec: 0, downBytesPerSec: 0);
+      Future<void> show(List<LiveThroughputSample> samples,
+          {double height = 33, double width = 393}) async {
+        tester.view.physicalSize = Size(width, 640);
+        await tester.pumpWidget(AppStringsScope(
+          language: language,
+          onLanguageChanged: (_) {},
+          child: MaterialApp(
+            theme: NetPilotTheme.data(),
+            home: Scaffold(
+              body: SizedBox(
+                width: width - 72,
+                child: ThroughputSparkline(
+                  samples: samples,
+                  atlas: true,
+                  chartHeight: height,
+                ),
+              ),
+            ),
+          ),
+        ));
+        await tester.pumpAndSettle();
+      }
+
+      await show([idle]);
+      expect(plot, findsNothing);
+      expect(label, findsNothing);
+      await show([idle, latest]);
+      expect(tester.getSize(plot).height, 33);
+      expect(tester.getSize(graph).height, lessThanOrEqualTo(85));
+      expect(find.text('12.8 MB/s'), findsOneWidget);
+      expect(find.text('864 KB/s'), findsOneWidget);
+      expect(
+          tester.getSemantics(label).value,
+          zh
+              ? '上传 864 KB/s，下载 12.8 MB/s'
+              : 'Upload 864 KB/s, download 12.8 MB/s');
+      final first = tester.widget<CustomPaint>(plot).painter!;
+      await show([latest, idle], height: 50, width: 320);
+      expect(tester.getSize(plot).height, 50);
+      expect(tester.widget<CustomPaint>(plot).painter!.shouldRepaint(first),
+          isTrue);
+      expect(find.text('0 B/s'), findsNWidgets(2));
+      expect(tester.takeException(), isNull);
+    });
     for (final scale in [1.0, 1.2, 1.3]) {
       testWidgets(
           'sparkline samples, semantics and repaint at ${language.name} $scale',

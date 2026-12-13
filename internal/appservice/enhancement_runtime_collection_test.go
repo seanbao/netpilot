@@ -126,6 +126,7 @@ func TestEnhancementExecutionCollectionTelemetryAndDiagnosticsDoNotRevoke(t *tes
 	currentTime := now.Add(2 * time.Millisecond)
 	c := enhancementCollectionPrepare(t, svc, q.ProfileID, func() time.Time { return currentTime })
 	store := svc.stateStore()
+	request := enhancementCollectionRequest(t, svc, q.ProfileID)
 	epoch, version := store.state.EnhancementGrants.Epoch, store.versionLocked()
 	if _, err := reportRuntimeObservationsWithEvidenceForTest(svc, context.Background(), model.ReportRuntimeObservationRequest{ProfileID: q.ProfileID,
 		Observations: []model.RuntimeObservation{{ID: "scoped-telemetry", State: "closed", Network: "tcp", Host: "a.example", Destination: "192.0.2.80:443", Outbound: "AUTO",
@@ -134,6 +135,11 @@ func TestEnhancementExecutionCollectionTelemetryAndDiagnosticsDoNotRevoke(t *tes
 	}
 	if store.versionLocked().Generation <= version.Generation || store.state.EnhancementGrants.Epoch != epoch || !c.Current() || !c.Leases()[0].Current() {
 		t.Fatal("actual runtime history telemetry revoked a confirmed scope")
+	}
+	stale, err := svc.prepareRuntimeEnhancementExecutionCollection(t.Context(), request, func() time.Time { return currentTime })
+	if stale != nil || !errors.Is(err, ErrRuntimeEnhancementCollectionStateAdvanced) || !errors.Is(err, ErrRuntimeEnhancementExecution) ||
+		!c.Current() || !c.Leases()[0].Current() || store.state.EnhancementGrants.Epoch != epoch {
+		t.Fatal("lost collection CAS issued authority, revoked the installed scope or lost its error category", err)
 	}
 	command := mutationRequestForTest(t, now, 861021, CoreMutationClearRuntimeDiagnostics, clearRuntimeDiagnosticsMutationPayload{ProfileID: q.ProfileID})
 	result, err := svc.executeCoreMutationAt(context.Background(), command, now.Add(3*time.Millisecond))
@@ -240,14 +246,23 @@ func TestEnhancementExecutionCollectionNoPartialMixedCaptureOrCancellation(t *te
 }
 
 func TestEnhancementExecutionCollectionBadReferencesAndNetworkNeverMint(t *testing.T) {
-	for _, reason := range []string{"state", "config", "catalog", "profile", "network_nil", "network_generation", "network_dns", "network_transport", "network_stack", "uncertain", "closed"} {
+	for _, reason := range []string{"state", "config", "catalog", "profile", "network_nil", "network_generation", "network_dns", "network_transport", "network_stack", "uncertain", "closed",
+		"stale_lineage", "stale_config", "stale_catalog", "stale_profile", "stale_uncertain"} {
 		t.Run(reason, func(t *testing.T) {
 			svc, q, _, now := enhancementExecutionFixture(t, nil)
 			enhancementRuntimeTestConfirm(t, svc, q, now, 861050)
 			request := enhancementCollectionRequest(t, svc, q.ProfileID)
-			switch reason {
+			if strings.HasPrefix(reason, "stale_") {
+				request.ExpectedStateVersion.Generation--
+				if request.ExpectedStateVersion.ValidateCommitted() != nil {
+					t.Fatal("fixture requires a valid older version")
+				}
+			}
+			switch strings.TrimPrefix(reason, "stale_") {
 			case "state":
 				request.ExpectedStateVersion.Generation++
+			case "lineage":
+				request.ExpectedStateVersion.Lineage = "s1:" + strings.Repeat("a", 32)
 			case "config":
 				request.ExpectedConfigurationRevision = "sha256:" + strings.Repeat("d", 64)
 			case "catalog":
@@ -270,8 +285,8 @@ func TestEnhancementExecutionCollectionBadReferencesAndNetworkNeverMint(t *testi
 			case "closed":
 				svc.stateStore().lifecycle = stateLifecycleClosed
 			}
-			if c, err := svc.prepareRuntimeEnhancementExecutionCollection(context.Background(), request, func() time.Time { return now.Add(2 * time.Millisecond) }); err == nil || c != nil {
-				t.Fatal("bad collection references/network minted authority", err)
+			if c, err := svc.prepareRuntimeEnhancementExecutionCollection(context.Background(), request, func() time.Time { return now.Add(2 * time.Millisecond) }); err == nil || c != nil || errors.Is(err, ErrRuntimeEnhancementCollectionStateAdvanced) {
+				t.Fatal("bad collection references/network minted authority or looked like a forward CAS race", err)
 			}
 			if len(svc.stateStore().enhancementGrantCommitted) != 1 {
 				t.Fatal("invalid request consumed unrelated private commit")

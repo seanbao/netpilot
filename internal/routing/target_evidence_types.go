@@ -5,7 +5,13 @@ import "errors"
 // TargetFailureQUICInitialTimeout is reserved for Core-admitted scoped UDP receipts.
 const TargetFailureQUICInitialTimeout = "quic_initial_timeout"
 
+// Legacy receipts only measured stream age and bytes. Keep them readable for
+// the original evidence ledger, but never use them as proof of failure.
 const TargetFailureZeroDownloadStall = "zero_download_stall"
+
+// TargetFailureTCPResponseTimeout requires the original socket's private
+// timeout receipt after a complete, response-bearing TLS opening flight.
+const TargetFailureTCPResponseTimeout = "tcp_response_timeout"
 
 const (
 	TargetEvidenceSchemaVersion uint32 = 1

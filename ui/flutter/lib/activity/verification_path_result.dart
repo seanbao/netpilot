@@ -16,6 +16,8 @@ enum VerificationPathConclusion {
   identityVerified,
   identityFailed,
   identityUnknown,
+  tlsIncomplete,
+  tlsTimedOut,
   connectionFailed,
   udpUnsupported,
   quicVerified,
@@ -35,6 +37,7 @@ enum VerificationPathConclusion {
       this == contentInterrupted ||
       this == contentFailed ||
       this == identityFailed ||
+      this == tlsIncomplete ||
       this == connectionFailed ||
       this == udpUnsupported ||
       this == quicFailed ||
@@ -62,6 +65,8 @@ enum VerificationPathConclusion {
       identityFailed => text('证书检查失败', 'Certificate check failed'),
       identityUnknown =>
         text('没有可用的证书检查结果', 'No usable certificate check result'),
+      tlsIncomplete => text('TLS 握手未完成', 'TLS handshake incomplete'),
+      tlsTimedOut => text('TLS 握手超时', 'TLS handshake timed out'),
       connectionFailed => text('线路连接失败', 'Path connection failed'),
       udpUnsupported => text('该出口不支持 UDP', 'This path does not support UDP'),
       quicVerified => text('QUIC 握手通过', 'QUIC handshake verified'),
@@ -112,9 +117,13 @@ enum VerificationPathConclusion {
     final tls = row.layers.where((layer) => layer.name == 'tls');
     if (tls.isNotEmpty) {
       if (tls.length != 1) return identityUnknown;
-      return switch (tls.single.outcome) {
-        'verified' => identityVerified,
-        'failed' => identityFailed,
+      // A TLS exchange can end before the peer presents any certificate.
+      // Only an explicit verification error identifies a certificate problem.
+      return switch ((tls.single.outcome, tls.single.failure)) {
+        ('verified', '') => identityVerified,
+        ('failed', 'certificate_invalid') => identityFailed,
+        ('failed', 'transport_failed') => tlsIncomplete,
+        ('unknown', 'timeout') => tlsTimedOut,
         _ => identityUnknown,
       };
     }

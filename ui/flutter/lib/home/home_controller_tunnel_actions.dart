@@ -342,21 +342,43 @@ extension HomeTunnelActions on HomeController {
   }
 
   Future<void> probePaths() {
+    // The queue reads the live editor when this action gets its turn. Cancel
+    // if the user has moved on instead of testing a different destination.
+    final submittedUrl = probeUrlController.text;
+    final profileId = _workspace.profile?.id;
     return _pathProbeAction.runManual(
       currentProfile: () => _workspace.profile,
       currentRuntimeConfig: () => _workspace.runtimeConfig,
       probeUrl: () => probeUrlController.text,
-      isActive: () => isActive,
-      applyRunKey: (key) =>
-          _assignStartupSelfTestState(startupSelfTestResetUpdate(key: key)),
+      isActive: () =>
+          isActive &&
+          _workspace.profile?.id == profileId &&
+          probeUrlController.text == submittedUrl,
+      applyRunKey: _resetProbeRun,
       applyWorkspace: (workspace) => _commit(() => _workspace = workspace),
     );
   }
 
+  Future<void> probeQuickPaths() {
+    return _pathProbeAction.runManual(
+      currentProfile: () => _workspace.profile,
+      currentRuntimeConfig: () => _workspace.runtimeConfig,
+      probeUrl: () => defaultPathProbeUrl,
+      isActive: () => isActive,
+      applyRunKey: _resetProbeRun,
+      applyWorkspace: (workspace) => _commit(() => _workspace = workspace),
+    );
+  }
+
+  void _resetProbeRun(String key) =>
+      _assignStartupSelfTestState(startupSelfTestResetUpdate(key: key));
+
   Future<void> stopTunnel({
     TunnelSessionCursorView? expectedSessionCursor,
   }) async {
+    _interruptedSwitchStop = null;
     if (_profileSwitchInProgress) {
+      _profileSwitchStoppedByUser = true;
       ++_profileSwitchEpoch;
     }
     final lifecycle = _tunnelStatus.lifecycle;
@@ -493,6 +515,21 @@ extension HomeTunnelActions on HomeController {
             operation = operation.clearMessages();
           }
           _tunnelAuthorityErrorDetail = '';
+          final stopped = _interruptedSwitchStop?.lifecycle;
+          if (stopped != null && _lifecycleState == 'resumed') {
+            _interruptedSwitchStop = null;
+            final actual = update.status.lifecycle;
+            if (operation.error == null &&
+                !operation.busy &&
+                update.status.preparingStart == null &&
+                actual.state == TunnelLifecycleStateView.stopped &&
+                stopped.hostStateVersion != null &&
+                actual.hostStateVersion == stopped.hostStateVersion &&
+                actual.sessionCursor == stopped.sessionCursor) {
+              operation = operation.showError(
+                  const UiMessage(UiMessageKind.profileSwitchDisconnected));
+            }
+          }
           _operation = operation;
         }, presentation: _settledHomePresentation);
         _applyTunnelActionEffect(update);
@@ -748,7 +785,7 @@ extension HomeTunnelActions on HomeController {
       key: key,
       owner: owner,
       currentRuntimeConfig: () => _workspace.runtimeConfig,
-      probeUrl: () => probeUrlController.text,
+      probeUrl: () => defaultPathProbeUrl,
       maxPaths: _startupSelfTestPathLimit,
       isActive: () => isActive,
       currentState: () => _startupSelfTestSnapshot,
@@ -809,6 +846,9 @@ extension HomeTunnelActions on HomeController {
     final previousProducer =
         _tunnelStatus.runtime.monitor?.routeAuthoritySource?.ownerEpoch;
     _tunnelStatus = update.status;
+    _tunnelSampleAge
+      ..reset()
+      ..start();
     if (_liveStallOwner != previousStallOwner ||
         update.status.runtime.monitor?.routeAuthoritySource?.ownerEpoch !=
             previousProducer) {

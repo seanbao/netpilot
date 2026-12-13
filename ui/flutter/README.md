@@ -4,7 +4,9 @@
 > production networks.
 
 This directory contains the shared Flutter UI, the Android VPN host and the Ubuntu amd64 and Windows x64 Desktop Preview runners.
-Use Connection to start a session, Access to inspect a destination, and Setup to manage profiles.
+GitHub Releases currently target Android only, with one signed standard ARM64 APK.
+Desktop users can build from source. See the [distribution checklist](../../docs/third-party-release-gate.md).
+Use Connect to start a session, Access to inspect a destination, and Setup to manage profiles.
 Under **Setup → Smart routing**, choose where NetPilot may try another path. **Rule overrides** holds static rules, saved repairs and drafts.
 An imported profile follows its original rules until the user grants permission to reroute.
 
@@ -74,10 +76,12 @@ make verify-local
 make apk
 ```
 
-`make apk` produces an ARM64 Debug Preview APK. Formal Release signing and distribution remain
-separate blocked gates; see the repository README and `docs/verification-contract.md`.
+`make apk` produces an ARM64 Debug Preview APK for development. For the signed Android Preview,
+run `make release-apk-arm64` from the repository root with external signing inputs. This target
+sets the ARM64 build number, compresses native libraries and verifies the resulting APK.
+The [verification contract](../../docs/verification-contract.md) describes the remaining acceptance work.
 
-From the repository root, `make desktop-linux` builds the Ubuntu bundle and `make desktop-deb-linux` packages it. `make desktop-check-windows` cross-compiles the Go daemon and tests. Build the actual Windows x64 bundle and installer on Windows with `.\scripts\package_desktop_windows.ps1 -BuildInstaller`. `make release-apk-arm64` requires external signing inputs. Native installation, privilege prompts and physical Android traffic need separate acceptance.
+From the repository root, `make desktop-linux` builds the Ubuntu bundle and `make desktop-deb-linux` packages it. `make desktop-check-windows` cross-compiles the Go daemon and tests. Build the actual Windows x64 bundle and installer on Windows with `.\scripts\package_desktop_windows.ps1 -BuildInstaller`. Native installation, privilege prompts and physical Android traffic need separate acceptance.
 
 ## License and legal assets
 

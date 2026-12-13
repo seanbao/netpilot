@@ -1,5 +1,8 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:ui' as ui;
+
+import 'package:flutter/rendering.dart';
 
 import 'package:fixnum/fixnum.dart';
 import 'package:flutter/material.dart';
@@ -19,6 +22,8 @@ import 'package:netpilot/bridge/target_operation_intent_models.dart';
 import 'package:netpilot/bridge/target_verification_models.dart';
 
 import 'enhancement_grants_page_test.dart' show config;
+import 'ordinary_target_observation_page_test.dart'
+    show ordinaryDetails, ordinaryEvent;
 import 'ordinary_traffic_setup_test.dart' show OrdinaryHost, rule;
 import 'support/enhancement_cache_fixtures.dart';
 import 'support/product_test_fonts.dart';
@@ -29,6 +34,435 @@ import 'support/target_evidence_fixtures.dart';
 
 void main() {
   setUpAll(loadProductTestFonts);
+
+  for (final (size, embedded, factor) in [
+    (const Size(500, 470), true, 1.0),
+    (const Size(393, 852), false, 1.0),
+    (const Size(320, 608), true, 1.5),
+  ]) {
+    testWidgets('route, rule and target actions stay distinct: $size $factor',
+        (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = size;
+      addTearDown(tester.view.reset);
+      final profile = targetFixtureProfile('p');
+      final pair =
+          _ReadPair(ordinary: TargetEvidenceFixtureClient(profile: profile));
+      pair.ordinary.firstDetails = targetFixturePage(
+          profile: profile, details: true, found: false, items: []);
+      final entry = cacheEntry('b', targetFixtureIdentity);
+      entry.source.originalAdapter = '日常代理';
+      final original = entry.paths.single;
+      original.path.name = '日常代理';
+      final alternate = original.deepCopy()
+        ..candidateIdentity = 'actual-root/alternate'
+        ..path.type = 'direct';
+      entry.paths.add(alternate);
+      entry.lastTlsHelloRace = wire.RuntimeEnhancementTLSHelloRace(
+          primaryCandidateIdentity: original.candidateIdentity,
+          secondaryCandidateIdentity: alternate.candidateIdentity,
+          winnerCandidateIdentity: alternate.candidateIdentity,
+          winnerAttemptId: 'winner-1',
+          clientHelloToServerHelloUs: Int64(227700),
+          observedAtUnixMs: Int64(cacheNow - 3000));
+      pair.scoped.response =
+          _scopedRead(profileId: profile.id, entries: [entry]);
+      await pair.initialize();
+      addTearDown(pair.operations.dispose);
+      final status = tunnelStatusFixture(
+          state: TunnelLifecycleStateView.running,
+          profileId: pair.ordinary.profile.id,
+          monitor: RuntimeMonitorStatusView(
+              connectionState: RuntimeMonitorConnectionStateView.connected,
+              routeAuthoritySource: RouteAuthoritySourceView(
+                  profileId: pair.ordinary.profile.id,
+                  ownerEpoch: entry.source.publication.ownerEpoch,
+                  artifactSha256: entry.source.publication.artifactSha256)));
+      final catalog = OrdinaryHost([rule(0, kind: 'Match', exit: '日常代理')]);
+      var permissions = 0, closed = 0, reviews = 0;
+      const key = Key('target-capture');
+      await tester.pumpWidget(AppStringsScope(
+          language: AppLanguage.zh,
+          onLanguageChanged: (_) {},
+          child: MaterialApp(
+            theme: NetPilotTheme.data(),
+            builder: (context, child) => MediaQuery(
+                data: MediaQuery.of(context)
+                    .copyWith(textScaler: TextScaler.linear(factor)),
+                child: RepaintBoundary(
+                    key: key,
+                    child: ColoredBox(
+                        color: NetPilotTheme.graphBlue, child: child!))),
+            home: TargetDetailsPage(
+              embedded: embedded,
+              onCloseDetail: () => closed++,
+              client: pair.ordinary,
+              profile: profile,
+              target: targetFixtureIdentity,
+              targetOperations: pair.operations,
+              verificationClient: pair.verification,
+              connectionControlsBuilder: (_,
+                      {required bool localOperationInProgress,
+                      required bool compact}) =>
+                  const SizedBox.shrink(),
+              reviewedConfigurationRevision: targetFixtureHash,
+              readDailyTunnelStatus: () => status,
+              dailyRoutingClient: catalog,
+              onOpenDailyRule: (_) => reviews++,
+              loadTemporaryAuthoritySource: () async =>
+                  (config: config(), tunnel: status),
+              nowUnixMs: cacheNow,
+              onOpenDiagnostics: () {},
+              onOpenEnhancementGrant: (target) {
+                expect(target, targetFixtureIdentity);
+                permissions++;
+              },
+              onChanged: (_) {},
+              isCurrentOwner: () => true,
+            ),
+          )));
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      final check = find.byKey(const Key('target-details-verify'));
+      expect(check.hitTestable(), findsOneWidget);
+      expect(find.text('检查访问'), findsOneWidget);
+      expect(find.text('连接证据链'), findsNothing);
+      final route = find.byKey(const Key('target-visit-route'));
+      for (final label in ['NetPilot · TLS 握手竞速', '日常代理', '直连', '其余流量']) {
+        expect(find.descendant(of: route, matching: find.text(label)),
+            findsOneWidget);
+      }
+      expect(
+        tester
+            .widget<Text>(find.descendant(of: route, matching: find.text('直连')))
+            .style
+            ?.color,
+        NetPilotTheme.selectedRoute,
+      );
+      final close = find.byKey(const Key('target-close-detail'));
+      expect(close.hitTestable(), embedded ? findsOneWidget : findsNothing);
+      await _captureTarget(tester, key, 'target-${size.width.toInt()}');
+      expect(find.byType(ScopedTargetResultPanel), findsNothing);
+      expect(find.byKey(const Key('target-observations')), findsNothing);
+      expect(find.text('握手响应 227.7 ms'), findsOneWidget);
+      if (embedded) await tester.tap(close);
+      expect(closed, embedded ? 1 : 0);
+      await _tap(tester, find.byKey(const Key('target-review-rule')));
+      expect(reviews, 1);
+      expect(permissions, 0);
+      await _tap(
+          tester, find.byKey(const Key('target-enhancement-permission')));
+      expect(permissions, 1);
+      await _tap(tester, find.byKey(const Key('target-scoped-observations')));
+      expect(find.byType(ScopedTargetResultPanel), findsOneWidget);
+      await _reveal(
+          tester, find.byKey(const Key('target-scoped-observations')));
+      await _captureTarget(tester, key, 'history-${size.width.toInt()}');
+      if (embedded && factor == 1) {
+        await tester.drag(find.byKey(const Key('target-details-scroll')),
+            const Offset(0, -280));
+        await tester.pumpAndSettle();
+        expect(close.hitTestable(), findsOneWidget);
+      }
+      _expectReadOnly(pair);
+      expect(tester.takeException(), isNull);
+    });
+  }
+  for (final (size, language, scale) in [
+    (const Size(393, 852), AppLanguage.zh, 1.0),
+    (const Size(320, 608), AppLanguage.en, 1.4),
+  ]) {
+    testWidgets(
+        'each original-route observation discloses its own fields at $size',
+        (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = size;
+      addTearDown(tester.view.reset);
+      final client = TargetEvidenceFixtureClient();
+      addTearDown(client.targetOperations.dispose);
+      client.firstDetails = ordinaryDetails([
+        ordinaryEvent(
+            observedMs: cacheNow - 1000,
+            stage: 'settled',
+            actual: 'DIRECT',
+            ruleType: 'Match'),
+        ordinaryEvent(
+            observedMs: cacheNow - 2000,
+            stage: 'completed',
+            actual: 'unselected-outbound',
+            ruleType: 'Match'),
+      ], cacheNow);
+      const key = Key('observation-capture');
+      await tester.pumpWidget(AppStringsScope(
+          language: language,
+          onLanguageChanged: (_) {},
+          child: MaterialApp(
+            theme: NetPilotTheme.data(),
+            builder: (context, child) => MediaQuery(
+                data: MediaQuery.of(context)
+                    .copyWith(textScaler: TextScaler.linear(scale)),
+                child: RepaintBoundary(key: key, child: child!)),
+            home: TargetDetailsPage(
+              client: client,
+              profile: client.profile,
+              target: targetFixtureIdentity,
+              connectionControlsBuilder: (_,
+                      {required bool localOperationInProgress,
+                      required bool compact}) =>
+                  const SizedBox.shrink(),
+              onOpenDiagnostics: () {},
+              onChanged: (_) {},
+              isCurrentOwner: () => true,
+            ),
+          )));
+      await tester.pumpAndSettle();
+      final exit = find.byKey(const Key('target-evidence-hop-4'));
+      final direct = language == AppLanguage.zh ? '直连' : 'Direct';
+      expect(find.descendant(of: exit, matching: find.text(direct)),
+          findsOneWidget);
+      expect(
+        tester
+            .widget<Text>(
+                find.descendant(of: exit, matching: find.text(direct)))
+            .style
+            ?.color,
+        NetPilotTheme.healthy,
+      );
+      expect(find.textContaining('unselected-outbound'), findsNothing);
+      await _captureTarget(tester, key, 'observation-${size.width.toInt()}');
+      await _tap(tester, find.byKey(const Key('target-observations')));
+      final rows = find.byKey(const Key('target-observation-expand'));
+      expect(rows, findsNWidgets(2));
+      expect(
+          find.descendant(
+              of: rows.first, matching: find.textContaining(direct)),
+          findsOneWidget);
+      expect(find.textContaining('unselected-outbound'), findsNothing);
+      await _tap(tester, rows.last);
+      expect(
+          find.descendant(
+              of: rows.last,
+              matching: find.textContaining('unselected-outbound')),
+          findsOneWidget);
+      expect(
+          find.descendant(
+              of: rows.first, matching: find.textContaining('UID:')),
+          findsNothing);
+      await _captureTarget(tester, key, 'record-${size.width.toInt()}');
+      expect(client.clearCalls, isEmpty);
+      expect(tester.takeException(), isNull);
+    });
+  }
+  for (final order in [
+    'newer TLS',
+    'newer ordinary',
+    'same time',
+    'TLS adopted after ordinary',
+    'TLS with upload alone',
+    'newer setup failure',
+    'same attempt setup failure',
+    'same attempt different candidate',
+  ]) {
+    testWidgets('diagnosis and route use one visit: $order', (tester) async {
+      final pair = _ReadPair();
+      const at = cacheNow - 1000;
+      final ordinaryAt = switch (order) {
+        'newer ordinary' || 'TLS adopted after ordinary' => at + 100,
+        'same time' => at,
+        _ => at - 100,
+      };
+      pair.ordinary.firstDetails = ordinaryDetails([
+        ordinaryEvent(
+            observedMs: ordinaryAt,
+            actual: 'Earlier exit',
+            outcome: 'deadline',
+            failure: 'timeout'),
+      ], cacheNow);
+      final entry = cacheEntry('b', targetFixtureIdentity)
+        ..observedAtUnixMs = Int64(at);
+      final original = entry.paths.single;
+      final alternate = original.deepCopy()
+        ..candidateIdentity = 'actual-root/alternate'
+        ..path.type = 'direct';
+      entry.paths.add(alternate);
+      // A measurement from the other, proxy candidate cannot be labelled
+      // as a measured rate on the DIRECT winner or the ordinary timeout.
+      entry.transfer = pb.RuntimeEnhancementTargetTransferEvidence(
+          state: 'collecting',
+          historicalOnly: true,
+          createdAtUnixMs: Int64(cacheNow - 10000),
+          validUntilUnixMs: Int64(cacheNow + 60000),
+          paths: [
+            pb.RuntimeEnhancementTargetTransferPathSummary(
+                identityKind: 'scoped_branch',
+                candidateIdentity: original.candidateIdentity,
+                direction: 'proxy',
+                sampleCount: 1,
+                minSampleDurationMs: Int64(3000),
+                maxSampleDurationMs: Int64(3000),
+                lowerBytesPerSecond: Int64(1000),
+                upperBytesPerSecond: Int64(2000),
+                firstObservedUnixMs: Int64(cacheNow - 9000),
+                lastObservedUnixMs: Int64(cacheNow - 5000),
+                consistentIdentity: true,
+                adapterChain: ['Earlier exit', 'Gateway'])
+          ]);
+      entry.lastTlsHelloRace = wire.RuntimeEnhancementTLSHelloRace(
+        primaryCandidateIdentity: original.candidateIdentity,
+        secondaryCandidateIdentity: alternate.candidateIdentity,
+        winnerCandidateIdentity: alternate.candidateIdentity,
+        winnerAttemptId: 'winner-1',
+        clientHelloToServerHelloUs: Int64(227700),
+        observedAtUnixMs: Int64(at),
+      );
+      final adopted = order == 'TLS adopted after ordinary';
+      final uploadOnly = order == 'TLS with upload alone';
+      final setupFailed = order.endsWith('setup failure');
+      final mismatched = order == 'same attempt different candidate';
+      if (adopted || uploadOnly || setupFailed || mismatched) {
+        final later = sampledTransfer().adoptions.single;
+        later.attemptId =
+            order == 'newer setup failure' ? 'new-attempt' : 'winner-1';
+        later.observedAtUnixMs = Int64(at + 200);
+        later.candidateIdentity = mismatched
+            ? original.candidateIdentity
+            : alternate.candidateIdentity;
+        later.selection
+          ..selectedCandidateIdentity = later.candidateIdentity
+          ..actualAttemptLane = 'tls_hello_race';
+        if (uploadOnly || setupFailed) later.downloadBytes = Int64.ZERO;
+        if (setupFailed) {
+          later.stage = 'adapter_error';
+          later.uploadBytes = Int64.ZERO;
+          later.adapterChain.clear();
+        }
+        if (mismatched) later.adapterChain[0] = 'Different node';
+        entry.transfer.adoptions.add(later);
+      }
+      pair.scoped.response = _scopedRead(entries: [entry]);
+      await pair.initialize();
+      addTearDown(pair.operations.dispose);
+      final status = tunnelStatusFixture(
+          state: TunnelLifecycleStateView.running,
+          profileId: pair.ordinary.profile.id,
+          monitor: RuntimeMonitorStatusView(
+              connectionState: RuntimeMonitorConnectionStateView.connected,
+              routeAuthoritySource: RouteAuthoritySourceView(
+                  profileId: pair.ordinary.profile.id,
+                  ownerEpoch: entry.source.publication.ownerEpoch,
+                  artifactSha256: entry.source.publication.artifactSha256)));
+      await tester.pumpWidget(
+          _app(pair, details: true, tunnel: status, troubleshooting: true));
+      await tester.pumpAndSettle();
+      final card = find.byKey(const Key('target-diagnosis'));
+      final exit = find.byKey(const ValueKey('target-evidence-hop-4'));
+      expect(card, findsOneWidget);
+      expect(
+          find.descendant(
+              of: card,
+              matching: find.textContaining('No measured transfer rate')),
+          findsOneWidget);
+      expect(
+          find.descendant(
+              of: card,
+              matching: find.textContaining('Actual exit · Earlier exit')),
+          findsNothing);
+      expect(
+          find.descendant(of: card, matching: find.textContaining('timed out')),
+          order == 'newer ordinary' ? findsOneWidget : findsNothing);
+      expect(
+          find.descendant(
+              of: card, matching: find.text('Actual exit · Direct')),
+          adopted ? findsOneWidget : findsNothing);
+      final handshakeOnly = order == 'newer TLS' || uploadOnly;
+      expect(
+          find.descendant(
+              of: card,
+              matching: find.textContaining('Handshake winner · Direct')),
+          handshakeOnly ? findsOneWidget : findsNothing);
+      expect(find.descendant(of: exit, matching: find.text('Handshake winner')),
+          handshakeOnly ? findsOneWidget : findsNothing);
+      expect(find.descendant(of: exit, matching: find.text('Direct')),
+          handshakeOnly || adopted ? findsOneWidget : findsNothing);
+      expect(
+          find.descendant(of: exit, matching: find.text('Connection failed')),
+          setupFailed || order == 'newer ordinary'
+              ? findsOneWidget
+              : findsNothing);
+      expect(find.descendant(of: exit, matching: find.text('Different node')),
+          mismatched ? findsOneWidget : findsNothing);
+      expect(
+          find.descendant(
+              of: find.byKey(const Key('target-visit-route')),
+              matching: find.textContaining('TLS response')),
+          handshakeOnly || adopted ? findsOneWidget : findsNothing);
+      if (order == 'same time') {
+        expect(
+            find.descendant(
+                of: card, matching: find.textContaining('Several visits')),
+            findsOneWidget);
+        expect(
+            find.descendant(
+                of: exit,
+                matching: find.text('Concurrent visits · exit unconfirmed')),
+            findsOneWidget);
+      }
+      _expectReadOnly(pair);
+    });
+  }
+
+  for (final (basis, originalProxy, sameOwner, mode) in [
+    ('short_connection_exploration', false, true, 'New connection sample'),
+    ('short_connection_exploration', true, true, 'New connection sample'),
+    ('short_connection_exploration', false, false, null),
+    ('original_rule_preferred', true, true, 'Original rule preferred'),
+    ('original_rule_preferred', false, true, null),
+  ]) {
+    testWidgets(
+        'exact visit attributes $basis to original=$originalProxy, owner=$sameOwner',
+        (tester) async {
+      final pair = _ReadPair();
+      pair.ordinary.firstDetails =
+          targetFixturePage(details: true, found: false, items: []);
+      final entry = cacheEntry('b', targetFixtureIdentity)
+        ..transfer =
+            sampledTransfer(basis: basis, originalProxy: originalProxy);
+      pair.scoped.response = _scopedRead(entries: [entry]);
+      await pair.initialize();
+      addTearDown(pair.operations.dispose);
+      final status = tunnelStatusFixture(
+          state: TunnelLifecycleStateView.running,
+          profileId: pair.ordinary.profile.id,
+          monitor: RuntimeMonitorStatusView(
+              connectionState: RuntimeMonitorConnectionStateView.connected,
+              routeAuthoritySource: RouteAuthoritySourceView(
+                  profileId: pair.ordinary.profile.id,
+                  ownerEpoch: sameOwner
+                      ? entry.source.publication.ownerEpoch
+                      : 'rm1:other:1',
+                  artifactSha256: entry.source.publication.artifactSha256)));
+      await tester.pumpWidget(_app(pair, details: true, tunnel: status));
+      await tester.pumpAndSettle();
+      final route = find.byKey(const Key('target-visit-route'));
+      await _reveal(tester, route);
+      expect(
+          find.descendant(
+              of: route,
+              matching: mode == null
+                  ? find.textContaining('NetPilot · ')
+                  : find.text('NetPilot · $mode')),
+          mode == null ? findsNothing : findsOneWidget);
+      expect(
+          find.descendant(
+              of: route,
+              matching:
+                  find.textContaining('too early to tell which is faster')),
+          mode == 'New connection sample' ? findsOneWidget : findsNothing);
+      expect(find.descendant(of: route, matching: find.text('Past record')),
+          sameOwner ? findsNothing : findsOneWidget);
+      _expectReadOnly(pair);
+    });
+  }
 
   for (final sameOwner in [true, false]) {
     testWidgets(
@@ -67,12 +501,9 @@ void main() {
       await _reveal(tester, cell);
       expect(
           find.descendant(
-              of: cell,
-              matching:
-                  find.textContaining('NetPilot · First-packet fallback · ')),
+              of: cell, matching: find.text('NetPilot · Backup path')),
           sameOwner ? findsOneWidget : findsNothing);
-      expect(
-          find.descendant(of: cell, matching: find.text('Awaiting evidence')),
+      expect(find.descendant(of: cell, matching: find.text('Past record')),
           sameOwner ? findsNothing : findsOneWidget);
       expect(find.text('This HTTP check passed'), findsNothing);
       await tester.pumpWidget(const SizedBox.shrink());
@@ -85,7 +516,7 @@ void main() {
     (false, false)
   ]) {
     testWidgets(
-        'scoped TLS winner shows the bound rule and actual exit without adoption direct=$direct named=$named',
+        'scoped TLS winner shows the bound rule without claiming adoption direct=$direct named=$named',
         (tester) async {
       final profile = targetFixtureProfile('p');
       final pair =
@@ -159,14 +590,25 @@ void main() {
           .first;
       expect(
           find.descendant(
-              of: cell,
-              matching: find.text('NetPilot · TLS handshake race · $time')),
+              of: cell, matching: find.text('NetPilot · TLS handshake race')),
+          findsOneWidget);
+      expect(
+          find.descendant(of: cell, matching: find.text(time)), findsOneWidget);
+      expect(
+          find.descendant(
+              of: find.byKey(const Key('target-visit-route')),
+              matching: find.text('Original Proxy')),
+          findsOneWidget);
+      expect(
+          find.descendant(
+              of: find.byKey(const ValueKey('target-evidence-hop-4')),
+              matching: find.text('Handshake winner')),
           findsOneWidget);
       expect(
           find.descendant(
               of: find.byKey(const ValueKey('target-evidence-hop-4')),
               matching: find.text(direct
-                  ? 'DIRECT'
+                  ? 'Direct'
                   : named
                       ? 'Gateway → HK'
                       : 'Proxy (node name unavailable)')),
@@ -176,7 +618,7 @@ void main() {
               of: find.byKey(const ValueKey('target-evidence-hop-2')),
               matching: find.text(named
                   ? 'Exact domain example.test'
-                  : 'main · aaaaaaaaaaaa → Original Proxy')),
+                  : 'Rule name unavailable')),
           findsOneWidget);
     });
   }
@@ -200,7 +642,8 @@ void main() {
     expect(find.byKey(const Key('target-list-initial-empty')), findsNothing);
     await _tap(tester, targetAddressFinder('example.test:443'));
     expect(find.byType(TargetDetailsPage), findsOneWidget);
-    expect(find.text('No usable access records yet'), findsOneWidget);
+    expect(find.text('No usable access records yet'), findsNothing);
+    expect(find.byKey(const Key('target-visit-route')), findsOneWidget);
     expect(find.text('This TLS check passed'), findsNothing);
     expect(find.text('This HTTP check passed'), findsNothing);
     expect(
@@ -525,7 +968,10 @@ void _expectReadOnly(_ReadPair pair) {
 }
 
 Widget _app(_ReadPair pair,
-    {bool details = false, TunnelStatusView? tunnel, OrdinaryHost? catalog}) {
+    {bool details = false,
+    bool troubleshooting = false,
+    TunnelStatusView? tunnel,
+    OrdinaryHost? catalog}) {
   Widget controls(BuildContext context,
           {required bool localOperationInProgress, required bool compact}) =>
       const SizedBox.shrink();
@@ -536,6 +982,7 @@ Widget _app(_ReadPair pair,
           theme: NetPilotTheme.data(),
           home: details
               ? TargetDetailsPage(
+                  troubleshooting: troubleshooting,
                   client: pair.ordinary,
                   profile: pair.ordinary.profile,
                   target: targetFixtureIdentity,
@@ -596,4 +1043,19 @@ Future<void> _tap(WidgetTester tester, Finder target) async {
   expect(target.hitTestable(), findsOneWidget);
   await tester.tap(target);
   await tester.pumpAndSettle();
+}
+
+Future<void> _captureTarget(WidgetTester tester, Key key, String name) async {
+  final dir = Platform.environment['NETPILOT_VISUAL_REVIEW_DIR'];
+  if (dir != null) {
+    final boundary =
+        tester.renderObject<RenderRepaintBoundary>(find.byKey(key));
+    await tester.runAsync(() async {
+      final shot = await boundary.toImage(pixelRatio: 2);
+      final bytes = await shot.toByteData(format: ui.ImageByteFormat.png);
+      await Directory(dir).create(recursive: true);
+      await File('$dir/$name.png').writeAsBytes(bytes!.buffer.asUint8List());
+      shot.dispose();
+    });
+  }
 }

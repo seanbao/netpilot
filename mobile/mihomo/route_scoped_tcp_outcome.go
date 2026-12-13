@@ -88,6 +88,13 @@ func (o *ScopedEnhancementTCPOutcome) Current() bool {
 		o.native.Facts().Permit == o.session.facts && o.facts.Query.DNSContextID == o.session.dns.source.DNSContextID
 }
 
+func (o *ScopedEnhancementTCPOutcome) TargetTCPResponseTimeout() (time.Duration, bool) {
+	if o == nil || o.facts.Flow == nil || !o.Current() {
+		return 0, false
+	}
+	return o.native.TargetTCPResponseTimeout()
+}
+
 func (o *ScopedEnhancementTCPOutcome) TargetTCPConnectTiming() (appservice.RuntimeEnhancementTargetConnectTiming, bool) {
 	if o == nil || o.native == nil || o.facts.Kind != "target_tcp_connected" || !o.Current() {
 		return appservice.RuntimeEnhancementTargetConnectTiming{}, false

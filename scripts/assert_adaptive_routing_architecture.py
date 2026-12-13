@@ -812,7 +812,7 @@ def check(repository: Path = REPOSITORY) -> list[Violation]:
     for token in (
         "refreshRoutePlanSnapshotAfterMetricReport(receipt, claim)",
         "!refreshed.stateVersion.covers(receipt.commitEvidence.stateVersion)",
-        "scheduleRoutePlanSnapshotInstall(refreshed, claim)",
+        "scheduleRoutePlanSnapshotInstall(refreshed, claim, fromObservation = true)",
     ):
         if token not in monitor_source:
             violations.append(

@@ -107,12 +107,15 @@ internal data class PathProbePlan(
     val source: PathProbeSource,
     val matchKey: RuntimeMatchKey,
     val policy: RuntimeProbePolicy,
+    val networkContext: AndroidRoutingNetworkContext?,
     val routePlan: RuntimeRoutePlanEvidence? = null,
 )
 
 /** Authoritative platform/Core view used by path probing. */
 internal interface PathProbeRuntimeAuthority {
     fun access(): PathProbeRuntimeAccess
+
+    fun currentNetwork(): AndroidRoutingNetworkContext?
 
     fun snapshot(profileID: String): AndroidRuntimeSnapshot?
 
@@ -198,11 +201,17 @@ internal class NetpilotPathDiagnosticsRunner(
                 retryable = true,
             )
         }
-        val profileID = request.profileID.trim().ifBlank { access.defaultProfileID.trim() }
+        val profileID = access.defaultProfileID
         if (profileID.isBlank()) {
             throw PathProbeOperationError(
                 operation = PathProbeOperation.ProfilePrecondition,
                 message = "profile_id is required",
+            )
+        }
+        if (request.profileID.isNotBlank() && request.profileID.trim() != profileID) {
+            throw PathProbeOperationError(
+                operation = PathProbeOperation.ProfilePrecondition,
+                message = "requested profile does not own the running VPN",
             )
         }
         if (access.clashPort <= 0) {
@@ -238,7 +247,9 @@ internal class NetpilotPathDiagnosticsRunner(
             PathProbeOperation.RuntimeSnapshot,
             "authoritative runtime snapshot failed",
         ) {
-            runtime.snapshot(profileID)
+            runtime.snapshot(profileID)?.also {
+                check(it.profileID == profileID) { "path probe snapshot profile changed" }
+            }
         }
         val plan = operation(PathProbeOperation.RuntimePlan, "authoritative runtime plan failed") {
             runtime.plan(previousSnapshot, target.host)
@@ -251,16 +262,6 @@ internal class NetpilotPathDiagnosticsRunner(
         val fullSelection = if (previousSnapshot == null) emptyList() else plan.paths
         val source = if (previousSnapshot == null) PathProbeSource.Unavailable else plan.source
         val selection = fullSelection.take(request.maxPaths)
-        val results = selection.map { path ->
-            probePath(
-                path = path,
-                clashPort = access.clashPort,
-                targetURL = target.url,
-                timeoutMS = timeoutMS,
-                expected = expected,
-                sessionRef = artifactOwner.sessionCursor.ref,
-            )
-        }
         if (
             request.recordSamples &&
             (plan.routePlan == null ||
@@ -273,6 +274,24 @@ internal class NetpilotPathDiagnosticsRunner(
                 retryable = true,
             )
         }
+        // A batch can outlive an underlay handover, a VPN stop or a profile reload.
+        // Do not send the next request or publish mixed measurements under the first plan.
+        fun requireCurrent() = operation(PathProbeOperation.RuntimeAccess, "path probe runtime changed") {
+            check(plan.networkContext != null && runtime.access() == access &&
+                runtime.currentNetwork() == plan.networkContext) { "VPN owner or physical network changed" }
+        }
+        val results = selection.map { path ->
+            requireCurrent()
+            probePath(
+                path = path,
+                clashPort = access.clashPort,
+                targetURL = target.url,
+                timeoutMS = timeoutMS,
+                expected = expected,
+                sessionRef = artifactOwner.sessionCursor.ref,
+            )
+        }
+        if (results.isNotEmpty()) requireCurrent()
         val samples = if (request.recordSamples) {
             metricSamples(profileID, results, plan)
         } else {

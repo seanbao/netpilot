@@ -40,6 +40,7 @@ internal object AndroidInspections {
         // Creating the process provider registers a package receiver. First access belongs
         // to an inspection worker, never Flutter's main-thread channel registration.
         val apps by lazy { AndroidInstalledAppsProvider.production(context) }
+        val owners by lazy { AndroidSystemConnectionOwnerProvider(context.applicationContext) }
         val icons by lazy { AndroidLauncherIcons(context, apps.iconCache) }
         val lanProxy by lazy { AndroidLanProxySharing.controller(context) }
         fun lanRequest(request: List<*>): Map<String, Any?>? = when (request.firstOrNull()) {
@@ -68,7 +69,8 @@ internal object AndroidInspections {
                     "installedAppKinds" -> if (request.size == 1) apps.installedAppKinds() else null
                     "packageForUid" -> if (request.size == 2) {
                         val uid = request[1] as? Int ?: return@runCatching null
-                        if (uid > 0) context.packageManager.getPackagesForUid(uid)?.singleOrNull() else null
+                        // A shared UID may expose only one package to Android's visibility filter.
+                        if (uid > 0) owners.packageNamesForUid(uid).singleOrNull() else null
                     } else null
                     "installedAppLabel" -> if (request.size == 2) {
                         (request[1] as? String)?.let(apps::launcherLabel)
@@ -220,7 +222,7 @@ internal object AndroidInspections {
             if (session != owner.session || artifact.sessionCursor.ref != owner.session ||
                 artifact.sessionCursor.revision != owner.revision || artifact.artifact.configSHA256 != owner.artifactSHA256
             ) return null
-            val network = selectorProbeNetwork()
+            val network = selectorProbeNetwork() ?: return null
             val result = verifiedSelectorGroupProbe(profile, groupName, ownerEpoch, revision,
                 read = AndroidVpnProcessController::readLiveSelectorGroups,
                 stillCurrent = { AndroidPathProbeRuntimeAuthority.access() == access && selectorProbeNetwork() == network },
@@ -236,7 +238,7 @@ internal object AndroidInspections {
                     ),
                 )
             } ?: return null
-            return if (network == null) result else result + ("network" to network)
+            return result + ("network" to network)
         } finally {
             probing.set(false)
         }
@@ -284,7 +286,7 @@ internal fun verifiedSelectorGroupProbe(
             ?.groupsList?.singleOrNull { it.groupName == groupName && !it.implicitGlobal }
 
     val before = group(read(profile)) ?: return null
-    if (before.effectiveMembersCount == 0) return null
+    if (before.effectiveMembersCount == 0 || !stillCurrent()) return null
     val delays = probe() ?: return null
     val current = read(profile)
     val after = group(current) ?: return null

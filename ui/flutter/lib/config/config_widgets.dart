@@ -7,6 +7,7 @@ import '../app_strings.dart';
 import '../bridge/daily_use_models.dart';
 import '../bridge/models.dart';
 import '../design/connection_controls.dart';
+import '../design/atlas_sections.dart';
 import '../design/experience_components.dart';
 import '../diagnostics/compiled_rule_presentation.dart';
 import '../diagnostics/rule_explanation.dart';
@@ -79,6 +80,8 @@ class ConfigPage extends StatelessWidget {
     required this.onSave,
     required this.onDiscard,
     required this.onPreview,
+    this.previewExpanded = true,
+    this.onCollapsePreview,
     this.onRetryProfileHydration,
     this.profiles = const [],
     this.profileEditorHasUnsavedChanges = false,
@@ -126,6 +129,8 @@ class ConfigPage extends StatelessWidget {
   final VoidCallback onSave;
   final VoidCallback onDiscard;
   final VoidCallback? onPreview;
+  final bool previewExpanded;
+  final VoidCallback? onCollapsePreview;
   final VoidCallback? onRetryProfileHydration;
   final List<ProfileSummaryView> profiles;
   final bool profileEditorHasUnsavedChanges;
@@ -157,7 +162,11 @@ class ConfigPage extends StatelessWidget {
       );
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => LayoutBuilder(
+      builder: (context, constraints) =>
+          _workspace(context, constraints.maxWidth));
+
+  Widget _workspace(BuildContext context, double paneWidth) {
     final t = context.t;
     final actionsBlocked = busy || profileMutationBlocked;
     final sourceReplacementBlocked =
@@ -187,27 +196,93 @@ class ConfigPage extends StatelessWidget {
             profileHydration!.status ==
                 ProfileHydrationStatus.noActiveProfile) &&
         editorSnapshot.status == ProfileEditorStatus.empty;
-    final addProfile = Semantics(
-      identifier: configSourcesSemanticsIdentifier,
-      child: FilledButton.icon(
-        onPressed: sourceChooserBlocked ? null : () => _chooseSource(context),
-        icon: const Icon(Icons.add_rounded),
-        label: Text(t.isZh ? '添加配置' : 'Add profile'),
-      ),
-    );
-    final previewProfile = Semantics(
-      identifier: configPreviewProfileArtifactSemanticsIdentifier,
-      child: OutlinedButton.icon(
-        onPressed: canPreview ? onPreview : null,
-        icon: const Icon(Icons.preview_outlined),
-        label: Text(t.previewProfileConfig),
-      ),
-    );
+    final layout = AtlasPageLayout(paneWidth);
+    final colors = Theme.of(context).colorScheme;
     final showCatalog =
         profileManagerTunnelStatus != null && profiles.isNotEmpty;
     final maintenanceInCatalog = showCatalog &&
         profile != null &&
         profiles.any((item) => item.id == profile!.id);
+    final singleCurrent = maintenanceInCatalog &&
+        profiles.length == 1 &&
+        profiles.single.active &&
+        !profileEditorHasUnsavedChanges;
+    final choose = sourceChooserBlocked ? null : () => _chooseSource(context);
+    final addProfile = Semantics(
+      identifier: configSourcesSemanticsIdentifier,
+      child: FilledButton.tonalIcon(
+        key: const Key('config-add-profile'),
+        onPressed: choose,
+        style: FilledButton.styleFrom(
+          foregroundColor: firstProfile ? colors.onPrimary : colors.primary,
+          backgroundColor:
+              firstProfile ? colors.primary : colors.primaryContainer,
+          disabledForegroundColor: colors.onSurfaceVariant,
+          disabledBackgroundColor: colors.surfaceContainerLowest,
+          minimumSize: Size(48, firstProfile ? 44 : 36),
+          tapTargetSize: MaterialTapTargetSize.padded,
+          padding: const EdgeInsets.symmetric(horizontal: 14),
+        ),
+        icon: Icon(
+            sourcesNeedDisconnect
+                ? Icons.lock_outline_rounded
+                : Icons.add_rounded,
+            size: 18),
+        label: Text(t.isZh ? '添加配置' : 'Add profile'),
+      ),
+    );
+    // Keep the restriction with its action, even when the maintenance card
+    // would be below the fold. Never suggest previewing an unavailable draft.
+    final restriction = !sourcesNeedDisconnect
+        ? null
+        : Text(
+            canPreview
+                ? t.isZh
+                    ? '断开 VPN 后可添加或编辑，预览不受影响。'
+                    : 'Disconnect the VPN to add or edit. Preview is available.'
+                : t.isZh
+                    ? '断开 VPN 后可添加或编辑配置'
+                    : 'Disconnect the VPN to add or edit profiles.',
+            style: Theme.of(context)
+                .textTheme
+                .bodySmall
+                ?.copyWith(color: colors.onSurfaceVariant));
+    final inlineRestriction =
+        layout.split && showCatalog && restriction != null;
+    final compact =
+        NetPilotLayout.compactControlsOf(MediaQuery.sizeOf(context));
+    final collapsePreview =
+        previewExpanded && compiledHash != null ? onCollapsePreview : null;
+    final previewProfile = Semantics(
+      identifier: configPreviewProfileArtifactSemanticsIdentifier,
+      expanded: collapsePreview != null,
+      child: OutlinedButton.icon(
+        onPressed: collapsePreview ?? (canPreview ? onPreview : null),
+        style: singleCurrent && !showDraftActions
+            ? OutlinedButton.styleFrom(
+                backgroundColor: colors.surfaceContainerLowest,
+                side: BorderSide.none,
+                minimumSize: Size(48, compact ? 36 : 42),
+                tapTargetSize: MaterialTapTargetSize.padded,
+                textStyle: compact
+                    ? Theme.of(context).textTheme.labelLarge
+                    : Theme.of(context).textTheme.titleMedium)
+            : null,
+        iconAlignment: singleCurrent ? IconAlignment.end : IconAlignment.start,
+        icon: Icon(
+            collapsePreview != null
+                ? Icons.expand_less_rounded
+                : singleCurrent
+                    ? Icons.expand_more_rounded
+                    : Icons.preview_outlined,
+            size: 17),
+        label: Text(collapsePreview != null
+            ? t.isZh
+                ? '收起预览'
+                : 'Hide preview'
+            : t.previewProfileConfig),
+      ),
+    );
     final nodes = profile?.nodes ?? const <NodeView>[];
     final showNodesInWorkspace = maintenanceInCatalog && nodes.isNotEmpty;
     final nodeField = ConfiguredNodeField(
@@ -292,37 +367,151 @@ class ConfigPage extends StatelessWidget {
                 : onMaintainProfile,
           )
         : null;
-    final previewResults = _previewDetails(context);
-    final shortcutStyle = TextButton.styleFrom(
-      backgroundColor: Theme.of(context).colorScheme.surfaceContainerLowest,
-      foregroundColor: Theme.of(context).colorScheme.onSurface,
-      side: BorderSide(color: Theme.of(context).colorScheme.outlineVariant),
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(NetPilotRadii.control),
-      ),
-      minimumSize: const Size(48, 40),
-      padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 7),
-      textStyle: Theme.of(context).textTheme.labelMedium?.copyWith(
-            fontWeight: FontWeight.w700,
-          ),
-    );
+    final previewResults =
+        previewExpanded ? _previewDetails(context) : <Widget>[];
+    final groups = profile?.proxyGroups ?? const <ProxyGroupView>[];
+    final shortcuts = [
+      if (onOpenRouting != null)
+        AtlasEntry(
+          identifier: configRoutingSemanticsIdentifier,
+          icon: Icons.route_outlined,
+          title: t.routingWorkspaceTitle,
+          description:
+              t.isZh ? '管理选线授权和排序偏好' : 'Manage permissions and ranking',
+          onPressed: onOpenRouting,
+        ),
+      if (onOpenRules != null)
+        AtlasEntry(
+          identifier: configRulesSemanticsIdentifier,
+          icon: Icons.shield_outlined,
+          accent: const Color(0xff007969),
+          title: t.rulesWorkspaceTitle,
+          description:
+              t.isZh ? '为指定目标设置出口' : 'Set the exit for specific targets',
+          onPressed: onOpenRules,
+        ),
+      if (showNodesInWorkspace || groups.isNotEmpty)
+        AtlasEntry(
+          buttonKey: const Key('config-open-nodes'),
+          icon: Icons.hub_outlined,
+          accent: const Color(0xff1264c3),
+          title: t.isZh ? '节点与策略组' : 'Nodes and groups',
+          description: t.isZh ? '查找节点和组成员' : 'Search nodes and group members',
+          onPressed: () => nodeField.browse(context, groups: groups),
+        ),
+      if (onOpenAppScope != null && !t.isDesktop)
+        AtlasEntry(
+          buttonKey: const Key('config-app-scope'),
+          icon: Icons.apps_outlined,
+          accent: const Color(0xff007b99),
+          title: t.appScopeTitle,
+          description: t.isZh ? '选择经 VPN 连接的应用' : 'Choose apps for the VPN',
+          onPressed: busy || editorSnapshot.hasUnsavedChanges || profile == null
+              ? null
+              : onOpenAppScope,
+        ),
+    ];
+    // Routing actions require a loaded profile. Keep the catalog, recovery,
+    // local drafts and editor independent of that selection.
+    final shortcutCard = profile == null || shortcuts.isEmpty
+        ? null
+        : layout.group(context, shortcuts,
+            key: const Key('config-quick-actions'),
+            title: t.isZh ? '选路与分流' : 'Routing');
+    final maintenanceEntries = [
+      if (onOpenLocalDrafts != null)
+        AtlasEntry(
+          buttonKey: const Key('config-local-drafts'),
+          icon: Icons.description_outlined,
+          title: t.isZh ? '本机草稿' : 'Local drafts',
+          description:
+              t.isZh ? '查看或复制未提交的更改' : 'View or copy unfinished changes',
+          onPressed: onOpenLocalDrafts,
+        ),
+      if (singleCurrent && maintenance != null && previewInCatalog) maintenance,
+      if (policyPresets != null || overrides?.isNotEmpty == true)
+        ExpansionTile(
+          key: const PageStorageKey('config-routing-details'),
+          maintainState: true,
+          tilePadding: EdgeInsets.zero,
+          minTileHeight: 62,
+          shape: const Border(),
+          collapsedShape: const Border(),
+          leading: Container(
+              width: 38,
+              height: 38,
+              decoration: BoxDecoration(
+                  color: colors.primaryContainer,
+                  borderRadius: BorderRadius.circular(13)),
+              child: Icon(Icons.tune_rounded, size: 22, color: colors.primary)),
+          title: Text(t.isZh ? '选路详情' : 'Routing details',
+              style: Theme.of(context).textTheme.titleMedium),
+          subtitle: Text(
+              overrides?.isNotEmpty == true
+                  ? t.isZh
+                      ? '查看当前覆盖规则'
+                      : 'View active overrides'
+                  : t.isZh
+                      ? '查看选路预设'
+                      : 'View routing presets',
+              style: Theme.of(context)
+                  .textTheme
+                  .bodySmall
+                  ?.copyWith(color: colors.onSurfaceVariant)),
+          initiallyExpanded: overrides?.isNotEmpty == true,
+          children: [
+            if (policyPresets != null) policyPresets!,
+            if (ruleStack != null && overrides!.isNotEmpty) ruleStack
+          ],
+        ),
+    ];
+    final management = maintenanceEntries.isEmpty
+        ? null
+        : layout.group(context, maintenanceEntries,
+            title: firstProfile ? null : (t.isZh ? '配置维护' : 'Maintenance'),
+            key: const Key('config-maintenance-actions'));
     final profileActions =
         maintenanceInCatalog && (maintenance != null || previewInCatalog)
             ? Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                const SizedBox(height: 6),
+                if (!singleCurrent) const SizedBox(height: 6),
                 if (previewInCatalog)
-                  Align(
-                      alignment: AlignmentDirectional.centerStart,
-                      child: previewProfile),
-                if (maintenance != null) maintenance,
+                  singleCurrent
+                      ? previewProfile
+                      : Align(
+                          alignment: AlignmentDirectional.centerStart,
+                          child: previewProfile),
+                if (maintenance != null && !(singleCurrent && previewInCatalog))
+                  maintenance,
                 if (previewInCatalog) ...previewResults,
               ])
             : null;
-    final viewportWidth = MediaQuery.sizeOf(context).width;
-    final splitCatalogAndNodes = showCatalog &&
-        showNodesInWorkspace &&
-        viewportWidth >= 760 &&
-        MediaQuery.textScalerOf(context).scale(1) <= 1.25;
+    final catalog = !showCatalog
+        ? null
+        : ProfileManagerCard(
+            featureLayout: layout,
+            profiles: profiles,
+            currentProfile: profile,
+            currentProfileActions: profileActions,
+            onInspectNodes:
+                nodes.isEmpty ? null : () => nodeField.browse(context),
+            onInspectGroups: groups.isEmpty
+                ? null
+                : () => nodeField.browse(context, groups: groups),
+            onInspectRules: profile == null || profile!.rules.isEmpty
+                ? null
+                : () => showHomeNetworkInspectionSheet<void>(context,
+                    constraints: const BoxConstraints(maxWidth: 680),
+                    builder: (_) => _StaticRuleSheet(rules: profile!.rules)),
+            busy: busy,
+            tunnelStatus: profileManagerTunnelStatus!,
+            editorHasUnsavedChanges: profileEditorHasUnsavedChanges,
+            onSelectProfile: onSelectProfile!,
+            onSwitchConnectedProfile: onSwitchConnectedProfile,
+            onRenameProfile: onRenameProfile!,
+            onDeleteProfile: onDeleteProfile!,
+          );
+    final split = layout.split && shortcutCard != null && catalog != null;
+    final gap = SizedBox(height: layout.gap);
     return Semantics(
       identifier: configPageScrollSemanticsIdentifier,
       child: Align(
@@ -335,46 +524,35 @@ class ConfigPage extends StatelessWidget {
             key: configPageScrollKey,
             restorationId: configPageScrollSemanticsIdentifier,
             keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
-            padding: NetPilotLayout.pagePadding,
+            padding: layout.padding,
             children: [
-              OverflowBar(
-                alignment: MainAxisAlignment.spaceBetween,
-                overflowAlignment: OverflowBarAlignment.start,
-                overflowSpacing: NetPilotSpacing.xs,
-                spacing: NetPilotSpacing.xs,
-                children: [
-                  Semantics(
-                    header: true,
-                    child: Text(t.isZh ? '连接配置' : 'Profiles',
-                        style: Theme.of(context).textTheme.headlineSmall),
-                  ),
-                  if (showPickFile && !firstProfile)
-                    Wrap(
-                      spacing: NetPilotSpacing.xs,
-                      runSpacing: NetPilotSpacing.xs,
-                      children: [
-                        if (showPreview && !previewInCatalog) previewProfile,
-                        addProfile
-                      ],
-                    ),
-                ],
+              layout.heading(
+                context,
+                t.isZh ? '配置' : 'Profiles',
+                action: !showPickFile || firstProfile
+                    ? null
+                    : showCatalog
+                        ? inlineRestriction
+                            ? Wrap(
+                                crossAxisAlignment: WrapCrossAlignment.center,
+                                spacing: 12,
+                                children: [restriction, addProfile],
+                              )
+                            : addProfile
+                        : Wrap(
+                            spacing: NetPilotSpacing.xs,
+                            runSpacing: NetPilotSpacing.xs,
+                            children: [
+                                if (showPreview && !previewInCatalog)
+                                  previewProfile,
+                                addProfile,
+                              ]),
               ),
-              if (sourcesNeedDisconnect && !firstProfile)
+              if (restriction != null && !inlineRestriction)
                 Padding(
-                  padding: const EdgeInsets.only(top: NetPilotSpacing.xxs),
-                  child: Text(
-                    canPreview
-                        ? t.isZh
-                            ? '断开 VPN 后可添加或修改配置。当前仍可预览配置。'
-                            : 'Disconnect the VPN to add or edit profiles. You can preview the current profile now.'
-                        : t.isZh
-                            ? '断开 VPN 后可添加或修改配置。'
-                            : 'Disconnect the VPN to add or edit profiles.',
-                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                        color: Theme.of(context).colorScheme.onSurfaceVariant),
-                  ),
+                  padding: const EdgeInsets.only(bottom: 10),
+                  child: restriction,
                 ),
-              const SizedBox(height: NetPilotSpacing.xs),
               if (firstProfile)
                 ProfileSetupCard(
                   title: t.isZh ? '还没有配置' : 'No profiles yet',
@@ -386,59 +564,6 @@ class ConfigPage extends StatelessWidget {
                       t.isZh ? 'NetPilot 备份' : 'NetPilot backup',
                   ].join(' · '),
                   action: addProfile,
-                ),
-              if (onOpenRouting != null ||
-                  onOpenRules != null ||
-                  onOpenAppScope != null ||
-                  onOpenLocalDrafts != null)
-                Padding(
-                  padding: const EdgeInsets.only(bottom: NetPilotSpacing.xs),
-                  child: Wrap(
-                    spacing: 6,
-                    runSpacing: 6,
-                    children: [
-                      if (onOpenRouting != null)
-                        Semantics(
-                          identifier: configRoutingSemanticsIdentifier,
-                          child: TextButton.icon(
-                            style: shortcutStyle,
-                            onPressed: onOpenRouting,
-                            icon: const Icon(Icons.alt_route_rounded, size: 16),
-                            label: Text(t.routingWorkspaceTitle),
-                          ),
-                        ),
-                      if (onOpenRules != null)
-                        Semantics(
-                          identifier: configRulesSemanticsIdentifier,
-                          child: TextButton.icon(
-                            style: shortcutStyle,
-                            onPressed: onOpenRules,
-                            icon: const Icon(Icons.rule_outlined, size: 16),
-                            label: Text(t.rulesWorkspaceTitle),
-                          ),
-                        ),
-                      if (onOpenAppScope != null && !t.isDesktop)
-                        TextButton.icon(
-                          key: const Key('config-app-scope'),
-                          style: shortcutStyle,
-                          onPressed: busy ||
-                                  editorSnapshot.hasUnsavedChanges ||
-                                  profile == null
-                              ? null
-                              : onOpenAppScope,
-                          icon: const Icon(Icons.apps_outlined, size: 16),
-                          label: Text(t.appScopeTitle),
-                        ),
-                      if (onOpenLocalDrafts != null)
-                        TextButton.icon(
-                          key: const Key('config-local-drafts'),
-                          style: shortcutStyle,
-                          onPressed: onOpenLocalDrafts,
-                          icon: const Icon(Icons.drafts_outlined, size: 16),
-                          label: Text(t.isZh ? '本机草稿' : 'Local drafts'),
-                        ),
-                    ],
-                  ),
                 ),
               if (profile == null &&
                   profileHydration != null &&
@@ -463,196 +588,195 @@ class ConfigPage extends StatelessWidget {
                 ExperienceSection(child: maintenance),
               if (maintenance != null && !maintenanceInCatalog && showCatalog)
                 const SizedBox(height: NetPilotSpacing.xs),
-              if (splitCatalogAndNodes)
-                Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Expanded(
-                      flex: NetPilotLayout.postureOf(
-                                  MediaQuery.sizeOf(context)) ==
-                              NetPilotPosture.wideFold
-                          ? 4
-                          : 5,
+              if (split)
+                Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Expanded(
+                      flex: 46,
                       child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          ProfileManagerCard(
-                            profiles: profiles,
-                            currentProfile: profile,
-                            currentProfileActions: profileActions,
-                            busy: busy,
-                            tunnelStatus: profileManagerTunnelStatus!,
-                            editorHasUnsavedChanges:
-                                profileEditorHasUnsavedChanges,
-                            onSelectProfile: onSelectProfile!,
-                            onSwitchConnectedProfile: onSwitchConnectedProfile,
-                            onRenameProfile: onRenameProfile!,
-                            onDeleteProfile: onDeleteProfile!,
-                          ),
-                          if (policyPresets case final presets?) ...[
-                            const SizedBox(height: 8),
-                            presets,
-                          ],
-                        ],
-                      ),
-                    ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      flex: NetPilotLayout.postureOf(
-                                  MediaQuery.sizeOf(context)) ==
-                              NetPilotPosture.wideFold
-                          ? 8
-                          : 7,
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          if (ruleStack != null) ...[
-                            ruleStack,
-                            const SizedBox(height: 8),
-                          ],
-                          if (authorizationSummary case final summary?) ...[
-                            summary,
-                            const SizedBox(height: 8),
-                          ],
-                          nodeField,
-                          if (profile != null && profile!.rules.isNotEmpty) ...[
-                            const SizedBox(height: 10),
-                            _RuleDistributionCard(profile: profile!),
-                          ],
-                        ],
-                      ),
-                    ),
-                  ],
-                )
-              else ...[
-                if (showCatalog)
-                  ProfileManagerCard(
-                    profiles: profiles,
-                    currentProfile: profile,
-                    currentProfileActions: profileActions,
-                    busy: busy,
-                    tunnelStatus: profileManagerTunnelStatus!,
-                    editorHasUnsavedChanges: profileEditorHasUnsavedChanges,
-                    onSelectProfile: onSelectProfile!,
-                    onSwitchConnectedProfile: onSwitchConnectedProfile,
-                    onRenameProfile: onRenameProfile!,
-                    onDeleteProfile: onDeleteProfile!,
-                  ),
-                if (!previewInCatalog && !showDraftActions) ...previewResults,
-                if (policyPresets case final presets?) ...[
-                  const SizedBox(height: 8),
-                  presets,
-                ],
-                if (ruleStack != null) ...[
-                  const SizedBox(height: 8),
-                  ruleStack,
-                ],
-                if (authorizationSummary case final summary?) ...[
-                  const SizedBox(height: 8),
-                  summary,
-                ],
-                if (showNodesInWorkspace) ...[
-                  const SizedBox(height: 10),
-                  nodeField,
-                ],
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            catalog,
+                            if (management != null) ...[gap, management],
+                          ])),
+                  const SizedBox(width: 20),
+                  Expanded(flex: 54, child: shortcutCard),
+                ])
+              else
+                Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      if (catalog != null) catalog,
+                      if (shortcutCard != null) ...[gap, shortcutCard],
+                      if (management != null) ...[gap, management],
+                    ]),
+              if (showCatalog &&
+                  showPickFile &&
+                  showPreview &&
+                  !previewInCatalog)
+                previewProfile,
+              if (!previewInCatalog && !showDraftActions) ...previewResults,
+              if (authorizationSummary case final summary?) ...[gap, summary],
+              if (showNodesInWorkspace && previewExpanded) ...[gap, nodeField],
+              if (split && profile != null && profile!.rules.isNotEmpty) ...[
+                gap,
+                _RuleDistributionCard(profile: profile!)
               ],
-              if (splitCatalogAndNodes &&
-                  !previewInCatalog &&
-                  !showDraftActions)
-                ...previewResults,
-              const SizedBox(height: NetPilotSpacing.xs),
+              gap,
               Semantics(
                 key: const ValueKey('netpilot.config.raw_yaml.card'),
                 identifier: configRawYamlSemanticsIdentifier,
                 container: true,
-                child: ExperienceSection(
-                  child: ExpansionTile(
-                    key: const PageStorageKey(configRawYamlSemanticsIdentifier),
-                    leading: const ExperienceIconTile(Icons.code_outlined),
-                    title: Text(t.rawProfileYaml),
-                    subtitle: Text(showDraftActions
-                        ? t.isZh
-                            ? '展开继续编辑或保存草稿'
-                            : 'Expand to continue editing or save the draft'
-                        : t.isZh
-                            ? '手动编辑连接与规则'
-                            : 'Edit connections and rules manually'),
-                    childrenPadding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
-                    expandedCrossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      Text(t.rawProfileYamlBody,
-                          style: Theme.of(context).textTheme.bodySmall),
-                      const SizedBox(height: 12),
-                      TextField(
-                        key: const PageStorageKey(
-                            'netpilot.config.raw_yaml.editor'),
-                        controller: controller,
-                        enableIMEPersonalizedLearning: false,
-                        autocorrect: false,
-                        enableSuggestions: false,
-                        smartQuotesType: SmartQuotesType.disabled,
-                        smartDashesType: SmartDashesType.disabled,
-                        enabled: true,
-                        readOnly: profileMutationBlocked,
-                        minLines: 10,
-                        maxLines: 18,
-                        style: const TextStyle(
-                          fontFamily: 'monospace',
-                          fontSize: 12,
-                        ),
-                        decoration: InputDecoration(
-                          border: const OutlineInputBorder(),
-                          labelText: t.profileYaml,
-                          helperText: profileMutationBlocked
-                              ? t.isZh
-                                  ? '连接期间只读，可滚动或复制。断开后可编辑。'
-                                  : 'Read-only while connected. Scroll or copy the YAML, or disconnect to edit.'
-                              : t.profileYamlHint,
-                          helperMaxLines: profileMutationBlocked ? 3 : null,
-                        ),
-                      ),
-                      if (showDraftActions) ...[
-                        const SizedBox(height: NetPilotSpacing.sm),
-                        Wrap(
-                          spacing: NetPilotSpacing.xs,
-                          runSpacing: NetPilotSpacing.xs,
-                          children: [
-                            Semantics(
-                              identifier: configSaveProfileSemanticsIdentifier,
-                              child: FilledButton.icon(
-                                onPressed: canSave ? onSave : null,
-                                icon: const Icon(Icons.save_outlined),
-                                label: Text(
-                                    _saveActionLabel(t, editorSnapshot.status)),
+                child: Material(
+                  color: colors.surfaceContainerLowest,
+                  borderRadius: BorderRadius.circular(layout.radius),
+                  clipBehavior: Clip.antiAlias,
+                  child: Builder(
+                      builder: (cardContext) => ExpansionTile(
+                            key: const PageStorageKey(
+                                configRawYamlSemanticsIdentifier),
+                            // Reveal the full editor in one scroll, after its final
+                            // height is known. A second expansion animation would
+                            // leave the field below the fold on narrow screens.
+                            expansionAnimationStyle: AnimationStyle.noAnimation,
+                            onExpansionChanged: (open) {
+                              if (!open) {
+                                if (showDraftActions) collapsePreview?.call();
+                                return;
+                              }
+                              WidgetsBinding.instance.addPostFrameCallback((_) {
+                                if (!cardContext.mounted) return;
+                                Scrollable.ensureVisible(cardContext,
+                                    duration: ExperienceMotion.transition(
+                                        cardContext),
+                                    curve: ExperienceMotion.curve);
+                              });
+                            },
+                            tilePadding: EdgeInsets.symmetric(
+                                horizontal: layout.cardInset, vertical: 6),
+                            leading: const ExperienceIconTile(
+                                Icons.code_rounded,
+                                size: 38,
+                                tone: ExperienceTone.action),
+                            title: Text(t.rawProfileYaml,
+                                style: Theme.of(context).textTheme.titleMedium),
+                            subtitle: Text(showDraftActions
+                                ? t.isZh
+                                    ? '展开继续编辑或保存草稿'
+                                    : 'Expand to continue editing or save the draft'
+                                : t.isZh
+                                    ? '手动编辑连接与规则'
+                                    : 'Edit connections and rules manually'),
+                            childrenPadding: EdgeInsets.fromLTRB(
+                                layout.cardInset,
+                                0,
+                                layout.cardInset,
+                                layout.cardVertical),
+                            expandedCrossAxisAlignment:
+                                CrossAxisAlignment.stretch,
+                            children: [
+                              const Divider(height: 1),
+                              const SizedBox(height: 12),
+                              Row(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Icon(Icons.visibility_off_outlined,
+                                        size: 18,
+                                        color: colors.onSurfaceVariant),
+                                    const SizedBox(width: 8),
+                                    Expanded(
+                                        child: Text(t.rawProfileYamlBody,
+                                            style: Theme.of(context)
+                                                .textTheme
+                                                .bodyMedium
+                                                ?.copyWith(
+                                                    color:
+                                                        colors.onSurfaceVariant,
+                                                    height: 1.45))),
+                                  ]),
+                              const SizedBox(height: 12),
+                              TextField(
+                                key: const PageStorageKey(
+                                    'netpilot.config.raw_yaml.editor'),
+                                controller: controller,
+                                enableIMEPersonalizedLearning: false,
+                                autocorrect: false,
+                                enableSuggestions: false,
+                                smartQuotesType: SmartQuotesType.disabled,
+                                smartDashesType: SmartDashesType.disabled,
+                                enabled: true,
+                                readOnly: profileMutationBlocked,
+                                minLines: layout.split ? 10 : 8,
+                                maxLines: 18,
+                                style: Theme.of(context)
+                                    .textTheme
+                                    .bodyMedium
+                                    ?.copyWith(
+                                      fontFamily: 'monospace',
+                                      height: 1.55,
+                                    ),
+                                decoration: InputDecoration(
+                                  alignLabelWithHint: true,
+                                  floatingLabelBehavior:
+                                      FloatingLabelBehavior.always,
+                                  contentPadding: const EdgeInsets.all(16),
+                                  hintText: t.isZh
+                                      ? '在这里粘贴 Clash / Mihomo YAML'
+                                      : 'Paste Clash / Mihomo YAML here',
+                                  hintMaxLines: 3,
+                                  labelText: t.profileYaml,
+                                  helperText: profileMutationBlocked
+                                      ? t.isZh
+                                          ? '连接期间只读，可滚动或复制。断开后可编辑。'
+                                          : 'Read-only while connected. Scroll or copy the YAML, or disconnect to edit.'
+                                      : t.profileYamlHint,
+                                  helperMaxLines: 5,
+                                ),
                               ),
-                            ),
-                            if (showPreview) previewProfile,
-                            Semantics(
-                              identifier:
-                                  configDiscardProfileSemanticsIdentifier,
-                              child: OutlinedButton.icon(
-                                onPressed: canDiscard ? onDiscard : null,
-                                icon: const Icon(Icons.undo_outlined),
-                                label: Text(t.discardProfileChanges),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ],
-                      if (onLoadSample != null) ...[
-                        const SizedBox(height: 8),
-                        Align(
-                          alignment: Alignment.centerLeft,
-                          child: OutlinedButton.icon(
-                            onPressed:
-                                sourceReplacementBlocked ? null : onLoadSample,
-                            icon: const Icon(Icons.science_outlined),
-                            label: Text(t.loadSampleProfile),
-                          ),
-                        ),
-                      ],
-                    ],
-                  ),
+                              if (showDraftActions) ...[
+                                const SizedBox(height: NetPilotSpacing.sm),
+                                Wrap(
+                                  spacing: NetPilotSpacing.xs,
+                                  runSpacing: NetPilotSpacing.xs,
+                                  children: [
+                                    Semantics(
+                                      identifier:
+                                          configSaveProfileSemanticsIdentifier,
+                                      child: FilledButton.icon(
+                                        onPressed: canSave ? onSave : null,
+                                        icon: const Icon(Icons.save_outlined),
+                                        label: Text(_saveActionLabel(
+                                            t, editorSnapshot.status)),
+                                      ),
+                                    ),
+                                    if (showPreview) previewProfile,
+                                    Semantics(
+                                      identifier:
+                                          configDiscardProfileSemanticsIdentifier,
+                                      child: OutlinedButton.icon(
+                                        onPressed:
+                                            canDiscard ? onDiscard : null,
+                                        icon: const Icon(Icons.undo_outlined),
+                                        label: Text(t.discardProfileChanges),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ],
+                              if (onLoadSample != null) ...[
+                                const SizedBox(height: 8),
+                                Align(
+                                  alignment: Alignment.centerLeft,
+                                  child: OutlinedButton.icon(
+                                    onPressed: sourceReplacementBlocked
+                                        ? null
+                                        : onLoadSample,
+                                    icon: const Icon(Icons.science_outlined),
+                                    label: Text(t.loadSampleProfile),
+                                  ),
+                                ),
+                              ],
+                            ],
+                          )),
                 ),
               ),
               if (showDraftActions) ...previewResults,
@@ -705,17 +829,24 @@ class ConfigPage extends StatelessWidget {
         Semantics(
           identifier: configPreviewResultSemanticsIdentifier,
           header: true,
-          child: Text(
-            context.appLanguage == AppLanguage.zh ? '本次预览' : 'Preview',
-            style: Theme.of(context).textTheme.titleLarge,
-          ),
+          child: Row(children: [
+            Icon(Icons.fact_check_outlined,
+                size: 21, color: Theme.of(context).colorScheme.primary),
+            const SizedBox(width: 8),
+            Expanded(
+                child: Text(t.isZh ? '本次预览' : 'Preview',
+                    style: Theme.of(context).textTheme.titleLarge)),
+          ]),
         ),
         const SizedBox(height: 4),
         Text(
           context.appLanguage == AppLanguage.zh
               ? '预览不会更改正在运行的连接。'
               : 'Previewing does not change the running connection.',
-          style: Theme.of(context).textTheme.bodySmall,
+          style: Theme.of(context)
+              .textTheme
+              .bodyMedium
+              ?.copyWith(color: Theme.of(context).colorScheme.onSurfaceVariant),
         ),
         ExpansionTile(
           tilePadding: EdgeInsets.zero,
@@ -739,7 +870,8 @@ class ConfigPage extends StatelessWidget {
         ExperienceSection(
           child: ExpansionTile(
             key: const PageStorageKey('netpilot.config.preview_rules'),
-            leading: const ExperienceIconTile(Icons.alt_route_rounded),
+            leading: const ExperienceIconTile(Icons.alt_route_rounded,
+                tone: ExperienceTone.action),
             title: Text(t.isZh
                 ? '路径规则（${compiledRuntimeRules.length}）'
                 : 'Path rules (${compiledRuntimeRules.length})'),
@@ -762,7 +894,8 @@ class ConfigPage extends StatelessWidget {
           ExperienceSection(
             child: ExpansionTile(
               key: const PageStorageKey('netpilot.config.preview_runtime'),
-              leading: const ExperienceIconTile(Icons.tune_outlined),
+              leading: const ExperienceIconTile(Icons.tune_outlined,
+                  tone: ExperienceTone.action),
               title: Text(t.isZh ? '运行参数' : 'Runtime settings'),
               childrenPadding: const EdgeInsets.all(12),
               children: [CompiledExecutionSummaryPanel(summary: summary)],
@@ -775,7 +908,8 @@ class ConfigPage extends StatelessWidget {
           child: ExperienceSection(
             child: ExpansionTile(
               key: const PageStorageKey('netpilot.config.preview_content'),
-              leading: const ExperienceIconTile(Icons.data_object_outlined),
+              leading: const ExperienceIconTile(Icons.data_object_outlined,
+                  tone: ExperienceTone.action),
               title: Text(t.isZh ? '查看运行配置' : 'View runtime configuration'),
               childrenPadding: const EdgeInsets.all(12),
               children: [ProfileArtifactPreviewPanel(config: compiledConfig!)],
@@ -1677,46 +1811,7 @@ class _RuleWaterfallStripState extends State<_RuleWaterfallStrip> {
     _updateDistribution();
     final zh = context.t.isZh;
     final total = widget.profile.rules.length;
-    String label(String kind) => switch (kind) {
-          '' => zh ? '其他' : 'Other',
-          'DOMAIN' => zh ? '精确域名' : 'Exact domain',
-          'DOMAIN-SUFFIX' => zh ? '域名后缀' : 'Domain suffix',
-          'DOMAIN-KEYWORD' => zh ? '域名关键词' : 'Domain keyword',
-          'DOMAIN-REGEX' => zh ? '域名正则' : 'Domain regex',
-          'DOMAIN-WILDCARD' => zh ? '通配域名' : 'Wildcard domain',
-          'IP-CIDR' => zh ? 'IP 网段' : 'IP range',
-          'IP-SUFFIX' => zh ? 'IP 后缀' : 'IP suffix',
-          'IP-ASN' => zh ? '自治系统' : 'Autonomous system',
-          'GEOIP/SITE' => zh ? '地理规则' : 'Geographic rules',
-          'SRC-GEOIP' => zh ? '来源 IP 地区' : 'Source IP region',
-          'SRC-IP-ASN' => zh ? '来源自治系统' : 'Source autonomous system',
-          'SRC-IP-SUFFIX' => zh ? '来源 IP 后缀' : 'Source IP suffix',
-          'FINAL' => zh ? '其余流量' : 'Remaining traffic',
-          'PROCESS-NAME' => zh ? '进程名称' : 'Process name',
-          'PROCESS-PATH' => zh ? '进程路径' : 'Process path',
-          'PROCESS-NAME-REGEX' => zh ? '进程名称正则' : 'Process name regex',
-          'PROCESS-PATH-REGEX' => zh ? '进程路径正则' : 'Process path regex',
-          'PROCESS-NAME-WILDCARD' => zh ? '通配进程名称' : 'Wildcard process name',
-          'PROCESS-PATH-WILDCARD' => zh ? '通配进程路径' : 'Wildcard process path',
-          'SRC-IP-CIDR' => zh ? '来源 IP 网段' : 'Source IP range',
-          'DST-PORT' => zh ? '目标端口' : 'Destination port',
-          'SRC-PORT' => zh ? '来源端口' : 'Source port',
-          'NETWORK' => zh ? '网络协议' : 'Network protocol',
-          'DSCP' => zh ? '差分服务代码点' : 'Differentiated services code point',
-          'UID' => zh ? '用户标识' : 'User ID',
-          'IN-PORT' => zh ? '入站端口' : 'Inbound port',
-          'IN-TYPE' => zh ? '入站类型' : 'Inbound type',
-          'IN-USER' => zh ? '入站用户' : 'Inbound user',
-          'IN-NAME' => zh ? '入站名称' : 'Inbound name',
-          'REMATCH-NAME' => zh ? '重新匹配名称' : 'Rematch name',
-          'AND' => zh ? '全部条件匹配' : 'All conditions',
-          'OR' => zh ? '任一条件匹配' : 'Any condition',
-          'NOT' => zh ? '反向匹配' : 'Negated condition',
-          'SUB-RULE' => zh ? '子规则' : 'Subrule',
-          'RULE-SET' => zh ? '规则集' : 'Rule set',
-          'RULE' => zh ? '未标明类型' : 'Unspecified type',
-          _ => zh ? '规则类型（$kind）' : kind,
-        };
+    String label(String kind) => context.t.ruleDistributionLabel(kind);
     final summary = [
       zh ? '共 $total 条规则' : '$total rules in total',
       for (final entry in _segments)
@@ -1977,15 +2072,39 @@ class _StaticRuleSheetState extends State<_StaticRuleSheet> {
   String _query = '';
   late List<RouteRuleView> _matches = widget.rules;
 
-  List<RouteRuleView> _matchingRules() => _query.isEmpty
-      ? widget.rules
-      : widget.rules
-          .where((rule) =>
-              rule.raw.toLowerCase().contains(_query) ||
-              rule.kind.toLowerCase().contains(_query) ||
-              rule.target.toLowerCase().contains(_query) ||
-              rule.policy.toLowerCase().contains(_query))
-          .toList();
+  AppStrings? _strings;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final t = context.t;
+    if (_strings?.isZh == t.isZh) return;
+    _strings = t;
+    _matches = _matchingRules();
+  }
+
+  List<RouteRuleView> _matchingRules() {
+    if (_query.isEmpty) return widget.rules;
+    final kinds = <String, bool>{};
+    return widget.rules
+        .where((rule) =>
+            rule.raw.toLowerCase().contains(_query) ||
+            rule.kind.toLowerCase().contains(_query) ||
+            rule.target.toLowerCase().contains(_query) ||
+            rule.policy.toLowerCase().contains(_query) ||
+            kinds.putIfAbsent(
+                rule.kind,
+                () => _strings!
+                    .matchKindLabel(rule.kind)
+                    .toLowerCase()
+                    .contains(_query)))
+        .toList();
+  }
+
+  void _clear() {
+    _search.clear();
+    _filter('');
+  }
 
   @override
   void didUpdateWidget(_StaticRuleSheet oldWidget) {
@@ -2049,10 +2168,7 @@ class _StaticRuleSheetState extends State<_StaticRuleSheet> {
                           : IconButton(
                               tooltip: t.isZh ? '清空搜索' : 'Clear search',
                               icon: const Icon(Icons.close),
-                              onPressed: () {
-                                _search.clear();
-                                _filter('');
-                              }),
+                              onPressed: _clear),
                     ),
                     onChanged: _filter,
                   ),
@@ -2070,8 +2186,24 @@ class _StaticRuleSheetState extends State<_StaticRuleSheet> {
               keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
               shrinkWrap: shrinkWrap,
               padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
-              itemCount: matches.length,
-              itemBuilder: (context, index) => _StaticRuleTile(matches[index]),
+              itemCount: matches.isEmpty ? 1 : matches.length,
+              itemBuilder: (context, index) => matches.isNotEmpty
+                  ? _StaticRuleTile(matches[index])
+                  : Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 12),
+                      child: Column(
+                        children: [
+                          const ExperienceIconTile(Icons.search_off_rounded),
+                          const SizedBox(height: 8),
+                          Text(t.isZh ? '未找到匹配规则' : 'No matching rules',
+                              style: Theme.of(context).textTheme.titleSmall),
+                          TextButton(
+                            onPressed: _clear,
+                            child: Text(t.isZh ? '清空搜索' : 'Clear search'),
+                          ),
+                        ],
+                      ),
+                    ),
             ),
           ),
         ),

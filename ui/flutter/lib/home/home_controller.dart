@@ -42,6 +42,7 @@ import '../diagnostics/host_diagnostics_sync_coordinator.dart';
 import '../diagnostics/notification_permission_sync_coordinator.dart';
 import '../diagnostics/path_probe_action_coordinator.dart';
 import '../diagnostics/path_probe_coordinator.dart';
+import '../diagnostics/path_probe_state.dart' show defaultPathProbeUrl;
 import '../diagnostics/platform_settings_coordinator.dart';
 import '../diagnostics/platform_settings_state.dart';
 import '../diagnostics/runtime_refresh_action_coordinator.dart';
@@ -230,8 +231,10 @@ class HomeController extends ChangeNotifier {
     required NetPilotBridge bridge,
     RuleDraftStore? ruleDraftStore,
     TunnelStatusRefreshCoordinator? statusRefreshCoordinator,
+    Stopwatch? tunnelSampleClock,
     bool enableUiHeartbeat = false,
   })  : _bridge = bridge,
+        _tunnelSampleAge = tunnelSampleClock ?? Stopwatch(),
         _enableUiHeartbeat = enableUiHeartbeat,
         ruleDraftStore = ruleDraftStore ??
             (bridge.localDrafts == null
@@ -242,7 +245,6 @@ class HomeController extends ChangeNotifier {
     _wireCoordinators();
     targetOperations?.addListener(_targetOperationChanged);
     contentController.addListener(_handleProfileEditorChanged);
-    probeUrlController.addListener(_invalidateSelectorProbeContext);
   }
 
   final NetPilotBridge _bridge;
@@ -342,16 +344,29 @@ class HomeController extends ChangeNotifier {
   final _operationCoordinator = AppOperationCoordinator();
 
   final contentController = TextEditingController();
-  final probeUrlController = TextEditingController(
-    text: 'https://cp.cloudflare.com/generate_204',
-  );
+  // This is an editor draft. Only submitting the diagnostics form may use it.
+  final probeUrlController = TextEditingController(text: defaultPathProbeUrl);
 
   ProfileWorkspaceSnapshot _workspace = const ProfileWorkspaceSnapshot.empty();
+  bool _profilePreviewCollapsed = false;
+
+  bool get profilePreviewExpanded =>
+      !_profilePreviewCollapsed && _workspace.compiledPreview.hasPreview;
+
+  void collapseProfilePreview() {
+    if (_disposed || !profilePreviewExpanded) return;
+    // Diagnostics still use the compiled result when its inline view is closed.
+    _commit(() => _profilePreviewCollapsed = true);
+  }
+
   ProfileHydrationState _profileHydration =
       const ProfileHydrationState.catalogLoading(attempt: 0);
   UiMessage? _profileHydrationErrorOwner;
   RuntimeMutationCommit? _profileMaintenanceNeedsHydration;
   TunnelStatusView _tunnelStatus = TunnelStatusView.stopped();
+  // The header can be remounted by folding or switching tabs between reads.
+  final Stopwatch _tunnelSampleAge;
+  Duration tunnelSampleAge() => _tunnelSampleAge.elapsed;
   final _presentationRevision = ValueNotifier(0);
   final _sessionNodeTraffic =
       ValueNotifier<Map<String, RuntimeNodeTrafficView>?>(null);
@@ -402,6 +417,8 @@ class HomeController extends ChangeNotifier {
   int _profileActionGeneration = 0;
   bool _profileSwitchInProgress = false;
   int _profileSwitchEpoch = 0;
+  bool _profileSwitchStoppedByUser = false;
+  TunnelStatusView? _interruptedSwitchStop;
   bool _tunnelStopInProgress = false;
   bool _tunnelFailureResolutionInProgress = false;
   BuiltInPolicyCatalogView? _builtInPolicyCatalog;
@@ -672,7 +689,7 @@ class HomeController extends ChangeNotifier {
           source.artifactSha256 == 'sha256:${owner.artifact.configSha256}') {
         final scene = HomeNetworkScene.build(snapshot: snapshot, owner: owner);
         routingWinsFor(owner).observe(scene, source.ownerEpoch);
-        if (snapshot.observations.any((row) => row.suspect)) {
+        if (stallHints.value != null || scene.unresolvedSuspects.isNotEmpty) {
           stallHints.observe(
               scene, source.ownerEpoch, DateTime.now().millisecondsSinceEpoch);
         }
@@ -754,6 +771,10 @@ class HomeController extends ChangeNotifier {
 
   void navigateBack() {
     if (_disposed) return;
+    if (_route == HomeRoute.advancedProfiles && profilePreviewExpanded) {
+      collapseProfilePreview();
+      return;
+    }
     final target = backRoute;
     if (target == null) return;
     if (_routeHistory.isNotEmpty) _routeHistory.removeLast();
@@ -774,8 +795,9 @@ class HomeController extends ChangeNotifier {
       unawaited(refreshRuntimeData(force: true));
     }
     if (route == HomeRoute.advancedDiagnostics) {
-      unawaited(refreshRuntimeData(force: true));
+      unawaited(refreshRuntimeData(force: true, full: true));
       unawaited(syncHostDiagnostics());
+      unawaited(syncNotificationPermission(ensureFreshAfterActive: true));
     }
   }
 

@@ -14,9 +14,12 @@ import '../bridge/control_v1_transport.dart'
         NetPilotAndroidInspections,
         NetPilotRuntimeInspections,
         writePlatformClipboardText;
+import '../design/atlas_sections.dart';
+import '../design/relief_background.dart';
 import '../design/connection_controls.dart';
 import '../design/netpilot_haptics.dart';
 import '../design/netpilot_qr_code.dart';
+import '../design/netpilot_mark.dart';
 import 'home_controller.dart';
 import 'home_network_inspector.dart';
 import '../design/experience_components.dart';
@@ -44,9 +47,12 @@ Future<void> showNetPilotSettingsSheet(
   final action = await showHomeNetworkInspectionSheet<_SettingsSheetAction>(
     context,
     barrierLabel: context.t.closeSettings,
-    backgroundColor: NetPilotTheme.canvas,
+    backgroundColor: const Color(0xfff6fbff),
     constraints: const BoxConstraints(maxWidth: 640),
-    builder: (_) {
+    builder: (context) {
+      if (openQuickSettingsGuide && _isAndroid(context)) {
+        return const _QuickSettingsGuide();
+      }
       AppSettingsSheet sheet(HostDiagnosticsView? diagnostics) =>
           AppSettingsSheet(
             appDiagnostics: diagnostics?.app ?? appDiagnostics,
@@ -65,7 +71,6 @@ Future<void> showNetPilotSettingsSheet(
             },
             androidInspections: controller?.androidInspections,
             runtimeInspections: controller?.runtimeInspections,
-            openQuickSettingsGuide: openQuickSettingsGuide,
             onOpenDiagnostics: onOpenDiagnostics,
           );
 
@@ -85,6 +90,11 @@ Future<void> showNetPilotSettingsSheet(
       break;
   }
 }
+
+bool _isAndroid(BuildContext context) =>
+    !kIsWeb &&
+    !context.t.isDesktop &&
+    Theme.of(context).platform == TargetPlatform.android;
 
 class AppSettingsSheet extends StatelessWidget {
   const AppSettingsSheet({
@@ -116,213 +126,205 @@ class AppSettingsSheet extends StatelessWidget {
     final openBatterySettings = onOpenBatterySettings;
     final desktop = t.desktopPlatform == TargetPlatform.linux ||
         t.desktopPlatform == TargetPlatform.windows;
-    final android = !kIsWeb &&
-        !t.isDesktop &&
-        Theme.of(context).platform == TargetPlatform.android;
+    final android = _isAndroid(context);
     final lanInspections =
         runtimeInspections ?? (android ? androidInspections : null);
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final controls = <Widget>[
+      const _LanguageSettingsTile(),
+      if (desktop) ...[
+        const DesktopProxyTile(),
+        const DesktopLaunchAtLoginTile(),
+        if (t.desktopPlatform == TargetPlatform.windows)
+          const DesktopProtocolHandlersTile(),
+      ] else if (android)
+        Semantics(
+          identifier: appSettingsQuickSettingsSemanticsIdentifier,
+          container: true,
+          child: _SettingsDisclosureTile(
+            icon: Icons.dashboard_customize_outlined,
+            title: t.quickSettings,
+            summary: t.quickSettingsSummary,
+            initiallyExpanded: openQuickSettingsGuide,
+            paragraphs: [
+              t.quickSettingsSettingsBenefit,
+              t.quickSettingsSettingsSteps,
+              t.quickSettingsSettingsBoundary,
+            ],
+          ),
+        ),
+      if (android && openBatterySettings != null)
+        _BatterySettingsTile(
+          state: batteryOptimization,
+          onOpen: openBatterySettings,
+          feedback: batterySettingsFeedback,
+        ),
+      if (android && androidInspections != null) ...[
+        _NotificationPreferenceTile(inspections: androidInspections!),
+        _NotificationPreferenceTile(
+            inspections: androidInspections!, stallHints: true),
+      ],
+      if ((desktop || android) && lanInspections != null)
+        _LanProxySharingTile(inspections: lanInspections, haptics: haptics),
+    ];
+    final data = <Widget>[
+      if (onOpenDiagnostics != null)
+        Semantics(
+          identifier: appSettingsOpenDiagnosticsSemanticsIdentifier,
+          child: ListTile(
+            leading: const _SettingsIcon(Icons.fact_check_outlined),
+            title: Text(t.diagnostics),
+            subtitle: Text(t.isZh ? '运行状态与诊断记录' : 'Status and logs'),
+            trailing: const Icon(Icons.chevron_right_rounded, size: 20),
+            onTap: onOpenDiagnostics,
+          ),
+        )
+      else
+        _SettingsDisclosureTile(
+          icon: Icons.fact_check_outlined,
+          title: t.diagnosticsData,
+          summary: t.diagnosticsDataSummary,
+          paragraphs: [t.diagnosticsDataSettingsBody],
+        ),
+      Semantics(
+        identifier: appSettingsPrivacySemanticsIdentifier,
+        container: true,
+        child: _SettingsDisclosureTile(
+          icon: Icons.privacy_tip_outlined,
+          title: t.privacyAndData,
+          summary: t.privacySummary,
+          paragraphs: [
+            t.privacyLocalStorage,
+            t.privacyRemoteFlows,
+            t.privacyRedactionBoundary,
+          ],
+        ),
+      ),
+      Semantics(
+        identifier: appSettingsLicensesSemanticsIdentifier,
+        button: true,
+        child: ListTile(
+          leading: const _SettingsIcon(Icons.gavel_outlined),
+          title: Text(t.openSourceLicenses),
+          subtitle: Text(t.openSourceLicensesBody),
+          trailing: const Icon(Icons.chevron_right_rounded, size: 20),
+          onTap: () => _showLicenses(context),
+        ),
+      ),
+    ];
+    final about = Semantics(
+      identifier: appSettingsVersionSemanticsIdentifier,
+      container: true,
+      child: _SettingsDisclosureTile(
+        icon: Icons.info_outline,
+        title: t.aboutNetPilot,
+        summary: _versionLabel(t),
+        paragraphs: [
+          t.previewStageNotice,
+          t.productAdvantage,
+          t.productBoundary,
+        ],
+      ),
+    );
     return Semantics(
       identifier: appSettingsSemanticsIdentifier,
       container: true,
-      child: SafeArea(
+      child: AtlasWorkspaceBackdrop(
+          child: SafeArea(
         top: false,
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
-          child: Align(
-            alignment: Alignment.topCenter,
-            heightFactor: 1,
-            child: ConstrainedBox(
-              constraints: BoxConstraints(
-                maxWidth: 640,
-                maxHeight: MediaQuery.sizeOf(context).height * .82,
-              ),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(4, 4, 4, 8),
-                    child: HomeNetworkInspectionHeader(
-                      icon: Icons.settings_outlined,
-                      title: t.settings,
-                      closeLabel: t.closeSettings,
-                      closeIdentifier: appSettingsCloseSemanticsIdentifier,
-                    ),
-                  ),
-                  Flexible(
-                    child: SingleChildScrollView(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        spacing: 8,
-                        children: [
-                          const ExperienceSection(
-                              child: _LanguageSettingsTile()),
-                          ExperienceSection(
-                            child: Column(children: [
-                              if (desktop) ...[
-                                const DesktopProxyTile(),
-                                const Divider(
-                                    height: 1, indent: 16, endIndent: 16),
-                                const DesktopLaunchAtLoginTile(),
-                                if (t.desktopPlatform ==
-                                    TargetPlatform.windows) ...[
-                                  const Divider(
-                                      height: 1, indent: 16, endIndent: 16),
-                                  const DesktopProtocolHandlersTile(),
-                                ],
-                              ] else
-                                Semantics(
-                                  identifier:
-                                      appSettingsQuickSettingsSemanticsIdentifier,
-                                  container: true,
-                                  child: _SettingsDisclosureTile(
-                                    icon: Icons.dashboard_customize_outlined,
-                                    title: t.quickSettings,
-                                    summary: t.quickSettingsSummary,
-                                    initiallyExpanded: openQuickSettingsGuide,
-                                    paragraphs: [
-                                      t.quickSettingsSettingsBenefit,
-                                      t.quickSettingsSettingsSteps,
-                                      t.quickSettingsSettingsBoundary,
-                                    ],
-                                    action: openQuickSettingsGuide
-                                        ? FilledButton(
-                                            key: const Key(
-                                                'quick-settings-guide-acknowledge'),
-                                            onPressed: () => Navigator.of(
-                                                    context)
-                                                .pop(_SettingsSheetAction
-                                                    .acknowledgeQuickSettings),
-                                            child: Text(
-                                                t.quickSettingsAcknowledge),
-                                          )
-                                        : null,
-                                  ),
-                                ),
-                              if (android && openBatterySettings != null) ...[
-                                const Divider(
-                                    height: 1, indent: 16, endIndent: 16),
-                                _BatterySettingsTile(
-                                  state: batteryOptimization,
-                                  onOpen: openBatterySettings,
-                                  feedback: batterySettingsFeedback,
-                                ),
-                              ],
-                              if (android && androidInspections != null) ...[
-                                const Divider(
-                                    height: 1, indent: 16, endIndent: 16),
-                                _NotificationPreferenceTile(
-                                    inspections: androidInspections!),
-                                _NotificationPreferenceTile(
-                                    inspections: androidInspections!,
-                                    stallHints: true),
-                              ],
-                              if ((desktop || android) &&
-                                  lanInspections != null) ...[
-                                const Divider(
-                                    height: 1, indent: 16, endIndent: 16),
-                                _LanProxySharingTile(
-                                  inspections: lanInspections,
-                                  haptics: haptics,
-                                ),
-                              ],
-                              const Divider(
-                                  height: 1, indent: 16, endIndent: 16),
-                              Semantics(
-                                identifier:
-                                    appSettingsPrivacySemanticsIdentifier,
-                                container: true,
-                                child: _SettingsDisclosureTile(
-                                  icon: Icons.privacy_tip_outlined,
-                                  title: t.privacyAndData,
-                                  summary: t.privacySummary,
-                                  paragraphs: [
-                                    t.privacyLocalStorage,
-                                    t.privacyRemoteFlows,
-                                    t.privacyRedactionBoundary,
-                                  ],
-                                ),
-                              ),
-                              const Divider(
-                                  height: 1, indent: 16, endIndent: 16),
-                              if (onOpenDiagnostics != null)
-                                Semantics(
-                                  identifier:
-                                      appSettingsOpenDiagnosticsSemanticsIdentifier,
-                                  child: ListTile(
-                                    dense: true,
-                                    minTileHeight: 48,
-                                    leading: const ExperienceIconTile(
-                                      Icons.fact_check_outlined,
-                                      tone: ExperienceTone.action,
-                                      size: 32,
-                                    ),
-                                    title: Text(
-                                        t.isZh ? '系统诊断' : 'System diagnostics'),
-                                    subtitle: Text(t.diagnosticsDataSummary),
-                                    trailing:
-                                        const Icon(Icons.chevron_right_rounded),
-                                    onTap: onOpenDiagnostics,
-                                  ),
-                                )
-                              else
-                                _SettingsDisclosureTile(
-                                  icon: Icons.fact_check_outlined,
-                                  title: t.diagnosticsData,
-                                  summary: t.diagnosticsDataSummary,
-                                  paragraphs: [t.diagnosticsDataSettingsBody],
-                                ),
-                            ]),
-                          ),
-                          ExperienceSection(
-                            child: Column(children: [
-                              Semantics(
-                                identifier:
-                                    appSettingsLicensesSemanticsIdentifier,
-                                button: true,
-                                child: ListTile(
-                                  dense: true,
-                                  minTileHeight: 48,
-                                  leading: const ExperienceIconTile(
-                                    Icons.gavel_outlined,
-                                    size: 32,
-                                  ),
-                                  title: Text(t.openSourceLicenses),
-                                  subtitle: Text(t.openSourceLicensesBody),
-                                  trailing:
-                                      const Icon(Icons.chevron_right_rounded),
-                                  onTap: () => _showLicenses(context),
-                                ),
-                              ),
-                              const Divider(
-                                  height: 1, indent: 16, endIndent: 16),
-                              Semantics(
-                                identifier:
-                                    appSettingsVersionSemanticsIdentifier,
-                                container: true,
-                                child: _SettingsDisclosureTile(
-                                  icon: Icons.info_outline,
-                                  title: t.aboutNetPilot,
-                                  summary: _versionLabel(t),
-                                  paragraphs: [
-                                    t.previewStageNotice,
-                                    t.productAdvantage,
-                                    t.productBoundary,
-                                  ],
-                                ),
-                              ),
-                            ]),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                ],
-              ),
+        child: Align(
+          alignment: Alignment.topCenter,
+          heightFactor: 1,
+          child: ConstrainedBox(
+            constraints: BoxConstraints(
+              maxWidth: 640,
+              maxHeight: MediaQuery.sizeOf(context).height * .92,
             ),
+            child: LayoutBuilder(builder: (context, constraints) {
+              final width = constraints.maxWidth;
+              final layout = AtlasPageLayout(width);
+              final scale = MediaQuery.textScalerOf(context).scale(1);
+              final largeText = scale > 1.15;
+              final split = !desktop && width >= 620 && !largeText;
+              // Set the sheet height before laying out the panels. Opening
+              // a disclosure or changing languages must not move the header.
+              final panelHeight = split || controls.length <= 2 ? 640.0 : 920.0;
+              return SizedBox(
+                height: desktop ? null : panelHeight * scale.clamp(1.0, 1.2),
+                child: Padding(
+                  padding: EdgeInsets.symmetric(horizontal: layout.inset),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 8),
+                        child: Row(children: [
+                          Expanded(
+                              child: Semantics(
+                                  header: true,
+                                  child: Text(t.settings,
+                                      style: theme.textTheme.headlineSmall
+                                          ?.copyWith(
+                                              fontSize: 23, height: 1.3)))),
+                          HomeNetworkInspectionCloseButton(
+                            label: t.closeSettings,
+                            identifier: appSettingsCloseSemanticsIdentifier,
+                          ),
+                        ]),
+                      ),
+                      Flexible(
+                        fit: desktop ? FlexFit.loose : FlexFit.tight,
+                        child: ListTileTheme.merge(
+                          contentPadding: EdgeInsets.zero,
+                          dense: false,
+                          minTileHeight: largeText ? 56 : 62,
+                          minLeadingWidth: 34,
+                          minVerticalPadding: largeText ? 6 : 10,
+                          horizontalTitleGap: 12,
+                          titleTextStyle: theme.textTheme.titleMedium
+                              ?.copyWith(fontSize: 15, height: 1.36),
+                          subtitleTextStyle: theme.textTheme.bodySmall
+                              ?.copyWith(
+                                  height: 1.45, color: colors.onSurfaceVariant),
+                          child: _SettingsPanels(
+                            split: split,
+                            gap: layout.gap,
+                            controls: layout.group(context, controls,
+                                title:
+                                    t.isZh ? '显示与交互' : 'Display and controls'),
+                            data: Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                layout.group(context, data,
+                                    title: t.isZh ? '应用与数据' : 'App and data'),
+                                SizedBox(height: layout.gap),
+                                Material(
+                                  color: colors.primaryContainer,
+                                  borderRadius:
+                                      BorderRadius.circular(layout.radius),
+                                  clipBehavior: Clip.antiAlias,
+                                  child: Padding(
+                                    padding: EdgeInsets.symmetric(
+                                        horizontal: layout.cardInset,
+                                        vertical: 6),
+                                    child: about,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              );
+            }),
           ),
         ),
-      ),
+      )),
     );
   }
 
@@ -330,6 +332,8 @@ class AppSettingsSheet extends StatelessWidget {
     final t = context.t;
     final controls = ConnectionControlsScope.maybeOf(context);
     final licenses = LicensePage(
+      applicationIcon: const Padding(
+          padding: EdgeInsets.only(top: 12), child: NetPilotHeroEmblem()),
       applicationName: 'NetPilot ${t.previewLabel}',
       applicationVersion: _versionValue(t),
       applicationLegalese: t.licenseNoWarranty,
@@ -367,6 +371,142 @@ class AppSettingsSheet extends StatelessWidget {
     final code = appDiagnostics?.versionCode;
     if (name.isEmpty) return null;
     return t.versionInformationValue(name, code);
+  }
+}
+
+class _SettingsPanels extends StatefulWidget {
+  const _SettingsPanels({
+    required this.split,
+    required this.gap,
+    required this.controls,
+    required this.data,
+  });
+
+  final bool split;
+  final double gap;
+  final Widget controls;
+  final Widget data;
+
+  @override
+  State<_SettingsPanels> createState() => _SettingsPanelsState();
+}
+
+class _SettingsPanelsState extends State<_SettingsPanels> {
+  // Moving between one and two scroll views must keep active switches and
+  // pending platform calls alive across a fold.
+  final _controls = GlobalKey();
+  final _data = GlobalKey();
+
+  @override
+  Widget build(BuildContext context) {
+    final controls = KeyedSubtree(key: _controls, child: widget.controls);
+    final data = KeyedSubtree(key: _data, child: widget.data);
+    Widget panel(Widget child) => SingleChildScrollView(
+          primary: widget.split ? false : null,
+          padding: const EdgeInsets.only(bottom: 16),
+          child: child,
+        );
+    if (!widget.split) {
+      return panel(Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [controls, SizedBox(height: widget.gap), data],
+      ));
+    }
+    return Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      Expanded(child: panel(controls)),
+      SizedBox(width: widget.gap),
+      Expanded(child: panel(data)),
+    ]);
+  }
+}
+
+class _QuickSettingsGuide extends StatelessWidget {
+  const _QuickSettingsGuide();
+
+  @override
+  Widget build(BuildContext context) {
+    final t = context.t;
+    final theme = Theme.of(context);
+    final steps = [
+      (Icons.swipe_down_rounded, t.quickSettingsSettingsBenefit),
+      (Icons.edit_outlined, t.quickSettingsSettingsSteps),
+      (Icons.power_settings_new_rounded, t.quickSettingsSettingsBoundary),
+    ];
+    return Semantics(
+        identifier: appSettingsQuickSettingsSemanticsIdentifier,
+        container: true,
+        child: SafeArea(
+            top: false,
+            child: AtlasWorkspaceBackdrop(
+              child: Padding(
+                  padding: const EdgeInsets.fromLTRB(18, 0, 18, 18),
+                  child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Row(children: [
+                          Expanded(
+                              child: Semantics(
+                                  header: true,
+                                  child: Text(t.quickSettings,
+                                      style: theme.textTheme.titleLarge))),
+                          HomeNetworkInspectionCloseButton(
+                              label: t.closeSettings,
+                              identifier: appSettingsCloseSemanticsIdentifier),
+                        ]),
+                        const SizedBox(height: 8),
+                        Flexible(
+                            child: SingleChildScrollView(
+                                child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.stretch,
+                                    children: [
+                              Material(
+                                  color: Colors.white,
+                                  borderRadius: BorderRadius.circular(20),
+                                  child: Padding(
+                                      padding: const EdgeInsets.symmetric(
+                                          horizontal: 16, vertical: 8),
+                                      child: Column(children: [
+                                        for (final (icon, description) in steps)
+                                          Padding(
+                                              padding:
+                                                  const EdgeInsets.symmetric(
+                                                      vertical: 10),
+                                              child: Row(children: [
+                                                _SettingsIcon(icon),
+                                                const SizedBox(width: 12),
+                                                Expanded(
+                                                    child: Text(description,
+                                                        style: theme.textTheme
+                                                            .bodyMedium
+                                                            ?.copyWith(
+                                                                height: 1.45))),
+                                              ])),
+                                      ]))),
+                              const SizedBox(height: 14),
+                              FilledButton(
+                                key: const Key(
+                                    'quick-settings-guide-acknowledge'),
+                                onPressed: () => Navigator.of(context).pop(
+                                    _SettingsSheetAction
+                                        .acknowledgeQuickSettings),
+                                child: Text(t.quickSettingsAcknowledge),
+                              )
+                            ]))),
+                      ])),
+            )));
+  }
+}
+
+class _SettingsIcon extends StatelessWidget {
+  const _SettingsIcon(this.icon);
+  final IconData icon;
+
+  @override
+  Widget build(BuildContext context) {
+    return ExcludeSemantics(
+        child: ExperienceIconTile(icon, size: 34, tone: ExperienceTone.action));
   }
 }
 
@@ -414,9 +554,9 @@ class _NotificationPreferenceTileState
   Widget build(BuildContext context) {
     final zh = context.t.isZh;
     final title = Text(widget.stallHints
-        ? (zh ? '后台连接无响应提示' : 'Background stall hints')
-        : (zh ? '通知栏实时网速' : 'Live speed in notification'));
-    final icon = ExperienceIconTile(widget.stallHints
+        ? (zh ? '连接超时提醒' : 'Timeout alerts')
+        : (zh ? '通知栏实时网速' : 'Speed in notification'));
+    final icon = _SettingsIcon(widget.stallHints
         ? Icons.notifications_none_rounded
         : Icons.speed_rounded);
     final enabled = _enabled;
@@ -448,6 +588,9 @@ class _NotificationPreferenceTileState
       key: Key(widget.stallHints ? 'stall-hints' : 'notification-live-speed'),
       title: title,
       secondary: icon,
+      subtitle: widget.stallHints
+          ? Text(zh ? '超时回退时发送后台通知。' : 'On fallback only.')
+          : null,
       value: enabled,
       onChanged: _confirm,
     );
@@ -474,39 +617,44 @@ class _BatterySettingsTile extends StatelessWidget {
         t.backgroundBatteryNotApplicable,
       null => t.backgroundBatteryUnavailable,
     };
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        ListTile(
-          minTileHeight: 48,
-          leading: const ExperienceIconTile(
-            Icons.battery_saver_outlined,
-            tone: ExperienceTone.action,
-            size: 32,
-          ),
-          title: Text(t.backgroundReliability),
-          subtitle:
-              Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Text(status),
-            if (feedback case final message?)
-              Semantics(liveRegion: true, child: Text(message)),
-          ]),
-        ),
-        Padding(
-          padding: const EdgeInsetsDirectional.only(end: 12, bottom: 4),
-          child: Align(
-            alignment: AlignmentDirectional.centerEnd,
-            child: TextButton(
-              onPressed: onOpen,
-              style: TextButton.styleFrom(
-                minimumSize: const Size.square(48),
-                visualDensity: VisualDensity.standard,
-              ),
-              child: Text(t.openBackgroundBatterySettings),
-            ),
-          ),
-        ),
-      ],
+    final theme = Theme.of(context);
+    return TextButton(
+      onPressed: onOpen,
+      style: TextButton.styleFrom(
+        padding: const EdgeInsets.symmetric(vertical: 10),
+        minimumSize: const Size(48, 62),
+        visualDensity: VisualDensity.standard,
+      ),
+      child: Row(children: [
+        const _SettingsIcon(Icons.battery_saver_outlined),
+        const SizedBox(width: 12),
+        Expanded(
+            child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+              Text(t.backgroundReliability,
+                  style: theme.textTheme.titleMedium?.copyWith(
+                      color: theme.colorScheme.onSurface,
+                      fontSize: 15,
+                      height: 1.36)),
+              Text(status,
+                  style: theme.textTheme.bodySmall?.copyWith(
+                      height: 1.45, color: theme.colorScheme.onSurfaceVariant)),
+              if (feedback case final message?)
+                Semantics(
+                    liveRegion: true,
+                    child: Text(message, style: theme.textTheme.bodySmall)),
+              const SizedBox(height: 3),
+              Text(t.openBackgroundBatterySettings,
+                  style: theme.textTheme.labelMedium?.copyWith(
+                      color: theme.colorScheme.primary,
+                      fontWeight: FontWeight.w600)),
+            ])),
+        const SizedBox(width: 12),
+        Icon(Icons.open_in_new_rounded,
+            size: 18, color: theme.colorScheme.onSurfaceVariant),
+      ]),
     );
   }
 }
@@ -558,7 +706,17 @@ class _LanProxySharingTileState extends State<_LanProxySharingTile>
     if (_visible == visible) return;
     _visible = visible;
     _poll?.cancel();
-    if (visible) unawaited(_read());
+    if (visible) {
+      unawaited(_read());
+    } else {
+      // A hidden window can return on a different network. Discard both
+      // the displayed address and any read or write from the previous view.
+      setState(() {
+        _edit++;
+        _outcome = null;
+        _matrix = null;
+      });
+    }
   }
 
   @override
@@ -575,20 +733,29 @@ class _LanProxySharingTileState extends State<_LanProxySharingTile>
     final current = await widget.inspections.readLanProxyStatus();
     _reading = false;
     if (!mounted) return;
-    if (edit == _edit) _update(current);
+    if (edit != _edit) {
+      if (_outcome == null) unawaited(_read());
+      return;
+    }
+    _update(current);
     if (!_saving) _scheduleRead();
   }
 
   Future<void> _set(bool enabled) async {
-    if (_saving) return;
+    if (_saving || !_visible) return;
     _poll?.cancel();
     setState(() {
       _edit++;
       _saving = true;
     });
+    final edit = _edit;
     final current = await widget.inspections.setLanProxySharing(enabled);
     if (!mounted) return;
     _saving = false;
+    if (edit != _edit) {
+      unawaited(_read());
+      return;
+    }
     _update(current);
     if (current.failure != null) unawaited(_read());
     _scheduleRead();
@@ -615,6 +782,7 @@ class _LanProxySharingTileState extends State<_LanProxySharingTile>
   }
 
   Future<void> _copy(String value) async {
+    if (!_visible || _saving || _outcome?.status?.address == null) return;
     unawaited(widget.haptics.selection());
     var copied = false;
     try {
@@ -666,7 +834,7 @@ class _LanProxySharingTileState extends State<_LanProxySharingTile>
       children: [
         if (unconfirmed || _saving || status == null) ...[
           ListTile(
-            leading: const ExperienceIconTile(Icons.lan_outlined),
+            leading: const _SettingsIcon(Icons.lan_outlined),
             title: Text(zh ? '局域网共享代理' : 'LAN proxy sharing'),
             subtitle: Semantics(
                 liveRegion: true,
@@ -686,7 +854,7 @@ class _LanProxySharingTileState extends State<_LanProxySharingTile>
         ] else
           SwitchListTile(
             key: const Key('lan-proxy-sharing'),
-            secondary: const ExperienceIconTile(Icons.lan_outlined),
+            secondary: const _SettingsIcon(Icons.lan_outlined),
             title: Text(zh ? '局域网共享代理' : 'LAN proxy sharing'),
             subtitle: Text(desktop
                 ? (zh
@@ -780,7 +948,6 @@ class _SettingsDisclosureTile extends StatelessWidget {
     required this.summary,
     required this.paragraphs,
     this.initiallyExpanded = false,
-    this.action,
   });
 
   final IconData icon;
@@ -788,35 +955,48 @@ class _SettingsDisclosureTile extends StatelessWidget {
   final String summary;
   final List<String> paragraphs;
   final bool initiallyExpanded;
-  final Widget? action;
 
   @override
   Widget build(BuildContext context) {
     return ExpansionTile(
-      dense: true,
-      minTileHeight: 48,
       initiallyExpanded: initiallyExpanded,
-      leading: ExperienceIconTile(
-        icon,
-        tone:
-            initiallyExpanded ? ExperienceTone.action : ExperienceTone.neutral,
-        size: 32,
-      ),
+      // Measure the expanded content first. Otherwise the bottom rows can
+      // open entirely below the viewport, with only the chevron changing.
+      expansionAnimationStyle: AnimationStyle.noAnimation,
+      onExpansionChanged: (expanded) {
+        if (!expanded) return;
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!context.mounted) return;
+          final viewport = Scrollable.maybeOf(context);
+          if (viewport == null) return;
+          final taller =
+              (context.size?.height ?? 0) > viewport.position.viewportDimension;
+          Scrollable.ensureVisible(
+            context,
+            alignmentPolicy: taller
+                ? ScrollPositionAlignmentPolicy.explicit
+                : ScrollPositionAlignmentPolicy.keepVisibleAtEnd,
+            duration: ExperienceMotion.transition(context),
+            curve: ExperienceMotion.curve,
+          );
+        });
+      },
+      tilePadding: EdgeInsets.zero,
+      leading: _SettingsIcon(icon),
       title: Text(title),
       subtitle: Text(summary),
       shape: const Border(),
       collapsedShape: const Border(),
-      childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+      childrenPadding: const EdgeInsets.only(top: 4, bottom: 16),
       expandedCrossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         for (var index = 0; index < paragraphs.length; index += 1) ...[
           Text(paragraphs[index],
-              style: Theme.of(context).textTheme.bodyMedium),
+              style: Theme.of(context)
+                  .textTheme
+                  .bodyMedium
+                  ?.copyWith(height: 1.6)),
           if (index + 1 < paragraphs.length) const SizedBox(height: 8),
-        ],
-        if (action != null) ...[
-          const SizedBox(height: 12),
-          Align(alignment: AlignmentDirectional.centerEnd, child: action),
         ],
       ],
     );
@@ -840,7 +1020,7 @@ class _LanguageSettingsTile extends StatelessWidget {
     );
 
     return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+      padding: const EdgeInsets.symmetric(vertical: 8),
       child: SizedBox(
         width: double.infinity,
         child: Wrap(
@@ -852,16 +1032,15 @@ class _LanguageSettingsTile extends StatelessWidget {
             Row(
               mainAxisSize: MainAxisSize.min,
               children: [
-                const ExperienceIconTile(
-                  Icons.language_rounded,
-                  tone: ExperienceTone.action,
-                  size: 32,
-                ),
+                const _SettingsIcon(Icons.language_rounded),
                 const SizedBox(width: 12),
                 Flexible(
                   child: Text(
                     t.languageSetting,
-                    style: Theme.of(context).textTheme.titleMedium,
+                    style: Theme.of(context)
+                        .textTheme
+                        .titleMedium
+                        ?.copyWith(fontSize: 15, height: 1.36),
                   ),
                 ),
               ],

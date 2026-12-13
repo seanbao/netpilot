@@ -42,7 +42,7 @@ String _routePath(BuildContext context, Iterable<String> hops) =>
           : name;
     }).join(' → ');
 
-String? _originalRoute(BuildContext context, HomeNetworkConnection line) {
+String? homeOriginalRoute(BuildContext context, HomeNetworkConnection line) {
   final decision = line.observation.routeDecision;
   if (decision == null || decision.originalAdapter.isEmpty) return null;
   return _routePath(context, [
@@ -96,17 +96,19 @@ class HomeConnectionAppFilter {
       );
 }
 
-String? _routeReason(BuildContext context, HomeNetworkConnection line) =>
+String? homeRouteReason(BuildContext context, HomeNetworkConnection line) =>
     switch (line.observation.routeDecision?.reason) {
       RuntimeRouteChangeReason.fallback => targetText(
           context,
-          '首选线路未能连接，这次改走备用线路。',
+          '首选线路未能连通，NetPilot 已切到备用线路。',
           'The first path could not connect. This connection used a backup.'),
       RuntimeRouteChangeReason.transferComparison => targetText(
           context,
           'NetPilot 根据这个目标的传输记录选了这条线路。',
           'NetPilot chose this path after comparing transfer records for this destination.'),
-      RuntimeRouteChangeReason.trial => targetText(context, '这次连接使用了获准试用的线路。',
+      RuntimeRouteChangeReason.trial => targetText(
+          context,
+          'NetPilot 为这次连接试用了获准线路，效果待确认。',
           'This connection used an approved trial path.'),
       RuntimeRouteChangeReason.unknown
           when line.observation.routeDecision!.grantSha256.isNotEmpty =>
@@ -118,13 +120,13 @@ String? _routeReason(BuildContext context, HomeNetworkConnection line) =>
 String homeNetworkRouteReasonLabel(
     BuildContext context, RuntimeRouteChangeReason? reason) {
   final (zh, en) = switch (reason) {
-    RuntimeRouteChangeReason.fallback => ('首包回退', 'First-packet fallback'),
+    RuntimeRouteChangeReason.fallback => ('备用接管', 'Backup path'),
     RuntimeRouteChangeReason.transferComparison => (
         '根据传输记录选线',
         'Selected using transfer history'
       ),
     RuntimeRouteChangeReason.trial => ('获准试用', 'Approved trial'),
-    _ => ('已换线', 'Rerouted'),
+    _ => ('智能选线', 'Smart routes'),
   };
   return targetText(context, zh, en);
 }
@@ -165,9 +167,9 @@ AccessMapLineReadings homeInlineLineReadings(
     received: formatByteCount(traffic?.download ?? flow.downloadBytes),
     facts: [
       if (changed) ...[
-        if (_originalRoute(context, line) case final route?)
+        if (homeOriginalRoute(context, line) case final route?)
           '${targetText(context, '原配置出口', 'Original route')} · $route',
-        if (_routeReason(context, line) case final reason?) reason,
+        if (homeRouteReason(context, line) case final reason?) reason,
       ],
       if (sample != null) ..._downloadReadings(context, sample),
     ],
@@ -296,11 +298,11 @@ Future<void> showAutopilotImpactSheet(
           padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
           child: HomeNetworkInspectionHeader(
             icon: Icons.insights_rounded,
-            title: targetText(context, '本次换线记录', 'Rerouting this session'),
-            subtitle: targetText(context, '本次会话保留的换线记录',
+            title: targetText(context, 'NetPilot 选线记录', 'NetPilot routes'),
+            subtitle: targetText(context, '本次连接期间的选线原因与实际出口',
                 'Recent reroutes retained for this session'),
             closeLabel:
-                targetText(context, '关闭换线记录', 'Close rerouting records'),
+                targetText(context, '关闭选线记录', 'Close rerouting records'),
           ),
         ),
         shrinkWrap: rerouted.length <= compactSheetListLimit,
@@ -348,12 +350,8 @@ class _ImpactSummary extends StatelessWidget {
     String text(String zh, String en) => targetText(context, zh, en);
     final theme = Theme.of(context);
     final metrics = [
-      (text('已换线', 'Rerouted'), reroutedCount, ExperienceTone.action),
-      (
-        text('首包回退', 'First-packet fallbacks'),
-        fallbackCount,
-        ExperienceTone.neutral
-      ),
+      (text('智能选线', 'Smart routes'), reroutedCount, ExperienceTone.action),
+      (text('备用接管', 'Backup routes'), fallbackCount, ExperienceTone.neutral),
       (
         text('根据传输记录选线', 'Selected using transfer history'),
         comparisonCount,
@@ -434,7 +432,7 @@ class _ImpactConnectionCard extends StatelessWidget {
         color: NetPilotTheme.engineNavy);
     final reason = line.observation.routeDecision?.reason;
     final actualRoute = homeNetworkPath(context, line);
-    final original = _originalRoute(context, line);
+    final original = homeOriginalRoute(context, line);
     final missing = text('未记录', 'Unrecorded');
 
     Widget route(String label, String value) => Column(
@@ -630,6 +628,7 @@ class HomeLineDetails extends StatelessWidget {
       required this.line,
       this.inPane = false,
       this.onBack,
+      this.onLocate,
       this.appOwner,
       RuntimeNodeTrafficView? traffic,
       this.liveTelemetry,
@@ -647,6 +646,7 @@ class HomeLineDetails extends StatelessWidget {
   final HomeNetworkConnection line;
   final bool inPane;
   final VoidCallback? onBack;
+  final VoidCallback? onLocate;
   final AndroidConnectionOwnerView? appOwner;
   final RuntimeNodeTrafficView? _traffic;
   final ValueListenable<LiveConnectionTelemetrySnapshot?>? liveTelemetry;
@@ -706,8 +706,14 @@ class HomeLineDetails extends StatelessWidget {
           'deadline exceeded' =>
             text('本次尝试超时。', 'This attempt timed out.'),
           'connection refused' => text('连接被拒绝。', 'The connection was refused.'),
-          'closed without downstream traffic' => text('连接已结束，未收到下行数据。',
-              'The connection closed without receiving data.'),
+          'tcp_response_timeout' => text('等待 TLS 首次响应超时。',
+              'Timed out waiting for the first TLS response.'),
+          _
+              when (traffic?.upload ?? flow.uploadBytes) > 0 &&
+                  (traffic?.download ?? flow.downloadBytes) == 0 &&
+                  !flow.actionableFailure =>
+            text('仅记录到发送。单向上报或主动取消也会出现这种情况，暂时无法判断访问结果。',
+                'Only sent data was observed. One-way reports and cancellations can look the same. The outcome is unknown.'),
           'pre-connect candidate failed before winner' => text(
               '这条候选线路未能建立连接，其他线路可能已连通。',
               'This candidate failed to connect. Another path may have connected.'),
@@ -771,13 +777,25 @@ class HomeLineDetails extends StatelessWidget {
                         ),
                       ),
                     const SizedBox(height: 8),
-                    if (comparison != null)
-                      Align(
-                        alignment: AlignmentDirectional.centerStart,
-                        child: ExperienceStatusPill(
-                            label: comparison,
-                            tone: ExperienceTone.action,
-                            maxLines: 3),
+                    if (comparison != null || onLocate != null)
+                      Wrap(
+                        spacing: 8,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        children: [
+                          if (comparison != null)
+                            ExperienceStatusPill(
+                                label: comparison,
+                                tone: ExperienceTone.action,
+                                maxLines: 3),
+                          if (onLocate != null)
+                            TextButton.icon(
+                              key: const Key('network-line-locate'),
+                              onPressed: onLocate,
+                              icon: const Icon(Icons.my_location_rounded,
+                                  size: 18),
+                              label: Text(text('在线路图中定位', 'Show on map')),
+                            ),
+                        ],
                       ),
                     TargetDiagnosisCard(
                       outcome:
@@ -1204,7 +1222,8 @@ class _LineRouteCard extends StatelessWidget {
     final detail = theme.bodySmall?.copyWith(color: NetPilotTheme.graphMuted);
     const telemetry = TextStyle(fontFamily: 'monospace');
     final source = switch (line.observation.routeSource) {
-      RuntimeRouteSource.netpilot => text('NetPilot 换线', 'NetPilot rerouted'),
+      RuntimeRouteSource.netpilot =>
+        text('NetPilot 选线', 'Selected by NetPilot'),
       RuntimeRouteSource.yaml => text('原配置', 'Original configuration'),
       RuntimeRouteSource.unknown =>
         text('选路来源待确认', 'Routing source unconfirmed'),
@@ -1257,12 +1276,12 @@ class _LineRouteCard extends StatelessWidget {
             ),
             const SizedBox(height: 8),
             Text(homeNetworkConnectionState(context, line), style: detail),
-            if (_originalRoute(context, line) case final route?)
+            if (homeOriginalRoute(context, line) case final route?)
               Text('${text('原配置出口', 'Original route')} · $route',
                   style: detail),
             if (rerouted) ...[
               Text(
-                  _routeReason(context, line) ??
+                  homeRouteReason(context, line) ??
                       text('这次换线的原因未记录。',
                           'The reason for this route change was not recorded.'),
                   style: detail),
@@ -1394,8 +1413,18 @@ class _NodeReadings extends StatelessWidget {
                   ],
                   const SizedBox(height: 12),
                   if (flows.isEmpty)
-                    Text(targetText(context, '本次会话暂无经过此节点的近期记录',
-                        'No recent connections through this node in this session'))
+                    Row(children: [
+                      const ExperienceIconTile(Icons.history_rounded),
+                      const SizedBox(width: 10),
+                      Expanded(
+                          child: Text(
+                              targetText(context, '本次会话暂无经过此节点的近期记录',
+                                  'No recent connections through this node in this session'),
+                              style: Theme.of(context)
+                                  .textTheme
+                                  .bodyMedium
+                                  ?.copyWith(color: NetPilotTheme.graphMuted)))
+                    ])
                   else
                     Text(targetText(context, '经过此点的近期记录 · ${flows.length}',
                         'Recent connections through this point · ${flows.length}')),
@@ -1493,8 +1522,13 @@ class _DirectionReadings extends StatelessWidget {
               width: width,
               child: DecoratedBox(
                 decoration: BoxDecoration(
-                  color: NetPilotTheme.fieldSurface,
-                  borderRadius: BorderRadius.circular(10),
+                  gradient: LinearGradient(colors: [
+                    icon == Icons.north_rounded
+                        ? NetPilotTheme.graphBlue
+                        : const Color(0xffe9faf7),
+                    NetPilotTheme.graphDeep
+                  ], begin: Alignment.topLeft, end: Alignment.bottomRight),
+                  borderRadius: BorderRadius.circular(16),
                   border: Border.all(color: NetPilotTheme.hairline),
                 ),
                 child: Padding(
@@ -1503,14 +1537,22 @@ class _DirectionReadings extends StatelessWidget {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Row(children: [
-                        Icon(icon, size: 14, color: NetPilotTheme.brand),
+                        Icon(icon,
+                            size: 17,
+                            color: icon == Icons.north_rounded
+                                ? NetPilotTheme.navigation
+                                : NetPilotTheme.healthy),
                         const SizedBox(width: 4),
                         Expanded(child: Text(label, style: type.labelMedium)),
                       ]),
                       const SizedBox(height: 4),
                       Text(formatByteCount(bytes),
                           style: type.titleMedium?.copyWith(
-                              fontFamily: 'monospace',
+                              fontFeatures: const [
+                                FontFeature.tabularFigures()
+                              ],
+                              fontSize: 20,
+                              fontWeight: FontWeight.w700,
                               color: NetPilotTheme.engineNavy)),
                       if (average != null && peak != null) ...[
                         const SizedBox(height: 6),
@@ -1546,7 +1588,7 @@ String homeNetworkConnectionState(
   final (zh, en) =
       switch ((observation.uploadBytes > 0, observation.downloadBytes > 0)) {
     (true, true) => ('已记录发送和接收', 'Data sent and received'),
-    (true, false) => ('只记录到发送，未见回传', 'Sent data. No reply recorded.'),
+    (true, false) => ('仅见发送，结果待确认', 'Sent data. No reply recorded.'),
     (false, true) => ('只记录到接收', 'Only incoming data was recorded'),
     (false, false) => ('暂无收发数据记录', 'No data transfers recorded'),
   };

@@ -87,6 +87,7 @@ void main() {
     await tester.pumpWidget(
         _app(TargetEvidenceFixtureClient(), inlineDetails: true, scale: 1.3));
     await tester.pumpAndSettle();
+    await _tap(tester, targetAddressFinder('example.test:443'));
     expect(
         tester
             .widget<TargetDetailsPage>(find.byType(TargetDetailsPage))
@@ -245,10 +246,8 @@ void main() {
       await tester.pump();
       expect(focus.hasFocus, isTrue);
       final toggle = find.byKey(const Key('target-toggle-spatial'));
-      final toolbar = find
-          .ancestor(of: toggle, matching: find.byType(ExperienceSection))
-          .first;
-      final height = tester.getSize(toolbar).height;
+      final height = tester.getSize(search).height;
+      expect(tester.getSize(toggle).height, greaterThanOrEqualTo(48));
       await tester
           .tap(find.descendant(of: toggle, matching: find.text('Path map')));
       await tester.pump();
@@ -262,12 +261,12 @@ void main() {
       await tester.pumpAndSettle();
       expect(records.offset, 0);
       expect(find.byKey(const Key('target-access-path-map')), findsOneWidget);
-      expect(tester.getSize(toolbar).height, height);
+      expect(tester.getSize(search).height, height);
       await tester
           .tap(find.descendant(of: toggle, matching: find.text('List')));
       await tester.pumpAndSettle();
       expect(find.byKey(const Key('target-access-path-map')), findsNothing);
-      expect(tester.getSize(toolbar).height, height);
+      expect(tester.getSize(search).height, height);
       expect(client.listReads, 1);
       await tester.pumpWidget(const SizedBox.shrink());
     });
@@ -487,6 +486,9 @@ void main() {
       await tester.pumpWidget(
           _app(client, details: mode == 'standalone', inlineDetails: true));
       await tester.pumpAndSettle();
+      if (mode != 'standalone') {
+        await _tap(tester, targetAddressFinder('example.test:443'));
+      }
       final details = find.byType(TargetDetailsPage);
       await tester.scrollUntilVisible(
           find.byKey(const Key('target-observations')), 180,
@@ -508,10 +510,7 @@ void main() {
               ? findsOneWidget
               : findsNothing);
       if (mode == 'snapshot') {
-        expect(
-            find.text(
-                'This record hasn’t been matched to the current network.'),
-            findsOneWidget);
+        expect(find.text('Network unverified'), findsOneWidget);
         expect(find.byTooltip('snapshot-detail'), findsOneWidget);
       }
       if (mode == 'truncated') {
@@ -565,23 +564,48 @@ void main() {
       for (final target in [targetFixtureIdentity, second])
         TargetEvidenceItemView(target: targetFixtureSummary(target)),
     ]);
+    final navigation = AccessNavigation();
+    final dnsHosts = <String>[];
     const preview = Key('aerogrid-access-preview');
     await tester.pumpWidget(RepaintBoundary(
       key: preview,
       child: _app(client,
           inlineDetails: true,
           verificationClient: VerificationClient(),
-          onOpenDnsDiagnostics: () {},
+          navigation: navigation,
+          onOpenDnsDiagnostics: dnsHosts.add,
           language: AppLanguage.zh),
     ));
     await tester.pumpAndSettle();
     final list = find.byKey(const Key('target-list-scroll'));
     final detail = find.byType(TargetDetailsPage);
+    expect(detail, findsNothing);
+    expect(client.detailReads, 0);
+    final search = find.byKey(ValueKey('target-search-${client.profile.id}'));
+    final first = targetAddressFinder('example.test:443');
+    expect(tester.getRect(search).right, lessThan(tester.getRect(first).left));
+    expect(find.widgetWithText(TextButton, 'DNS 解析').hitTestable(),
+        findsOneWidget);
+    await _tap(tester, find.byKey(const Key('target-open-dns-diagnostics')));
+    expect(dnsHosts, ['']);
+    await _tap(tester, first);
     expect(detail, findsOneWidget);
+    expect(find.byKey(const Key('target-open-verification')), findsNothing);
+    expect(
+        find.descendant(
+            of: detail, matching: find.byKey(const Key('target-close-detail'))),
+        findsOneWidget);
+    await _tap(tester, find.byKey(const Key('target-open-dns-diagnostics')));
+    expect(dnsHosts.last, 'example.test');
+    await _tap(tester, find.byKey(const Key('target-close-detail')));
+    expect(detail, findsNothing);
+    expect(client.listReads, 1);
+    expect(tester.getRect(search).right, lessThan(tester.getRect(first).left));
+    await _tap(tester, first);
     expect(tester.widget<TargetDetailsPage>(detail).embedded, isTrue);
     expect(tester.getRect(list).right, lessThan(tester.getRect(detail).left));
-    expect(
-        find.widgetWithText(TextButton, 'DNS').hitTestable(), findsOneWidget);
+    expect(find.byKey(const Key('target-open-dns-diagnostics')).hitTestable(),
+        findsOneWidget);
     await _tap(
         tester,
         find.descendant(
@@ -589,11 +613,14 @@ void main() {
     expect(tester.widget<TargetDetailsPage>(detail).target, second);
     expect(client.listReads, 1);
     expect(client.clearCalls, isEmpty);
-    Finder cell(int index) =>
-        find.byKey(ValueKey('target-evidence-hop-$index'));
-    for (final index in [2, 3, 4]) {
-      expect(tester.getTopLeft(cell(index)).dy, tester.getTopLeft(cell(1)).dy);
-    }
+    await _tap(tester, find.byKey(const Key('target-open-dns-diagnostics')));
+    expect(dnsHosts, ['', 'example.test', 'www.baidu.com']);
+    final header = find.byKey(const ValueKey('target-evidence-hop-1'));
+    expect(header, findsOneWidget);
+    expect(
+        find.descendant(
+            of: detail, matching: targetAddressFinder('www.baidu.com:443')),
+        findsOneWidget);
     expect(find.byKey(const Key('target-details-verify')).hitTestable(),
         findsOneWidget);
     expect(tester.takeException(), isNull);
@@ -602,25 +629,24 @@ void main() {
 
     tester.view.physicalSize = const Size(900, 760);
     await tester.pumpAndSettle();
-    expect(tester.getTopLeft(cell(1)).dy, tester.getTopLeft(cell(2)).dy);
-    expect(tester.getTopLeft(cell(3)).dy, tester.getTopLeft(cell(4)).dy);
-    expect(tester.getTopLeft(cell(3)).dy,
-        greaterThan(tester.getBottomLeft(cell(1)).dy));
-    final hostname =
-        find.descendant(of: cell(1), matching: find.text('www.baidu.com'));
-    final label = tester.widget<Text>(hostname);
-    expect(label.maxLines, 1);
-    expect(label.softWrap, isFalse);
-    expect(label.overflow, TextOverflow.ellipsis);
-    expect(
-        find.ancestor(
-            of: hostname, matching: find.byTooltip('www.baidu.com:443')),
+    expect(header, findsOneWidget);
+    expect(tester.getRect(list).right, lessThan(tester.getRect(header).left));
+    expect(find.byKey(const Key('target-close-detail')).hitTestable(),
         findsOneWidget);
+    expect(find.text('系统诊断').hitTestable(), findsOneWidget);
+    expect(find.text('DNS 解析').hitTestable(), findsOneWidget);
     expect(find.byKey(const Key('target-details-verify')).hitTestable(),
         findsOneWidget);
+    expect(navigation.closeCurrentView(), isTrue);
+    await tester.pumpAndSettle();
+    expect(detail, findsNothing);
+    expect(navigation.closeCurrentView(), isFalse);
+    expect(client.listReads, 1);
+    await tester.pumpWidget(const SizedBox.shrink());
+    expect(navigation.closeCurrentView(), isFalse);
     expect(tester.takeException(), isNull);
   });
-  for (final width in [800.0, 1070.0]) {
+  for (final width in [720.0, 800.0, 1070.0]) {
     testWidgets(
         'Home opens the affected target before Access replies with a saved filter at ${width}dp',
         (tester) async {
@@ -670,12 +696,15 @@ void main() {
                   matching: find.byType(Scrollable))
               .first);
       await tester.ensureVisible(problem);
+      await tester.pumpAndSettle();
+      expect(problem.hitTestable(), findsOneWidget);
       await tester.tap(problem);
       await tester.pumpAndSettle();
       final detail = find.byType(TargetDetailsPage);
       expect(detail.hitTestable(), findsOneWidget);
       expect(tester.widget<TargetDetailsPage>(detail).target, a);
-      if (width == 800) {
+      // Toolbar navigation leaves the full application width for the panes.
+      if (width == 720) {
         expect(tester.widget<TargetDetailsPage>(detail).embedded, isFalse);
         expect(controller.state.route, HomeRoute.home);
       } else {
@@ -761,6 +790,56 @@ void main() {
     });
   }
 
+  for (final closeFromHeader in [true, false]) {
+    testWidgets(
+        'inline Access keeps the inspected target across folds and returns to the same list (header $closeFromHeader)',
+        (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(860, 740);
+      addTearDown(tester.view.reset);
+      final client = TargetEvidenceFixtureClient();
+      final navigation = AccessNavigation();
+      await tester.pumpWidget(
+          _app(client, inlineDetails: true, navigation: navigation));
+      await tester.pumpAndSettle();
+      final row =
+          find.byKey(const ValueKey('target-domain-example.test:443-tcp-any'));
+      final list = find.byKey(const Key('target-list-scroll'));
+      final detail = find.byType(TargetDetailsPage);
+      final search = find.byKey(const Key('target-search-profile-a'));
+      await tester.enterText(search, 'example');
+      await tester.pumpAndSettle();
+      await _tap(tester, row);
+      final listState = tester.element(list);
+      final detailState = tester.state(detail);
+      final reads = client.detailReads;
+      for (final width in [380.0, 860.0, 360.0]) {
+        tester.view.physicalSize = Size(width, 740);
+        await tester.pumpAndSettle();
+        expect(detail.hitTestable(), findsOneWidget);
+        expect(tester.state(detail), same(detailState));
+        expect(tester.widget<TargetDetailsPage>(detail).target,
+            targetFixtureIdentity);
+        expect(list, width >= 760 ? findsOneWidget : findsNothing);
+        expect(find.byKey(const Key('target-close-detail')).hitTestable(),
+            findsOneWidget);
+        expect(tester.takeException(), isNull);
+      }
+      if (closeFromHeader) {
+        await _tap(tester, find.byKey(const Key('target-close-detail')));
+      } else {
+        expect(navigation.closeCurrentView(), isTrue);
+        await tester.pumpAndSettle();
+      }
+      expect(detail, findsNothing);
+      expect(tester.element(list), same(listState));
+      expect(tester.widget<TextField>(search).controller!.text, 'example');
+      expect(navigation.closeCurrentView(), isFalse);
+      expect(client.detailReads, reads);
+      expect(client.listReads, 1);
+    });
+  }
+
   testWidgets('folded visit keeps the same open details and selection',
       (t) async {
     t.view.devicePixelRatio = 1;
@@ -826,7 +905,11 @@ void main() {
         final saved =
             await bridge.saveProfile(sampleConfig, sourceName: 'Daily.yaml');
         MockBridge.startTunnelSnapshot(saved.profileId);
-        final controller = HomeController(bridge: bridge);
+        // The shell shows VPN uptime. Advance it only on tester pumps, so a
+        // slow golden comparison cannot change the seconds on the next frame.
+        final controller = HomeController(
+            bridge: bridge,
+            tunnelSampleClock: tester.binding.clock.stopwatch());
         await tester.pumpWidget(AppStringsScope(
             language: language,
             onLanguageChanged: (_) {},
@@ -1344,6 +1427,8 @@ void main() {
     await tester.tap(diagnostics);
     await tester.pumpAndSettle();
     expect(controller.state.route, HomeRoute.advancedDiagnostics);
+    expect(find.bySemanticsIdentifier('netpilot.diagnostics.scroll'),
+        findsOneWidget);
     expect(find.byType(TargetEvidencePage), findsNothing);
     expect(
         find.semantics.byPredicate(
@@ -1678,13 +1763,9 @@ void main() {
     await _tap(tester, find.byKey(const Key('target-list-refresh')));
     expect(find.byKey(const Key('target-list-error')), findsOneWidget);
     expect(client.listReads, 2);
-    await _reveal(
-        tester,
-        find.textContaining(
-            'This read failed; any displayed records were not refreshed'));
-    expect(
-        find.textContaining(
-            'This read failed; any displayed records were not refreshed'),
+    await _reveal(tester,
+        find.textContaining('Couldn’t update records. Try refreshing.'));
+    expect(find.textContaining('Couldn’t update records. Try refreshing.'),
         findsOneWidget);
   });
 
@@ -1892,6 +1973,71 @@ void main() {
     expect(client.listReads, 1);
     expect(client.clearCalls, isEmpty);
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+      'submitting a search keeps keyword matches and applies explicit endpoints immediately',
+      (tester) async {
+    final now = DateTime.now().millisecondsSinceEpoch;
+    final client = _AddressFixtureClient()
+      ..firstList = targetFixturePage(
+          snapshotUnixMs: now,
+          scopeStatus: 'current',
+          items: [
+            TargetEvidenceItemView(
+                target: TargetSummaryView(
+              target: targetFixtureIdentity,
+              epoch: 1,
+              issuedAtUnixMs: now - 100,
+              lastUsedUnixMs: now - 1,
+              retainedRecordCount: 1,
+              retainedEventCount: 1,
+              recentResult: TargetRecentResultView(
+                pathType: 'direct',
+                pathName: '',
+                pathGraphGeneration: '1',
+                level: 'dial',
+                verificationId: '',
+                source: 'passive',
+                outcome: 'success',
+                failureCode: '',
+                observedAtUnixMs: now - 1,
+                validUntilUnixMs: now + 60000,
+                sameTimeCount: 1,
+              ),
+            ))
+          ]);
+    addTearDown(client.targetOperations.dispose);
+    await tester.pumpWidget(_app(client));
+    await tester.pumpAndSettle();
+    final search = find.byKey(const ValueKey('target-search-profile-a'));
+    await _reveal(tester, search);
+    for (final word in ['example', 'TCP', 'direct']) {
+      await tester.enterText(search, word);
+      await tester.pumpAndSettle();
+      await tester.testTextInput.receiveAction(TextInputAction.search);
+      await tester.pumpAndSettle();
+      expect(client.addressReads, isEmpty, reason: word);
+      expect(tester.widget<TextField>(search).controller!.text, word);
+      expect(targetAddressFinder('example.test:443'), findsOneWidget);
+    }
+    expect(client.listReads, 1);
+    for (final (query, expected) in const [
+      ('router:8080', (kind: 'domain', value: 'router', port: 8080)),
+      ('http://router/admin', (kind: 'domain', value: 'router', port: 80)),
+      ('[2001:db8::1]:9443', (kind: 'ipv6', value: '2001:db8::1', port: 9443)),
+    ]) {
+      await tester.enterText(search, query);
+      final count = client.addressReads.length;
+      await tester.testTextInput.receiveAction(TextInputAction.search);
+      await tester.pump();
+      expect(client.addressReads.last, expected);
+      client.addressWaits.last
+          .complete(targetFixturePage(address: expected, items: []));
+      await tester.pump(const Duration(milliseconds: 350));
+      await tester.pumpAndSettle();
+      expect(client.addressReads, hasLength(count + 1));
+    }
   });
 
   testWidgets(
@@ -2220,7 +2366,7 @@ void main() {
             (widget.data?.contains('certificate_error') ?? false)),
         findsOneWidget);
     await _reveal(tester, find.byKey(const Key('target-detail-count')));
-    expect(find.text('3 of 3 retained evidence rows loaded'), findsOneWidget);
+    expect(find.text('3 of 3 records loaded'), findsOneWidget);
   });
 
   testWidgets('owner change during clear review cannot submit to old profile',
@@ -2418,7 +2564,8 @@ Widget _app(TargetEvidenceFixtureClient client,
     HomeController? controller,
     TargetOperationCoordinator? operations,
     ValueChanged<CoreStateVersionView>? onChanged,
-    VoidCallback? onOpenDnsDiagnostics,
+    AccessNavigation? navigation,
+    ValueChanged<String>? onOpenDnsDiagnostics,
     VoidCallback? onStop}) {
   Widget controls(BuildContext context,
           {required bool localOperationInProgress, required bool compact}) =>
@@ -2452,6 +2599,7 @@ Widget _app(TargetEvidenceFixtureClient client,
       configurationRevision: revision,
       connectionControlsBuilder: controls,
       onOpenDiagnostics: () {},
+      navigation: navigation,
       onOpenDnsDiagnostics: onOpenDnsDiagnostics,
       onOpenConfiguration: () {});
   return TestControllerOwner(

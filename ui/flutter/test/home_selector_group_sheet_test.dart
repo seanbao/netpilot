@@ -60,6 +60,7 @@ Future<void> _show(
   SelectorProbeBatches? Function()? recentProbes,
   DateTime Function()? now,
   HomeSelectorSelectionAction? onSelectGroupMember,
+  SelectorGroupOverridesView? overrides,
   Listenable? selectionChanges,
   HomeSelectorSnapshot Function()? currentSelection,
   Future<LiveSelectorGroupsView?> Function({required bool force})?
@@ -91,7 +92,7 @@ Future<void> _show(
               context,
               group: ProxyGroupView(
                   name: 'Gateway', type: 'select', proxies: members),
-              overrides: SelectorGroupOverridesView.empty,
+              overrides: overrides ?? SelectorGroupOverridesView.empty,
               liveGroup: LiveSelectorGroupView(
                 name: 'Gateway',
                 now: members.first,
@@ -121,6 +122,144 @@ Future<void> _show(
 }
 
 void main() {
+  testWidgets(
+      'selector keeps the default, smart routing scope and reset action '
+      'visible at the end of the list', (tester) async {
+    final members = List.generate(75, (i) => 'Member $i');
+    final saved = SelectorGroupOverridesView(
+        controlRevision: BigInt.one, selections: {'Gateway': members.first});
+    var writes = 0;
+    await _show(tester,
+        members: members,
+        size: const Size(860, 608),
+        language: AppLanguage.zh,
+        overrides: saved, onSelectGroupMember: (action,
+            {required closeExistingConnections}) async {
+      writes++;
+      expect(action, isA<ResetGroupSelectionAction>());
+      expect(closeExistingConnections, isFalse);
+      return HomeSelectorSelectionResult.committedWithoutReadback(
+          saved, BigInt.two, action);
+    });
+    final scroll = find
+        .descendant(
+            of: find.byType(CustomScrollView),
+            matching: find.byType(Scrollable))
+        .first;
+    await tester.scrollUntilVisible(_member(members.last), 500,
+        scrollable: scroll);
+    expect(_member(members.last).hitTestable(), findsOneWidget);
+    expect(find.text('本组默认 · Member 0').hitTestable(), findsOneWidget);
+    expect(find.byIcon(Icons.push_pin_rounded), findsNothing);
+    expect(find.textContaining('重连保留').hitTestable(), findsOneWidget);
+    final permission = find.text('智能选路仍可在原授权范围内改选。');
+    expect(permission.hitTestable(), findsOneWidget);
+    expect(find.byTooltip('关闭策略组切换').hitTestable(), findsOneWidget);
+    final reset = find.byKey(const Key('home-selector-reset'));
+    expect(reset.hitTestable(), findsOneWidget);
+    await tester.tap(reset);
+    await tester.pumpAndSettle();
+    expect(writes, 1);
+    expect(reset, findsNothing);
+    expect(find.text('跟随配置'), findsOneWidget);
+    expect(permission.hitTestable(), findsOneWidget);
+    expect(find.textContaining('暂停'), findsNothing);
+    expect(find.text('选择已保存，实时切换待确认'), findsOneWidget);
+  });
+
+  testWidgets(
+      'repeated taps cannot resubmit a confirmed manual member unless closing '
+      'old connections was explicitly requested', (tester) async {
+    final writes = <bool>[];
+    await _show(tester,
+        members: const ['A', 'B'],
+        overrides: SelectorGroupOverridesView(
+            controlRevision: BigInt.one, selections: const {'Gateway': 'A'}),
+        onSelectGroupMember: (action,
+            {required closeExistingConnections}) async {
+      writes.add(closeExistingConnections);
+      return const HomeSelectorSelectionResult(
+          HomeSelectorSelectionStatus.failed);
+    });
+    expect(tester.widget<InkWell>(_member('A')).onTap, isNull);
+    expect(tester.widget<InkWell>(_member('B')).onTap, isNotNull);
+    await tester.tap(_member('A'));
+    expect(writes, isEmpty);
+    await tester.tap(find.byKey(const Key('home-selector-close-existing')));
+    await tester.pumpAndSettle();
+    await tester.tap(_member('A'));
+    await tester.pumpAndSettle();
+    expect(writes, [true]);
+  });
+
+  testWidgets(
+      'the configured default can be saved and retried without readback',
+      (tester) async {
+    var writes = 0;
+    await _show(tester, members: const ['A', 'B'], onSelectGroupMember: (action,
+        {required closeExistingConnections}) async {
+      writes++;
+      return HomeSelectorSelectionResult.committedWithoutReadback(
+          SelectorGroupOverridesView.empty, BigInt.from(writes), action);
+    });
+    for (final count in [1, 2]) {
+      await tester.tap(_member('A'));
+      await tester.pumpAndSettle();
+      expect(writes, count);
+      expect(find.text('Group default · A'), findsOneWidget);
+      expect(find.text('Selection saved. Live switch unconfirmed.'),
+          findsOneWidget);
+    }
+  });
+
+  testWidgets(
+      'later selector readback supersedes a success notice without changing smart routing',
+      (tester) async {
+    final current = ValueNotifier('A');
+    addTearDown(current.dispose);
+    const members = ['A', 'B', 'C'];
+    LiveSelectorGroupView live() => LiveSelectorGroupView(
+        name: 'Gateway',
+        now: current.value,
+        defaultSelected: 'A',
+        effectiveMembers: members,
+        usesProvider: false);
+    await _show(tester,
+        members: members,
+        selectionChanges: current,
+        currentSelection: () => (
+              canSwitch: true,
+              liveSelectionCurrent: true,
+              groupProbeCurrent: true,
+              liveRevision: ('owner', BigInt.one),
+              liveGroup: live(),
+              overrides: SelectorGroupOverridesView(
+                  controlRevision: BigInt.one,
+                  selections: {'Gateway': current.value}),
+            ),
+        onSelectGroupMember: (action,
+            {required closeExistingConnections}) async {
+          current.value = (action as SelectGroupMemberAction).memberName;
+          return HomeSelectorSelectionResult(
+              HomeSelectorSelectionStatus.confirmed,
+              committed: true,
+              liveReadback: LiveSelectorGroupsView(
+                  tunnelRunning: true,
+                  ownerEpoch: 'owner',
+                  proxyRevision: BigInt.one,
+                  groups: {'Gateway': live()}));
+        });
+    await tester.tap(_member('B'));
+    await tester.pumpAndSettle();
+    expect(find.text('New connections default to B'), findsOneWidget);
+    current.value = 'C';
+    await tester.pumpAndSettle();
+    expect(find.text('New connections default to B'), findsNothing);
+    expect(find.text('Group default · C'), findsOneWidget);
+    expect(find.textContaining('where authorized'), findsOneWidget);
+    expect(tester.widget<InkWell>(_member('C')).onTap, isNull);
+  });
+
   testWidgets(
       'the 513th member cannot be ruled out by a search of the bounded live roster',
       (tester) async {
@@ -174,6 +313,29 @@ void main() {
     tester.view.viewInsets = const FakeViewPadding(bottom: 300);
     await tester.pumpAndSettle();
     expect(tester.getSize(list).height, inExclusiveRange(0, 60));
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('reset stays accessible on a narrow screen with large text',
+      (tester) async {
+    final saved = SelectorGroupOverridesView(
+        controlRevision: BigInt.one, selections: const {'Gateway': 'A'});
+    await _show(tester,
+        members: const ['A', 'B'],
+        size: const Size(320, 640),
+        scale: 2,
+        overrides: saved, onSelectGroupMember: (action,
+            {required closeExistingConnections}) async {
+      expect(action, isA<ResetGroupSelectionAction>());
+      return HomeSelectorSelectionResult.committedWithoutReadback(
+          saved, BigInt.two, action);
+    });
+    final reset = find.byKey(const Key('home-selector-reset'));
+    expect(find.byTooltip('Reset default').hitTestable(), findsOneWidget);
+    expect(tester.getSize(reset).width, greaterThanOrEqualTo(48));
+    await tester.tap(reset);
+    await tester.pumpAndSettle();
+    expect(reset, findsNothing);
     expect(tester.takeException(), isNull);
   });
 
@@ -664,6 +826,8 @@ void main() {
     await tester.tap(find.byKey(_fastestKey));
     await tester.pumpAndSettle();
     expect(selections, [('Gateway', 'Warm', false)]);
+    expect(find.text('New connections default to Warm'), findsOneWidget);
+    expect(find.textContaining('where authorized'), findsOneWidget);
     expect(
         find.descendant(
             of: _member('Warm'), matching: find.text('Current member')),

@@ -17,15 +17,19 @@ import (
 func TestScopedControlBusyClassificationRequiresTypedIdentity(t *testing.T) {
 	for _, err := range []error{appservice.ErrRuntimeEnhancementControlBusy, fmt.Errorf("trusted composition: %w", appservice.ErrRuntimeEnhancementControlBusy)} {
 		failure := classifyExecutionError(err)
-		if failure.code != contractv1.ErrorCode_ERROR_CODE_UNAVAILABLE || !failure.retryable {
-			t.Fatal("typed contention was not retryable unavailable", failure)
+		if failure.code != contractv1.ErrorCode_ERROR_CODE_UNAVAILABLE || !failure.retryable || failure.field != "" {
+			t.Fatal("generic contention must remain retryable without an OP133 field", failure)
 		}
 	}
 	for _, err := range []error{errors.New(appservice.ErrRuntimeEnhancementControlBusy.Error()), errors.New("scoped enhancement: current committed native execution is unavailable"), appservice.ErrRuntimeCatalogSource} {
-		failure := classifyExecutionError(err)
-		if failure.code == contractv1.ErrorCode_ERROR_CODE_UNAVAILABLE || failure.retryable {
+		failure := classifyExecutionError(routePlanSnapshotHookError(err))
+		if failure.code == contractv1.ErrorCode_ERROR_CODE_UNAVAILABLE || failure.retryable || failure.field != "" {
 			t.Fatal("untyped/source failure was guessed to be transient contention", failure)
 		}
+	}
+	unavailable := executionError{code: contractv1.ErrorCode_ERROR_CODE_UNAVAILABLE, retryable: true}
+	if routePlanSnapshotHookError(unavailable) != unavailable {
+		t.Fatal("unrelated unavailable error was relabeled as OP133 contention")
 	}
 }
 
@@ -75,7 +79,7 @@ func TestScopedCompositionBusyHooksRejectPayloadAndFreshCallerRecovers(t *testin
 			f.e.RefreshScopedEnhancements = func(context.Context, *appservice.Service, appservice.RuntimeEnhancementExecutionCollectionRequest, appservice.RuntimeRoutePlanSnapshotResult) error {
 				refreshes++
 				if busy {
-					return appservice.ErrRuntimeEnhancementControlBusy
+					return fmt.Errorf("trusted refresh: %w", appservice.ErrRuntimeEnhancementControlBusy)
 				}
 				return nil
 			}
@@ -87,11 +91,14 @@ func TestScopedCompositionBusyHooksRejectPayloadAndFreshCallerRecovers(t *testin
 				response.GetExecute() != nil || preflushes != 1 || !proto.Equal(request, originalRequest) {
 				t.Fatal("busy hook published a payload, lost retryability or rewrote caller fences", response)
 			}
+			wantField := "build_route_plan_snapshot.scoped_control_busy"
 			if stage == "pending_observation" {
-				violations := response.GetError().GetFieldViolations()
-				if len(violations) != 1 || violations[0].GetField() != "build_route_plan_snapshot.scoped_observations" {
-					t.Fatal("missing OP133 observation retry reason", response.GetError())
-				}
+				wantField = "build_route_plan_snapshot.scoped_observations"
+			}
+			violations := response.GetError().GetFieldViolations()
+			if response.GetError().GetOrigin() != contractv1.ErrorOrigin_ERROR_ORIGIN_CORE ||
+				len(violations) != 1 || violations[0].GetField() != wantField {
+				t.Fatal("missing or ambiguous OP133 retry reason", response.GetError())
 			}
 			if stage != "refresh" && (f.reader.catalogReads != beforeReads || refreshes != 0) {
 				t.Fatal("busy preflush replaced catalog source or reached publication")

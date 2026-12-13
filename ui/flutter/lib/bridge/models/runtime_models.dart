@@ -1630,6 +1630,30 @@ final class RuntimeRouteDecisionView {
   final String grantSha256;
 }
 
+// The raw flags and reasons remain available for export. A cancelled check,
+// unavailable observer or upload-only sample is not a remote failure.
+bool _noReplyReason(String value) => const {
+      'active_without_downstream_traffic',
+      'closed_without_downstream_traffic',
+      'closed without downstream traffic',
+      'sustained_without_downstream_traffic',
+      'zero_download_stall',
+      'zero_download_stall_fallback_recorded',
+    }.contains(value.trim().toLowerCase());
+
+bool _inconclusiveRuntimeReason(String value) => const {
+      'canceled',
+      'cancelled',
+      'cancelled_before_admission',
+      'context canceled',
+      'context cancelled',
+      'inactive',
+      'vpn_inactive',
+      'capacity_unavailable',
+      'native_unavailable',
+      'invalid_native_result',
+    }.contains(value.trim().toLowerCase());
+
 class RuntimeObservationView {
   RuntimeObservationView({
     this.id = '',
@@ -1684,6 +1708,22 @@ class RuntimeObservationView {
           : createdAt;
 
   bool get active => state != 'closed';
+
+  // A byte counter alone cannot say whether the application expected a reply.
+  // Older Android, desktop and restored records use different reason strings.
+  bool get noReplySignal =>
+      _noReplyReason(reason) ||
+      reason.trim().isEmpty &&
+          suspect &&
+          (uploadBytes > 0 || downloadBytes > 0);
+
+  bool get recoveredReply => noReplySignal && downloadBytes > 0;
+
+  bool get actionableFailure =>
+      suspect &&
+      reason.trim().isNotEmpty &&
+      !noReplySignal &&
+      !_inconclusiveRuntimeReason(reason);
 
   factory RuntimeObservationView.fromJson(Map<String, dynamic> json) {
     final original = json['route_original_adapter'] as String? ?? '';
@@ -1791,6 +1831,17 @@ class MetricSampleView {
   final String failureReason;
   final int recordedAt;
   final RuntimeEvidenceProvenanceView? provenance;
+
+  bool get noReplySignal => _noReplyReason(failureReason);
+  bool get confirmedSuccess => success && failureReason.trim().isEmpty;
+  // The bridge also decodes a missing success field as false. Require an
+  // independent reason before classifying an old sample as a failure.
+  bool get actionableFailure =>
+      !success &&
+      failureReason.trim().isNotEmpty &&
+      !noReplySignal &&
+      !_inconclusiveRuntimeReason(failureReason);
+  bool get inconclusive => !confirmedSuccess && !actionableFailure;
 
   factory MetricSampleView.fromJson(Map<String, dynamic> json) {
     return MetricSampleView(

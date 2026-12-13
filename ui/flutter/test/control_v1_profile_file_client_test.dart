@@ -108,6 +108,25 @@ void main() {
     });
   }
 
+  test('a terminal OP211 expiry takes precedence on the last allowed query',
+      () async {
+    final host = _ProfileFileHost(expireOnFirstQuery: true);
+    final client = testControlV1Client(
+      exchange: host.exchange,
+      nowMs: () => _now,
+      activityRequestNonce: () => _nonce,
+      profileFileMaxQueries: 1,
+      activityRequestDelay: (_) async {},
+    );
+    await expectLater(
+        client.pickProfileFile(), throwsA(isA<ProfileFilePickerExpired>()));
+    expect(host.actions, [
+      pb.PickProfileFileRequest_Action.begin,
+      pb.PickProfileFileRequest_Action.query,
+    ]);
+    expect(host.logicalIds.toSet(), hasLength(1));
+  });
+
   test('client requires OP211 negotiation and enforces query budget', () async {
     final missing = _ProfileFileHost(omitOperation: true);
     final missingClient = testControlV1Client(
@@ -137,7 +156,7 @@ void main() {
     await expectLater(
       boundedClient.pickProfileFile(),
       throwsA(
-        isA<NetPilotControlV1Exception>().having(
+        isA<ProfileFilePickerTimedOut>().having(
           (error) => error.retryable,
           'retryable',
           isTrue,
@@ -156,6 +175,7 @@ final class _ProfileFileHost {
   _ProfileFileHost({
     this.completeAfterQueries = 1,
     this.cancelOnFirstQuery = false,
+    this.expireOnFirstQuery = false,
     this.failureOnFirstQuery = false,
     this.failureBrokerCode = 'PROFILE_FILE_SOURCE_INVALID',
     this.omitOperation = false,
@@ -163,6 +183,7 @@ final class _ProfileFileHost {
 
   final int completeAfterQueries;
   final bool cancelOnFirstQuery;
+  final bool expireOnFirstQuery;
   final bool failureOnFirstQuery;
   final String failureBrokerCode;
   final bool omitOperation;
@@ -251,15 +272,19 @@ final class _ProfileFileHost {
     logicalIds.add(_ref!.logicalId);
     final cancelled = cancelOnFirstQuery && _queries >= 1;
     final failed = failureOnFirstQuery && _queries >= 1;
-    final completed = !cancelled && !failed && _queries >= completeAfterQueries;
-    final state = failed
-        ? pb.ActivityRequestState.ACTIVITY_REQUEST_STATE_FAILED
-        : cancelled
-            ? pb.ActivityRequestState.ACTIVITY_REQUEST_STATE_CANCELLED
-            : completed
-                ? pb.ActivityRequestState.ACTIVITY_REQUEST_STATE_COMPLETED
-                : pb.ActivityRequestState.ACTIVITY_REQUEST_STATE_PENDING;
-    final updated = _now + _sequence;
+    final expired = expireOnFirstQuery && _queries >= 1;
+    final completed =
+        !cancelled && !failed && !expired && _queries >= completeAfterQueries;
+    final state = expired
+        ? pb.ActivityRequestState.ACTIVITY_REQUEST_STATE_EXPIRED
+        : failed
+            ? pb.ActivityRequestState.ACTIVITY_REQUEST_STATE_FAILED
+            : cancelled
+                ? pb.ActivityRequestState.ACTIVITY_REQUEST_STATE_CANCELLED
+                : completed
+                    ? pb.ActivityRequestState.ACTIVITY_REQUEST_STATE_COMPLETED
+                    : pb.ActivityRequestState.ACTIVITY_REQUEST_STATE_PENDING;
+    final updated = expired ? _ref!.expiresUnixMs.toInt() : _now + _sequence;
     return _envelope(
       request,
       execute: control.ExecuteResponse(
@@ -290,6 +315,9 @@ final class _ProfileFileHost {
               : null,
           cancelled: cancelled
               ? pb.ActivityRequestCancelled(reason: 'user_cancelled')
+              : null,
+          expired: expired
+              ? pb.ActivityRequestExpired(expiredUnixMs: _ref!.expiresUnixMs)
               : null,
         ),
       ),

@@ -225,6 +225,29 @@ void main() {
     expect(transfer.prepares, 0);
   });
 
+  testWidgets('Multiple records for one destination share one set of actions',
+      (tester) async {
+    final store = CacheIntentStore();
+    final owner =
+        coordinator(store, ControlReadFixture(), TransferFixtureClient());
+    await owner.refresh();
+    final first = cacheEntry('b');
+    final second = cacheEntry('c')..source = cacheSource(network: 'network-b');
+    final cache = CacheFixtureClient()
+      ..response =
+          cacheRead(entries: [first, second], selectedTarget: cacheTarget);
+    await showControl(tester, cache, owner);
+    for (final entry in [first, second]) {
+      expect(find.byKey(ValueKey('cache-record:${entry.id}')), findsOneWidget);
+    }
+    expect(find.text('Manage download trials for this target'), findsOneWidget);
+    expect(find.text('Clear enhancement learning for this target'),
+        findsOneWidget);
+    expect(cache.reads, 1);
+    expect(cache.prepares, 0);
+    expect(store.creates, 0);
+  });
+
   testWidgets('one exact UDP record has a single pair of target actions',
       (tester) async {
     final evidence = ControlReadFixture()

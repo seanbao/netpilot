@@ -17,6 +17,152 @@ import 'package:netpilot/widgets/presentation.dart';
 import 'support/tunnel_status_fixtures.dart';
 
 void main() {
+  for (final language in AppLanguage.values) {
+    testWidgets(
+        'adding a profile has one visible lock reason and preview still works ${language.name}',
+        (tester) async {
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final controller = TextEditingController();
+      addTearDown(controller.dispose);
+      var previews = 0;
+      final zh = language == AppLanguage.zh;
+      for (final size in [const Size(426, 624), const Size(854, 604)]) {
+        tester.view.physicalSize = size;
+        await tester.pumpWidget(_wrap(
+            ConfigPage(
+              profile: _profile(),
+              profiles: [_summary('profile-a', 'home.yaml', active: true)],
+              profileManagerTunnelStatus:
+                  tunnelStatusFixture(state: TunnelLifecycleStateView.running),
+              editorSnapshot: _editor(ProfileEditorStatus.saved),
+              controller: controller,
+              busy: false,
+              profileMutationBlocked: true,
+              compiledHash: null,
+              compiledConfig: null,
+              compiledWarnings: const [],
+              compiledRuntimeRules: const [],
+              onPickFile: () => fail('profile changes blocked'),
+              onSave: () {},
+              onDiscard: () {},
+              onPreview: () => previews++,
+              onOpenRouting: () {},
+              onOpenRules: () {},
+              onSelectProfile: (_) {},
+              onRenameProfile: (_) {},
+              onDeleteProfile: (_) {},
+            ),
+            language: language));
+        await tester.pumpAndSettle();
+        final source =
+            find.bySemanticsIdentifier(configSourcesSemanticsIdentifier);
+        expect(source, findsOneWidget);
+        final button =
+            find.widgetWithText(FilledButton, zh ? '添加配置' : 'Add profile');
+        expect(tester.widget<FilledButton>(button).onPressed, isNull);
+        expect(
+            find.descendant(
+                of: source, matching: find.byIcon(Icons.lock_outline_rounded)),
+            findsOneWidget);
+        final reason = find
+            .textContaining(zh ? '断开 VPN 后可添加' : 'Disconnect the VPN to add');
+        expect(reason, findsOneWidget);
+        final preview = find.bySemanticsIdentifier(
+            configPreviewProfileArtifactSemanticsIdentifier);
+        expect(tester.getRect(reason).bottom,
+            lessThan(tester.getRect(preview).top));
+        expect(preview.hitTestable(), findsOneWidget);
+        await tester.tap(preview);
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+      }
+      expect(previews, 2);
+    });
+  }
+  testWidgets('profile inventory and shortcuts adapt to the available pane',
+      (tester) async {
+    _useLargeViewport(tester);
+    final controller = TextEditingController();
+    addTearDown(controller.dispose);
+    var opens = 0;
+    for (final width in [393.0, 780.0, 1100.0]) {
+      await tester.pumpWidget(_wrap(Align(
+        alignment: Alignment.topCenter,
+        child: SizedBox(
+            width: width,
+            child: ConfigPage(
+              profile: _profile(),
+              profiles: [_summary('profile-a', 'home.yaml', active: true)],
+              profileManagerTunnelStatus: TunnelStatusView.stopped(),
+              editorSnapshot: _editor(ProfileEditorStatus.saved),
+              controller: controller,
+              busy: false,
+              profileMutationBlocked: false,
+              compiledHash: null,
+              compiledConfig: null,
+              compiledWarnings: const [],
+              compiledRuntimeRules: const [],
+              onPickFile: () {},
+              onSave: () {},
+              onDiscard: () {},
+              onPreview: null,
+              onOpenRouting: () => opens++,
+              onOpenRules: () {},
+              onOpenAppScope: () {},
+              onOpenLocalDrafts: () {},
+              onSelectProfile: (_) {},
+              onRenameProfile: (_) {},
+              onDeleteProfile: (_) {},
+            )),
+      )));
+      await tester.pumpAndSettle();
+      final inventory =
+          tester.getRect(find.byKey(const Key('config-selected-inventory')));
+      final shortcuts =
+          tester.getRect(find.byKey(const Key('config-quick-actions')));
+      if (width == 393) {
+        expect(inventory.bottom, lessThan(shortcuts.top));
+      } else {
+        expect(inventory.right, lessThan(shortcuts.left));
+      }
+      await tester
+          .tap(find.bySemanticsIdentifier(configRoutingSemanticsIdentifier));
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      final nodes = find.byKey(const Key('config-open-nodes'));
+      expect(nodes.hitTestable(), findsOneWidget);
+      await tester.tap(nodes);
+      await tester.pumpAndSettle();
+      final browser = find.byType(BottomSheet);
+      final search = find.byKey(const Key('configured-nodes-search'));
+      final group = find.descendant(of: browser, matching: find.text('Proxy'));
+      final node = find.descendant(of: browser, matching: find.text('node-a'));
+      expect(group, findsOneWidget);
+      expect(node, findsOneWidget);
+      await tester.enterText(search, 'node-');
+      await tester.pumpAndSettle();
+      await tester.tap(node);
+      await tester.pumpAndSettle();
+      expect(find.bySemanticsIdentifier('netpilot.config.node_details.close'),
+          findsOneWidget);
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(tester.widget<TextField>(search).controller!.text, 'node-');
+      expect(node.hitTestable(), findsOneWidget);
+      await tester.enterText(search, 'select');
+      await tester.pumpAndSettle();
+      expect(node, findsNothing);
+      await tester.tap(group);
+      await tester.pumpAndSettle();
+      expect(find.descendant(of: browser, matching: find.text('node-a')),
+          findsOneWidget);
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+    }
+    expect(opens, 3);
+  });
+
   testWidgets(
       'active HTTPS subscription can be checked once the editor is idle and saved',
       (tester) async {
@@ -205,7 +351,11 @@ void main() {
       expect(data.hasAction(SemanticsAction.tap), isTrue);
       await tester.tap(target);
       await tester.pumpAndSettle();
-      expect(find.byType(BottomSheet), findsNothing);
+      expect(
+          find.byType(BottomSheet),
+          id == 'netpilot.config.node_details.close'
+              ? findsOneWidget
+              : findsNothing);
     }
 
     expect(farNode, findsNothing);
@@ -220,6 +370,15 @@ void main() {
     await tester.enterText(search, 'missing-test-node');
     await tester.pumpAndSettle();
     expect(find.text('没有匹配的节点'), findsOneWidget);
+    final clear = find.byTooltip('清空搜索');
+    await tester.ensureVisible(clear);
+    await tester.tap(clear);
+    await tester.pumpAndSettle();
+    expect(tester.widget<TextField>(search).controller!.text, isEmpty);
+    expect(
+        find.descendant(
+            of: find.byType(BottomSheet), matching: find.text('Relay 0')),
+        findsOneWidget);
     await tester.enterText(search, ' ReLaY 4095 ');
     await tester.pumpAndSettle();
     expect(farNode.hitTestable(), findsOneWidget);
@@ -239,12 +398,15 @@ void main() {
     await tester.tap(details);
     await tester.pumpAndSettle();
     expect(find.text('0123456789abcdef'), findsOneWidget);
-    expect(find.text('wireguard'), findsOneWidget);
+    expect(
+        find.descendant(
+            of: find.byType(BottomSheet).last,
+            matching: find.text('wireguard')),
+        findsOneWidget);
     await close('netpilot.config.node_details.close', '关闭节点详情');
     expect(viewedTraffic, isEmpty);
-
-    await tester.tap(browser);
-    await tester.pumpAndSettle();
+    expect(tester.widget<TextField>(search).controller!.text, 'WIREGUARD');
+    expect(farNode.hitTestable(), findsOneWidget);
     await tester.enterText(search, '4095');
     await tester.pumpAndSettle();
     await tester.tap(farNode);
@@ -254,6 +416,49 @@ void main() {
     await tester.tap(find.byKey(const Key('configured-node-view-connections')));
     await tester.pumpAndSettle();
     expect(viewedTraffic.single, same(nodes.last));
+  });
+
+  testWidgets('saved profiles stay selectable before a profile is active',
+      (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(390, 800);
+    addTearDown(tester.view.reset);
+    final controller = TextEditingController();
+    addTearDown(controller.dispose);
+    final saved = _summary('profile-a', 'Work.yaml');
+    ProfileSummaryView? selected;
+    await tester.pumpWidget(_wrap(ConfigPage(
+      profile: null,
+      profiles: [saved],
+      hasSavedProfiles: true,
+      profileHydration: const ProfileHydrationState.noActiveProfile(attempt: 1),
+      profileManagerTunnelStatus: TunnelStatusView.stopped(),
+      editorSnapshot: _editor(ProfileEditorStatus.empty),
+      controller: controller,
+      busy: false,
+      profileMutationBlocked: false,
+      compiledHash: null,
+      compiledConfig: null,
+      compiledWarnings: const [],
+      compiledRuntimeRules: const [],
+      onPickFile: () {},
+      onSave: () {},
+      onDiscard: () {},
+      onPreview: null,
+      onSelectProfile: (profile) => selected = profile,
+      onRenameProfile: (_) {},
+      onDeleteProfile: (_) {},
+      onOpenRouting: () {},
+      onOpenRules: () {},
+      onOpenAppScope: () {},
+    )));
+    await tester.pumpAndSettle();
+    expect(find.text('还没有配置'), findsNothing);
+    expect(find.byKey(const Key('config-quick-actions')), findsNothing);
+    await tester.tap(find.textContaining('Work'));
+    await tester.pumpAndSettle();
+    expect(selected, same(saved));
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('local drafts remain discoverable without any saved profile',
@@ -313,6 +518,9 @@ void main() {
                     compiledWarnings: const [],
                     compiledRuntimeRules: const [],
                     onPickFile: () => picked++,
+                    onOpenRouting: () {},
+                    onOpenRules: () {},
+                    onOpenAppScope: () {},
                     onSave: () {},
                     onDiscard: () {},
                     onPreview: () {}),
@@ -330,6 +538,7 @@ void main() {
         ]) {
           await tester.pumpWidget(page(loading));
           await tester.pump();
+          expect(find.byKey(const Key('config-quick-actions')), findsNothing);
           expect(
               find.text(
                   language == AppLanguage.zh ? '还没有配置' : 'No profiles yet'),
@@ -361,6 +570,11 @@ void main() {
             ProfileHydrationState.ready(ticket: ticket),
             profile: _profile()));
         await tester.pumpAndSettle();
+        expect(find.bySemanticsIdentifier(configRoutingSemanticsIdentifier),
+            findsOneWidget);
+        expect(find.bySemanticsIdentifier(configRulesSemanticsIdentifier),
+            findsOneWidget);
+        expect(find.byKey(const Key('config-app-scope')), findsOneWidget);
         final action = _semanticsBranch(tester.getSemantics(source))
             .singleWhere((node) =>
                 node.getSemanticsData().hasAction(SemanticsAction.tap));
@@ -460,6 +674,10 @@ void main() {
           onPickFile: () => actions.add('file'),
           onImportSubscription: () => actions.add('import-subscription'),
           onRestoreBackup: () => actions.add('backup'),
+          onOpenRouting: () => fail('routing requires a loaded profile'),
+          onOpenRules: () => fail('rules require a loaded profile'),
+          onOpenAppScope: () => fail('scope requires a loaded profile'),
+          onOpenLocalDrafts: () => actions.add('drafts'),
           onSave: () => actions.add('save'),
           onDiscard: () {},
           onPreview: () {},
@@ -472,6 +690,17 @@ void main() {
           findsOneWidget);
       expect(find.bySemanticsIdentifier(configSourcesSemanticsIdentifier),
           findsOneWidget);
+      expect(find.byKey(const Key('config-quick-actions')), findsNothing);
+      expect(find.bySemanticsIdentifier(configRoutingSemanticsIdentifier),
+          findsNothing);
+      expect(find.bySemanticsIdentifier(configRulesSemanticsIdentifier),
+          findsNothing);
+      expect(find.byKey(const Key('config-app-scope')), findsNothing);
+      expect(find.bySemanticsIdentifier(configRawYamlSemanticsIdentifier),
+          findsOneWidget);
+      await tester.tap(find.byKey(const Key('config-local-drafts')));
+      await tester.pumpAndSettle();
+      expect(actions.removeLast(), 'drafts');
       Future<void> open() async {
         await tester
             .tap(find.bySemanticsIdentifier(configSourcesSemanticsIdentifier));
@@ -893,6 +1122,8 @@ void main() {
         find.byKey(const ValueKey('netpilot.config.raw_yaml.card'));
     expect(find.byType(TextField), findsNothing);
     await _expandRawYaml(tester);
+    expect(tester.getTopLeft(find.byType(TextField)).dy,
+        lessThan(tester.view.physicalSize.height));
     final save =
         find.bySemanticsIdentifier(configSaveProfileSemanticsIdentifier);
     final discard =
@@ -1643,6 +1874,21 @@ void main() {
     expect(find.text('精确域名 example-8.com'), findsNothing);
   });
 
+  testWidgets('static rules use the same localized conditions as the preview',
+      (tester) async {
+    await tester.pumpWidget(_wrap(StaticRuleList(
+      rules: [
+        for (final kind in ['not', 'DST-PORT', 'AND', 'GEOSITE'])
+          RouteRuleView.fromJson(
+              {'kind': kind, 'target': 'example', 'policy': 'REJECT'}),
+      ],
+    )));
+    for (final label in ['反向匹配', '目标端口', '全部条件匹配', '站点分类']) {
+      expect(find.text(label), findsOneWidget);
+    }
+    expect(find.text('未知'), findsNothing);
+  });
+
   testWidgets('StaticRuleList renders MATCH as a fallback outbound',
       (tester) async {
     await tester.pumpWidget(
@@ -1713,7 +1959,13 @@ void main() {
     expect(tester.state<ScrollableState>(scrollable).position.pixels, 0);
     tester.view.viewInsets = const FakeViewPadding(bottom: 210);
     await tester.pumpAndSettle();
-    for (final query in [' RAW-ONLY ', 'MaTcH', 'LEGACY-ONLY', 'bAcKuP']) {
+    for (final query in [
+      ' RAW-ONLY ',
+      'MaTcH',
+      'LEGACY-ONLY',
+      'bAcKuP',
+      'Remaining traffic'
+    ]) {
       await tester.enterText(search, query);
       await tester.pump();
       expect(find.text('1 matching rule'), findsOneWidget);
@@ -1723,6 +1975,15 @@ void main() {
     await tester.pump();
     expect(find.text('0 matching rules'), findsOneWidget);
     expect(find.text('Default outbound: Backup'), findsNothing);
+    expect(find.text('No matching rules'), findsOneWidget);
+    tester.view.viewInsets = FakeViewPadding.zero;
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(find.text('Clear search'));
+    await tester.tap(find.text('Clear search'));
+    await tester.pump();
+    expect(find.text('121 matching rules'), findsOneWidget);
+    await tester.enterText(search, 'none');
+    await tester.pump();
     await tester.tap(find.byTooltip('Clear search'));
     await tester.pump();
     expect(find.text('121 matching rules'), findsOneWidget);
@@ -1952,6 +2213,7 @@ ProfileView _profile({
       ProxyGroupView.fromJson({
         'name': 'Proxy',
         'type': 'select',
+        'proxies': ['node-a'],
       }),
     ],
     rules: rules ?? [_rule(0)],

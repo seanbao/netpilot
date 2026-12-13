@@ -7,8 +7,10 @@ import '../bridge/models.dart';
 import '../bridge/daily_use_models.dart';
 import '../diagnostics/connection_readiness.dart';
 import '../design/connection_controls.dart';
+import '../design/atlas_viewport.dart';
 import '../design/experience_components.dart';
 import '../design/experience_strings.dart';
+import '../design/relief_background.dart';
 import '../profile/profile_hydration_state.dart';
 import '../profile/profile_name_presentation.dart';
 import '../profile/profile_setup_card.dart';
@@ -20,6 +22,7 @@ import 'current_status_explanation_sheet.dart';
 import 'home_status_explanation.dart';
 import 'home_traffic_overview.dart';
 import 'home_selector_group_sheet.dart';
+import 'ordinary_traffic_entry.dart';
 import 'routing_policy_presentation.dart';
 
 const simpleHomeStatusSemanticsIdentifier = 'netpilot.home.status';
@@ -49,6 +52,20 @@ const simpleHomeMorePoliciesSemanticsIdentifier = 'netpilot.home.policy.more';
 const simpleHomeStartSemanticsIdentifier = tunnelStartSemanticsIdentifier;
 const simpleHomeStopSemanticsIdentifier = tunnelStopSemanticsIdentifier;
 const simpleHomeScrollSemanticsIdentifier = 'netpilot.home.scroll';
+
+typedef IntroductionRanking = ({
+  BuiltInPolicyCatalogView? catalog,
+  bool loading,
+  String error,
+  VoidCallback onRefresh,
+  ValueChanged<BuiltInPolicyResolutionView> onSelect,
+});
+
+// A saved ranking policy can pause routing independently of the app switch.
+bool isSmartRoutingPaused(bool smartRouting, RuntimeConfigView? config) =>
+    !smartRouting ||
+    config?.adaptiveRoutingPolicy?.optimizationEnabled == false ||
+    config?.routingPolicy?.dynamicRulesEnabled == false;
 
 class SimpleHomePage extends StatelessWidget {
   const SimpleHomePage({
@@ -89,6 +106,7 @@ class SimpleHomePage extends StatelessWidget {
     this.introduceProfile = false,
     this.introducedProfileRoutingAvailable = false,
     this.onConfigureIntroducedProfileRouting,
+    this.introductionRanking,
     this.currentPolicyLabel,
     this.onOpenIntroducedProfileAppScope,
     this.introducedProfileAppScopeSummary,
@@ -139,6 +157,7 @@ class SimpleHomePage extends StatelessWidget {
   final bool introduceProfile;
   final bool introducedProfileRoutingAvailable;
   final VoidCallback? onConfigureIntroducedProfileRouting;
+  final IntroductionRanking? introductionRanking;
   final String? currentPolicyLabel;
   final Future<AppVpnScopeView> Function()? introducedProfileAppScopeSummary;
   final VoidCallback? onOpenIntroducedProfileAppScope;
@@ -152,8 +171,40 @@ class SimpleHomePage extends StatelessWidget {
   final VoidCallback onOpenPolicy;
   final VoidCallback? onReviewRoutingMigration;
 
+  bool get _routingPaused => isSmartRoutingPaused(smartRouting, runtimeConfig);
+
   @override
   Widget build(BuildContext context) {
+    final picker = introductionRanking;
+    final owner = profile;
+    if (!introduceProfile || picker == null || owner == null) {
+      return _buildHome(context, onOpenPolicy);
+    }
+    // Only the ranking shortcuts use the catalog. Resume and migration
+    // stay on the settings page, with their own review and authorization.
+    final canChoose = !_routingPaused &&
+        runtimeConfig?.profileId == owner.id &&
+        runtimeConfig?.routingPolicy?.authoritative == true &&
+        !adaptiveRoutingPresentation(
+          config: runtimeConfig,
+          tunnelStatus: tunnelStatus,
+          dynamicRulesEnabled: smartRouting,
+        ).migrationPreviewRequired;
+    return _PolicyCatalogLauncher(
+      profileId: owner.id,
+      profileContentSha256: owner.contentSha256,
+      catalog: picker.catalog,
+      loading: picker.loading,
+      error: picker.error,
+      selectedPolicyID: _selectedBuiltInPolicyID(runtimeConfig),
+      busy: busy || !canChoose,
+      onSelect: picker.onSelect,
+      onRefresh: picker.onRefresh,
+      builder: (open) => _buildHome(context, canChoose ? open : onOpenPolicy),
+    );
+  }
+
+  Widget _buildHome(BuildContext context, VoidCallback onRanking) {
     final t = context.t;
     final state = tunnelStatus.lifecycle.state;
     final readiness = vpnReadiness(
@@ -257,6 +308,20 @@ class SimpleHomePage extends StatelessWidget {
       actionLabel = setupLabel;
       onAction = onSetup;
     }
+    // Only a settled, configured phone session belongs in the offline view.
+    // The header owns the single, always reachable Connect action.
+    final offline = connectionInHeader &&
+        !t.isDesktop &&
+        !networkWorkspaceActive &&
+        profile != null &&
+        runtimeConfig != null &&
+        !hasProfileDraft &&
+        !action.hasSecondaryAction &&
+        !startInProgress &&
+        !stopInProgress &&
+        !statusReadUnconfirmed &&
+        healthState == VpnReadinessState.ready &&
+        state == TunnelLifecycleStateView.stopped;
     final setupInProgress = introduceProfile && profile != null;
     final connectedForSetup = setupInProgress &&
         healthState == VpnReadinessState.runningHealthy &&
@@ -265,12 +330,15 @@ class SimpleHomePage extends StatelessWidget {
         tunnelStatus.lifecycle.profileId == profile!.id;
     final grants = RoutingGrantStatus.maybeOf(context)?.active;
     final scoped = tunnelStatus.runtime.monitor?.scopedEnhancement;
-    final routingAuthorized = grants?.isNotEmpty ??
-        (connectedForSetup &&
-            scoped != null &&
-            scoped.current &&
-            scoped.installed &&
-            scoped.scopeCount > 0);
+    // A one-off exception for a destination does not configure everyday
+    // traffic. Keep the rule picker available when that's the only grant.
+    final routingAuthorized =
+        grants?.any((g) => g.scope.hasGroup() || g.scope.hasRule()) ??
+            (connectedForSetup &&
+                scoped != null &&
+                scoped.current &&
+                scoped.installed &&
+                scoped.scopeCount > 0);
     final guideIncludesRouting = !routingAuthorized &&
         (introducedProfileRoutingAvailable ||
             onConfigureIntroducedProfileRouting != null);
@@ -282,7 +350,7 @@ class SimpleHomePage extends StatelessWidget {
       if (!connectedForSetup) {
         final vpnPrompt = t.isZh
             ? '若弹出系统的 VPN 连接请求，请同意。'
-            : 'Approve the system VPN connection request if Android shows one.';
+            : 'Allow the VPN connection if Android asks.';
         final permissionInstructions = t.isDesktop
             ? (t.isZh
                 ? '使用下方显示的本地代理地址。'
@@ -294,6 +362,8 @@ class SimpleHomePage extends StatelessWidget {
                     : 'Notifications are optional. $vpnPrompt'
                 : vpnPrompt;
         final String instruction;
+        // Only point at the persistent Connect button when it is actionable.
+        final readyInHeader = offline && action.canStart && !healthNeedsAction;
         if (statusReadUnconfirmed) {
           instruction = t.isZh
               ? '暂时读不到 VPN 的状态。请先打开“连接详情”查看。'
@@ -324,6 +394,8 @@ class SimpleHomePage extends StatelessWidget {
           instruction = t.isZh
               ? '当前还无法用这份配置连接。请打开“连接详情”查看。'
               : 'This profile can’t connect yet. Open Connection details to check why.';
+        } else if (readyInHeader) {
+          instruction = permissionInstructions;
         } else {
           instruction = t.isZh
               ? '点上方「连接」。$permissionInstructions'
@@ -331,9 +403,12 @@ class SimpleHomePage extends StatelessWidget {
         }
         introduction = _HomeSetupStep(
           key: const Key('home-import-connect-step'),
-          title:
-              t.isZh ? '第 1 步 · 连接这份配置' : 'Step 1 · Connect with this profile',
-          body: t.isZh ? '配置已保存。$instruction' : 'Profile saved. $instruction',
+          featured: offline,
+          step: t.isZh ? '第 1 步' : 'Step 1',
+          title: readyInHeader
+              ? (t.isZh ? '点右上角「连接」' : 'Tap Connect above')
+              : (t.isZh ? '连接这份配置' : 'Connect with this profile'),
+          body: instruction,
           details: runtimeConfig != null &&
                   action.canStart &&
                   !healthNeedsAction &&
@@ -346,7 +421,7 @@ class SimpleHomePage extends StatelessWidget {
                     profileHydration.attempt
                   )),
                   policyLabel: policyLabel,
-                  onPolicy: onOpenPolicy,
+                  onPolicy: onRanking,
                   onAppScope: appScope,
                   appScopeSummary: introducedProfileAppScopeSummary,
                   guideIncludesRouting: guideIncludesRouting)
@@ -355,65 +430,49 @@ class SimpleHomePage extends StatelessWidget {
               ? null
               : TextButton(
                   onPressed: onDismissProfileIntroduction,
-                  child: Text(t.isZh ? '跳过引导' : 'Skip setup guide'),
+                  child: Text(t.isZh ? '跳过引导' : 'Skip guide'),
                 ),
         );
       } else if (guideIncludesRouting) {
-        final configure = busy ? null : onConfigureIntroducedProfileRouting;
+        final paused = _routingPaused;
+        // Review is disabled when routing is paused. Lead to the policy
+        // screen first, where only the user can decide to resume routing.
+        final configure = busy
+            ? null
+            : paused
+                ? onOpenPolicy
+                : onConfigureIntroducedProfileRouting;
         final udpActive = scoped != null && scoped.current && scoped.udpEnabled;
         final instruction = busy
             ? t.isZh
-                ? 'VPN 已连接。当前操作完成后，就可以选择规则。'
-                : 'The VPN is connected. Wait for the current operation to finish before choosing rules.'
+                ? '操作完成后可继续设置。'
+                : 'Continue setup when this operation finishes.'
             : configure == null
                 ? t.isZh
-                    ? 'VPN 已连接，暂时无法读取这份配置的换线规则。'
-                    : 'The VPN is connected. Routing rules are temporarily unavailable.'
-                : udpActive
+                    ? '暂时无法读取这份配置的换线规则。'
+                    : 'Routing rules are temporarily unavailable.'
+                : paused
                     ? t.isZh
-                        ? '允许符合所选规则的新 TCP 连接和符合条件的新 UDP/QUIC 会话换线。'
-                        : 'Allow matching new TCP connections and eligible new UDP/QUIC sessions to switch paths.'
-                    : t.isZh
-                        ? '允许符合所选规则的新 TCP 连接换线。未授权的连接按原配置。'
-                        : 'Allow new TCP connections matching the selected rules to switch paths. Other connections follow the original rules.';
-        introduction = _HomeSetupStep(
+                        ? '智能选路已暂停。恢复后可选择规则。'
+                        : 'Resume smart routing in settings to choose rules.'
+                    : udpActive
+                        ? t.isZh
+                            ? '仅为匹配规则的新 TCP 连接和符合条件的新 UDP/QUIC 会话择优。'
+                            : 'Compare routes for matching new TCP and eligible new UDP/QUIC sessions.'
+                        : t.isZh
+                            ? '为新 TCP 连接选线，仅限你授权的规则。'
+                            : 'Compare paths for new TCP connections under rules you approve.';
+        introduction = _RoutingSetupCard(
           key: const Key('home-first-connection-next-step'),
-          title:
-              t.isZh ? '第 2 步 · 允许自动换线' : 'Step 2 · Allow automatic rerouting',
-          body: onDismissProfileIntroduction == null
-              ? instruction
-              : '$instruction ${t.reopenAutomaticRerouting}',
-          details: runtimeConfig == null
-              ? null
-              : Wrap(spacing: 6, runSpacing: 2, children: [
-                  ActionChip(
-                      key: const Key('home-import-step2-policy'),
-                      label: Text(t.isZh
-                          ? '排序偏好：$policyLabel'
-                          : 'Ranking: $policyLabel'),
-                      onPressed: busy ? null : onOpenPolicy),
-                  if (appScope != null)
-                    ActionChip(
-                        key: const Key('home-import-step2-app-scope'),
-                        label: Text(t.appScopeTitle),
-                        onPressed: busy ? null : appScope),
-                ]),
-          action: Wrap(
-            spacing: 8,
-            runSpacing: 4,
-            children: [
-              FilledButton(
-                key: const Key('home-import-configure-routing'),
-                onPressed: configure,
-                child: Text(t.isZh ? '选择规则' : 'Choose rules'),
-              ),
-              if (onDismissProfileIntroduction != null)
-                TextButton(
-                  onPressed: onDismissProfileIntroduction,
-                  child: Text(t.keepYamlForNow),
-                ),
-            ],
-          ),
+          instruction: instruction,
+          policyLabel: policyLabel,
+          paused: paused,
+          showSettings: runtimeConfig != null,
+          busy: busy,
+          onPolicy: onRanking,
+          onAppScope: appScope,
+          onConfigure: configure,
+          onDismiss: onDismissProfileIntroduction,
         );
       } else {
         introduction = _HomeSetupStep(
@@ -440,8 +499,8 @@ class SimpleHomePage extends StatelessWidget {
     final setupBody = hasProfileDraft
         ? t.resumeProfileDraftBody
         : t.isZh
-            ? '导入并保存配置后，即可一键连接并按需启用智能选路。'
-            : 'Import and save a profile to connect and tailor smart routing.';
+            ? '先预览再保存，连接后查看实时线路。'
+            : 'Preview and save, then connect to see live routes.';
     final profileCard = profile == null || showNetworkWorkspace
         ? null
         : _CurrentProfileCard(
@@ -478,21 +537,40 @@ class SimpleHomePage extends StatelessWidget {
               tone: ExperienceTone.action,
               size: showNetworkWorkspace ? 32 : 40,
             ),
-            title: Text(t.isZh ? '刚才访问有问题' : 'Troubleshoot a recent visit'),
+            title: Text(t.isZh ? '排查访问问题' : 'Troubleshoot a recent visit',
+                style: Theme.of(context).textTheme.titleSmall),
             subtitle: showNetworkWorkspace
-                ? null
+                ? Text(
+                    t.isZh
+                        ? '查看近期访问，检查连接异常'
+                        : 'Check the destination and route',
+                    style: Theme.of(context).textTheme.bodySmall)
                 : Text(
                     t.isZh
-                        ? '快速排查近期异常连接，或主动检查指定地址'
+                        ? '查看异常记录，或检查指定地址'
                         : 'Inspect recent issues or check a specific address',
                   ),
             trailing: const Icon(Icons.arrow_forward_rounded, size: 20),
           );
-    return Align(
+    final welcome = needsSetup &&
+        !hasProfileDraft &&
+        !action.hasSecondaryAction &&
+        !healthNeedsAction &&
+        !statusReadUnconfirmed;
+    final edgeToEdge = showNetworkWorkspace &&
+        connectionInHeader &&
+        AtlasViewport.maybeOf(context) != null;
+    final workspace = Align(
       alignment: Alignment.topCenter,
       child: ConstrainedBox(
         constraints: BoxConstraints(
-          maxWidth: centerSetup ? 680 : NetPilotLayout.maximumContentWidth,
+          maxWidth: edgeToEdge
+              ? double.infinity
+              : offline || (welcome && connectionInHeader)
+                  ? 800
+                  : centerSetup
+                      ? 680
+                      : NetPilotLayout.maximumContentWidth,
         ),
         child: LayoutBuilder(
           builder: (context, constraints) {
@@ -519,6 +597,12 @@ class SimpleHomePage extends StatelessWidget {
                 constraints.maxWidth >= NetPilotLayout.dashboardColumnsMinWidth;
             final moveSetupAction =
                 needsSetup && (connectionInHeader || roomySetup || showSources);
+            final showWelcome = welcome && showSources;
+            // Shrink decorative art before pushing source choices below the fold.
+            final illustrationSize = showWelcome
+                ? (constraints.maxHeight - (combinedSetup ? 220 : 396))
+                    .clamp(72.0, 228.0)
+                : 0.0;
             final firstRun = needsSetup
                 ? Semantics(
                     identifier: simpleHomeOnboardingSemanticsIdentifier,
@@ -541,7 +625,10 @@ class SimpleHomePage extends StatelessWidget {
                                     child: profileSetupAction(),
                                   ),
                             embedded: combinedSetup && !connectionInHeader,
-                            showProgress: !hasProfileDraft && !combinedSetup,
+                            illustrationSize: illustrationSize,
+                            showProgress: !hasProfileDraft &&
+                                !combinedSetup &&
+                                !showWelcome,
                           )
                         : ExperienceMessage(
                             icon: hasProfileDraft
@@ -641,6 +728,29 @@ class SimpleHomePage extends StatelessWidget {
                         connectedForSetup &&
                         guideIncludesRouting,
                     child: _workspaceList(
+                      edgeToEdge: edgeToEdge,
+                      overview: profile != null && !profileAuthorityUnavailable
+                          ? AnimatedSwitcher(
+                              key: ValueKey((
+                                'home-traffic-overview',
+                                profile!.id,
+                                profile!.contentSha256
+                              )),
+                              duration: ExperienceMotion.inspection(context),
+                              switchInCurve: ExperienceMotion.curve,
+                              switchOutCurve: ExperienceMotion.curve,
+                              layoutBuilder: experienceSwitchLayout,
+                              child: KeyedSubtree(
+                                key: ValueKey((
+                                  networkWorkspaceActive,
+                                  trafficOverview?.runtimeType,
+                                  trafficOverview?.key
+                                )),
+                                child:
+                                    trafficOverview ?? const SizedBox.shrink(),
+                              ),
+                            )
+                          : null,
                       beforeGroups: [
                         if (healthNeedsAction) ...[
                           ExperienceMessage(
@@ -667,36 +777,31 @@ class SimpleHomePage extends StatelessWidget {
                         else if (profile == null) ...[
                           if (firstRun != null &&
                               (!combinedSetup || connectionInHeader))
-                            firstRun,
+                            if (showWelcome && connectionInHeader)
+                              Container(
+                                alignment: Alignment.center,
+                                constraints: BoxConstraints(
+                                  minHeight: constraints.maxHeight -
+                                      NetPilotLayout.pagePadding.vertical,
+                                ),
+                                child: firstRun,
+                              )
+                            else
+                              firstRun,
                         ] else ...[
-                          if (introduction != null &&
+                          if (offline) ...[
+                            _OfflineWelcome(
+                              width: constraints.maxWidth,
+                              height: constraints.maxHeight,
+                              introduction: introduction,
+                              onImport: busy ? null : onImport,
+                            ),
+                            const SizedBox(height: 12),
+                          ] else if (introduction != null &&
                               showIntroductionAboveWorkspace) ...[
                             introduction,
                             const SizedBox(height: 8),
                           ],
-                          // Preserve the picker and scroll position during IME reflow.
-                          AnimatedSwitcher(
-                            key: ValueKey((
-                              'home-traffic-overview',
-                              profile!.id,
-                              profile!.contentSha256
-                            )),
-                            duration: ExperienceMotion.inspection(context),
-                            switchInCurve: ExperienceMotion.curve,
-                            switchOutCurve: ExperienceMotion.curve,
-                            layoutBuilder: experienceSwitchLayout,
-                            child: KeyedSubtree(
-                              key: ValueKey((
-                                networkWorkspaceActive,
-                                trafficOverview?.runtimeType,
-                                trafficOverview?.key
-                              )),
-                              child: trafficOverview ?? const SizedBox.shrink(),
-                            ),
-                          ),
-                          if (trafficOverview != null &&
-                              stoppedSelectorGroups.isEmpty)
-                            const SizedBox(height: 8),
                         ],
                       ],
                       afterGroups: [
@@ -721,37 +826,31 @@ class SimpleHomePage extends StatelessWidget {
                                   activityLink != null)) ...[
                             if (!prominent && !showNetworkWorkspace)
                               ExperienceSectionHeading(t.connectionSetup),
-                            ExperienceSection(
-                              child: workspaceColumns &&
-                                      activityLink != null &&
-                                      routingEntry != null
-                                  ? Row(children: [
-                                      Expanded(child: activityLink),
-                                      const SizedBox(
-                                        height:
-                                            NetPilotLayout.minimumTouchTarget,
-                                        child: VerticalDivider(width: 1),
-                                      ),
-                                      Expanded(child: routingEntry),
-                                    ])
-                                  : Column(
-                                      children: [
-                                        if (showNetworkWorkspace &&
-                                            activityLink != null) ...[
-                                          activityLink,
-                                          if (routingEntry != null)
-                                            const Divider(
-                                                indent: 14, endIndent: 14),
-                                        ],
-                                        if (setupProfile != null) setupProfile,
-                                        if (setupProfile != null &&
-                                            routingEntry != null)
-                                          const Divider(
-                                              indent: 14, endIndent: 14),
-                                        if (routingEntry != null) routingEntry,
-                                      ],
-                                    ),
-                            ),
+                            if (showNetworkWorkspace &&
+                                activityLink != null &&
+                                routingEntry is OrdinaryTrafficEntry &&
+                                !routingEntry.safetyFences)
+                              routingEntry.withHomeShortcut(activityLink,
+                                  sideBySide: workspaceColumns)
+                            else
+                              ExperienceSection(
+                                child: Column(
+                                  children: [
+                                    if (showNetworkWorkspace &&
+                                        activityLink != null) ...[
+                                      activityLink,
+                                      if (routingEntry != null)
+                                        const Divider(
+                                            indent: 14, endIndent: 14),
+                                    ],
+                                    if (setupProfile != null) setupProfile,
+                                    if (setupProfile != null &&
+                                        routingEntry != null)
+                                      const Divider(indent: 14, endIndent: 14),
+                                    if (routingEntry != null) routingEntry,
+                                  ],
+                                ),
+                              ),
                           ],
                         ],
                         if (t.isDesktop && profile != null) ...[
@@ -780,14 +879,14 @@ class SimpleHomePage extends StatelessWidget {
                             notificationPermission?.required == true &&
                             notificationPermission?.granted == false) ...[
                           const SizedBox(height: 12),
-                          ExperienceMessage(
+                          _HomeHintCard(
                             icon: Icons.notifications_off_outlined,
                             title: t.isZh
                                 ? '连接通知（可选）'
                                 : 'Connection notifications (optional)',
                             body: t.isZh
-                                ? '开启后可在系统通知栏实时查看连接状态，或随时一键断开。'
-                                : 'Turn on notifications to see live VPN status or disconnect from the shade.',
+                                ? '开启后，可在通知栏查看连接状态或断开 VPN。'
+                                : 'Check your VPN status or disconnect from the notification.',
                             action: OutlinedButton(
                               onPressed: onOpenSystemSettings,
                               child: Text(t.openSystemSettings),
@@ -804,11 +903,50 @@ class SimpleHomePage extends StatelessWidget {
         ),
       ),
     );
+    return welcome || offline ? ReliefBackground(child: workspace) : workspace;
   }
 
   Widget _workspaceList(
-      {required List<Widget> beforeGroups, required List<Widget> afterGroups}) {
-    const key = ValueKey('simple-home-page');
+      {required bool edgeToEdge,
+      required Widget? overview,
+      required List<Widget> beforeGroups,
+      required List<Widget> afterGroups}) {
+    const key = AtlasViewport.scrollKey;
+    if (edgeToEdge && overview != null && stoppedSelectorGroups.isEmpty) {
+      // The guide wraps differently across locales, text sizes and folds.
+      // Use its measured extent, independent of scroll offset, so scrolling
+      // never changes the map's geometry or moves a selected target.
+      return CustomScrollView(
+        key: key,
+        restorationId: simpleHomeScrollSemanticsIdentifier,
+        slivers: [
+          SliverPadding(
+              padding: NetPilotLayout.pagePadding.copyWith(
+                  bottom: 0,
+                  top: beforeGroups.isEmpty
+                      ? 0
+                      : NetPilotLayout.pagePadding.top),
+              sliver: SliverList.list(children: beforeGroups)),
+          SliverLayoutBuilder(builder: (context, constraints) {
+            final remaining = constraints.viewportMainAxisExtent -
+                constraints.precedingScrollExtent;
+            return SliverToBoxAdapter(
+                child: AtlasViewport(
+                    height: remaining.clamp(1.0, double.infinity),
+                    child: overview));
+          }),
+          SliverPadding(
+              padding: NetPilotLayout.pagePadding,
+              sliver: SliverList.list(children: afterGroups)),
+        ],
+      );
+    }
+    if (overview != null) {
+      beforeGroups.add(overview);
+      if (trafficOverview != null && stoppedSelectorGroups.isEmpty) {
+        beforeGroups.add(const SizedBox(height: 8));
+      }
+    }
     if (stoppedSelectorGroups.isEmpty) {
       return ListView(
           key: key,
@@ -842,6 +980,112 @@ class SimpleHomePage extends StatelessWidget {
   }
 }
 
+class _OfflineWelcome extends StatelessWidget {
+  const _OfflineWelcome({
+    required this.width,
+    required this.height,
+    required this.introduction,
+    required this.onImport,
+  });
+
+  final double width;
+  final double height;
+  final Widget? introduction;
+  final VoidCallback? onImport;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = context.t;
+    final theme = Theme.of(context);
+    final largeText = MediaQuery.textScalerOf(context).scale(1) > 1.3;
+    final guide = introduction;
+    // Use spare space for artwork. In landscape or at a large text scale
+    // the permission instructions and the settings take precedence.
+    final content = guide ??
+        Column(
+          children: [
+            Semantics(
+              header: true,
+              child: Text(
+                t.isZh ? 'VPN 未连接' : 'VPN disconnected',
+                textAlign: TextAlign.center,
+                style: theme.textTheme.headlineSmall?.copyWith(
+                  fontSize: height > 580 ? 26 : 23,
+                  height: 1.3,
+                  fontWeight: FontWeight.w700,
+                  letterSpacing: -.7,
+                ),
+              ),
+            ),
+            const SizedBox(height: 12),
+            Text(
+              t.isZh
+                  ? '连接后，打开常用应用即可在这里查看线路。'
+                  : 'Connect and open your usual apps to see their routes here.',
+              textAlign: TextAlign.center,
+              style: theme.textTheme.bodyMedium?.copyWith(
+                color: theme.colorScheme.onSurfaceVariant,
+                height: 1.5,
+              ),
+            ),
+            const SizedBox(height: 6),
+            Center(
+              widthFactor: 1,
+              child: TextButton.icon(
+                onPressed: onImport,
+                icon: const Icon(Icons.add_rounded, size: 18),
+                label: Text(t.isZh ? '导入其他配置' : 'Import another profile'),
+              ),
+            ),
+          ],
+        );
+    if (largeText) return content;
+    if (guide != null) {
+      // Keep the guide beneath the header action. Leave the lower part of
+      // the first screen for actual node and group information.
+      if (width >= 620 && height >= 280) {
+        final size = (width * .20).clamp(108.0, 160.0);
+        return Row(children: [
+          SizedBox(
+            width: size + 24,
+            child: Center(child: ProfileImportOrbit(size: size)),
+          ),
+          const SizedBox(width: 16),
+          Expanded(child: guide),
+        ]);
+      }
+      if (height < 480) return guide;
+      final size = (height * .17).clamp(80.0, 124.0);
+      return Column(children: [
+        Center(child: ProfileImportOrbit(size: size)),
+        const SizedBox(height: 8),
+        guide,
+      ]);
+    }
+    if (width >= 620 && height < 520) {
+      return Row(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          const ProfileImportOrbit(size: 106),
+          const SizedBox(width: 32),
+          Flexible(child: content),
+        ],
+      );
+    }
+    if (height < 370) return content;
+    final size = (height - 320).clamp(94.0, 228.0);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        SizedBox(height: size * .16),
+        Center(child: ProfileImportOrbit(size: size)),
+        SizedBox(height: size * .14),
+        content,
+      ],
+    );
+  }
+}
+
 class _BeforeConnectSettings extends StatefulWidget {
   const _BeforeConnectSettings(
       {super.key,
@@ -861,82 +1105,360 @@ class _BeforeConnectSettings extends StatefulWidget {
 }
 
 class _BeforeConnectSettingsState extends State<_BeforeConnectSettings> {
-  late final _scope = widget.appScopeSummary?.call();
+  Future<AppVpnScopeView>? _scope;
+  bool _visible = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    // App scope can change without a new profile revision. Reread once on
+    // return from its editor, never on every network status update.
+    final visible = ModalRoute.isCurrentOf(context) ?? true;
+    if (visible && !_visible && widget.onAppScope != null) {
+      _scope = widget.appScopeSummary?.call();
+    }
+    _visible = visible;
+  }
+
+  @override
+  void didUpdateWidget(_BeforeConnectSettings oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (_visible &&
+        widget.onAppScope != null &&
+        (oldWidget.onAppScope == null ||
+            (oldWidget.appScopeSummary == null) !=
+                (widget.appScopeSummary == null))) {
+      _scope = widget.appScopeSummary?.call();
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
     final t = context.t;
     final theme = Theme.of(context);
-    Widget row(Key key, String label, String action, VoidCallback open,
-            {double minHeight = kMinInteractiveDimension}) =>
-        InkWell(
+    Widget row(Key key, IconData icon, String label, VoidCallback open) =>
+        Material(
+          color: theme.colorScheme.surfaceContainerLow,
+          borderRadius: BorderRadius.circular(12),
+          clipBehavior: Clip.antiAlias,
+          child: InkWell(
             key: key,
             onTap: open,
             child: Container(
-                constraints: BoxConstraints(minHeight: minHeight),
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                constraints: const BoxConstraints(minHeight: 50),
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
                 child: Row(children: [
+                  Icon(icon, size: 18, color: theme.colorScheme.primary),
+                  const SizedBox(width: 8),
                   Expanded(
-                      child: Text(label,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: theme.textTheme.bodySmall)),
-                  const SizedBox(width: 6),
-                  Text(action,
-                      style: theme.textTheme.labelMedium
-                          ?.copyWith(color: theme.colorScheme.primary)),
-                  const Icon(Icons.chevron_right, size: 16),
-                ])));
+                      child: Text(label, style: theme.textTheme.bodyMedium)),
+                  const SizedBox(width: 4),
+                  Icon(Icons.chevron_right_rounded,
+                      size: 17, color: theme.colorScheme.onSurfaceVariant),
+                ])),
+          ),
+        );
+    final policy = row(
+        const Key('home-import-setup-policy'),
+        Icons.tune_rounded,
+        '${t.rankingPreference} · ${widget.policyLabel}',
+        widget.onPolicy);
+    final openApps = widget.onAppScope;
+    final apps = openApps == null
+        ? null
+        : FutureBuilder<AppVpnScopeView>(
+            future: _scope,
+            builder: (context, snapshot) {
+              final scope = snapshot.connectionState == ConnectionState.done
+                  ? snapshot.data
+                  : null;
+              final count = scope?.packages.length;
+              final appCount = count == 1 ? '1 app' : '$count apps';
+              final summary = switch (scope?.mode) {
+                'all' => t.isZh ? '全部应用走 VPN' : 'All apps use the VPN',
+                'exclude' => t.isZh
+                    ? '$count 个应用绕过 VPN'
+                    : '$appCount excluded from the VPN',
+                'include' =>
+                  t.isZh ? '仅 $count 个应用走 VPN' : 'VPN limited to $appCount',
+                _ => t.isZh ? '选择走 VPN 的应用' : 'Choose apps',
+              };
+              return row(
+                  const Key('home-import-setup-app-scope'),
+                  Icons.apps_rounded,
+                  '${t.appScopeTitle} · $summary',
+                  openApps);
+            });
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-      Text(t.isZh ? '连接前可先配好' : 'Before you connect',
-          style: theme.textTheme.labelMedium),
-      const SizedBox(height: 2),
-      Material(
-          color: theme.colorScheme.surfaceContainerLow,
-          borderRadius: BorderRadius.circular(8),
-          clipBehavior: Clip.antiAlias,
-          child: Column(children: [
-            row(
-                const Key('home-import-setup-policy'),
-                '${t.rankingPreference} · ${widget.policyLabel}',
-                t.isZh ? '更改' : 'Change',
-                widget.onPolicy,
-                minHeight: 49),
-            if (widget.onAppScope != null)
-              FutureBuilder<AppVpnScopeView>(
-                future: _scope,
-                builder: (context, snapshot) {
-                  final scope = snapshot.data;
-                  final count = scope?.packages.length;
-                  final appCount = count == 1 ? '1 app' : '$count apps';
-                  final summary = switch (scope?.mode) {
-                    'all' => t.isZh ? '全部应用走 VPN' : 'All apps use the VPN',
-                    'exclude' => t.isZh
-                        ? '已绕过 $count 个应用'
-                        : '$appCount excluded from the VPN',
-                    'include' =>
-                      t.isZh ? '仅代理 $count 个应用' : 'VPN limited to $appCount',
-                    _ => t.isZh
-                        ? '选择走 VPN 或绕过的应用'
-                        : 'Choose apps to use or bypass the VPN',
-                  };
-                  return row(
-                      const Key('home-import-setup-app-scope'),
-                      '${t.appScopeTitle} · $summary',
-                      t.isZh ? '设置' : 'Set up',
-                      widget.onAppScope!);
-                },
-              ),
-          ])),
+      Text(t.isZh ? '连接前设置（可选）' : 'Optional settings',
+          style: theme.textTheme.labelLarge),
+      const SizedBox(height: 6),
+      if (apps == null)
+        policy
+      else
+        LayoutBuilder(builder: (context, box) {
+          final scale = MediaQuery.textScalerOf(context).scale(14) / 14;
+          if (box.maxWidth >= (t.isZh ? 496 : 646) * scale.clamp(1, 2)) {
+            return IntrinsicHeight(
+                child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                  Expanded(child: policy),
+                  const SizedBox(width: 8),
+                  Expanded(child: apps)
+                ]));
+          }
+          return Column(children: [policy, const SizedBox(height: 6), apps]);
+        }),
       if (widget.guideIncludesRouting)
         Padding(
-            padding: const EdgeInsets.only(top: 4),
+            padding: const EdgeInsets.only(top: 8),
             child: Text(
                 t.isZh
-                    ? '连上 VPN 后，第 2 步将继续引导选择允许自动换线的规则。'
-                    : 'After connecting, Step 2 guides you through choosing rules allowed to reroute.',
-                style: theme.textTheme.bodySmall)),
+                    ? '默认按原配置连接。连接后可设置智能选线。'
+                    : 'Your profile applies first. Set up smart routing after connecting.',
+                style: theme.textTheme.bodySmall?.copyWith(
+                    color: theme.colorScheme.onSurfaceVariant, height: 1.4))),
     ]);
+  }
+}
+
+/// The map and its inspection panel share the remaining viewport. Keep the
+/// rule choice and the two settings on one row when there is room.
+class _RoutingSetupCard extends StatelessWidget {
+  const _RoutingSetupCard({
+    super.key,
+    required this.instruction,
+    required this.policyLabel,
+    required this.paused,
+    required this.showSettings,
+    required this.busy,
+    required this.onPolicy,
+    required this.onAppScope,
+    required this.onConfigure,
+    required this.onDismiss,
+  });
+
+  final String instruction, policyLabel;
+  final bool paused, showSettings, busy;
+  final VoidCallback onPolicy;
+  final VoidCallback? onAppScope, onConfigure, onDismiss;
+
+  @override
+  Widget build(BuildContext context) {
+    final t = context.t;
+    final theme = Theme.of(context);
+    final scale = MediaQuery.textScalerOf(context).scale(1);
+    final step = t.isZh ? '第 2 步' : 'Step 2';
+    final title = t.isZh ? '智能选线（可选）' : 'Smart routing (optional)';
+    // The setup is optional. Separate secondary shortcuts from the decision
+    // and reserve the accent colour for the action that opens rule selection.
+    final decisionStyle = theme.textTheme.labelLarge
+        ?.copyWith(fontSize: 13, fontWeight: FontWeight.w600);
+    final actions = Wrap(
+      spacing: 4,
+      runSpacing: 4,
+      alignment: WrapAlignment.end,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      children: [
+        if (onDismiss != null)
+          // Dismissing restores the regular routing entry. Keep the map's
+          // legend and full-screen button free of any transient overlay.
+          Tooltip(
+            message: t.reopenAutomaticRerouting,
+            child: TextButton(
+              key: const Key('home-import-keep-routing'),
+              onPressed: onDismiss,
+              style: TextButton.styleFrom(
+                foregroundColor: theme.colorScheme.onSurfaceVariant,
+                textStyle: decisionStyle,
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+              ),
+              child: Text(t.keepYamlForNow),
+            ),
+          ),
+        FilledButton(
+          key: paused
+              ? const Key('home-import-open-routing-settings')
+              : const Key('home-import-configure-routing'),
+          onPressed: onConfigure,
+          style: FilledButton.styleFrom(
+            minimumSize: const Size(48, 36),
+            tapTargetSize: MaterialTapTargetSize.padded,
+            visualDensity: VisualDensity.standard,
+            shape: const StadiumBorder(),
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+            textStyle: decisionStyle,
+          ),
+          child: Text(paused
+              ? (t.isZh ? '选路设置' : 'Routing settings')
+              : (t.isZh ? '选择规则' : 'Choose rules')),
+        ),
+      ],
+    );
+    Widget shortcut(Key key, IconData icon, String label, String description,
+        VoidCallback open) {
+      if (scale > 1.3) {
+        return ActionChip(
+          key: key,
+          label: Text(description),
+          onPressed: busy ? null : open,
+        );
+      }
+      return Tooltip(
+        message: description,
+        child: TextButton(
+          key: key,
+          style: TextButton.styleFrom(
+            foregroundColor: theme.colorScheme.onSurfaceVariant,
+            minimumSize: const Size(48, 48),
+            padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 3),
+          ),
+          onPressed: busy ? null : open,
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            Icon(icon, size: 17),
+            const SizedBox(height: 2),
+            Text(label,
+                style: const TextStyle(
+                    fontSize: 11.5, height: 1.2, fontWeight: FontWeight.w500)),
+          ]),
+        ),
+      );
+    }
+
+    final settings = showSettings && (!paused || onAppScope != null)
+        ? Wrap(spacing: 2, children: [
+            if (!paused)
+              shortcut(
+                const Key('home-import-step2-policy'),
+                Icons.tune_rounded,
+                t.isZh ? '排序偏好' : 'Ranking',
+                t.isZh ? '排序偏好：$policyLabel' : 'Ranking: $policyLabel',
+                onPolicy,
+              ),
+            if (onAppScope case final open?)
+              shortcut(
+                  const Key('home-import-step2-app-scope'),
+                  Icons.apps_rounded,
+                  t.isZh ? t.appScopeTitle : 'Apps',
+                  t.appScopeTitle,
+                  open),
+          ])
+        : null;
+    if (scale > 1.3) {
+      return _HomeSetupStep(
+          title: '$step · $title',
+          body: instruction,
+          details: settings,
+          action: actions);
+    }
+
+    final heading = Semantics(
+      header: true,
+      label: '$step · $title',
+      excludeSemantics: true,
+      child: Wrap(
+        crossAxisAlignment: WrapCrossAlignment.center,
+        spacing: 8,
+        runSpacing: 3,
+        children: [
+          Container(
+            decoration: BoxDecoration(
+              color: NetPilotTheme.selectedRouteSurface,
+              borderRadius: BorderRadius.circular(10),
+            ),
+            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+            child: Row(mainAxisSize: MainAxisSize.min, children: [
+              const Icon(Icons.auto_awesome_rounded,
+                  size: 13, color: NetPilotTheme.selectedRoute),
+              const SizedBox(width: 4),
+              Text(step,
+                  style: theme.textTheme.labelSmall?.copyWith(
+                    color: NetPilotTheme.selectedRoute,
+                    height: 1.3,
+                    fontWeight: FontWeight.w700,
+                  )),
+            ]),
+          ),
+          Text(title,
+              style: theme.textTheme.titleSmall?.copyWith(
+                fontSize: 14,
+                height: 1.35,
+                fontWeight: FontWeight.w700,
+              )),
+        ],
+      ),
+    );
+    final explanation = Text(
+      instruction,
+      style: theme.textTheme.bodySmall!.copyWith(
+        color: theme.colorScheme.onSurfaceVariant,
+        height: 1.36,
+      ),
+    );
+    return ExperienceSection(
+      borderColor: NetPilotTheme.selectedRoute.withValues(alpha: .12),
+      radius: 18,
+      padding: const EdgeInsets.fromLTRB(12, 8, 12, 6),
+      child: LayoutBuilder(builder: (context, constraints) {
+        if (constraints.maxWidth >=
+            (t.isZh ? 610 : 760) * scale.clamp(1, 1.3)) {
+          return Row(children: [
+            Expanded(
+              child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    heading,
+                    const SizedBox(height: 3),
+                    explanation,
+                  ]),
+            ),
+            const SizedBox(width: 10),
+            if (settings != null) ...[
+              settings,
+              Container(
+                  height: 24,
+                  width: 1,
+                  margin: const EdgeInsets.symmetric(horizontal: 8),
+                  color: theme.colorScheme.outlineVariant),
+            ],
+            actions,
+          ]);
+        }
+        if (settings == null ||
+            constraints.maxWidth >=
+                (t.isZh ? 290 : 396) * scale.clamp(1, 1.3)) {
+          return Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                heading,
+                const SizedBox(height: 3),
+                explanation,
+                const SizedBox(height: 2),
+                if (settings == null)
+                  Align(
+                      alignment: AlignmentDirectional.centerEnd, child: actions)
+                else
+                  Wrap(
+                      alignment: WrapAlignment.spaceBetween,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [settings, actions]),
+              ]);
+        }
+        return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Row(children: [
+            Expanded(child: heading),
+            settings,
+          ]),
+          Padding(
+            padding: const EdgeInsets.only(top: 2, right: 8, bottom: 6),
+            child: explanation,
+          ),
+          Align(alignment: AlignmentDirectional.centerEnd, child: actions),
+        ]);
+      }),
+    );
   }
 }
 
@@ -947,34 +1469,99 @@ class _HomeSetupStep extends StatelessWidget {
     required this.body,
     this.action,
     this.details,
+    this.featured = false,
+    this.step,
   });
 
+  final bool featured;
+  final String? step;
   final String title;
   final String body;
   final Widget? action, details;
 
   @override
   Widget build(BuildContext context) {
+    final step = this.step;
+    final heading = step == null ? title : '$step · $title';
     // The shared stacked layout keeps large-text setup readable and its
     // semantics stable when a sheet covers the Home route.
     if (MediaQuery.textScalerOf(context).scale(1) > 1.3) {
       return ExperienceMessage(
         icon: Icons.route_outlined,
         tone: ExperienceTone.action,
-        title: title,
+        title: heading,
         body: body,
         action: action,
         details: details,
       );
     }
     final theme = Theme.of(context);
+    if (featured) {
+      return ExperienceSection(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 6, 14, 14),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Expanded(
+                    child: Semantics(
+                      header: true,
+                      label: heading,
+                      excludeSemantics: true,
+                      child: Wrap(
+                        alignment: WrapAlignment.start,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        spacing: 8,
+                        runSpacing: 3,
+                        children: [
+                          if (step != null)
+                            Container(
+                              decoration: BoxDecoration(
+                                color: theme.colorScheme.primaryContainer,
+                                borderRadius: BorderRadius.circular(6),
+                              ),
+                              padding: const EdgeInsets.symmetric(
+                                  horizontal: 6, vertical: 2),
+                              child: Text(step,
+                                  style: theme.textTheme.labelSmall?.copyWith(
+                                    color: theme.colorScheme.primary,
+                                    fontWeight: FontWeight.w600,
+                                  )),
+                            ),
+                          Text(title,
+                              style: theme.textTheme.titleMedium?.copyWith(
+                                  fontSize: 16,
+                                  fontWeight: FontWeight.w700,
+                                  height: 1.3)),
+                        ],
+                      ),
+                    ),
+                  ),
+                  if (action != null) action!,
+                ],
+              ),
+              Text(
+                body,
+                style: theme.textTheme.bodyMedium?.copyWith(
+                  height: 1.45,
+                  color: theme.colorScheme.onSurfaceVariant,
+                ),
+              ),
+              if (details != null) ...[const SizedBox(height: 12), details!],
+            ],
+          ),
+        ),
+      );
+    }
     final copy = Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       mainAxisSize: MainAxisSize.min,
       children: [
         Semantics(
           header: true,
-          child: Text(title, style: theme.textTheme.titleSmall),
+          child: Text(heading, style: theme.textTheme.titleSmall),
         ),
         const SizedBox(height: 4),
         Text(
@@ -1327,71 +1914,97 @@ class _QuickSettingsHintCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final t = context.t;
-    return ExperienceSection(
-      tone: ExperienceTone.action,
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(16, 14, 12, 8),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const ExperienceIconTile(
-                  Icons.dashboard_customize_outlined,
-                  tone: ExperienceTone.action,
-                  size: 36,
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        t.quickSettingsHintTitle,
-                        style: Theme.of(context).textTheme.titleSmall,
-                      ),
-                      const SizedBox(height: 4),
-                      Text(
-                        t.quickSettingsHintBody,
-                        style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                              color: Theme.of(context)
-                                  .colorScheme
-                                  .onSurfaceVariant,
-                            ),
-                      ),
-                    ],
-                  ),
-                ),
-              ],
+    return _HomeHintCard(
+      icon: Icons.dashboard_customize_outlined,
+      title: t.quickSettingsHintTitle,
+      body: t.quickSettingsHintBody,
+      action: Wrap(
+        alignment: WrapAlignment.end,
+        spacing: 4,
+        children: [
+          Semantics(
+            identifier: simpleHomeQuickSettingsAcknowledgeSemanticsIdentifier,
+            button: true,
+            child: TextButton(
+              onPressed: busy ? null : onAcknowledge,
+              child: Text(t.quickSettingsAcknowledge),
             ),
-            const SizedBox(height: 4),
-            Wrap(
-              alignment: WrapAlignment.end,
-              spacing: 4,
-              children: [
-                Semantics(
-                  identifier: simpleHomeQuickSettingsGuideSemanticsIdentifier,
-                  button: true,
-                  child: TextButton(
-                    onPressed: busy ? null : onOpenGuide,
-                    child: Text(t.quickSettingsViewGuide),
-                  ),
-                ),
-                Semantics(
-                  identifier:
-                      simpleHomeQuickSettingsAcknowledgeSemanticsIdentifier,
-                  button: true,
-                  child: TextButton(
-                    onPressed: busy ? null : onAcknowledge,
-                    child: Text(t.quickSettingsAcknowledge),
-                  ),
-                ),
-              ],
+          ),
+          Semantics(
+            identifier: simpleHomeQuickSettingsGuideSemanticsIdentifier,
+            button: true,
+            child: OutlinedButton(
+              onPressed: busy ? null : onOpenGuide,
+              child: Text(t.quickSettingsViewGuide),
             ),
-          ],
-        ),
+          ),
+        ],
       ),
+    );
+  }
+}
+
+class _HomeHintCard extends StatelessWidget {
+  const _HomeHintCard({
+    required this.icon,
+    required this.title,
+    required this.body,
+    required this.action,
+  });
+
+  final IconData icon;
+  final String title;
+  final String body;
+  final Widget action;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final copy = Row(
+      children: [
+        ExperienceIconTile(icon, tone: ExperienceTone.action),
+        const SizedBox(width: 12),
+        Expanded(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(title, style: theme.textTheme.titleSmall),
+              const SizedBox(height: 2),
+              Text(body,
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: theme.colorScheme.onSurfaceVariant,
+                  )),
+            ],
+          ),
+        ),
+      ],
+    );
+    return ExperienceSection(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+      child: LayoutBuilder(builder: (context, constraints) {
+        final labelSize = MediaQuery.textScalerOf(context)
+            .scale(theme.textTheme.labelLarge?.fontSize ?? 14);
+        // Use the same breakpoint for both reminders, including resized windows.
+        if (constraints.maxWidth >= 56 + labelSize * 36) {
+          return Row(
+            children: [
+              Expanded(child: copy),
+              const SizedBox(width: 12),
+              ConstrainedBox(
+                constraints:
+                    BoxConstraints(maxWidth: constraints.maxWidth * .45),
+                child: action,
+              ),
+            ],
+          );
+        }
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.end,
+          mainAxisSize: MainAxisSize.min,
+          children: [copy, const SizedBox(height: 4), action],
+        );
+      }),
     );
   }
 }
@@ -1842,6 +2455,7 @@ class _PolicyCatalogLauncherState extends State<_PolicyCatalogLauncher> {
   Widget build(BuildContext context) => widget.builder(_open);
 
   Future<void> _open() async {
+    if (widget.busy) return;
     final t = context.t;
     final controls = ConnectionControlsScope.maybeOf(context);
     final origin = (widget.profileId, widget.profileContentSha256);
@@ -1915,7 +2529,7 @@ class _PolicyCatalogLauncherState extends State<_PolicyCatalogLauncher> {
         ),
       ),
     );
-    if (selected != null && hasOrigin()) {
+    if (selected != null && hasOrigin() && !widget.busy) {
       widget.onSelect(selected);
     }
   }

@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../app/netpilot_theme.dart';
 import '../app_strings.dart';
 import '../bridge/daily_use_models.dart';
 import '../bridge/models.dart';
@@ -27,10 +28,12 @@ class ProfileUpdateSettingsReview extends StatelessWidget {
                 preview.overlayRulesChanged == null ||
                 preview.appScopeSelectionChanged == null)) {
       return Text(
-        text(
-          '设置对比暂不可用，不能确认策略、附加规则和应用范围是否相同。',
-          'Settings comparison is unavailable. Policy, extra rules, and application scope could not be compared.',
-        ),
+        comparesExisting
+            ? text('暂时无法对比策略、附加规则和应用范围。',
+                'Couldn’t compare policies, extra rules or app selection.')
+            : text('未提供策略、附加规则和应用范围明细。',
+                'No details on policies, extra rules or app selection.'),
+        style: Theme.of(context).textTheme.bodySmall,
       );
     }
 
@@ -56,11 +59,6 @@ class ProfileUpdateSettingsReview extends StatelessWidget {
               'Bypass ${settings.appScopePackageCount} selected ${settings.appScopePackageCount == 1 ? 'application' : 'applications'}',
             ),
           _ => text('范围未知', 'Unknown scope'),
-        };
-    String status(bool? changed) => switch (changed) {
-          true => text('（设置已变化）', ' (settings changed)'),
-          false => text('（未变化）', ' (unchanged)'),
-          null => text('（变化待确认）', ' (change unconfirmed)'),
         };
     final oldPolicy = comparesExisting ? before?.routingPolicy : null;
     final policy = after.routingPolicy;
@@ -144,7 +142,7 @@ class ProfileUpdateSettingsReview extends StatelessWidget {
         parameterChanges.add(!isStandardProbeExpectation(old.probeExpected) &&
                 !isStandardProbeExpectation(next.probeExpected)
             ? text('自定义检查条件已变化。', 'Custom check condition changed.')
-            : '${t.probeExpected}: ${expected(old.probeExpected)} → ${expected(next.probeExpected)}${status(true)}');
+            : '${t.probeExpected}: ${expected(old.probeExpected)} → ${expected(next.probeExpected)}');
       }
       change(
         text('带宽采样门槛（字节）', 'Bandwidth sample threshold (bytes)'),
@@ -154,6 +152,54 @@ class ProfileUpdateSettingsReview extends StatelessWidget {
       change(text('日志级别', 'Log level'), old.logLevel, next.logLevel);
     }
     final old = comparesExisting ? before : null;
+    // A rule or app selection may change without changing its count. Show
+    // the count only once and always use the host's comparison for its badge.
+    Widget summary(
+        String id, String name, String? before, String current, bool? changed,
+        {String unit = ''}) {
+      final value =
+          before == null || before == current ? current : '$before → $current';
+      final theme = Theme.of(context).textTheme;
+      final description = Text('$name · $value$unit',
+          style: theme.bodyMedium?.copyWith(height: 1.35));
+      final badge = Container(
+        decoration: BoxDecoration(
+          color: changed == true
+              ? const Color(0xffeaf2ff)
+              : const Color(0xfff1f5f9),
+          borderRadius: BorderRadius.circular(8),
+        ),
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+        child: Text(
+            switch (changed) {
+              true => text('有变化', 'Changed'),
+              false => text('未变化', 'Unchanged'),
+              null => text('待确认', 'Unconfirmed'),
+            },
+            style: theme.labelMedium?.copyWith(
+                fontWeight: FontWeight.w700,
+                color: changed == true
+                    ? NetPilotTheme.navigation
+                    : NetPilotTheme.graphMuted)),
+      );
+      final stack = MediaQuery.textScalerOf(context).scale(1) > 1.25 ||
+          MediaQuery.sizeOf(context).width < 340;
+      return Padding(
+          key: ValueKey('profile-setting-$id'),
+          padding: const EdgeInsets.symmetric(vertical: 4),
+          child: before == null
+              ? description
+              : stack
+                  ? Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [description, const SizedBox(height: 4), badge])
+                  : Row(children: [
+                      Expanded(child: description),
+                      const SizedBox(width: 8),
+                      badge
+                    ]));
+    }
+
     return Column(
       key: const Key('profile-update-settings-review'),
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -164,33 +210,21 @@ class ProfileUpdateSettingsReview extends StatelessWidget {
           style: Theme.of(context).textTheme.titleSmall,
         ),
         const SizedBox(height: 6),
-        Text(
-          oldPolicy == null
-              ? '${t.policy}: ${policyName(policy)}'
-              : '${t.policy}: ${policyName(oldPolicy)} → ${policyName(policy)}${status(policyChanged)}',
-        ),
-        Text(
-          old == null
-              ? text(
-                  '附加规则: ${after.overlayRuleCount} 条',
-                  'Extra rules: ${after.overlayRuleCount}',
-                )
-              : text(
-                  '附加规则: ${old.overlayRuleCount} → ${after.overlayRuleCount} 条${status(preview.overlayRulesChanged)}',
-                  'Extra rules: ${old.overlayRuleCount} → ${after.overlayRuleCount}${status(preview.overlayRulesChanged)}',
-                ),
-        ),
-        Text(
-          old == null
-              ? text(
-                  '应用范围: ${scope(after)}',
-                  'Application scope: ${scope(after)}',
-                )
-              : text(
-                  '应用范围: ${scope(old)} → ${scope(after)}${status(preview.appScopeSelectionChanged)}',
-                  'Application scope: ${scope(old)} → ${scope(after)}${status(preview.appScopeSelectionChanged)}',
-                ),
-        ),
+        summary(
+            'policy',
+            t.policy,
+            oldPolicy == null ? null : policyName(oldPolicy),
+            policyName(policy),
+            policyChanged),
+        summary(
+            'rules',
+            text('附加规则', 'Extra rules'),
+            old?.overlayRuleCount.toString(),
+            after.overlayRuleCount.toString(),
+            preview.overlayRulesChanged,
+            unit: text(' 条', '')),
+        summary('apps', text('应用范围', 'Apps'), old == null ? null : scope(old),
+            scope(after), preview.appScopeSelectionChanged),
         if (policy.compatibility != RoutingPolicyCompatibilityView.applicable ||
             policy.migrationState ==
                 RoutingPolicyMigrationStateView.legacyHostPreferenceRequired ||
@@ -198,8 +232,8 @@ class ProfileUpdateSettingsReview extends StatelessWidget {
             policy.issues.isNotEmpty)
           Text(
             text(
-              '策略仍需检查。“未变化”仅指设置；连接前请到策略页面处理兼容或迁移状态。',
-              'This policy needs review. “Unchanged” refers only to settings. Resolve compatibility or migration in Policy before connecting.',
+              '策略仍需检查。连接前请到策略页处理兼容或迁移问题。',
+              'This policy needs review. Resolve compatibility or migration in Policy before connecting.',
             ),
           ),
         if (parameterChanges.isNotEmpty)

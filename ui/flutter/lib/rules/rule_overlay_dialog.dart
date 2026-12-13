@@ -7,6 +7,8 @@ import '../app/netpilot_theme.dart';
 import '../app_strings.dart';
 import '../bridge/models.dart';
 import '../design/connection_controls.dart';
+import '../design/atlas_sections.dart';
+import 'routing_layout.dart';
 import '../design/connection_choice_field.dart';
 import '../design/experience_components.dart';
 import '../design/technical_details.dart';
@@ -486,6 +488,7 @@ class _RuleOverlayDialogState extends State<RuleOverlayDialog> {
   Widget build(BuildContext context) {
     final t = context.t;
     final theme = Theme.of(context);
+    final layout = AtlasPageLayout(MediaQuery.sizeOf(context).width);
     final editable = !_loadingDraft && !_loadFailed;
     final busy = _closing || _submitting;
     final closeLabel = widget.draftSession == null || !editable
@@ -531,29 +534,34 @@ class _RuleOverlayDialogState extends State<RuleOverlayDialog> {
                           maxWidth: NetPilotLayout.maximumContentWidth,
                         ),
                         child: Padding(
-                          padding: NetPilotLayout.pagePadding,
+                          padding: layout.padding.copyWith(top: layout.gap),
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.stretch,
                             children: [
                               if (widget.draftSession != null) ...[
-                                Text(
-                                  _loadingDraft
-                                      ? t.ruleDraftLoading
-                                      : _loadFailed
-                                          ? t.ruleDraftLoadFailed
-                                          : _saveFailed
-                                              ? t.ruleDraftSaveFailed
-                                              : _saving
-                                                  ? t.ruleDraftSaving
-                                                  : _restored
-                                                      ? t.ruleDraftRestored
-                                                      : t.ruleDraftAutosave,
-                                  style: theme.textTheme.bodySmall?.copyWith(
-                                    color: _loadFailed || _saveFailed
-                                        ? theme.colorScheme.error
-                                        : theme.colorScheme.onSurfaceVariant,
-                                  ),
-                                ),
+                                Padding(
+                                    padding:
+                                        EdgeInsets.only(bottom: layout.gap),
+                                    child: Text(
+                                      _loadingDraft
+                                          ? t.ruleDraftLoading
+                                          : _loadFailed
+                                              ? t.ruleDraftLoadFailed
+                                              : _saveFailed
+                                                  ? t.ruleDraftSaveFailed
+                                                  : _saving
+                                                      ? t.ruleDraftSaving
+                                                      : _restored
+                                                          ? t.ruleDraftRestored
+                                                          : t.ruleDraftAutosave,
+                                      style:
+                                          theme.textTheme.bodySmall?.copyWith(
+                                        color: _loadFailed || _saveFailed
+                                            ? theme.colorScheme.error
+                                            : theme
+                                                .colorScheme.onSurfaceVariant,
+                                      ),
+                                    )),
                                 if (_loadingDraft) ...[
                                   const SizedBox(height: NetPilotSpacing.sm),
                                   const LinearProgressIndicator(),
@@ -619,7 +627,8 @@ class _RuleOverlayDialogState extends State<RuleOverlayDialog> {
                           ),
                           const SizedBox(height: NetPilotSpacing.xs),
                         ],
-                        Semantics(
+                        RoutingDockAction(
+                            child: Semantics(
                           identifier: 'netpilot.rule_editor.submit',
                           child: FilledButton(
                             onPressed: !editable || busy
@@ -634,7 +643,7 @@ class _RuleOverlayDialogState extends State<RuleOverlayDialog> {
                                     ? t.ruleDraftReview
                                     : widget.submitLabel ?? t.addRule),
                           ),
-                        ),
+                        )),
                       ],
                     ),
                   ),
@@ -707,172 +716,178 @@ class _RuleOverlayDialogState extends State<RuleOverlayDialog> {
               onChanged: (_) => _change(() => _validationErrorKey = null),
             ),
           );
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      spacing: NetPilotSpacing.sm,
-      children: [
-        ExperienceSection(
-          padding: const EdgeInsets.all(NetPilotSpacing.md),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            spacing: NetPilotSpacing.sm,
-            children: [
-              ExperienceSectionHeading(t.ruleEditorTarget, compact: true),
-              Align(
-                alignment: AlignmentDirectional.centerStart,
-                child: ExperienceStatusPill(
-                  label: _kind,
-                  monospace: true,
-                  tone: ExperienceTone.action,
-                ),
+    final heading =
+        theme.textTheme.titleLarge?.copyWith(fontSize: 18, height: 1.42);
+    return RoutingColumns(
+      primary: RoutingPanel(
+        highlighted: true,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          spacing: NetPilotSpacing.sm,
+          children: [
+            Row(
+              children: [
+                const ExperienceIconTile(Icons.track_changes_rounded,
+                    tone: ExperienceTone.action, size: 36),
+                const SizedBox(width: 10),
+                Expanded(
+                    child: Semantics(
+                        header: true,
+                        child: Text(t.ruleEditorTarget, style: heading))),
+              ],
+            ),
+            Align(
+              alignment: AlignmentDirectional.centerStart,
+              child: ExperienceStatusPill(
+                label: _kind,
+                monospace: true,
+                tone: ExperienceTone.action,
               ),
-              LayoutBuilder(builder: (context, constraints) {
-                if (constraints.maxWidth < 600 ||
-                    MediaQuery.textScalerOf(context).scale(1) > 1.3) {
-                  return Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      kindField,
-                      const SizedBox(height: NetPilotSpacing.md),
-                      valueField,
-                    ],
-                  );
-                }
-                return Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
+            ),
+            const SizedBox(height: 2),
+            LayoutBuilder(builder: (context, constraints) {
+              if (constraints.maxWidth < 600 ||
+                  MediaQuery.textScalerOf(context).scale(1) > 1.3) {
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    SizedBox(width: 200, child: kindField),
-                    const SizedBox(width: NetPilotSpacing.md),
-                    Expanded(child: valueField),
+                    kindField,
+                    const SizedBox(height: NetPilotSpacing.md),
+                    valueField,
                   ],
                 );
-              }),
-            ],
-          ),
-        ),
-        ExperienceSection(
-          padding: const EdgeInsets.all(NetPilotSpacing.md),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              ExperienceSectionHeading(t.ruleEditorRouting),
-              Wrap(
-                spacing: NetPilotSpacing.xs,
-                runSpacing: NetPilotSpacing.xxs,
+              }
+              return Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  for (final (value, icon, label) in [
-                    (
-                      ruleOverlayCandidatePathMode,
-                      Icons.alt_route_rounded,
-                      t.ruleEditorAutomatic
-                    ),
-                    (
-                      ruleOverlayFixedPathMode,
-                      Icons.push_pin_outlined,
-                      t.fixedPathMode
-                    ),
-                  ])
-                    ChoiceChip(
-                      avatar: Icon(icon, size: 17),
-                      label: Text(label),
-                      selected: _pathMode == value,
-                      onSelected: (_) => _change(() {
-                        _pathMode = value;
-                        _validationErrorKey = null;
-                      }),
-                    ),
+                  SizedBox(width: 200, child: kindField),
+                  const SizedBox(width: NetPilotSpacing.md),
+                  Expanded(child: valueField),
+                ],
+              );
+            }),
+          ],
+        ),
+      ),
+      secondary: RoutingPanel(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Semantics(
+                header: true, child: Text(t.ruleEditorRouting, style: heading)),
+            const SizedBox(height: 12),
+            Wrap(
+              spacing: NetPilotSpacing.xs,
+              runSpacing: NetPilotSpacing.xxs,
+              children: [
+                for (final (value, icon, label) in [
+                  (
+                    ruleOverlayCandidatePathMode,
+                    Icons.alt_route_rounded,
+                    t.ruleEditorAutomatic
+                  ),
+                  (
+                    ruleOverlayFixedPathMode,
+                    Icons.push_pin_outlined,
+                    t.fixedPathMode
+                  ),
+                ])
+                  ChoiceChip(
+                    showCheckmark: false,
+                    avatar: Icon(icon, size: 18),
+                    label: Text(label),
+                    selected: _pathMode == value,
+                    onSelected: (_) => _change(() {
+                      _pathMode = value;
+                      _validationErrorKey = null;
+                    }),
+                  ),
+              ],
+            ),
+            const SizedBox(height: NetPilotSpacing.sm),
+            Text(
+              _pathMode == ruleOverlayCandidatePathMode
+                  ? t.ruleEditorAutomaticHint
+                  : t.ruleEditorFixedHint,
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: theme.colorScheme.onSurfaceVariant,
+              ),
+            ),
+            const SizedBox(height: NetPilotSpacing.md),
+            if (_pathMode == ruleOverlayCandidatePathMode) ...[
+              _candidatePaths(context),
+              const Divider(height: 16),
+              ExpansionTile(
+                key: const PageStorageKey('rule-editor-options'),
+                tilePadding: EdgeInsets.zero,
+                childrenPadding: const EdgeInsets.only(top: NetPilotSpacing.xs),
+                title: Text(t.ruleEditorOptions),
+                subtitle: Text(
+                    '${t.strategy(_strategy)} · ${t.cacheTtlLabel(_cacheTtlSeconds)}'),
+                children: [
+                  Align(
+                    alignment: AlignmentDirectional.centerStart,
+                    child: Text(t.ruleEditorOptionsHint,
+                        style: theme.textTheme.bodySmall),
+                  ),
+                  const SizedBox(height: NetPilotSpacing.md),
+                  ConnectionChoiceField<String>(
+                    selectionAuthority: selectionAuthority,
+                    isSelectionCurrent: () =>
+                        _selectionCurrent(selectionAuthority),
+                    connectionControlsBuilder: widget.connectionControlsBuilder,
+                    initialValue: _strategy,
+                    decoration: InputDecoration(labelText: t.ruleStrategy),
+                    items: [
+                      for (final strategy in _strategies)
+                        ConnectionChoiceOption(
+                            value: strategy, child: Text(t.strategy(strategy))),
+                    ],
+                    onChanged: (value) => _change(() => _strategy = value!),
+                  ),
+                  const SizedBox(height: NetPilotSpacing.md),
+                  ConnectionChoiceField<int>(
+                    selectionAuthority: selectionAuthority,
+                    isSelectionCurrent: () =>
+                        _selectionCurrent(selectionAuthority),
+                    connectionControlsBuilder: widget.connectionControlsBuilder,
+                    initialValue: _cacheTtlSeconds,
+                    decoration: InputDecoration(labelText: t.cacheTtl),
+                    items: [
+                      for (final seconds in ruleCacheTtlOptions)
+                        ConnectionChoiceOption(
+                            value: seconds,
+                            child: Text(t.cacheTtlLabel(seconds))),
+                    ],
+                    onChanged: (value) => _change(() {
+                      if (value != null) _cacheTtlSeconds = value;
+                    }),
+                  ),
                 ],
               ),
-              const SizedBox(height: NetPilotSpacing.sm),
-              Text(
-                _pathMode == ruleOverlayCandidatePathMode
-                    ? t.ruleEditorAutomaticHint
-                    : t.ruleEditorFixedHint,
-                style: theme.textTheme.bodySmall?.copyWith(
-                  color: theme.colorScheme.onSurfaceVariant,
-                ),
+            ] else
+              ConnectionChoiceField<String>(
+                selectionAuthority: selectionAuthority,
+                isSelectionCurrent: () => _selectionCurrent(selectionAuthority),
+                connectionControlsBuilder: widget.connectionControlsBuilder,
+                initialValue:
+                    _availablePaths.any((path) => path.key == _fixedPathKey)
+                        ? _fixedPathKey
+                        : null,
+                decoration: InputDecoration(labelText: t.fixedPath),
+                items: [
+                  for (final path in _availablePaths)
+                    ConnectionChoiceOption(
+                        value: path.key, child: Text(path.label)),
+                ],
+                onChanged: (value) => _change(() {
+                  _fixedPathKey = value;
+                  _validationErrorKey = null;
+                }),
               ),
-              const SizedBox(height: NetPilotSpacing.md),
-              if (_pathMode == ruleOverlayCandidatePathMode) ...[
-                _candidatePaths(context),
-                const SizedBox(height: NetPilotSpacing.xs),
-                ExpansionTile(
-                  key: const PageStorageKey('rule-editor-options'),
-                  tilePadding: EdgeInsets.zero,
-                  childrenPadding:
-                      const EdgeInsets.only(top: NetPilotSpacing.xs),
-                  title: Text(t.ruleEditorOptions),
-                  subtitle: Text(
-                      '${t.strategy(_strategy)} · ${t.cacheTtlLabel(_cacheTtlSeconds)}'),
-                  children: [
-                    Align(
-                      alignment: AlignmentDirectional.centerStart,
-                      child: Text(t.ruleEditorOptionsHint,
-                          style: theme.textTheme.bodySmall),
-                    ),
-                    const SizedBox(height: NetPilotSpacing.md),
-                    ConnectionChoiceField<String>(
-                      selectionAuthority: selectionAuthority,
-                      isSelectionCurrent: () =>
-                          _selectionCurrent(selectionAuthority),
-                      connectionControlsBuilder:
-                          widget.connectionControlsBuilder,
-                      initialValue: _strategy,
-                      decoration: InputDecoration(labelText: t.ruleStrategy),
-                      items: [
-                        for (final strategy in _strategies)
-                          ConnectionChoiceOption(
-                              value: strategy,
-                              child: Text(t.strategy(strategy))),
-                      ],
-                      onChanged: (value) => _change(() => _strategy = value!),
-                    ),
-                    const SizedBox(height: NetPilotSpacing.md),
-                    ConnectionChoiceField<int>(
-                      selectionAuthority: selectionAuthority,
-                      isSelectionCurrent: () =>
-                          _selectionCurrent(selectionAuthority),
-                      connectionControlsBuilder:
-                          widget.connectionControlsBuilder,
-                      initialValue: _cacheTtlSeconds,
-                      decoration: InputDecoration(labelText: t.cacheTtl),
-                      items: [
-                        for (final seconds in ruleCacheTtlOptions)
-                          ConnectionChoiceOption(
-                              value: seconds,
-                              child: Text(t.cacheTtlLabel(seconds))),
-                      ],
-                      onChanged: (value) => _change(() {
-                        if (value != null) _cacheTtlSeconds = value;
-                      }),
-                    ),
-                  ],
-                ),
-              ] else
-                ConnectionChoiceField<String>(
-                  selectionAuthority: selectionAuthority,
-                  isSelectionCurrent: () =>
-                      _selectionCurrent(selectionAuthority),
-                  connectionControlsBuilder: widget.connectionControlsBuilder,
-                  initialValue:
-                      _availablePaths.any((path) => path.key == _fixedPathKey)
-                          ? _fixedPathKey
-                          : null,
-                  decoration: InputDecoration(labelText: t.fixedPath),
-                  items: [
-                    for (final path in _availablePaths)
-                      ConnectionChoiceOption(
-                          value: path.key, child: Text(path.label)),
-                  ],
-                  onChanged: (value) => _change(() {
-                    _fixedPathKey = value;
-                    _validationErrorKey = null;
-                  }),
-                ),
-            ],
-          ),
+          ],
         ),
-      ],
+      ),
     );
   }
 

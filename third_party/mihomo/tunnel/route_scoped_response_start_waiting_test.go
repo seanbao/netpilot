@@ -2,6 +2,7 @@ package tunnel_test
 
 import (
 	"context"
+	"crypto/tls"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -102,6 +103,48 @@ func responseWaitingTerminal(t *testing.T, conn C.Conn, permit *responseWaitingP
 		t.Fatal("original Close did not produce its terminal")
 	}
 	return outcome
+}
+
+func TestScopedResponseTimeoutRealCallerDeadlineOrPeerCloseRemainUnknown(t *testing.T) {
+	for _, deadline := range []bool{true, false} {
+		// The peer runs in its own goroutine and this module uses Go 1.20
+		// range semantics. Give each socket its own immutable test mode.
+		deadline := deadline
+		t.Run(fmt.Sprint("deadline_", deadline), func(t *testing.T) {
+			arrived := make(chan struct{})
+			conn, permit, _ := responseWaitingSocket(t, func(peer net.Conn) {
+				if _, err := readHelloTestRecord(peer); err != nil {
+					return
+				}
+				close(arrived)
+				if !deadline {
+					_ = peer.(*net.TCPConn).CloseWrite()
+				}
+			})
+			defer conn.Close()
+			if err := conn.SetReadDeadline(time.Now().Add(300 * time.Millisecond)); err != nil {
+				t.Fatal(err)
+			}
+			client := tls.Client(conn, &tls.Config{ServerName: "local.test", NextProtos: []string{"h2", "http/1.1"}})
+			err := client.Handshake()
+			var networkErr net.Error
+			if err == nil || (errors.As(err, &networkErr) && networkErr.Timeout()) != deadline {
+				t.Fatal("unexpected handshake error", err)
+			}
+			select {
+			case <-arrived:
+			case <-time.After(time.Second):
+				t.Fatal("missing ClientHello")
+			}
+			terminal := responseWaitingTerminal(t, conn, permit)
+			if terminal.Facts().UploadBytes == 0 || terminal.Facts().DownloadBytes != 0 {
+				t.Fatal("expected one-way TLS handshake")
+			}
+			if _, ok := terminal.TargetTCPResponseTimeout(); ok {
+				t.Fatal("local deadline or peer EOF was marked as path failure")
+			}
+		})
+	}
 }
 
 func TestScopedResponseStartWaitingRealSocketOriginalDialAndBufferPaths(t *testing.T) {

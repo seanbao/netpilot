@@ -65,7 +65,15 @@ void main() {
     expect(find.text('home.yaml'), findsOneWidget);
     expect(find.text('work.yaml'), findsOneWidget);
     expect(find.text('inline.yaml'), findsNothing);
-    expect(find.text('1 节点 · 1 代理组 · 1 静态规则'), findsNWidgets(2));
+    final metrics = find.byKey(const Key('config-selected-inventory'));
+    expect(metrics, findsOneWidget);
+    expect(find.descendant(of: metrics, matching: find.text('1')),
+        findsNWidgets(3));
+    for (final label in ['节点', '代理组', '静态规则']) {
+      expect(find.descendant(of: metrics, matching: find.text(label)),
+          findsOneWidget);
+    }
+    expect(find.text('1 节点 · 1 代理组 · 1 静态规则'), findsOneWidget);
     expect(find.byTooltip('重命名配置'), findsNothing);
     expect(find.byTooltip('删除配置'), findsNothing);
     expect(find.byTooltip('配置操作：home.yaml'), findsOneWidget);
@@ -253,6 +261,7 @@ void main() {
     )));
     expect(find.text('当前选择'), findsOneWidget);
     expect(find.text('编辑器已载入'), findsOneWidget);
+    expect(find.byKey(const Key('config-selected-inventory')), findsNothing);
     await tester.tap(find.text('loaded.yaml'));
     expect(requested, loaded);
     expect(find.text('运行中'), findsNothing);

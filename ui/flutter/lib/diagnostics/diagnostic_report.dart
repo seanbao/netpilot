@@ -6,6 +6,7 @@ import 'diagnostic_export_policy.dart';
 import 'domain_filter.dart';
 import 'effective_rule_stack.dart';
 import 'rule_explanation.dart';
+import 'runtime_monitor_failure.dart';
 import 'runtime_session_scope.dart';
 import 'runtime_traffic_summary.dart';
 import 'startup_self_test_state.dart';
@@ -1006,6 +1007,8 @@ List<String> _runtimeMonitorLines(
     'runtime_monitor_probe_queued=${monitor.probeQueued}',
     'runtime_monitor_probe_run=${monitor.probeRun}',
     'runtime_monitor_report_failures=${monitor.reportFailures}',
+    if (monitor.reportFailures > 0)
+      'runtime_monitor_last_failure_kind=${_diagnosticEnumName(runtimeMonitorFailureKind(monitor.lastError))}',
     if (evidenceLevel.includesConnectionEvidence &&
         monitor.lastError.isNotEmpty)
       'runtime_monitor_last_error=${diagnosticFreeTextValue(monitor.lastError)}',
@@ -1323,7 +1326,9 @@ List<String> _runtimeConfigLines(
     'runtime_observations_truncated=${sessionScope.sourceObservationsTruncated}',
     if (input.runtimeObservationExportLimit > 0)
       'runtime_observation_export_limit=${input.runtimeObservationExportLimit}',
+    // Preserve the raw marker count separately from actionable errors.
     'runtime_suspect_observations=${config.suspectObservations.length}',
+    'runtime_actionable_observations=${config.observations.where((item) => item.actionableFailure).length}',
     'runtime_observations_scoped_returned_tcp=${scopedTraffic.tcp}',
     'runtime_observations_scoped_returned_udp=${scopedTraffic.udp}',
     'runtime_observations_scoped_returned_transport_unrecorded=${scopedTraffic.unknownTransport}',
@@ -1446,11 +1451,13 @@ List<String> _runtimeConfigLines(
       includeConnectionEvidence ? samples.length : 0;
   lines.add('runtime_metric_sample_export_count=$metricSampleExportCount');
   lines.add(
-    'runtime_metric_sample_success_count=${samples.where((sample) => sample.success).length}',
+    'runtime_metric_sample_success_count=${samples.where((sample) => sample.confirmedSuccess).length}',
   );
   lines.add(
-    'runtime_metric_sample_failure_count=${samples.where((sample) => !sample.success).length}',
+    'runtime_metric_sample_failure_count=${samples.where((sample) => sample.actionableFailure).length}',
   );
+  lines.add(
+      'runtime_metric_sample_inconclusive_count=${samples.where((sample) => sample.inconclusive).length}');
   for (var index = 0; index < metricSampleExportCount; index++) {
     lines.addAll(_metricSampleLines(routeLabel, samples[index], index));
   }
@@ -1582,6 +1589,7 @@ List<String> _runtimeObservationLines(
     '${prefix}_upload_bytes=${observation.uploadBytes}',
     '${prefix}_download_bytes=${observation.downloadBytes}',
     '${prefix}_suspect=${observation.suspect}',
+    '${prefix}_actionable_failure=${observation.actionableFailure}',
     if (observation.reason.isNotEmpty)
       '${prefix}_reason=${diagnosticFreeTextValue(observation.reason)}',
     if (observation.createdAt > 0)
@@ -1625,6 +1633,7 @@ List<String> _metricSampleLines(
     '${prefix}_match=${diagnosticValue(diagnosticMatchKey(sample.matchKind, sample.matchValue))}',
     '${prefix}_path=${routeLabel(sample.path.label)}',
     '${prefix}_success=${sample.success}',
+    '${prefix}_inconclusive=${sample.inconclusive}',
     if (sample.latencyMs > 0) '${prefix}_latency_ms=${sample.latencyMs}',
     if (sample.throughputBps > 0)
       '${prefix}_throughput_bps=${sample.throughputBps}',
@@ -1678,11 +1687,9 @@ class RuntimeHostSummary {
   final String latestPath;
   final String latestReason;
 
-  bool get needsAttention =>
-      suspectCount > 0 || failedSampleCount > 0 || activeCount > 0;
+  bool get needsAttention => suspectCount > 0 || failedSampleCount > 0;
 
-  int get issueScore =>
-      suspectCount * 100 + failedSampleCount * 20 + activeCount * 5;
+  int get issueScore => suspectCount * 100 + failedSampleCount * 20;
 }
 
 class _RuntimeHostSummaryBuilder {
@@ -1703,7 +1710,7 @@ class _RuntimeHostSummaryBuilder {
     if (observation.active) {
       activeCount++;
     }
-    if (observation.suspect) {
+    if (observation.actionableFailure) {
       suspectCount++;
     }
     if (observation.lastEventAt >= lastEventAt) {
@@ -1714,9 +1721,9 @@ class _RuntimeHostSummaryBuilder {
   }
 
   void addSample(MetricSampleView sample) {
-    if (!sample.success || sample.failureReason.isNotEmpty) {
+    if (sample.actionableFailure) {
       failedSampleCount++;
-    } else {
+    } else if (sample.confirmedSuccess) {
       successSampleCount++;
     }
     if (sample.recordedAt >= lastEventAt) {

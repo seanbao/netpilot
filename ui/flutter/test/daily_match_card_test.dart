@@ -11,7 +11,6 @@ import 'package:netpilot/bridge/gen/netpilot/v1/control.pb.dart' as pb;
 import 'package:netpilot/bridge/models.dart';
 import 'package:netpilot/bridge/target_evidence_models.dart';
 import 'package:netpilot/bridge/temporary_target_route_models.dart';
-import 'package:netpilot/design/experience_components.dart';
 import 'package:netpilot/rules/ordinary_traffic_scope.dart';
 import 'support/product_test_fonts.dart';
 import 'support/target_evidence_fixtures.dart';
@@ -42,6 +41,81 @@ class _UnreadableTemporary extends Fake
 
 void main() {
   setUpAll(loadProductTestFonts);
+
+  testWidgets('a newer visit cannot borrow an exit from the same rule',
+      (tester) async {
+    final host = OrdinaryHost([
+      rule(0, exit: 'original-group'),
+      rule(1, kind: 'Match'),
+    ]);
+    const at = 1788830000000;
+    final scoped = pb.RuntimeEnhancementTargetCacheEntry(
+        target: enhancementCacheTarget(targetFixtureIdentity),
+        observedAtUnixMs: Int64(at),
+        source: pb.RuntimeEnhancementTargetCacheSource(
+            configurationRevision: h(),
+            ruleSpace: 'main',
+            ruleFingerprint: targetFixtureHash,
+            originalAdapter: 'original-group'));
+    for (final offset in [-1, 0, 1]) {
+      await tester.pumpWidget(AppStringsScope(
+          language: AppLanguage.en,
+          onLanguageChanged: (_) {},
+          child: MaterialApp(
+              home: Scaffold(
+                  body: DailyMatchCard(
+            profile: targetFixtureProfile('p'),
+            target: targetFixtureIdentity,
+            revision: h(),
+            event: ordinaryEvent(observedMs: at + offset, stage: 'settled'),
+            client: host,
+            scoped: scoped,
+            source: () async =>
+                (config: config(), tunnel: grantAuthorityTunnel()),
+            current: () => true,
+            open: (_) {},
+          )))));
+      await tester.pumpAndSettle();
+      expect(find.text('Matched rule'), findsOneWidget);
+      // The actual exit is displayed once by the parent route summary.
+      expect(find.textContaining('reported-node'), findsNothing);
+    }
+    expect(host.sends, 0);
+  });
+
+  testWidgets(
+      'missing historical binding never borrows a newer rule for the same host',
+      (tester) async {
+    final host = OrdinaryHost([rule(0), rule(1, kind: 'Match')]);
+    var reads = 0;
+    await tester.pumpWidget(AppStringsScope(
+        language: AppLanguage.en,
+        onLanguageChanged: (_) {},
+        child: MaterialApp(
+            home: Scaffold(
+                body: DailyMatchCard(
+          profile: targetFixtureProfile('p'),
+          target: targetFixtureIdentity,
+          revision: h(),
+          event: ordinaryEvent(
+              observedMs: 1788830000000,
+              ruleIndexKnown: false,
+              ruleIndex: null),
+          client: host,
+          source: () async {
+            reads++;
+            return (config: config(), tunnel: grantAuthorityTunnel());
+          },
+          current: () => true,
+          open: (_) => fail('No rule must open without a binding'),
+          fallback: const Text('Historical only'),
+        )))));
+    await tester.pumpAndSettle();
+    expect(reads, 0);
+    expect(host.offsets, isEmpty);
+    expect(find.text('Historical only'), findsOneWidget);
+    expect(find.byKey(const Key('target-review-rule')), findsNothing);
+  });
 
   testWidgets('rotating the detail snapshot keeps its reviewed rule catalog',
       (t) async {
@@ -220,22 +294,18 @@ void main() {
                 ),
               )))));
       await t.pumpAndSettle();
-      final section = find.ancestor(
-        of: find.text('原配置匹配'),
-        matching: find.byType(ExperienceSection),
-      );
-      expect(section, findsOneWidget);
+      expect(find.text('命中规则'), same ? findsOneWidget : findsNothing);
       if (same) {
         expect(find.textContaining('精确域名 download.example'), findsOneWidget);
         await expectLater(
             find.byKey(preview),
             matchesGoldenFile(
                 'goldens/access_workspace_configured_rule_zh.png'));
-        await t.tap(find.text('查看这条规则的选路范围'));
+        await t.tap(find.text('选路范围'));
         expect(opened!.matches(host.rows[1]), true);
       } else {
-        expect(find.textContaining('原出口是'), findsOneWidget);
-        expect(find.text('查看这条规则的选路范围'), findsNothing);
+        expect(find.textContaining('download.example'), findsNothing);
+        expect(find.text('选路范围'), findsNothing);
       }
       expect(host.previews, 0);
       expect(host.sends, 0);

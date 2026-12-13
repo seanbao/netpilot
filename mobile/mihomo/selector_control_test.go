@@ -21,6 +21,7 @@ import (
 	P "github.com/metacubex/mihomo/constant/provider"
 	"github.com/metacubex/mihomo/tunnel"
 	"github.com/metacubex/mihomo/tunnel/statistic"
+	"github.com/seanbao/netpilot/internal/appservice"
 )
 
 func TestSelectorControlKeepsOrdinaryObservations(t *testing.T) {
@@ -71,6 +72,100 @@ func TestLiveSelectorSwitchAndResetRebuildFromFreshNativeCatalog(t *testing.T) {
 	ClearRouteAuthorityOwner(owner)
 	if reply := scopedMigrationCatalogResponse(t, f); reply.GetError() == nil {
 		t.Fatal("OP133 accepted a withdrawn native owner")
+	}
+}
+
+func TestLiveSelectorSwitchRetainsMatchConsentAndAllowsFallback(t *testing.T) {
+	ordinal := uint32(2)
+	testLiveSelectorConsentAndFallback(t, &ordinal)
+}
+
+func TestLiveSelectorSwitchRetainsGroupConsentAndAllowsFallback(t *testing.T) {
+	testLiveSelectorConsentAndFallback(t, nil)
+}
+
+// Only the initial MATCH or group consent goes through Preview/Confirm. A
+// default member change must fence the old handles, yet the first OP133 on the
+// same owner must allow a fresh scoped execution, including a real fallback.
+func testLiveSelectorConsentAndFallback(t *testing.T, ruleOrdinal *uint32) {
+	t.Helper()
+	drainScopedTCPQueueForTest()
+	primary, alt := newScopedSOCKSFixture(t), newScopedSOCKSFixture(t)
+	f := newEnhancementGrantNativeFixtureWithYAML(t, scopedSOCKSYAMLForPrimary(alt, primary.listener.Addr()))
+	owner := f.catalog.Catalog.Source.OwnerEpoch
+	scopedMigrationIngress(t)
+	build := func() {
+		t.Helper()
+		snapshot := scopedMigrationBuildCatalog(t, f)
+		c := enhancementGrantNativeConfig(t, f.service, f.profile.ID)
+		current, ref, err := f.service.ReadRuntimeCatalogSnapshotReference(t.Context(), appservice.RuntimeCatalogAdmissionRequest{
+			ProfileID: f.profile.ID, ExpectedStateVersion: c.StateVersion, ExpectedConfigurationRevision: c.ConfigurationRevision,
+			ExpectedArtifactSHA256: f.catalog.Catalog.Source.ArtifactSHA256, NowUnixMS: time.Now().UnixMilli(),
+		})
+		if err != nil || ref == nil || current.Catalog.Source.OwnerEpoch != owner ||
+			current.Catalog.IdentitySHA256 != snapshot.CatalogExecution.CatalogIdentitySHA256 {
+			t.Fatal("first OP133 did not retain the new publication", err)
+		}
+		f.catalog = current
+	}
+	build()
+	planning := scopedEnhancementDNSPlanning(t, f)
+	native, _ := scopedMigrationInstall(t, f, planning, ruleOrdinal, 48801)
+	grants, err := f.service.ReadEnhancementGrants(t.Context(), f.profile.ID)
+	if err != nil || len(grants.Slots) != 1 {
+		t.Fatal("initial routing consent", err)
+	}
+	scopedMigrationBody(t, primary, "scope.example", 80, 2)
+	var controlRevision uint64
+	switchMember := func(resets ...bool) {
+		t.Helper()
+		old := native
+		for _, reset := range resets {
+			action := map[string]any{"profile_id": f.profile.ID, "expected_configuration_revision": f.catalog.Catalog.Source.ConfigurationRevision,
+				"expected_control_revision": controlRevision}
+			if reset {
+				action["reset_group"] = map[string]string{"group_name": "Review"}
+			} else {
+				action["select"] = map[string]string{"group_name": "Review", "member_name": "healthy-alt"}
+			}
+			payload, err := json.Marshal(action)
+			if err != nil {
+				t.Fatal(err)
+			}
+			req := enhancementGrantNativeMutation(t, appservice.CoreMutationSetSelectorGroupSelection, payload, 48802+controlRevision)
+			result, err := f.service.ExecuteCoreMutation(t.Context(), req)
+			if err != nil || result == nil || result.State != appservice.MutationStateCommitted || result.SelectorGroupSelection == nil {
+				t.Fatal("OP166 default preference", result, err)
+			}
+			controlRevision = result.SelectorGroupSelection.ControlRevision
+			if _, err := applySelectorGroupSelection(f.service, owner, "Review", "healthy-alt", reset, false, false); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if old.Current() {
+			t.Fatal("previous selector execution remained current")
+		}
+		build()
+		native, _ = scopedMigrationRefresh(t, f, planning, old)
+		current, err := f.service.ReadEnhancementGrants(t.Context(), f.profile.ID)
+		if err != nil || current.CollectionRevision != grants.CollectionRevision || !native.Current() || native.Len() != 1 || old.Current() {
+			t.Fatal("manual choice lost or rewrote routing consent", err)
+		}
+	}
+	switchMember(false)
+	scopedMigrationBody(t, alt, "scope.example", 80, 2)
+	if f.outer.Now() != "healthy-alt" || alt.httpRequests.Load() != 1 || primary.httpRequests.Load() != 1 {
+		t.Fatal("manual preference did not become the new default")
+	}
+	alt.refuseTCP.Store(true)
+	scopedMigrationBody(t, primary, "scope.example", 80, 3)
+	if f.outer.Now() != "healthy-alt" || alt.httpRequests.Load() != 1 || primary.httpRequests.Load() != 2 {
+		t.Fatal("scoped fallback pinned or mutated the selected member")
+	}
+	switchMember(false, true) // Re-select the same member and reset before the next OP133.
+	scopedMigrationBody(t, primary, "scope.example", 80, 2)
+	if f.outer.Now() != "Inner" || primary.httpRequests.Load() != 3 {
+		t.Fatal("reset did not restore the original default")
 	}
 }
 

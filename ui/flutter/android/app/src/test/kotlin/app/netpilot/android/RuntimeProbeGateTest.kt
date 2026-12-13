@@ -10,7 +10,7 @@ import org.junit.Test
 class RuntimeProbeGateTest {
     @Test
     fun `suspicion is thresholded and isolated by network context`() {
-        val gate = RuntimeProbeGate()
+        val gate = RuntimeProbeGate(nowMs = { 13_000L })
         val policy = policy(suspectThreshold = 2)
         val matchKey = RuntimeMatchKey("DOMAIN-SUFFIX", "example.com")
 
@@ -30,11 +30,36 @@ class RuntimeProbeGateTest {
         assertFalse(observe(target.copy(upload = 0)))
         assertFalse(observe(target.copy(download = 1, destinationPort = 80)))
         assertFalse(observe(target.copy(download = 1, network = "udp")))
-        assertFalse(observe(target.copy(download = 1, closed = false)))
-        assertTrue(observe(target))
+        assertFalse(observe(target))
+        val next = target.copy(id = "next", createdAt = 6_002, closedAt = 12_002).withMeasuredWait()
+        assertFalse(observe(next.copy(chain = listOf("other"))))
+        assertFalse(observe(next.copy(rule = "MATCH")))
+        assertTrue(observe(next))
         assertFalse(observe(target.copy(host = "ONE.example.com.", download = 1)))
         assertFalse(observe(target))
-        assertTrue(observe(target, "context-b"))
+        assertTrue(observe(next, "context-b"))
+    }
+
+    @Test
+    fun `a single attempt cannot trigger a probe even at threshold one`() {
+        var now = 7_000L
+        val gate = RuntimeProbeGate(nowMs = { now })
+        val key = RuntimeMatchKey("MATCH", "")
+        val policy = policy(suspectThreshold = 1)
+        fun observe(s: RuntimeConnectionSnapshot) = gate.shouldProbeSuspiciousHost(s, policy, key, "context")
+        val first = closed("one.test")
+        val second = first.copy(id = "next", createdAt = 6_002, closedAt = 12_002).withMeasuredWait()
+        assertFalse(observe(first))
+        assertFalse(observe(first))
+        assertFalse(observe(first.copy(id = "parallel")))
+        gate.clearSuspect(first.copy(download = 1, closed = false), key, "context")
+        now = 13_000
+        assertFalse(observe(second))
+        now += 60_000
+        assertFalse(observe(second))
+        assertEquals(0, gate.trackedSuspectCount())
+        val third = first.copy(id = "later", createdAt = 67_000, closedAt = 73_000).withMeasuredWait()
+        assertFalse(observe(third))
     }
 
     @Test
@@ -114,6 +139,7 @@ class RuntimeProbeGateTest {
     @Test
     fun `context and match churn remain hard bounded`() {
         val gate = RuntimeProbeGate(
+            nowMs = { 7_000L },
             cooldownMs = 0L,
             maxPendingProbes = 4,
             maxCooldownEntries = 32,
@@ -135,15 +161,15 @@ class RuntimeProbeGateTest {
         }
 
         assertTrue(gate.trackedCooldownCount() <= 32)
-        assertTrue(gate.trackedSuspectCount() <= 64)
+        assertEquals(64, gate.trackedSuspectCount())
         assertEquals(0, gate.pendingCount())
     }
 
     private fun closed(host: String) = RuntimeConnectionSnapshot(
         id = "flow", state = "closed", closed = true, host = host, destination = "", rule = "",
         outbound = "", outboundType = "", chain = emptyList(), upload = 1, download = 0,
-        createdAt = 1, closedAt = 2_001, destinationPort = 443, network = "tcp",
-    )
+        createdAt = 1, closedAt = 6_001, destinationPort = 443, network = "tcp",
+    ).withMeasuredWait()
 
     private fun environment(
         contextID: String = "context-a",

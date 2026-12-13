@@ -88,6 +88,34 @@ class MihomoConnectionsSnapshotClientTest {
     }
 
     @Test
+    fun `poll forwards the original presentation even if publication changes while reading native`() {
+        val first = RuntimeRoutePresentation(custodyBuilt().expectation, CUSTODY_WIFI, 1L, 10_000L)
+        var live = first
+        var captured: RuntimeRoutePresentation? = null
+        lateinit var client: MihomoRuntimeCommandClientConnection
+        client = MihomoRuntimeCommandClientConnection(
+            handler = object : RuntimeConnectionSnapshotHandler {
+                override fun connected() {}
+                override fun disconnected(message: String) = throw AssertionError(message)
+                override fun currentPresentation() = live
+                override fun writeConnectionSnapshots(
+                    snapshots: List<RuntimeConnectionSnapshot>,
+                    presentation: RuntimeRoutePresentation?,
+                ) {
+                    captured = presentation
+                    client.disconnect()
+                }
+            },
+            connectionsDeltaJSON = {
+                live = RuntimeRoutePresentation(first.expectation, CUSTODY_WIFI, 2L, 10_000L)
+                mihomoTestFrame(1)
+            },
+        )
+        client.connect()
+        assertTrue(first === captured)
+    }
+
+    @Test
     fun `disconnect releases a parked empty poller without an extra read or error`() {
         val waiting = CountDownLatch(1)
         val closed = CountDownLatch(1)
@@ -97,7 +125,7 @@ class MihomoConnectionsSnapshotClientTest {
             handler = object : RuntimeConnectionSnapshotHandler {
                 override fun connected() {}
                 override fun disconnected(message: String) = throw AssertionError(message)
-                override fun writeConnectionSnapshots(snapshots: List<RuntimeConnectionSnapshot>) {}
+                override fun writeConnectionSnapshots(snapshots: List<RuntimeConnectionSnapshot>, presentation: RuntimeRoutePresentation?) {}
             },
             connectionsDeltaJSON = {
                 if (reads.incrementAndGet() > 1) secondRead.countDown()
@@ -138,7 +166,7 @@ class MihomoConnectionsSnapshotClientTest {
             handler = object : RuntimeConnectionSnapshotHandler {
                 override fun connected() {}
                 override fun disconnected(message: String) = throw AssertionError(message)
-                override fun writeConnectionSnapshots(snapshots: List<RuntimeConnectionSnapshot>) {}
+                override fun writeConnectionSnapshots(snapshots: List<RuntimeConnectionSnapshot>, presentation: RuntimeRoutePresentation?) {}
                 override fun hasPendingConnectionRetry() = reads == 4
             },
             connectionsDeltaJSON = { frames[reads++] },
@@ -447,7 +475,7 @@ class MihomoConnectionsSnapshotClientTest {
                 override fun connected() { connected++ }
                 override fun disconnected(message: String) { errors += message }
                 override fun writeSessionNodeTraffic(traffic: Map<String, AndroidNodeTraffic>?) { trafficUpdates += traffic }
-                override fun writeConnectionSnapshots(snapshots: List<RuntimeConnectionSnapshot>) {
+                override fun writeConnectionSnapshots(snapshots: List<RuntimeConnectionSnapshot>, presentation: RuntimeRoutePresentation?) {
                     framesSeen += snapshots
                     if (framesSeen.size == frames.size) client.disconnect()
                 }
@@ -590,6 +618,11 @@ class MihomoConnectionsSnapshotClientTest {
     fun `cached native nanosecond and offset timestamps keep existing millisecond meaning`() {
         val cache = MihomoConnectionTimestampCache()
         assertEquals(1_784_192_400_123L, cache.parse("2026-07-16T09:00:00.123456789Z", 1L))
+        assertEquals(1_784_192_400_900L, cache.parse("2026-07-16T09:00:00.9Z", 1L))
+        assertEquals(1_784_192_400_120L, cache.parse("2026-07-16T17:00:00.12+08:00", 1L))
+        assertEquals(1_784_192_400_010L, cache.parse("2026-07-16T09:00:00.01Z", 1L))
+        assertEquals(1L, cache.parse("2026-07-16T09:00:00.123Zjunk", 1L))
+        assertEquals(1L, cache.parse("2026-07-16T09:00:00.0000000001Z", 1L))
         assertEquals(1_784_192_400_123L, cache.parse("2026-07-16T17:00:00.123456789+08:00", 2L))
         assertEquals(1_784_192_400_123L, cache.parse("2026-07-16T09:00:00.123456789Z", 3L))
         assertEquals(4L, cache.parse("2026-99-16T09:00:00Z", 4L))

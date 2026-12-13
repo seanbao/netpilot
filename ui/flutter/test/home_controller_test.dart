@@ -119,9 +119,14 @@ void main() {
         isNull);
     final url = controller.probeUrlController.text;
     controller.probeUrlController.text = 'https://other.test';
-    controller.probeUrlController.text = url;
-    expect(controller.recentSelectorProbes('Gateway', remeasured.selectors),
-        isNull);
+    // A diagnostics draft is unrelated to the selector test's URL or cache.
+    final again = (await controller.probeSelectorGroup('Gateway'))!;
+    expect(requests.last[9], url);
+    expect(again.measurements.url, url);
+    expect(
+        controller.recentSelectorProbes('Gateway', again.selectors)?.previous,
+        isNotNull);
+    expect(controller.probeUrlController.text, 'https://other.test');
     replyProfile = 'other-profile';
     expect(await controller.probeSelectorGroup('Gateway'), isNull);
   });
@@ -915,6 +920,77 @@ void main() {
     expect(ui?.currentFrames?.frameCount ?? 0, 0);
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets(
+      'profile preview closes in place before system back leaves profiles',
+      (tester) async {
+    MockBridge.reset();
+    final bridge = testNetPilotBridge();
+    await bridge.saveProfile(sampleConfig, sourceName: 'preview.yaml');
+    final controller = HomeController(bridge: bridge);
+    addTearDown(controller.dispose);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    tester.view.physicalSize = const Size(854, 604);
+    await tester.pumpWidget(AppStringsScope(
+        language: AppLanguage.zh,
+        onLanguageChanged: (_) {},
+        child: MaterialApp(
+            home: HomeScreen(controllerFactory: () => controller))));
+    await tester.pumpAndSettle();
+    controller.selectDestination(HomeRoute.advancedProfiles);
+    await tester.pumpAndSettle();
+    for (final closeWithBack in [false, true]) {
+      await tester.tap(find.text('预览配置'));
+      await tester.pumpAndSettle();
+      expect(find.text('本次预览'), findsOneWidget);
+      expect(find.text('收起预览'), findsOneWidget);
+      final result = controller.state.compiledPreview;
+      if (closeWithBack) {
+        tester.view.physicalSize = const Size(426, 624);
+        await tester.pumpAndSettle();
+        expect(find.text('收起预览').hitTestable(), findsOneWidget);
+        expect(find.text('本次预览'), findsOneWidget);
+        await tester.binding.handlePopRoute();
+      } else {
+        await tester.tap(find.text('收起预览'));
+      }
+      await tester.pumpAndSettle();
+      expect(find.text('本次预览'), findsNothing);
+      expect(find.text('预览配置'), findsOneWidget);
+      expect(controller.state.route, HomeRoute.advancedProfiles);
+      expect(controller.state.compiledPreview, same(result));
+    }
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(controller.state.route, HomeRoute.home);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  test('profile preview back preserves draft and secondary navigation',
+      () async {
+    MockBridge.reset();
+    final bridge = testNetPilotBridge();
+    await bridge.saveProfile(sampleConfig, sourceName: 'preview.yaml');
+    final controller = HomeController(bridge: bridge);
+    addTearDown(controller.dispose);
+    await controller.start();
+    controller.selectDestination(HomeRoute.advancedProfiles);
+    final draft = sampleConfig.replaceFirst('demo-vmess-1', 'previewed');
+    controller.contentController.text = draft;
+    await controller.previewProfileArtifact();
+    controller.selectRoute(HomeRoute.advancedRules);
+    controller.navigateBack();
+    expect(controller.profilePreviewExpanded, isTrue);
+    expect(controller.state.route, HomeRoute.advancedProfiles);
+    controller.navigateBack();
+    expect(controller.profilePreviewExpanded, isFalse);
+    expect(controller.state.route, HomeRoute.advancedProfiles);
+    expect(controller.contentController.text, draft);
+    expect(controller.state.profileEditor.hasUnsavedChanges, isTrue);
+    controller.navigateBack();
+    expect(controller.state.route, HomeRoute.home);
   });
 
   test('primary navigation remembers one explicit advanced section', () {
@@ -2751,6 +2827,49 @@ void main() {
         TunnelLifecycleStateView.running);
   });
 
+  for (final interruption in ['paused', 'resumed', 'stop']) {
+    test('profile switch interrupted after Stop ($interruption)', () async {
+      MockBridge.reset();
+      final client = _ConnectedProfileSwitchClient();
+      final bridge = testNetPilotBridge(controlV1Client: client);
+      final first =
+          await bridge.saveProfile(sampleConfig, sourceName: 'first.yaml');
+      await bridge.saveProfile(
+          sampleConfig.replaceAll('demo-vmess-1', 'target-vmess'),
+          sourceName: 'second.yaml');
+      final controller = HomeController(bridge: bridge);
+      addTearDown(controller.dispose);
+      await controller.start();
+      await controller.startTunnel(confirmRecovery: () async => true);
+      final source = controller.state.profile?.id;
+      final target = controller.state.profiles
+          .singleWhere((value) => value.id == first.profileId);
+      var interrupted = false;
+      client.afterStop = () {
+        interrupted = true;
+        controller.handleLifecycle('paused');
+        if (interruption == 'resumed') controller.handleLifecycle('resumed');
+      };
+      await controller.switchConnectedProfile(target,
+          confirm: () async => true);
+      expect(interrupted, isTrue);
+      if (interruption != 'resumed') {
+        expect(controller.state.operation.error, isNull);
+        if (interruption == 'stop') await controller.stopTunnel();
+        controller.handleLifecycle('resumed');
+      }
+      await controller.syncTunnelStatus(ensureFreshAfterActive: true);
+      expect(controller.state.profile?.id, source);
+      expect(controller.state.tunnelStatus.lifecycle.state,
+          TunnelLifecycleStateView.stopped);
+      expect(
+          controller.state.operation.error?.kind,
+          interruption == 'stop'
+              ? null
+              : UiMessageKind.profileSwitchDisconnected);
+    });
+  }
+
   test('profile switch confirmation cannot restart after a user Stop',
       () async {
     MockBridge.reset();
@@ -4534,12 +4653,47 @@ void main() {
     expect(controller.state.workspace.profile, isNull);
     expect(client.probeCalls, 0);
 
+    final defaultUrl = controller.probeUrlController.text;
+    const draft = 'https://draft.example/not-submitted';
+    controller.probeUrlController.text = draft;
     client.releaseProfileRestore();
     await start;
     await Future<void>.delayed(Duration.zero);
 
     expect(controller.state.workspace.profile?.id, profileId.profileId);
     expect(client.probeCalls, 1);
+    expect(client.probes, [(defaultUrl, false)]);
+    await controller.probeQuickPaths();
+    expect(client.probes.last, (defaultUrl, true));
+    expect(controller.probeUrlController.text, draft);
+  });
+
+  test('diagnostic probes cancel stale drafts and do not change quick probes',
+      () async {
+    final client = _DelayedProfileRestoreClient();
+    final bridge = testNetPilotBridge(controlV1Client: client);
+    final saved =
+        await bridge.saveProfile(sampleConfig, sourceName: 'probe.yaml');
+    await bridge.startTunnel(profileId: saved.profileId, smartRouting: true);
+    final controller = HomeController(bridge: bridge);
+    addTearDown(controller.dispose);
+    await controller.start();
+    await Future<void>.delayed(Duration.zero);
+    final defaultUrl = controller.probeUrlController.text;
+
+    const submitted = 'https://submitted.example/test';
+    controller.probeUrlController.text = submitted;
+    final before = client.probeCalls;
+    final stale = controller.probePaths();
+    controller.probeUrlController.text = 'https://later.example';
+    await stale;
+    expect(client.probeCalls, before);
+
+    controller.probeUrlController.text = submitted;
+    await controller.probePaths();
+    expect(client.probes.last, (submitted, true));
+    await controller.probeQuickPaths();
+    expect(client.probes.last, (defaultUrl, true));
   });
 
   test('startup self-test retries failures only up to the attempt limit',
@@ -6390,7 +6544,8 @@ class _DelayedProfileRestoreClient extends MockNetPilotControlV1Client {
 
   Completer<void>? _profileRestoreGate;
   Completer<void>? _profileRestoreStarted;
-  int probeCalls = 0;
+  final probes = <(String, bool)>[];
+  int get probeCalls => probes.length;
 
   Future<void> get profileRestoreBlocked => _profileRestoreStarted!.future;
 
@@ -6424,7 +6579,7 @@ class _DelayedProfileRestoreClient extends MockNetPilotControlV1Client {
     bool recordSamples = true,
     int maxPaths = controlV1PathProbeDefaultMaxPaths,
   }) {
-    probeCalls += 1;
+    probes.add((url, recordSamples));
     return super.probePaths(
       profileId,
       url: url,
@@ -6479,6 +6634,24 @@ final class _BootstrapUnavailableCatalogClient
 
 final class _ConnectedProfileSwitchClient
     extends _AuthoritativeRoutingPolicyClient {
+  void Function()? afterStop;
+
+  @override
+  Future<HostTunnelCommandCommit> stopTunnel({
+    required TunnelSessionCursorView expectedTunnel,
+    required TunnelStopReasonView reason,
+    required HostStateVersionView expectedHostStateVersion,
+    NetPilotMutationHandle? resumeHandle,
+  }) async {
+    final result = await super.stopTunnel(
+        expectedTunnel: expectedTunnel,
+        reason: reason,
+        expectedHostStateVersion: expectedHostStateVersion,
+        resumeHandle: resumeHandle);
+    afterStop?.call();
+    return result;
+  }
+
   String? _disabledBuiltInProfileId;
   bool projectedDifferentDraftPolicy = false;
 

@@ -201,7 +201,7 @@ extension HomeRuntimeActions on HomeController {
       network: network,
       routeNetwork:
           _tunnelStatus.runtime.monitor?.adaptiveRoutePlan?.networkContextId,
-      url: probeUrlController.text.trim(),
+      url: defaultPathProbeUrl,
       expected: config.runtimePolicy.probeExpected,
       timeoutMs: config.runtimePolicy.probeTimeoutMs
     );
@@ -318,7 +318,7 @@ extension HomeRuntimeActions on HomeController {
       final group = live?.groups[groupName];
       if (live == null || group == null || !stillCurrent()) return null;
       final policy = config.runtimePolicy;
-      final url = probeUrlController.text.trim();
+      const url = defaultPathProbeUrl;
       final expected = policy.probeExpected;
       final verified = await inspections.probeSelectorGroup(
         owner: expectedOwner,
@@ -334,7 +334,6 @@ extension HomeRuntimeActions on HomeController {
       if (verified == null ||
           after == null ||
           !stillCurrent() ||
-          probeUrlController.text.trim() != url ||
           after.now != group.now ||
           !listEquals(after.effectiveMembers, group.effectiveMembers)) {
         return null;
@@ -506,25 +505,6 @@ extension HomeRuntimeActions on HomeController {
       _selectorGroupSelectionInProgress = false;
     }
     return currentProfile() ? result : failed;
-  }
-
-  Future<bool> hasSavedSelectorGroupGrant(
-      String profileId, String groupName) async {
-    final client = enhancementGrants;
-    final configurationRevision =
-        _workspace.runtimeConfig?.configurationRevision;
-    if (client == null || _workspace.profile?.id != profileId) return false;
-    final grants = await client.read(profileId);
-    return isActive &&
-        _workspace.profile?.id == profileId &&
-        _workspace.runtimeConfig?.configurationRevision ==
-            configurationRevision &&
-        grants.profileId == profileId &&
-        grants.configurationRevision == configurationRevision &&
-        grants.slots.any((slot) =>
-            const {'active', 'needs_review'}.contains(slot.desiredState) &&
-            slot.record.scope.hasGroup() &&
-            slot.record.scope.group.name == groupName);
   }
 
   Future<void> acknowledgeQuickSettingsHint() async {

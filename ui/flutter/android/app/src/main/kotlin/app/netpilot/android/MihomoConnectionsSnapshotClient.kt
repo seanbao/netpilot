@@ -91,7 +91,11 @@ internal class MihomoConnectionsSnapshotClient(
 internal interface RuntimeConnectionSnapshotHandler {
     fun connected()
     fun disconnected(message: String)
-    fun writeConnectionSnapshots(snapshots: List<RuntimeConnectionSnapshot>)
+    fun currentPresentation(): RuntimeRoutePresentation? = null
+    fun writeConnectionSnapshots(
+        snapshots: List<RuntimeConnectionSnapshot>,
+        presentation: RuntimeRoutePresentation? = currentPresentation(),
+    )
     fun writeSessionNodeTraffic(traffic: Map<String, AndroidNodeTraffic>?) = Unit
     fun sampleNotificationSpeed(hasActiveConnections: Boolean) = Unit
     fun hasPendingConnectionRetry(): Boolean = false
@@ -179,13 +183,16 @@ internal class MihomoRuntimeCommandClientConnection(
     }
 
     private fun readSnapshot(initial: Boolean) {
+        // A native fallback is valid at read time. Never relabel a delayed
+        // result with a publication installed while this call was in flight.
+        val presentation = handler.currentPresentation()
         val delta = cursor.accept(connectionsDeltaJSON(cursor.token))
         check(!initial || cursor.token.isNotEmpty()) { "Mihomo connection monitor did not return an initial snapshot" }
         if (stopped.get()) return
         if (initial) handler.connected()
         delta.nodeTraffic?.let(handler::writeSessionNodeTraffic)
         // Empty polls are retry ticks for a preserved failed observation batch.
-        handler.writeConnectionSnapshots(delta.snapshots)
+        handler.writeConnectionSnapshots(delta.snapshots, presentation)
         handler.sampleNotificationSpeed(cursor.hasActiveConnections)
     }
 
@@ -390,7 +397,7 @@ private fun parseMihomoConnections(
                         .coerceAtLeast(0L),
                     routePlanApplied = metadata.optBoolean("routePlanApplied", false),
                     routePlanHedged = metadata.optBoolean("routePlanHedged", false),
-                    stallFallbackRecorded = value.optBoolean("stallFallbackRecorded", false),
+                    stallFallbackRecorded = value.opt("stallFallbackRecorded") == true,
                     routeSource = metadata.optString("routeSource"),
                     routeOriginalLeaf = metadata.optString("routeMatchedAdapter").trim(),
                     routeChangeReason = metadata.optString("routeChangeReason"),
@@ -528,7 +535,7 @@ internal class MihomoConnectionTimestampCache(
     }
 }
 
-private val MIHOMO_SUB_MILLISECOND_DIGITS = Regex("(\\.\\d{3})\\d+(?=Z|[+-]\\d{2}:?\\d{2}$)")
+private val MIHOMO_TIMESTAMP = Regex("""\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.(\d{1,9}))?(?:Z|[+-]\d\d:\d\d)""")
 private val MIHOMO_TIMESTAMP_PATTERNS = listOf(
     "yyyy-MM-dd'T'HH:mm:ss.SSSXXX",
     "yyyy-MM-dd'T'HH:mm:ssXXX",
@@ -551,14 +558,16 @@ internal class MihomoTimestampParser(
     fun parseWithFallback(value: String, fallbackMs: Long): Long = parse(value.trim()) ?: fallbackMs
 
     fun parse(normalized: String): Long? {
-        if (normalized.isBlank()) return null
-        val compact = normalized.replace(MIHOMO_SUB_MILLISECOND_DIGITS, "\$1")
-        for (format in formats) {
-            position.index = 0
-            position.errorIndex = -1
-            val parsed = runCatching { format.parse(compact, position)?.time }.getOrNull()
-            if (parsed != null && parsed > 0L) return parsed
-        }
-        return null
+        val timestamp = MIHOMO_TIMESTAMP.matchEntire(normalized) ?: return null
+        // Native RFC3339 fractions are decimal seconds. SimpleDateFormat treats
+        // ".9" as nine raw milliseconds, so pad short fractions as well as truncating long ones.
+        val fraction = timestamp.groups[1]
+        val compact = if (fraction == null || fraction.value.length == 3) normalized
+            else normalized.replaceRange(fraction.range, fraction.value.take(3).padEnd(3, '0'))
+        val format = formats[if (fraction == null) 1 else 0]
+        position.index = 0
+        position.errorIndex = -1
+        val parsed = runCatching { format.parse(compact, position)?.time }.getOrNull()
+        return parsed?.takeIf { it > 0L && position.index == compact.length }
     }
 }

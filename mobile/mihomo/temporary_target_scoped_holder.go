@@ -359,26 +359,34 @@ func selectTemporaryTargetScopedRoute(ctx context.Context, r tunnel.RouteResolut
 	if h == nil || ctx == nil || ctx.Err() != nil || r.Network != "tcp" {
 		return tunnel.RouteResolutionSelection{}, false
 	}
-	t, err := routeResolutionTarget(r, time.Now().UnixMilli())
-	if err != nil {
-		return tunnel.RouteResolutionSelection{}, false
-	}
+	now := time.Now().UnixMilli()
+	t, err := routeResolutionTarget(r, now)
+	unverified := unverifiedScopedDomain(r, t, now)
 	var match *nativeTemporaryScopedPreparation
 	for _, p := range h.prepared {
-		if p.facts.Target.Identity == t.Identity && p.facts.Rule.RuleSpace == r.RuleSpace && p.facts.Rule.RuleIndex == r.RuleIndex &&
-			p.facts.Rule.RuleFingerprint == r.RuleFingerprint && p.facts.Rule.OriginalAdapter == r.OriginalAdapter {
+		if p.facts.Rule.RuleSpace != r.RuleSpace || p.facts.Rule.RuleIndex != r.RuleIndex ||
+			p.facts.Rule.RuleFingerprint != r.RuleFingerprint || p.facts.Rule.OriginalAdapter != r.OriginalAdapter {
+			continue
+		}
+		if unverified.Kind != "" && p.facts.Target.Identity == unverified {
+			return tunnel.RouteResolutionSelection{}, true
+		}
+		if err == nil && p.facts.Target.Identity == t.Identity {
 			if match != nil {
 				return tunnel.RouteResolutionSelection{}, true
 			}
 			match = p
 		}
 	}
-	if match == nil {
-		for _, slot := range h.slots {
-			if slot.Target == t.Identity {
-				return tunnel.RouteResolutionSelection{}, true
-			}
+	for _, slot := range h.slots {
+		// A pending directive also reserves its target. A usable IP-only
+		// slot cannot stand in for an unresolved domain directive.
+		if (unverified.Kind != "" && slot.Target == unverified) ||
+			(match == nil && err == nil && slot.Target == t.Identity) {
+			return tunnel.RouteResolutionSelection{}, true
 		}
+	}
+	if match == nil {
 		return tunnel.RouteResolutionSelection{}, false
 	}
 	if !match.permit.Current() {

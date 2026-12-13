@@ -511,20 +511,43 @@ func TestScopedTransferDialBudgetFailureRetiresTrialAndRetainsBaseline(t *testin
 	t.Fatal("missing single target failure for the timed-out trial", after.Health)
 }
 
+type testResponseTimeoutWitness struct {
+	*enhancementLearningTestWitness
+	wait  time.Duration
+	valid bool
+}
+
+func (w *testResponseTimeoutWitness) TargetTCPResponseTimeout() (time.Duration, bool) {
+	return w.wait, w.valid
+}
+
 func TestScopedTransferZeroDownloadRequiresTerminalCumulativeWindow(t *testing.T) {
-	for _, elapsed := range []time.Duration{250 * time.Millisecond, 5 * time.Second} {
-		t.Run(elapsed.String(), func(t *testing.T) {
+	for _, tc := range []struct {
+		name                        string
+		wait                        time.Duration
+		valid, closeFailed, failure bool
+	}{
+		{"one_way", 0, false, false, false},
+		{"invalid", 5 * time.Second, false, false, false},
+		{"short", 4999 * time.Millisecond, true, false, false},
+		{"longer_than_stream", 6 * time.Second, true, false, false},
+		{"close_failed", 5 * time.Second, true, true, false},
+		{"socket_timeout", 5 * time.Second, true, false, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
 			_, l, lease, q, _, clock := enhancementLearningFixture(t)
 			f := scopedTransferOpened(t, l, lease, q, clock, "one-way", q.Candidates[0].Identity, nil)
-			scopedTransferWindow(t, l, f, clock, 1, elapsed, 0)
+			scopedTransferWindow(t, l, f, clock, 1, 5*time.Second, 0)
 			if health, ok := l.Read(lease, q, clock.Load()); ok && len(health.Health) > 0 {
 				t.Fatal("ongoing upload was demoted", health)
 			}
 			facts := scopedTransferNextFacts(f, clock, 2, time.Millisecond, 0)
 			facts.Kind = "transport_closed"
 			facts.Windows[0].Terminal = true
-			facts.UploadBytes, facts.DownloadBytes = 999, 999 // only tracked window counters are authoritative
-			r, err := l.Ingest(context.Background(), []RuntimeEnhancementTargetOutcomeWitness{&enhancementLearningTestWitness{lease: lease, current: true, facts: facts}})
+			facts.Windows[0].UploadEndBytes = facts.Windows[0].UploadStartBytes
+			facts.UploadBytes, facts.CloseFailed = uint64(facts.Windows[0].UploadEndBytes), tc.closeFailed
+			w := &testResponseTimeoutWitness{&enhancementLearningTestWitness{lease: lease, current: true, facts: facts}, tc.wait, tc.valid}
+			r, err := l.Ingest(context.Background(), []RuntimeEnhancementTargetOutcomeWitness{w})
 			if err != nil || r.Accepted != 1 {
 				t.Fatal(r, err)
 			}
@@ -534,8 +557,8 @@ func TestScopedTransferZeroDownloadRequiresTerminalCumulativeWindow(t *testing.T
 					if event.AttemptID != "one-way:2" {
 						continue
 					}
-					if elapsed >= 5*time.Second {
-						if event.Outcome != routing.TargetEvidenceFailure || event.FailureCode != routing.TargetFailureZeroDownloadStall || event.ConfidenceBPS != 8500 {
+					if tc.failure {
+						if event.Outcome != routing.TargetEvidenceFailure || event.FailureCode != routing.TargetFailureTCPResponseTimeout || event.ConfidenceBPS != 8500 {
 							t.Fatal(event)
 						}
 					} else if event.Outcome != routing.TargetEvidenceUnknown {

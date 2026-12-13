@@ -17,6 +17,7 @@ import '../bridge/control_v1_enhancement_target_cache.dart';
 import '../activity/target_operation_coordinator.dart';
 import '../activity/target_operation_pending_card.dart';
 import '../activity/target_evidence_presentation.dart';
+import '../design/atlas_sections.dart';
 import '../design/connection_controls.dart';
 import '../design/experience_components.dart';
 import '../design/experience_strings.dart';
@@ -24,8 +25,10 @@ import '../design/netpilot_haptics.dart';
 import '../design/technical_details.dart';
 import 'daily_rule_draft.dart';
 import 'ordinary_traffic_scope.dart';
+import 'routing_layout.dart';
 
 part 'ordinary_traffic_setup_view.dart';
+part 'ordinary_route_visuals.dart';
 part 'daily_rule_selection.dart';
 part 'grant_quick_presets.dart';
 part 'ordinary_backup_picker.dart';
@@ -235,7 +238,7 @@ typedef _GrantRuleKey = ({
   bool adapterIsGroup,
 });
 typedef _GrantGroupCatalog = ({int total, Set<String> names});
-typedef _ExpiredGrantDraft = ({
+typedef _GrantDraft = ({
   pb.PreviewEnhancementGrantRequest request,
   pb.ReadEnhancementGrantChoicesResponse? binding,
   EnhancementGrantAuthorityToken? authority,
@@ -266,6 +269,7 @@ class EnhancementGrantsPage extends StatefulWidget {
       this.openAdvanced,
       this.authority,
       this.authorityToken,
+      this.observedRuntime,
       this.connectionControlsBuilder,
       this.haptics = const NetPilotHaptics(),
       this.nowMs,
@@ -295,6 +299,10 @@ class EnhancementGrantsPage extends StatefulWidget {
 
   /// Reads controller memory only. A null token means authority is unknown.
   final EnhancementGrantAuthorityToken? Function()? authorityToken;
+
+  /// Latest display-only status from the existing tunnel observer. Never a
+  /// source of authority, permission choices or consent.
+  final TunnelRuntimeView? observedRuntime;
   final ConnectionControlsBuilder? connectionControlsBuilder;
   final NetPilotHaptics haptics;
   final int Function()? nowMs;
@@ -354,7 +362,9 @@ class _EnhancementGrantsPageState extends State<EnhancementGrantsPage> {
   _GrantRuleKey? _draftRuleKey;
   pb.EnhancementGrantTargetReference? _draftTargetRef;
   int _draftPageOffset = 0;
-  _ExpiredGrantDraft? _expiredDraft;
+  // A preview may expire while the selected group/rule remains editable.
+  // Require a fresh binding check before the next user-requested preview.
+  bool _reviewNeedsRefresh = false;
   String? _outcome;
   bool _reviewSheetOpen = false;
   _GrantReviewSnapshot? _reviewSnapshot;
@@ -591,10 +601,15 @@ class _EnhancementGrantsPageState extends State<EnhancementGrantsPage> {
       _desired = null;
     }
     final authorityChanged = _observeAuthority();
+    if (oldWidget
+            .observedRuntime?.monitor?.scopedEnhancement?.validUntilUnixMs !=
+        widget.observedRuntime?.monitor?.scopedEnhancement?.validUntilUnixMs) {
+      _scheduleDeadline();
+    }
     if (!widget.isCurrent() || authorityChanged || ownerChanged) {
       _rememberScopeDraft();
       _clearOtherGroupSelection();
-      _expiredDraft = null;
+      _reviewNeedsRefresh = false;
       _deadlineTimer?.cancel();
       _invalidation = _GrantInvalidation.configuration;
       _sourceAuthority = null;
@@ -670,7 +685,7 @@ class _EnhancementGrantsPageState extends State<EnhancementGrantsPage> {
     _draftTargetRef = null;
     _draftScopeLabel = null;
     _draftPageOffset = 0;
-    _expiredDraft = null;
+    _reviewNeedsRefresh = false;
   }
 
   _GrantRuleKey _ruleKey(pb.EnhancementGrantRuleChoice rule) => (
@@ -733,7 +748,7 @@ class _EnhancementGrantsPageState extends State<EnhancementGrantsPage> {
     );
   }
 
-  bool _restoreExpiredDraft(_ExpiredGrantDraft draft) {
+  bool _restoreDraft(_GrantDraft draft) {
     final names = draft.request.permissions.otherGroupNames.toSet();
     if (draft.binding == null ||
         draft.binding != _knownSelectedBinding(draft.request) ||
@@ -800,19 +815,47 @@ class _EnhancementGrantsPageState extends State<EnhancementGrantsPage> {
     return true;
   }
 
-  bool get _deadlineElapsed {
-    final actual = _tunnel?.runtime.monitor?.scopedEnhancement;
-    final sourceRead = _lastSourceReadUnixMs;
-    // A declaration already stale when read cannot attest Current, but fresh
-    // choices can still support an explicit new review. A deadline that elapses
-    // while this page holds the snapshot invalidates that page's choices.
-    return actual?.installed == true &&
-            sourceRead != null &&
-            actual!.validUntilUnixMs > sourceRead &&
-            actual.validUntilUnixMs <= _nowMs ||
-        _review != null && _review!.validUntilUnixMs.toInt() <= _nowMs ||
-        _selectedTarget != null &&
-            _selectedTarget!.validUntilUnixMs.toInt() <= _nowMs;
+  // Execution status describes the latest runtime sample only. It has no
+  // bearing on an issued review or the lifetime of a saved permission.
+  ScopedEnhancementExecutionStatusView? get _runtimeStatus {
+    if (!_sourceCurrent || _snapshotStale) return null;
+    // A foreground scope read can be newer than the home controller's
+    // cached sample. Only compare observations inside the same authority.
+    final observed = widget.observedRuntime;
+    final local = _tunnel?.runtime;
+    final newest = observed == null ||
+            (local?.observedAt ?? 0) > (observed.observedAt ?? 0)
+        ? local
+        : observed;
+    final sample = newest?.monitor?.scopedEnhancement;
+    if (sample == null || !sample.installed) return sample;
+    final owner = _knownOwner;
+    return owner != null &&
+            owner.$1 == widget.profileId &&
+            sample.ownerEpoch == owner.$2 &&
+            sample.artifactSha256 == owner.$3
+        ? sample
+        : null;
+  }
+
+  bool get _targetElapsed =>
+      _selectedTarget != null &&
+      _selectedTarget!.validUntilUnixMs.toInt() <= _nowMs;
+
+  bool get _deadlineElapsed =>
+      _review != null && _review!.validUntilUnixMs.toInt() <= _nowMs ||
+      _targetElapsed;
+
+  _GrantDraft? _captureDraft() {
+    final choices = _choices;
+    if (widget.ordinaryTraffic || choices == null || !_hasScope) return null;
+    final request = _previewDraft(choices)..freeze();
+    return (
+      request: request,
+      binding: _knownSelectedBinding(request),
+      authority: _sourceAuthority,
+      otherGroups: _otherGroupCatalog,
+    );
   }
 
   void _invalidateSnapshot({_GrantInvalidation? reason}) {
@@ -823,18 +866,22 @@ class _EnhancementGrantsPageState extends State<EnhancementGrantsPage> {
             (!_deadlineElapsed
                 ? _GrantInvalidation.configuration
                 : _GrantInvalidation.expired);
-    final choices = _choices;
-    if (invalidation == _GrantInvalidation.configuration) {
-      _expiredDraft = null;
-    } else if (!widget.ordinaryTraffic && choices != null && _hasScope) {
-      final request = _previewDraft(choices)..freeze();
-      _expiredDraft = (
-        request: request,
-        binding: _knownSelectedBinding(request),
-        authority: _sourceAuthority,
-        otherGroups: _otherGroupCatalog,
-      );
+    // Retire the exact review immediately, but keep the form interactive.
+    // An expired observation must instead be selected again from fresh data.
+    if (invalidation == _GrantInvalidation.expired &&
+        !_targetElapsed &&
+        _choices != null &&
+        _hasScope) {
+      setState(() {
+        _review = null;
+        _reviewSnapshot = null;
+        _reviewNeedsRefresh = true;
+      });
+      _scheduleDeadline();
+      _updateReviewSheet();
+      return;
     }
+    _reviewNeedsRefresh = false;
     _rememberScopeDraft();
     _clearOtherGroupSelection();
     _deadlineTimer?.cancel();
@@ -853,19 +900,19 @@ class _EnhancementGrantsPageState extends State<EnhancementGrantsPage> {
   }
 
   bool get _canRefreshExpiredDraft =>
-      _invalidation == _GrantInvalidation.expired &&
-      _expiredDraft != null &&
+      _reviewNeedsRefresh &&
       !_busy &&
-      _current &&
+      _sourceCurrent &&
+      !_snapshotStale &&
+      !_targetElapsed &&
       _mayRead &&
+      _hasScope &&
+      _hasPermission &&
       _tunnel?.lifecycle.state == TunnelLifecycleStateView.running &&
       _tunnel?.lifecycle.profileId == widget.profileId &&
       _tunnel?.runtime.monitor?.connectionState ==
           RuntimeMonitorConnectionStateView.connected &&
-      _knownOwner?.$1 == widget.profileId &&
-      (widget.authorityToken == null ||
-          _expiredDraft!.authority != null &&
-              widget.authorityToken!() == _expiredDraft!.authority);
+      _knownOwner?.$1 == widget.profileId;
 
   Future<void> _refreshAndPreview() async {
     if (_canRefreshExpiredDraft) await _load(previewAfterRefresh: true);
@@ -875,26 +922,27 @@ class _EnhancementGrantsPageState extends State<EnhancementGrantsPage> {
     _deadlineTimer?.cancel();
     _deadlineTimer = null;
     if (!mounted || _snapshotStale) return;
-    final actual = _tunnel?.runtime.monitor?.scopedEnhancement;
-    final sourceRead = _lastSourceReadUnixMs;
+    final sample = _runtimeStatus;
+    final now = _nowMs;
     final deadlines = <int>[
-      if (actual?.installed == true &&
-          sourceRead != null &&
-          actual!.validUntilUnixMs > sourceRead)
-        actual.validUntilUnixMs,
+      if (sample != null && sample.installed && sample.validUntilUnixMs > now)
+        sample.validUntilUnixMs,
       if (_review != null) _review!.validUntilUnixMs.toInt(),
       if (_selectedTarget != null) _selectedTarget!.validUntilUnixMs.toInt(),
     ]..sort();
     if (deadlines.isEmpty) return;
     // One timer only, bounded to five minutes per wake. It never reads the
     // network, refreshes authority, probes or submits an operation.
-    final delay = (deadlines.first - _nowMs).clamp(0, 300000);
+    final delay = (deadlines.first - now).clamp(0, 300000);
     _deadlineTimer = Timer(Duration(milliseconds: delay), () {
       _deadlineTimer = null;
       if (!mounted) return;
-      if (!_current || _deadlineElapsed) {
+      if (!_sourceCurrent || _deadlineElapsed) {
         _invalidateSnapshot();
       } else {
+        // Retire only the stale display (including the UDP indicator). No
+        // read, navigation, draft reset or implicit preview on a timer.
+        setState(() {});
         _scheduleDeadline();
       }
     });
@@ -978,7 +1026,10 @@ class _EnhancementGrantsPageState extends State<EnhancementGrantsPage> {
         : widget.client.choices(request);
   }
 
-  Future<void> _load({int? offset, bool previewAfterRefresh = false}) async {
+  Future<void> _load(
+      {int? offset,
+      bool previewAfterRefresh = false,
+      _GrantPreset? fromPreset}) async {
     if (_busy || !_current) return;
     _observeAuthority();
     var preparePreview = false;
@@ -987,7 +1038,10 @@ class _EnhancementGrantsPageState extends State<EnhancementGrantsPage> {
     final previousChoices = _choices;
     final previousOwner = _knownOwner;
     final previousSession = _tunnel?.lifecycle.sessionCursor;
-    final expiredDraft = _expiredDraft;
+    final draft = offset == null && (previewAfterRefresh || _reviewNeedsRefresh)
+        ? _captureDraft()
+        : null;
+    if (previewAfterRefresh && draft == null) return;
     final epoch = ++_readEpoch;
     final authorityRevision = _authorityRevision;
     final authorityAtRead = widget.authorityToken?.call();
@@ -998,7 +1052,7 @@ class _EnhancementGrantsPageState extends State<EnhancementGrantsPage> {
             authorityRevision == _authorityRevision &&
             widget.authorityToken!() == authorityAtRead;
     _rememberScopeDraft();
-    _clearOtherGroupSelection();
+    if (!previewAfterRefresh) _clearOtherGroupSelection();
     if (offset != null) _clearScopeDraft();
     _deadlineTimer?.cancel();
     _deadlineTimer = null;
@@ -1013,11 +1067,15 @@ class _EnhancementGrantsPageState extends State<EnhancementGrantsPage> {
       // A failed source refresh must not leave the previous review actionable.
       // Core still enforces its CAS, but the page also requires a fresh review.
       _review = null;
-      _choices = null;
-      _selectedGroup = null;
-      _selectedRule = null;
-      _selectedTarget = null;
-      _groups = null;
+      _reviewSnapshot = null;
+      // Keep the disabled editor in place during a user-requested recheck.
+      if (!previewAfterRefresh) {
+        _choices = null;
+        _selectedGroup = null;
+        _selectedRule = null;
+        _selectedTarget = null;
+        _groups = null;
+      }
       _error = null;
     });
     _updateReviewSheet();
@@ -1160,6 +1218,7 @@ class _EnhancementGrantsPageState extends State<EnhancementGrantsPage> {
                     source.config.configurationRevision);
         _invalidation = usable ? null : _GrantInvalidation.configuration;
         _sourceAuthority = usable ? currentAuthority : null;
+        if (previewAfterRefresh) _clearOtherGroupSelection();
         _choices = usable ? choices : null;
         _groups = usable ? groups : null;
         _review = null;
@@ -1178,10 +1237,10 @@ class _EnhancementGrantsPageState extends State<EnhancementGrantsPage> {
           _constrainPermissionsToScope();
           final session = source.tunnel.lifecycle.sessionCursor;
           final restored = _hasScope &&
-              expiredDraft != null &&
-              identical(expiredDraft, _expiredDraft) &&
+              draft != null &&
+              authorityRevision == _authorityRevision &&
               draftRevision == _draftRevision &&
-              expiredDraft.authority == currentAuthority &&
+              draft.authority == currentAuthority &&
               previousOwner != null &&
               previousOwner == _knownOwner &&
               previousSession != null &&
@@ -1189,13 +1248,23 @@ class _EnhancementGrantsPageState extends State<EnhancementGrantsPage> {
               previousSession.generation == session?.generation &&
               source.tunnel.runtime.monitor?.connectionState ==
                   RuntimeMonitorConnectionStateView.connected &&
-              _restoreExpiredDraft(expiredDraft);
+              _restoreDraft(draft);
           preparePreview = previewAfterRefresh && restored;
+          if (previewAfterRefresh &&
+              !restored &&
+              _hasScope &&
+              _draftOtherGroups.isEmpty) {
+            // A matching label is not evidence of the same group members.
+            // Require the user to select a changed binding explicitly.
+            _selectedGroup = null;
+            _selectedRule = null;
+            _selectedTarget = null;
+          }
           if (_hasScope && _draftOtherGroups.isNotEmpty) {
             _editingBoundaries = true;
           }
         }
-        _expiredDraft = null;
+        _reviewNeedsRefresh = false;
         // A missing draft stays unselected until the user chooses a scope.
         if (!_targets &&
             !_rules &&
@@ -1256,6 +1325,9 @@ class _EnhancementGrantsPageState extends State<EnhancementGrantsPage> {
       _scheduleDeadline();
     } catch (e) {
       if (mounted && epoch == _readEpoch) {
+        if (previewAfterRefresh) {
+          _scheduleDeadline();
+        }
         setState(() {
           _error = _readFailureMessage(e, preview: false);
           _errorCause = e;
@@ -1270,7 +1342,8 @@ class _EnhancementGrantsPageState extends State<EnhancementGrantsPage> {
         _current &&
         epoch == _readEpoch &&
         draftRevision == _draftRevision) {
-      await _preview();
+      await _preview(
+          fromPreset: fromPreset, sourceRechecked: previewAfterRefresh);
     }
   }
 
@@ -1306,7 +1379,7 @@ class _EnhancementGrantsPageState extends State<EnhancementGrantsPage> {
     }
     if (_deadlineElapsed) {
       _invalidateSnapshot();
-      return;
+      if (!_reviewNeedsRefresh) return;
     }
     final intent = _presetIntent(preset);
     if (intent == null) return;
@@ -1461,7 +1534,8 @@ class _EnhancementGrantsPageState extends State<EnhancementGrantsPage> {
       snapshot.binding != null &&
       snapshot.binding == _knownSelectedBinding(draft);
 
-  Future<void> _preview({_GrantPreset? fromPreset}) async {
+  Future<void> _preview(
+      {_GrantPreset? fromPreset, bool sourceRechecked = false}) async {
     if (_busy ||
         !_sourceCurrent ||
         !_mayRead ||
@@ -1474,7 +1548,7 @@ class _EnhancementGrantsPageState extends State<EnhancementGrantsPage> {
     }
     if (_deadlineElapsed) {
       _invalidateSnapshot();
-      return;
+      if (!_reviewNeedsRefresh) return;
     }
     final c = _choices!;
     final request = _previewDraft(c)..freeze();
@@ -1494,6 +1568,18 @@ class _EnhancementGrantsPageState extends State<EnhancementGrantsPage> {
       } else {
         _invalidateSnapshot();
       }
+      return;
+    }
+    // Re-read on a deliberate Preview tap when the source has aged. Never
+    // silently replace a retained review, even if the runtime sample rolls over.
+    final source = _tunnel?.runtime.monitor?.scopedEnhancement;
+    if (!sourceRechecked &&
+        !widget.ordinaryTraffic &&
+        (_reviewNeedsRefresh ||
+            source != null &&
+                source.installed &&
+                source.validUntilUnixMs <= _nowMs)) {
+      await _load(previewAfterRefresh: true, fromPreset: fromPreset);
       return;
     }
     setState(() {
@@ -1717,6 +1803,7 @@ class _EnhancementGrantsPageState extends State<EnhancementGrantsPage> {
             owner: _knownOwner,
             readAtUnixMs: _nowMs);
         setState(() {
+          _reviewNeedsRefresh = false;
           _review = snapshot.review;
           _reviewSnapshot = snapshot;
           _error = null;
@@ -1773,7 +1860,7 @@ class _EnhancementGrantsPageState extends State<EnhancementGrantsPage> {
           useSafeArea: true,
           showDragHandle: false,
           backgroundColor: NetPilotTheme.canvas,
-          constraints: const BoxConstraints(maxWidth: 760),
+          constraints: const BoxConstraints(maxWidth: 1040),
           isDismissible: false,
           enableDrag: false,
           builder: (sheetContext) =>
@@ -1805,8 +1892,8 @@ class _EnhancementGrantsPageState extends State<EnhancementGrantsPage> {
                 final refreshing = _activity == _GrantActivity.loading ||
                     _activity == _GrantActivity.previewing;
                 final invalidNote = refreshable
-                    ? s('预览已过期，点下方重新获取最新预览。',
-                        'Preview expired — refresh to get a current preview.')
+                    ? s('已保留选择。请重新预览后确认。',
+                        'Choices kept. Review again before confirming.')
                     : _choices != null && _draftOtherGroups.isNotEmpty
                         ? s('请返回编辑并核对其他组。',
                             'Return to editing to review the other groups.')
@@ -1830,6 +1917,7 @@ class _EnhancementGrantsPageState extends State<EnhancementGrantsPage> {
                           _readEpoch++;
                           _activity = null;
                         });
+                        _scheduleDeadline();
                       }
                     },
                     child: SizedBox(
@@ -1840,7 +1928,7 @@ class _EnhancementGrantsPageState extends State<EnhancementGrantsPage> {
                             controls(context,
                                 localOperationInProgress: _busy, compact: true),
                           ExperienceSheetHeader(
-                            icon: Icons.fact_check_outlined,
+                            icon: Icons.verified_user_outlined,
                             title: Text(
                               s('审阅并保存授权', 'Review and save permission'),
                               key: const Key('grant-review-sheet'),
@@ -1856,85 +1944,71 @@ class _EnhancementGrantsPageState extends State<EnhancementGrantsPage> {
                           ),
                           Expanded(
                               child: SingleChildScrollView(
-                                  padding: NetPilotLayout.pagePadding,
-                                  child: ExperienceSection(
-                                      padding: const EdgeInsets.all(14),
-                                      child: Column(
-                                          crossAxisAlignment:
-                                              CrossAxisAlignment.start,
-                                          children: [
-                                            if (widget.operations.pending
-                                                        ?.isEnhancementGrant ==
-                                                    true &&
-                                                !_ownsGrant(
-                                                    widget.operations.pending,
-                                                    displayedReview: review))
-                                              TargetOperationPendingCard(
-                                                  coordinator:
-                                                      widget.operations,
-                                                  connectionControlsBuilder: widget
-                                                      .connectionControlsBuilder),
-                                            _rankingContext(
+                                  padding:
+                                      const EdgeInsets.fromLTRB(18, 8, 18, 20),
+                                  child: Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.stretch,
+                                      children: [
+                                        if (widget.operations.pending
+                                                    ?.isEnhancementGrant ==
+                                                true &&
+                                            !_ownsGrant(
+                                                widget.operations.pending,
+                                                displayedReview: review))
+                                          TargetOperationPendingCard(
+                                              coordinator: widget.operations,
+                                              connectionControlsBuilder: widget
+                                                  .connectionControlsBuilder),
+                                        _GrantReviewSummary(
+                                            review: review,
+                                            ranking: _rankingContext(
                                                 crossesOrRaces:
                                                     review.permissions.hedge ||
                                                         review.permissions
                                                             .directToProxy ||
                                                         review.permissions
-                                                            .proxyToDirect),
-                                            _GrantReviewSummary(review: review),
-                                            if (review.scope.hasTarget()) ...[
-                                              Text(s(
-                                                  '只在此精确目标实际命中已审阅原规则时增强；其他目标、端口、协议、地址族或不同原规则命中不包含。',
-                                                  'Enhance only this exact target when it matches the reviewed original rule; other targets, ports, protocols, families or original matches are excluded.')),
-                                              Text(s(
-                                                  '此目标范围优先，规则和组权限不合并。目标授权无效、过期或执行未确认时，保留原配置行为，不借更宽权限换路。',
-                                                  'This target scope takes precedence; rule and group permissions are not combined. Invalid, expired or unconfirmed target execution keeps original native behavior without borrowing broader permission.'))
-                                            ],
-                                            const SizedBox(height: 12),
-                                            Text(
-                                                '${s('原组内', 'Within original group')}: ${review.permissions.withinOriginalGroup ? s('允许', 'Allowed') : s('不允许', 'Not allowed')}'),
-                                            Text(
-                                                '${s('其他组', 'Other groups')}: ${review.permissions.otherGroups.isEmpty ? s('无', 'None') : review.permissions.otherGroups.map((g) => g.name).join(', ')}'),
-                                            Text(
-                                                '${s('代理 → 直连', 'Proxy → DIRECT')}: ${review.permissions.proxyToDirect ? s('允许', 'Allowed') : s('不允许', 'Not allowed')}'),
-                                            Text(
-                                                '${s('直连 → 代理', 'DIRECT → proxy')}: ${review.permissions.directToProxy ? s('允许', 'Allowed') : s('不允许', 'Not allowed')}'),
-                                            Text(
-                                                '${s('主动探测', 'Active probes')} · ${review.permissions.activeProbe ? s('允许', 'Allowed') : s('不允许', 'Not allowed')}'),
-                                            const SizedBox(height: 12),
-                                            Text(
-                                                '${s('此次审阅期限截至', 'This review deadline')}: $until',
-                                                key: const Key(
-                                                    'grant-review-deadline'),
-                                                style: const TextStyle(
-                                                    fontFamily: 'monospace')),
-                                            Text(
-                                                '${s('审阅读取时间', 'Review read at')}: $readAtText',
-                                                key: const Key(
-                                                    'grant-review-read-at'),
-                                                style: const TextStyle(
-                                                    fontFamily: 'monospace')),
-                                            Text(
-                                                s('这是已读取的审阅快照。再次打开保留原内容与期限；保存时会重新核对来源。',
-                                                    'This is the previously read review snapshot. Reopening keeps its evidence and deadline; saving revalidates the source.'),
-                                                key: const Key(
-                                                    'grant-review-snapshot')),
-                                            Text(s('这是本次确认的期限，不代表已改善访问。',
-                                                'This is the confirmation deadline, not evidence of improved access.')),
-                                            if (review.scope.hasRule() ||
-                                                review.scope.hasTarget())
-                                              TechnicalDetails(fields: [
-                                                (
-                                                  s('原始规则写法',
-                                                      'Original rule spelling'),
-                                                  review.scope.hasRule()
-                                                      ? '${review.scope.rule.kind} ${review.scope.rule.value}'
-                                                          .trimRight()
-                                                      : '${review.scope.target.rule.kind} ${review.scope.target.rule.value}'
-                                                          .trimRight()
-                                                ),
-                                              ]),
-                                          ])))),
+                                                            .proxyToDirect)),
+                                        const SizedBox(height: 12),
+                                        ExperienceInfoStrip(
+                                            child: Column(
+                                                crossAxisAlignment:
+                                                    CrossAxisAlignment.start,
+                                                children: [
+                                              Text(
+                                                  '${s('预览有效至', 'Preview valid until')} $until',
+                                                  key: const Key(
+                                                      'grant-review-deadline'),
+                                                  style: Theme.of(context)
+                                                      .textTheme
+                                                      .labelLarge),
+                                              Text(
+                                                  '${s('读取于', 'Read at')} $readAtText',
+                                                  key: const Key(
+                                                      'grant-review-read-at'),
+                                                  style: Theme.of(context)
+                                                      .textTheme
+                                                      .bodySmall),
+                                              Text(
+                                                  s('保存时会核对线路。预览到期后仍保留你的选择。',
+                                                      'Paths are checked when saving. Your choices stay in the editor when this preview expires.'),
+                                                  key: const Key(
+                                                      'grant-review-snapshot')),
+                                            ])),
+                                        if (review.scope.hasRule() ||
+                                            review.scope.hasTarget())
+                                          TechnicalDetails(fields: [
+                                            (
+                                              s('原始规则写法',
+                                                  'Original rule spelling'),
+                                              review.scope.hasRule()
+                                                  ? '${review.scope.rule.kind} ${review.scope.rule.value}'
+                                                      .trimRight()
+                                                  : '${review.scope.target.rule.kind} ${review.scope.target.rule.value}'
+                                                      .trimRight()
+                                            ),
+                                          ]),
+                                      ]))),
                           ConnectionActionDock(
                               controls: Padding(
                                   padding:
@@ -1989,15 +2063,19 @@ class _EnhancementGrantsPageState extends State<EnhancementGrantsPage> {
                                                   ? _refreshAndPreview
                                                   : null,
                                               child: Text(
-                                                  s('刷新预览', 'Refresh preview')))
+                                                  s('重新预览', 'Review again')))
                                         else if (usable)
-                                          FilledButton(
-                                              key: const Key('grant-confirm'),
-                                              onPressed: !_busy && _mayReview
-                                                  ? () => _confirmReview(review)
-                                                  : null,
-                                              child: Text(s('确认并保存授权',
-                                                  'Confirm and save permission'))),
+                                          RoutingDockAction(
+                                              child: FilledButton(
+                                                  key: const Key(
+                                                      'grant-confirm'),
+                                                  onPressed: !_busy &&
+                                                          _mayReview
+                                                      ? () =>
+                                                          _confirmReview(review)
+                                                      : null,
+                                                  child: Text(s('确认并保存授权',
+                                                      'Confirm and save permission')))),
                                         if (_outcomeSucceeded &&
                                             !_busy &&
                                             !_pending)
@@ -2525,31 +2603,22 @@ class _EnhancementGrantsPageState extends State<EnhancementGrantsPage> {
     final pendingSnapshot = widget.operations.snapshot;
     final zh = context.t.isZh;
     String s(String cn, String en) => zh ? cn : en;
-    final actual = _tunnel?.runtime.monitor?.scopedEnhancement;
-    final installed = actual?.installed == true;
-    final expired = installed && actual!.validUntilUnixMs <= _nowMs;
-    final current = widget.isCurrent() && !_snapshotStale;
-    final effective = current && installed && !expired && actual!.current;
-    final uninstalled = current && actual != null && !installed;
+    final actual = _runtimeStatus;
+    final installed = actual != null && actual.installed;
+    final effective =
+        installed && actual.current && actual.validUntilUnixMs > _nowMs;
     final transport = actual?.udpEnabled == true
         ? s(' · TCP 与 UDP/QUIC', ' · TCP & UDP/QUIC')
         : actual?.tcpOnly == true
             ? s(' · 仅 TCP', ' · TCP only')
             : '';
-    final status = ExperienceStatusPill(
-      tone: effective
-          ? ExperienceTone.positive
-          : uninstalled
-              ? ExperienceTone.neutral
-              : ExperienceTone.caution,
-      label: effective
-          ? '${s('上下文有效', 'Context valid')}$transport'
-          : uninstalled
-              ? s('未加载', 'Not loaded')
-              : s('待确认', 'Unconfirmed'),
-      dot: true,
-      maxLines: 2,
-    );
+    final summary = effective
+        ? s('已加载$transport', 'Loaded$transport')
+        : installed && actual.current
+            ? s('上次记录$transport', 'Last observed$transport')
+            : actual != null && !installed
+                ? s('尚未加载', 'Not loaded')
+                : s('暂无最新数据', 'No recent data');
     final theme = Theme.of(context);
     Widget timestamp(Key key, String label, int time) {
       return Text.rich(
@@ -2568,58 +2637,55 @@ class _EnhancementGrantsPageState extends State<EnhancementGrantsPage> {
       );
     }
 
-    return ExperienceSection(
-      tone: ExperienceTone.action,
-      padding: const EdgeInsets.all(14),
+    return RoutingPanel(
+      highlighted: true,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         spacing: 8,
         children: [
-          LayoutBuilder(builder: (context, constraints) {
-            final wide = constraints.maxWidth >= 540 &&
-                MediaQuery.textScalerOf(context).scale(1) <= 1.3;
-            return Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              spacing: 10,
-              children: [
-                const ExperienceIconTile(Icons.auto_fix_high_rounded,
-                    tone: ExperienceTone.action, size: 36),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    spacing: 4,
-                    children: [
-                      if (exactTarget != null)
-                        Text(
-                          exactTarget.family == 'any'
-                              ? '${targetEndpoint(exactTarget)} · ${exactTarget.protocol.toUpperCase()}'
-                              : _grantEndpoint(
-                                  context,
-                                  exactTarget.value,
-                                  exactTarget.port,
-                                  exactTarget.protocol,
-                                  exactTarget.family),
-                          style: theme.textTheme.titleLarge
-                              ?.copyWith(fontFamily: 'monospace'),
-                        ),
-                      Text(widget.profileName,
-                          style: exactTarget == null
-                              ? theme.textTheme.titleMedium
-                              : theme.textTheme.bodySmall),
-                      if (!wide) status,
-                    ],
-                  ),
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            spacing: 10,
+            children: [
+              const ExperienceIconTile(Icons.verified_user_outlined,
+                  tone: ExperienceTone.action, size: 38),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  spacing: 4,
+                  children: [
+                    if (exactTarget != null)
+                      Text(
+                        exactTarget.family == 'any'
+                            ? '${targetEndpoint(exactTarget)} · ${exactTarget.protocol.toUpperCase()}'
+                            : _grantEndpoint(
+                                context,
+                                exactTarget.value,
+                                exactTarget.port,
+                                exactTarget.protocol,
+                                exactTarget.family),
+                        style: theme.textTheme.titleLarge
+                            ?.copyWith(fontFamily: 'monospace'),
+                      ),
+                    Text(widget.profileName,
+                        style: exactTarget == null
+                            ? theme.textTheme.titleLarge
+                                ?.copyWith(fontSize: 18, height: 1.42)
+                            : theme.textTheme.bodySmall),
+                    if (exactTarget == null)
+                      Text(
+                          s('只有新连接会按授权选路，已有连接保持原线路。',
+                              'Permissions apply to new connections. Existing connections keep their path.'),
+                          style: theme.textTheme.bodySmall?.copyWith(
+                              color: theme.colorScheme.onSurfaceVariant)),
+                  ],
                 ),
-                if (wide) Flexible(child: status),
-              ],
-            );
-          }),
+              ),
+            ],
+          ),
           if (exactTarget != null)
             Text(s('针对这个目标单独授权，变更用于后续新连接。撤销后，匹配的规则或代理组仍可允许自动选路。',
-                'Changes to this target’s permission affect future connections. After revocation, matching rule or proxy group permissions may still apply.'))
-          else
-            Text(s('未授权时按原配置运行。授权只影响后续新连接；已建立连接不迁移，也不重放请求。',
-                'Without permission, the original configuration applies. Permission affects future connections only; existing connections and requests are not replayed.')),
+                'Changes to this target’s permission affect future connections. After revocation, matching rule or proxy group permissions may still apply.')),
           if (exactTarget != null &&
               !_busy &&
               _current &&
@@ -2628,63 +2694,53 @@ class _EnhancementGrantsPageState extends State<EnhancementGrantsPage> {
                 s('要取得当前匹配记录，请连接这份配置，在原应用访问此目标，再点“刷新”。',
                     'For a current match, connect this profile, visit this target in the original app, then tap Refresh.'),
                 key: const Key('grant-target-refresh-guide')),
-          if (exactTarget == null && !_snapshotStale)
-            Text(
-              !current
-                  ? s('最近读取的快照已失效，当前执行上下文未确认',
-                      'The last-read snapshot is stale; current execution context is unconfirmed')
-                  : actual == null
-                      ? s('当前执行上下文未确认', 'Current execution context unavailable')
-                      : !installed
-                          ? s('上次刷新时，这份配置的换线设置尚未加载。',
-                              'Rerouting settings for this profile weren’t loaded at the last refresh.')
-                          : expired
-                              ? s('最近读取的集合声明已到期，当前执行上下文未确认',
-                                  'The last-read collection declaration expired; current execution context is unconfirmed')
-                              : effective
-                                  ? s('最近读取时增强集合上下文有效$transport。具体授权和访问结果仍需分别核实。',
-                                      'Collection context was valid at the last read$transport. Individual permission and access results require separate evidence.')
-                                  : s('最近读取时集合已加载，但执行上下文未确认',
-                                      'A collection was loaded at the last read, but its execution context was unconfirmed'),
-              key: const Key('grant-context-snapshot'),
-              style: theme.textTheme.bodySmall?.copyWith(
-                color: status.tone.palette(theme.colorScheme).$2,
+          if (exactTarget == null && _lastSourceReadUnixMs != null)
+            ExpansionTile(
+              key: const Key('grant-runtime-details'),
+              tilePadding: EdgeInsets.zero,
+              childrenPadding: const EdgeInsets.only(bottom: 8),
+              expandedCrossAxisAlignment: CrossAxisAlignment.start,
+              minTileHeight: 48,
+              dense: true,
+              shape: const Border(),
+              collapsedShape: const Border(),
+              expansionAnimationStyle: AnimationStyle(
+                  duration: ExperienceMotion.inspection(context)),
+              title: Wrap(
+                spacing: 10,
+                runSpacing: 4,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  Text(s('运行详情', 'Runtime details'),
+                      style: theme.textTheme.labelLarge),
+                  Text(summary,
+                      key: const Key('grant-context-snapshot'),
+                      style: theme.textTheme.bodySmall?.copyWith(
+                          color: effective
+                              ? ExperienceTone.positive
+                                  .palette(theme.colorScheme)
+                                  .$2
+                              : theme.colorScheme.onSurfaceVariant)),
+                ],
               ),
+              children: [
+                Text(
+                    s('内核定期核对可用线路。运行状态更新不会撤销已保存的授权。',
+                        'NetPilot rechecks available paths. Status updates do not revoke saved permissions.'),
+                    style: theme.textTheme.bodySmall),
+                const SizedBox(height: 8),
+                timestamp(const Key('grant-last-read'),
+                    s('范围读取时间', 'Scope read at'), _lastSourceReadUnixMs!),
+                if (installed)
+                  timestamp(
+                      const Key('grant-status-deadline'),
+                      s('本次运行状态有效至', 'Runtime sample valid until'),
+                      actual.validUntilUnixMs),
+              ],
             ),
           if (effective && actual.udpSniffBlocked)
             Text(s('部分 UDP/QUIC 流量的目标识别受限。',
                 'Target identification is limited for some UDP/QUIC traffic.')),
-          if (exactTarget == null &&
-              (_lastSourceReadUnixMs != null || installed))
-            DecoratedBox(
-              decoration: BoxDecoration(
-                color: NetPilotTheme.fieldSurface,
-                border: Border.all(color: NetPilotTheme.hairline),
-                borderRadius: BorderRadius.circular(NetPilotRadii.control),
-              ),
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 6),
-                child: Wrap(
-                  spacing: 20,
-                  runSpacing: 4,
-                  children: [
-                    if (_lastSourceReadUnixMs case final readAt?)
-                      timestamp(const Key('grant-last-read'),
-                          s('最近读取（本机时间）', 'Last read (device time)'), readAt),
-                    if (installed)
-                      timestamp(
-                          const Key('grant-status-deadline'),
-                          s('集合声明期限截至', 'Collection declaration deadline'),
-                          actual!.validUntilUnixMs),
-                  ],
-                ),
-              ),
-            ),
-          if (exactTarget == null && !_snapshotStale)
-            Text(
-                s('这是最近读取的快照，不是实时执行证明。连接、网络或配置变化后请手动刷新。',
-                    'This is the last-read snapshot, not live execution proof. Refresh after connection, network or configuration changes.'),
-                style: theme.textTheme.bodySmall),
           if (_pending)
             _contextCallout(Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -2737,8 +2793,8 @@ class _EnhancementGrantsPageState extends State<EnhancementGrantsPage> {
             ? targetMatchedRuleTitle(context, scope.rule.kind, scope.rule.value)
             : _grantEndpoint(context, scope.target.value, scope.target.port,
                 scope.target.protocol, scope.target.family);
-    return ExperienceSection(
-      padding: const EdgeInsets.fromLTRB(14, 12, 14, 10),
+    return RoutingPanel(
+      padding: const EdgeInsets.fromLTRB(18, 16, 18, 10),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         spacing: 7,
@@ -3007,8 +3063,8 @@ class _EnhancementGrantsPageState extends State<EnhancementGrantsPage> {
       final scope = _draftScopeLabel;
       if (blocker == null && _invalidation == _GrantInvalidation.expired) {
         return scope == null
-            ? s('范围已过期，请刷新。', 'The scope expired. Refresh to continue.')
-            : s('“$scope”的范围已过期。', 'Scope expired for $scope.');
+            ? s('请重新读取匹配记录。', 'Reload the matching record.')
+            : s('请重新选择“$scope”的匹配记录。', 'Choose a new match for $scope.');
       }
       final notice = blocker ??
           s('连接或配置已变化，请刷新范围。',
@@ -3020,8 +3076,8 @@ class _EnhancementGrantsPageState extends State<EnhancementGrantsPage> {
     if (blocker != null) return blocker;
     if (_choices == null) return s('请刷新授权范围', 'Refresh the permission scope.');
     if (!_hasScope && _draftScopeLabel != null) {
-      return s(
-          '未找到原选范围，请重新选择。', 'Previous scope not found. Choose a scope again.');
+      return s('原选范围已变化，请重新选择。',
+          'The previous scope changed. Choose a scope again.');
     }
     if (_targets && !_hasScope) {
       if (!targets.any(_canSelectTargetChoice)) {
@@ -3041,6 +3097,22 @@ class _EnhancementGrantsPageState extends State<EnhancementGrantsPage> {
     return null;
   }
 
+  Widget _emptyScope(IconData icon, String message) {
+    final theme = Theme.of(context);
+    return RoutingPanel(
+      child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        ExperienceIconTile(icon, size: 36, tone: ExperienceTone.action),
+        const SizedBox(width: 12),
+        Expanded(
+            child: Text(message,
+                style: theme.textTheme.bodyMedium?.copyWith(
+                  height: 1.55,
+                  color: theme.colorScheme.onSurfaceVariant,
+                ))),
+      ]),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     if (widget.ordinaryTraffic) return _ordinaryPage();
@@ -3056,8 +3128,7 @@ class _EnhancementGrantsPageState extends State<EnhancementGrantsPage> {
     final enabled = !_busy && _mayRead && widget.isCurrent();
     final mutationEnabled = enabled && _mayReview;
     final previewReason = _previewRequirement(targetChoices);
-    final refreshAndPreview = _canRefreshExpiredDraft;
-    final previewEnabled = refreshAndPreview || previewReason == null;
+    final previewEnabled = previewReason == null;
     final reviewOtherGroups = enabled &&
         _sourceCurrent &&
         !_snapshotStale &&
@@ -3080,13 +3151,16 @@ class _EnhancementGrantsPageState extends State<EnhancementGrantsPage> {
           !_pending &&
           (_choices != null || _draftScopeLabel != null);
     }
+    final theme = Theme.of(context);
+    final layout = AtlasPageLayout(MediaQuery.sizeOf(context).width);
     final editor = <Widget>[
       Text(
           exactTarget == null
               ? s('快速授权', 'Quick authorization')
               : s('审阅此目标的授权', 'Review permission for this target'),
-          style: Theme.of(context).textTheme.titleMedium),
-      const SizedBox(height: 8),
+          style:
+              theme.textTheme.titleLarge?.copyWith(fontSize: 18, height: 1.42)),
+      const SizedBox(height: 10),
       if (exactTarget == null)
         ExperienceSegmentedControl<int>(
             segments: [
@@ -3205,13 +3279,20 @@ class _EnhancementGrantsPageState extends State<EnhancementGrantsPage> {
                 enabled ? () => _load(offset: _choices!.nextOffset) : null,
             child: Text(s('下一页', 'Next page'))),
       if (_targets) ...[
-        Text(s('仅使用真实访问记录的精确目标与实际原规则；不会根据域名后缀、共享 IP 或默认端口推断。',
-            'Use exact targets and actual original matches from real access records; never infer from domain suffixes, shared IP or a default port.')),
+        Padding(
+          padding: const EdgeInsets.only(bottom: 10),
+          child: Text(
+              s('仅使用真实访问记录的精确目标与实际原规则；不会根据域名后缀、共享 IP 或默认端口推断。',
+                  'Use exact targets and actual original matches from real access records; never infer from domain suffixes, shared IP or a default port.'),
+              style: theme.textTheme.bodyMedium?.copyWith(height: 1.55)),
+        ),
         if (exactTarget == null &&
             !_busy &&
             (_choices?.targetReviewSupported != true || targetChoices.isEmpty))
-          Text(s('尚未取得此目标可审阅的真实匹配记录。请在连接此配置后访问目标，再重新读取；不会自动探测补齐。',
-              'No reviewable actual match is available. Access the target while this configuration is connected, then reload; no automatic probe will fill the gap.')),
+          _emptyScope(
+              Icons.manage_search_rounded,
+              s('尚未取得此目标可审阅的真实匹配记录。请在连接此配置后访问目标，再重新读取；不会自动探测补齐。',
+                  'No reviewable actual match is available. Access the target while this configuration is connected, then reload; no automatic probe will fill the gap.')),
         RadioGroup<String>(
             groupValue: _selectedTarget?.observationRef,
             onChanged: (ref) {
@@ -3266,6 +3347,35 @@ class _EnhancementGrantsPageState extends State<EnhancementGrantsPage> {
       ]),
       const SizedBox(height: 12),
     ];
+    final savedHeading = Row(key: _savedPermissionsKey, children: [
+      Expanded(
+          child: Semantics(
+              header: true,
+              child: Text(
+                exactTarget == null
+                    ? s('已保存的授权', 'Saved permissions')
+                    : s('此目标的授权记录', 'Permissions for this target'),
+                style: theme.textTheme.titleMedium
+                    ?.copyWith(fontSize: 16, height: 1.44),
+              ))),
+      IconButton(
+        tooltip: s('刷新', 'Refresh'),
+        onPressed: enabled ? _load : null,
+        icon: const Icon(Icons.refresh),
+      ),
+    ]);
+    final manageAll = exactTarget != null && widget.openAdvanced != null
+        ? Align(
+            alignment: AlignmentDirectional.centerStart,
+            child: TextButton(
+              onPressed: !_busy && _current ? widget.openAdvanced : null,
+              child: Text(
+                  s('管理此配置的全部授权', 'Manage all permissions for this profile')),
+            ),
+          )
+        : null;
+    // Keep long histories lazy. A single record fits alongside its scope.
+    final compactHistory = savedSlots.length <= 1;
     return Scaffold(
         appBar: AppBar(
             title: Text(exactTarget == null
@@ -3284,7 +3394,7 @@ class _EnhancementGrantsPageState extends State<EnhancementGrantsPage> {
               child: ExperiencePageContent(
                   child: ListView(
                       controller: _editorScrollController,
-                      padding: const EdgeInsets.all(16),
+                      padding: layout.padding.copyWith(top: layout.gap),
                       children: [
                 // Keep the small summary and saved-list anchor in one lazy child,
                 // so returning to it also works with large text or long summaries.
@@ -3299,44 +3409,38 @@ class _EnhancementGrantsPageState extends State<EnhancementGrantsPage> {
                         ExperienceLoadFeedback(
                             label: s('正在读取授权范围…', 'Reading permission scope…')),
                       if (_quickFirst == true) ...editor,
-                      _contextOverview(exactTarget),
-                      ExperienceSectionHeading(
-                        key: _savedPermissionsKey,
-                        exactTarget == null
-                            ? s('已保存的授权', 'Saved permissions')
-                            : s('此目标的授权记录', 'Permissions for this target'),
-                        trailing: IconButton(
-                          tooltip: s('刷新', 'Refresh'),
-                          onPressed: enabled ? _load : null,
-                          icon: const Icon(Icons.refresh),
-                        ),
-                      ),
+                      if (compactHistory)
+                        RoutingColumns(
+                          primary: _contextOverview(exactTarget),
+                          secondary: Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              savedHeading,
+                              if (_desired != null && savedSlots.isEmpty)
+                                _emptyScope(
+                                    Icons.shield_outlined,
+                                    exactTarget != null
+                                        ? s('此目标尚无单独的授权记录。',
+                                            'No individual permission is saved for this target.')
+                                        : s('没有本版明确确认的授权。旧设置不会自动授予权限。',
+                                            'No explicitly confirmed current-version permissions. Older settings do not grant permission.')),
+                              if (savedSlots.isNotEmpty)
+                                _savedSlot(savedSlots.first,
+                                    enabled: mutationEnabled),
+                              if (manageAll != null) manageAll,
+                            ],
+                          ),
+                        )
+                      else ...[_contextOverview(exactTarget), savedHeading],
                     ]),
-                if (exactTarget != null &&
-                    _desired != null &&
-                    savedSlots.isEmpty)
-                  Text(s('此目标尚无单独的授权记录。',
-                      'No individual permission is saved for this target.'))
-                else if (_desired != null &&
-                    exactTarget == null &&
-                    savedSlots.isEmpty)
-                  Text(s('没有本版明确确认的授权。旧设置不会自动授予权限。',
-                      'No explicitly confirmed current-version permissions. Older settings do not grant permission.')),
-                for (final slot in savedSlots)
-                  Padding(
-                    padding: const EdgeInsets.only(bottom: 8),
-                    child: _savedSlot(slot, enabled: mutationEnabled),
-                  ),
-                if (exactTarget != null && widget.openAdvanced != null)
-                  Align(
-                    alignment: AlignmentDirectional.centerStart,
-                    child: TextButton(
-                      onPressed:
-                          !_busy && _current ? widget.openAdvanced : null,
-                      child: Text(s('管理此配置的全部授权',
-                          'Manage all permissions for this profile')),
+                if (!compactHistory) ...[
+                  for (final slot in savedSlots)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 8),
+                      child: _savedSlot(slot, enabled: mutationEnabled),
                     ),
-                  ),
+                  if (manageAll != null) manageAll,
+                ],
                 if (!waitingForTarget && _quickFirst == false) ...[
                   const Divider(height: 32),
                   ...editor,
@@ -3363,42 +3467,47 @@ class _EnhancementGrantsPageState extends State<EnhancementGrantsPage> {
                         indicatorKey: const Key('grant-preview-busy'),
                         label: context.t.operationInProgress,
                       ),
-                      if (_snapshotStale && !_busy && previewReason != null)
-                        Semantics(
-                            key: const Key('grant-snapshot-stale'),
-                            liveRegion: true,
-                            child: Text(
-                              previewReason,
-                              key: _draftScopeLabel == null
-                                  ? null
-                                  : const Key('grant-draft-scope'),
-                              maxLines: 3,
-                              overflow: TextOverflow.ellipsis,
-                              style: Theme.of(context).textTheme.bodySmall,
-                            ))
-                      else if (footerNotice != null)
-                        Text(footerNotice,
-                            key: reviewOtherGroups
-                                ? const Key('grant-other-group-review')
-                                : const Key('grant-preview-reason'),
-                            style: Theme.of(context).textTheme.bodySmall),
-                      OutlinedButton(
-                          key: const Key('grant-preview'),
-                          onPressed: refreshAndPreview
-                              ? _refreshAndPreview
-                              : previewEnabled
-                                  ? _preview
+                      RoutingDockAction(
+                          notice: _snapshotStale &&
+                                  !_busy &&
+                                  previewReason != null
+                              ? Semantics(
+                                  key: const Key('grant-snapshot-stale'),
+                                  liveRegion: true,
+                                  child: Text(
+                                    previewReason,
+                                    key: _draftScopeLabel == null
+                                        ? null
+                                        : const Key('grant-draft-scope'),
+                                    maxLines: 3,
+                                    overflow: TextOverflow.ellipsis,
+                                    style:
+                                        Theme.of(context).textTheme.bodySmall,
+                                  ))
+                              : footerNotice != null
+                                  ? Text(footerNotice,
+                                      key: reviewOtherGroups
+                                          ? const Key(
+                                              'grant-other-group-review')
+                                          : const Key('grant-preview-reason'),
+                                      style: theme.textTheme.bodySmall
+                                          ?.copyWith(
+                                              color: theme.colorScheme
+                                                  .onSurfaceVariant))
                                   : null,
-                          style: previewEnabled
-                              ? OutlinedButton.styleFrom(
-                                  backgroundColor:
-                                      Theme.of(context).colorScheme.primary,
-                                  foregroundColor:
-                                      Theme.of(context).colorScheme.onPrimary)
-                              : null,
-                          child: Text(refreshAndPreview
-                              ? s('刷新并预览', 'Refresh & preview')
-                              : s('预览授权范围', 'Preview permission scope'))),
+                          child: OutlinedButton(
+                              key: const Key('grant-preview'),
+                              onPressed: previewEnabled ? _preview : null,
+                              style: previewEnabled
+                                  ? OutlinedButton.styleFrom(
+                                      backgroundColor:
+                                          Theme.of(context).colorScheme.primary,
+                                      foregroundColor: Theme.of(context)
+                                          .colorScheme
+                                          .onPrimary)
+                                  : null,
+                              child: Text(
+                                  s('预览授权范围', 'Preview permission scope')))),
                     ]))));
   }
 }

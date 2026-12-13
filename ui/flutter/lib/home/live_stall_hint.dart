@@ -3,34 +3,33 @@ import 'dart:ui' show ImageFilter;
 
 import 'package:flutter/material.dart';
 
+import '../app/netpilot_theme.dart';
 import '../app_strings.dart';
 import '../bridge/live_connection_telemetry.dart';
 import '../bridge/target_evidence_models.dart';
 import 'home_network_scene.dart';
 
 enum LiveStallHint {
-  unresponsive,
   recordedFallback;
 
-  String message(bool zh) => switch (this) {
-        recordedFallback => zh
-            ? '连接没有响应，已记录此次异常。重试时，新连接可按授权尝试备用线路。'
-            : 'This connection stopped responding. The stall was recorded. A retry may use an available backup path if your rules allow it.',
-        unresponsive => zh
-            ? '连接暂时没有响应。可以重试，或在 NetPilot 中查看这条连接的线路和应用分流设置。'
-            : 'This connection is not responding. Try again or check its route and app VPN settings in NetPilot.',
-      };
+  String message(bool zh) => zh
+      ? '同一线路多次仅见上行。重试时可按授权尝试备用线路。'
+      : 'Only outgoing data was seen on repeated attempts. A retry may use an authorized backup route.';
 }
 
 class LiveStallHintController extends ValueNotifier<LiveStallHint?> {
   LiveStallHintController() : super(null);
   final _cooldowns = <TargetIdentityView, int>{};
   int? _lastShown;
+  String? _visibleId;
   Timer? _fadeOut, _dismiss;
   bool fading = false;
   static const fade = Duration(milliseconds: 180);
 
   void observe(HomeNetworkScene scene, String epoch, int nowMs) {
+    if (_visibleId != null && !scene.unresolvedSuspects.contains(_visibleId)) {
+      hide();
+    }
     if (_lastShown != null && nowMs - _lastShown! < 10000) return;
     _cooldowns.removeWhere((_, until) => until <= nowMs);
     HomeNetworkConnection? newest;
@@ -44,12 +43,7 @@ class LiveStallHintController extends ValueNotifier<LiveStallHint?> {
           !matchesConnectionProducer(row, epoch) ||
           !scene.unresolvedSuspects.contains(line.id) ||
           _cooldowns.containsKey(line.target) ||
-          row.network != 'tcp' ||
-          row.host.isEmpty ||
-          row.uploadBytes <= 0 ||
-          row.downloadBytes != 0 ||
-          row.createdAt <= 0 ||
-          at - row.createdAt < (row.active ? 6 : 2)) {
+          row.reason != 'zero_download_stall_fallback_recorded') {
         continue;
       }
       if (newest == null || at > newest.evidenceAt) {
@@ -60,10 +54,8 @@ class LiveStallHintController extends ValueNotifier<LiveStallHint?> {
     _lastShown = nowMs;
     _cooldowns[newest.target] = nowMs + 60000;
     fading = false;
-    value = !newest.observation.active &&
-            newest.observation.reason == 'zero_download_stall_fallback_recorded'
-        ? LiveStallHint.recordedFallback
-        : LiveStallHint.unresponsive;
+    _visibleId = newest.id;
+    value = LiveStallHint.recordedFallback;
     _dismiss?.cancel();
     _fadeOut?.cancel();
     _fadeOut = Timer(const Duration(seconds: 4) - fade, () {
@@ -74,6 +66,7 @@ class LiveStallHintController extends ValueNotifier<LiveStallHint?> {
   }
 
   void hide() {
+    _visibleId = null;
     _fadeOut?.cancel();
     _dismiss?.cancel();
     fading = false;
@@ -96,6 +89,14 @@ class LiveStallHintOverlay extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final media = MediaQuery.of(context);
+    final hasBottomNav = media.size.width - media.padding.horizontal <
+        NetPilotLayout.navigationRailMinWidth;
+    final bottom = hasBottomNav ? 88.0 : 16.0;
+    // Passive hints must not overlay the main navigation, an active input,
+    // or the session controls in an extremely short split-screen window.
+    final roomForHint = media.viewInsets.bottom == 0 &&
+        media.size.height - media.padding.vertical >= bottom + 240;
     final pill = ValueListenableBuilder<LiveStallHint?>(
       valueListenable: hints,
       builder: (context, hint, _) => hint == null
@@ -107,18 +108,14 @@ class LiveStallHintOverlay extends StatelessWidget {
     );
     return Stack(fit: StackFit.expand, children: [
       child,
-      Positioned(
-          top: 0,
-          left: 12,
-          right: 12,
-          child: IgnorePointer(
-              child: SafeArea(
-                  bottom: false,
-                  child: Align(
-                      alignment: Alignment.topCenter,
-                      child: Padding(
-                          padding: const EdgeInsets.only(top: 6),
-                          child: pill))))),
+      if (roomForHint)
+        Positioned.fill(
+            child: IgnorePointer(
+                child: SafeArea(
+                    child: Padding(
+                        padding: EdgeInsets.fromLTRB(12, 144, 12, bottom),
+                        child: Align(
+                            alignment: Alignment.bottomCenter, child: pill))))),
     ]);
   }
 }

@@ -72,9 +72,13 @@ class PageHost {
   final calls = <pb.VerifyRuntimeTargetRequest>[];
   int now = 1735689600000, begins = 0, cancels = 0;
   bool current = true;
+  String? contextFailure;
+  bool nativeSourceOnly = false;
+  int contextLifetimeMs = 60000;
   bool operationsDisposed = false, expireBeforeBegin = false;
   int clockReads = 0;
   String queryStatus = 'completed';
+  String? tlsFailure;
   bool comparison = false;
   Completer<pb.VerifyRuntimeTargetResponse>? beginReply;
   pb.RuntimeTargetVerificationBegin? original;
@@ -152,9 +156,15 @@ class PageHost {
                       pb.RuntimeTargetVerificationLayer(
                           name: 'adapter', outcome: 'returned_connection'),
                       pb.RuntimeTargetVerificationLayer(
-                          name: 'tls', outcome: 'verified')
+                          name: 'tls',
+                          outcome: switch (tlsFailure) {
+                            null => 'verified',
+                            'timeout' => 'unknown',
+                            _ => 'failed',
+                          },
+                          failure: tlsFailure)
                     ],
-                    certificateSha256: 'f' * 64)
+                    certificateSha256: tlsFailure == null ? 'f' * 64 : null)
               ]
             : []);
   }
@@ -178,7 +188,22 @@ class PageHost {
                 '../../contracts/netpilot/v1/testdata/verify_runtime_target/context.response.json')
             .readAsStringSync()));
       final reply = fixture.execute.verifyRuntimeTarget;
-      reply.context.validUntilUnixMs = Int64(now + 60000);
+      reply.context.validUntilUnixMs = Int64(now + contextLifetimeMs);
+      if (nativeSourceOnly) {
+        reply.reasonCode = 'native_source_observed';
+        reply.context
+          ..clearRouteSnapshotSha256()
+          ..clearRouteSnapshotGeneration();
+      }
+      if (contextFailure case final reason?) {
+        if (reason == 'exception') {
+          throw StateError('test transport unavailable');
+        }
+        reply
+          ..clearContext()
+          ..disposition = 'unavailable'
+          ..reasonCode = reason;
+      }
       return reply;
     }
     if (request.hasBegin()) {
@@ -354,6 +379,176 @@ Future<void> fill(WidgetTester tester) async {
 }
 
 void main() {
+  for (final sourceOnly in [true, false]) {
+    testWidgets(
+        'ordinary TLS check explains an unusable route snapshot '
+        '(native source only: $sourceOnly)', (tester) async {
+      final host = PageHost()
+        ..nativeSourceOnly = sourceOnly
+        ..contextLifetimeMs = sourceOnly ? 30000 : 14999;
+      addTearDown(host.dispose);
+      await host.operations.refresh();
+      await tester.pumpWidget(app(
+          TargetVerificationPage(
+            client: host.client,
+            profile: host.profile,
+            targetOperations: host.operations,
+            connectionControlsBuilder: controls,
+            isCurrentOwner: () => host.current,
+            nowMs: () => host.now,
+            initialTarget: const TargetIdentityView(
+              kind: 'domain',
+              value: 'home.netpilot.test',
+              port: 38381,
+              protocol: 'tcp',
+              family: 'any',
+            ),
+            initialOriginalPath: 'DIRECT',
+          ),
+          language: AppLanguage.zh));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('目标端口需支持 TLS'), findsOneWidget);
+      final options = find.text('检查选项');
+      await tester.ensureVisible(options);
+      await tester.tap(options);
+      await tester.pumpAndSettle();
+      final toggle = find.text('同时验证已知 HTTP 内容');
+      for (final active in [true, false]) {
+        await tester.ensureVisible(toggle);
+        await tester.tap(toggle);
+        await tester.pumpAndSettle();
+        expect(tester.widget<SwitchListTile>(find.byType(SwitchListTile)).value,
+            active);
+      }
+      final start = find.byKey(const Key('verification-start'));
+      await tester.tap(start);
+      await tester.pumpAndSettle();
+      expect(host.calls.single.hasContext(), isTrue);
+      expect(host.begins, 0);
+      expect(host.store.creates, 0);
+      expect(
+          find
+              .textContaining(sourceOnly ? '暂无可用于检查的选路信息' : '有效期不足 15 秒')
+              .hitTestable(),
+          findsOneWidget);
+      expect(find.textContaining('请核对输入'), findsNothing);
+      host
+        ..nativeSourceOnly = false
+        ..contextLifetimeMs = 60000;
+      await tester.tap(start);
+      await tester.pumpAndSettle();
+      expect(host.begins, 1);
+      expect(host.store.creates, 1);
+      final sent = host.original!;
+      expect(sent.target.value, 'home.netpilot.test');
+      expect(sent.target.port, 38381);
+      expect(sent.target.protocol, 'tcp');
+      expect(sent.hasHttpContract(), isFalse);
+      expect(sent.useRulePaths, isTrue);
+      expect(sent.candidateTags, isEmpty);
+      expect(sent.timeoutMs, 15000);
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+  }
+
+  for (final reason in ['rate_limited', 'exception']) {
+    testWidgets(
+        'check preparation failure scrolls into view without sending or losing the address $reason',
+        (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(360, 620);
+      addTearDown(tester.view.reset);
+      final host = PageHost()..contextFailure = reason;
+      addTearDown(host.dispose);
+      await host.operations.refresh();
+      await tester
+          .pumpWidget(app(page(host), scale: 1.3, language: AppLanguage.zh));
+      await fill(tester);
+      final start = find.byKey(const Key('verification-start'));
+      await tester.tap(start);
+      await tester.pumpAndSettle();
+      final problem = find.byKey(Key(reason == 'exception'
+          ? 'verification-error'
+          : 'verification-context-reason'));
+      expect(problem.hitTestable(), findsOneWidget);
+      expect(start.hitTestable(), findsOneWidget);
+      expect(host.begins, 0);
+      expect(host.store.creates, 0);
+      expect(
+          tester
+              .widget<TextFormField>(find.byKey(const Key('verification-host')))
+              .controller!
+              .text,
+          'example.com');
+      host.contextFailure = null;
+      await tester.tap(start);
+      await tester.pumpAndSettle();
+      expect(host.begins, 1);
+      expect(problem, findsNothing);
+      expect(tester.takeException(), isNull);
+    });
+  }
+  testWidgets('clearing a prefilled target returns focus to the empty input',
+      (tester) async {
+    final host = PageHost();
+    addTearDown(host.dispose);
+    await host.operations.refresh();
+    await tester.pumpWidget(app(page(host, target: targetFixtureIdentity)));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('verification-clear-address')));
+    await tester.pumpAndSettle();
+    final input = find.descendant(
+        of: find.byKey(const Key('verification-host')),
+        matching: find.byType(EditableText));
+    expect(tester.widget<EditableText>(input).focusNode.hasFocus, isTrue);
+    expect(tester.widget<EditableText>(input).controller.text, isEmpty);
+    expect(host.begins, 0);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+      'folding the verification screen preserves target and stage evidence',
+      (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(814, 898);
+    addTearDown(tester.view.reset);
+    final host = PageHost();
+    addTearDown(host.dispose);
+    await host.operations.refresh();
+    await tester.pumpWidget(app(page(host), language: AppLanguage.zh));
+    await fill(tester);
+    final overview = find.byKey(const Key('verification-overview'));
+    final details = find.byKey(const Key('verification-details'));
+    final start = find.byKey(const Key('verification-start'));
+    final stop = find.byKey(const Key('verification-live-stop'));
+    expect(
+        tester.getRect(overview).right, lessThan(tester.getRect(details).left));
+    expect(host.calls, isEmpty);
+    tester.view.physicalSize = const Size(393, 873);
+    await tester.pumpAndSettle();
+    expect(
+        tester.getRect(overview).bottom, lessThan(tester.getRect(details).top));
+    expect(find.text('检查目标: example.com:443'), findsOneWidget);
+    expect(start.hitTestable(), findsOneWidget);
+    expect(stop.hitTestable(), findsOneWidget);
+    expect(host.calls, isEmpty);
+    await tester.tap(start);
+    await tester.pumpAndSettle();
+    await tester.pump(const Duration(seconds: 1));
+    await tester.pumpAndSettle();
+    expect(find.text('检查过程'), findsOneWidget);
+    expect(find.text('已获取连接通道'), findsOneWidget);
+    expect(find.text('本项通过'), findsOneWidget);
+    tester.view.physicalSize = const Size(1140, 760);
+    await tester.pumpAndSettle();
+    expect(
+        tester.getRect(overview).right, lessThan(tester.getRect(details).left));
+    expect(find.text('检查过程').hitTestable(), findsOneWidget);
+    expect(stop.hitTestable(), findsOneWidget);
+    expect(host.begins, 1);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets(
       'Start explains a disconnected profile and follows live changes without issuing a check',
       (tester) async {
@@ -496,6 +691,60 @@ void main() {
     expect(host.calls, isEmpty);
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pump();
+  });
+
+  testWidgets('comparing a recorded target isolates the ordinary GET draft',
+      (tester) async {
+    final host = PageHost();
+    final comparison = _UnusedComparisonRoutes();
+    addTearDown(host.dispose);
+    await host.operations.refresh();
+    await tester.pumpWidget(app(TargetVerificationPage(
+        client: host.client,
+        profile: host.profile,
+        targetOperations: host.operations,
+        connectionControlsBuilder: controls,
+        isCurrentOwner: () => host.current,
+        initialTarget: targetFixtureIdentity,
+        allowComparisonReview: true,
+        temporaryClient: comparison,
+        loadTemporaryAuthoritySource: () async =>
+            throw StateError('no diagnostic source read is authorized'))));
+    await tester.pumpAndSettle();
+    final address = find.byKey(const Key('verification-host'));
+    final ip = find.byKey(const Key('verification-fixed-address'));
+    final path = find.byKey(const Key('verification-http-path'));
+    final content = find.byType(SwitchListTile);
+    Future<void> tap(Finder target) async {
+      await tester.ensureVisible(target);
+      await tester.tap(target);
+      await tester.pumpAndSettle();
+    }
+
+    await tester.enterText(address, 'edited.example');
+    await tester.pumpAndSettle();
+    await tap(find.byKey(const Key('verification-settings')));
+    await tester.enterText(ip, '8.8.8.8');
+    await tap(content);
+    await tester.enterText(path, '/ordinary');
+    await tester.pumpAndSettle();
+    await tap(find.byKey(const Key('verification-compare-paths')));
+    expect(tester.widget<TextFormField>(address).controller!.text,
+        targetFixtureIdentity.value);
+    expect(tester.widget<SwitchListTile>(content).value, isFalse);
+    expect(find.textContaining('8.8.8.8'), findsNothing);
+    expect(path, findsNothing);
+    await tap(content);
+    expect(tester.widget<TextFormField>(path).controller!.text, isEmpty);
+    await tester.enterText(path, '/comparison');
+    await tap(find.byKey(const Key('verification-use-current-rules')));
+    expect(tester.widget<TextFormField>(address).controller!.text,
+        'edited.example');
+    expect(tester.widget<TextFormField>(ip).controller!.text, '8.8.8.8');
+    expect(tester.widget<TextFormField>(path).controller!.text, '/ordinary');
+    expect(host.calls, isEmpty);
+    expect(host.store.creates, 0);
+    await tester.pumpWidget(const SizedBox.shrink());
   });
 
   testWidgets('comparison-capable entry defaults to an ordinary rule check',
@@ -655,6 +904,8 @@ void main() {
         tester.view.devicePixelRatio = 1;
         tester.view.physicalSize = size;
         addTearDown(tester.view.reset);
+        final golden = size.width == 1070 && scale == 1;
+        if (golden) await precacheReliefBackground(tester);
         final host = PageHost();
         addTearDown(host.dispose);
         await host.operations.refresh();
@@ -698,6 +949,8 @@ void main() {
         expect(stop.hitTestable(), findsOneWidget);
         expect(tester.widget<Text>(endpoint).textSpan!.toPlainText(),
             '检查目标: mtalk.google.com:5228');
+        await previewCheckFlow(tester, 'prefill-${size.width.toInt()}-$scale');
+        expect(find.text('GitHub · 443'), findsNothing);
         final settings = find.byKey(const Key('verification-settings'));
         await tester.ensureVisible(settings);
         await tester.tap(settings);
@@ -710,13 +963,17 @@ void main() {
             find.ancestor(
                 of: privacy, matching: find.byType(ExperienceInfoStrip)),
             findsOneWidget);
-        if (size.width == 1070 && scale == 1) {
+        if (golden) {
           await expectLater(find.byKey(const Key('verification-preview')),
               matchesGoldenFile('goldens/aerogrid_verification_console.png'));
         }
         final settingsTitle = find.text('检查选项');
         await tester.ensureVisible(settingsTitle);
         await tester.tap(settingsTitle);
+        await tester.pumpAndSettle();
+        final presets = find.byKey(const Key('verification-presets'));
+        await tester.ensureVisible(presets);
+        await tester.tap(presets);
         await tester.pumpAndSettle();
         for (final (label, address) in const [
           ('Cloudflare · 443', 'www.cloudflare.com'),
@@ -811,7 +1068,7 @@ void main() {
         await tester.ensureVisible(evidence);
         await tester.tap(find.text('检查详情'));
         await tester.pumpAndSettle();
-        expect(find.text('UDP 通道 · 已返回数据报连接'), findsOneWidget);
+        expect(find.text('UDP 通道 · 已获取数据报通道'), findsOneWidget);
         expect(find.text('QUIC 握手 · 本项通过'), findsOneWidget);
         expect(find.text('HTTP/3 内容 · 本项通过'), findsOneWidget);
         expect(stop.hitTestable(), findsOneWidget);
@@ -933,7 +1190,22 @@ void main() {
         await tester.pumpAndSettle();
         expect(tester.widget<ChoiceChip>(quic).selected, isTrue);
         expect(tester.widget<ChoiceChip>(tcp).onSelected, isNotNull);
+        expect(
+            tester
+                .widget<TextFormField>(
+                    find.byKey(const Key('verification-fixed-address')))
+                .controller!
+                .text,
+            isEmpty);
+        expect(tester.widget<SwitchListTile>(find.byType(SwitchListTile)).value,
+            isFalse);
+        expect(find.byKey(const Key('verification-http-path')), findsNothing);
+        expect(host.calls, isEmpty);
       }
+      final presets = find.byKey(const Key('verification-presets'));
+      await tester.ensureVisible(presets);
+      await tester.tap(presets);
+      await tester.pumpAndSettle();
       final preset = find.text('GitHub · 443');
       await tester.ensureVisible(preset);
       await tester.tap(preset);
@@ -1300,7 +1572,7 @@ void main() {
     expect(host.cancels, 0);
     expect(host.calls.every((call) => call.hasQuery()), isTrue);
   });
-  for (final invalidOption in ['port', 'address', 'http']) {
+  for (final invalidOption in ['port', 'address', 'http', 'encoded path']) {
     testWidgets('folded invalid $invalidOption is revealed before any request',
         (tester) async {
       final host = PageHost();
@@ -1313,11 +1585,19 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(options);
       await tester.pumpAndSettle();
-      if (invalidOption == 'http') {
+      if (invalidOption == 'http' || invalidOption == 'encoded path') {
         final toggle = find.text('Also verify known HTTP content');
         await tester.ensureVisible(toggle);
         await tester.pumpAndSettle();
         await tester.tap(toggle);
+        if (invalidOption == 'encoded path') {
+          await tester.pumpAndSettle();
+          await tester.enterText(
+              find.byKey(const Key('verification-http-path')), '/verify%2Fok');
+          await tester.enterText(
+              find.byKey(const Key('verification-http-sha')), 'a' * 64);
+          await tester.testTextInput.receiveAction(TextInputAction.done);
+        }
       } else {
         final field = find.byKey(Key(invalidOption == 'port'
             ? 'verification-port'
@@ -1350,12 +1630,47 @@ void main() {
       }));
       expect(invalidField.hitTestable(), findsOneWidget,
           reason: 'The first invalid field is visible after reopening options');
+      if (invalidOption == 'encoded path') {
+        expect(find.textContaining('percent encoding'), findsOneWidget);
+      }
       expect(find.byKey(const Key('verification-live-stop')).hitTestable(),
           findsOneWidget);
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox.shrink());
     });
   }
+  testWidgets('reserved fixed IP is rejected before saving or sending a check',
+      (tester) async {
+    final host = PageHost();
+    addTearDown(host.dispose);
+    await host.operations.refresh();
+    await tester.pumpWidget(app(page(host, target: targetFixtureIdentity)));
+    final options = find.text('Check options');
+    await tester.ensureVisible(options);
+    await tester.tap(options);
+    await tester.pumpAndSettle();
+    final field = find.byKey(const Key('verification-fixed-address'));
+    final start = find.byKey(const Key('verification-start'));
+    for (final ip in ['192.168.1.2', '198.18.0.5', '2001:db8::2']) {
+      await tester.enterText(field, ip);
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await tester.pumpAndSettle();
+      await tester.tap(start);
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Use a public IP or leave blank'),
+          findsOneWidget);
+      expect(host.calls, isEmpty);
+      expect(host.store.creates, 0);
+    }
+    await tester.enterText(field, '2606:4700:4700::1111');
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await tester.pumpAndSettle();
+    await tester.tap(start);
+    await tester.pumpAndSettle();
+    expect(host.original!.fixedDestinationIp, '2606:4700:4700::1111');
+    expect(host.begins, 1);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
   testWidgets('folded HTTP hash error scrolls into view at 2x', (tester) async {
     tester.view.physicalSize = const Size(393, 873);
     tester.view.devicePixelRatio = 1;
@@ -1402,6 +1717,37 @@ void main() {
     expect(find.byKey(const Key('verification-live-stop')).hitTestable(),
         findsOneWidget);
     expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+  testWidgets('manual edits only preserve fixed IP for the same endpoint',
+      (tester) async {
+    final host = PageHost();
+    addTearDown(host.dispose);
+    await host.operations.refresh();
+    await tester.pumpWidget(app(TargetVerificationPage(
+        client: host.client,
+        profile: host.profile,
+        targetOperations: host.operations,
+        connectionControlsBuilder: controls,
+        isCurrentOwner: () => host.current,
+        initialAddress: 'source.example:443',
+        initialFixedDestinationIP: '8.8.8.8')));
+    await tester.pumpAndSettle();
+    final address = find.byKey(const Key('verification-host'));
+    await tester.enterText(address, 'https://SOURCE.example/path');
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Fixed address: 8.8.8.8'), findsOneWidget);
+    await tester.enterText(address, 'other.example');
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Fixed address: 8.8.8.8'), findsNothing);
+    expect(host.calls, isEmpty);
+    expect(host.store.creates, 0);
+    await tester.tap(find.byKey(const Key('verification-start')));
+    await tester.pumpAndSettle();
+    expect(host.begins, 1);
+    expect(host.original!.target.value, 'other.example');
+    expect(host.original!.fixedDestinationIp, isEmpty);
+    expect(host.original!.hasHttpContract(), isFalse);
     await tester.pumpWidget(const SizedBox.shrink());
   });
   testWidgets('folded options show and preserve a recorded nondefault port',
@@ -1500,12 +1846,49 @@ void main() {
         find.descendant(of: details, matching: find.text('Check details')));
     await tester.pumpAndSettle();
     expect(find.textContaining('Connection object returned'), findsOneWidget);
-    expect(find.textContaining('TLS identity · This check passed'),
+    expect(
+        find.textContaining(
+            'TLS handshake and certificate · This check passed'),
         findsOneWidget);
     expect(host.begins, 1);
     expect(host.operations.verificationReceipt!.terminal, isTrue);
     await tester.pumpWidget(const SizedBox.shrink());
   });
+  for (final (reason, title, tip) in const [
+    ('certificate_invalid', '证书检查失败', '请核对目标地址和证书有效性。'),
+    ('transport_failed', 'TLS 握手未完成', '请确认端口 80 支持 TLS，或回到原应用重试。'),
+    ('timeout', 'TLS 握手超时', '尚未确认能否访问。请稍后重试。'),
+  ]) {
+    testWidgets('TCP 80 accurately explains TLS $reason without a retry',
+        (tester) async {
+      final host = PageHost()..tlsFailure = reason;
+      addTearDown(host.dispose);
+      await host.operations.refresh();
+      await tester.pumpWidget(app(page(host), language: AppLanguage.zh));
+      await tester.enterText(
+          find.byKey(const Key('verification-host')), 'http://example.com/');
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await tester.pumpAndSettle();
+      final start = find.byKey(const Key('verification-start'));
+      await tester.ensureVisible(start);
+      await tester.tap(start);
+      await tester.pumpAndSettle();
+      await tester.pump(const Duration(milliseconds: 900));
+      await tester.pumpAndSettle();
+      final summary = find.byKey(const Key('verification-next-step'));
+      expect(find.descendant(of: summary, matching: find.text(title)),
+          findsOneWidget);
+      expect(find.text(tip), findsOneWidget);
+      if (reason != 'certificate_invalid') {
+        expect(find.text('证书检查失败'), findsNothing);
+      }
+      if (reason == 'timeout') expect(find.text('超时，待确认'), findsOneWidget);
+      expect(host.begins, 1);
+      expect(host.original!.target.port, 80);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+  }
   testWidgets(
       'expired local preparation with an empty slot can be edited without a nonexistent dismissal',
       (tester) async {

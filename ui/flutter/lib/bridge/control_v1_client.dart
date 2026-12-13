@@ -1748,12 +1748,12 @@ class NetPilotControlV1Client
       polling = polling.afterQuery(result);
     }
     if (polling.exhausted) {
-      throw const NetPilotControlV1Exception(
-        'profile file request exceeded its bounded query budget',
-        retryable: true,
-      );
+      throw const ProfileFilePickerTimedOut();
     }
     final terminal = polling.last;
+    if (terminal.receipt.state == ControlV1ActivityRequestState.expired) {
+      throw const ProfileFilePickerExpired();
+    }
     if (terminal.receipt.state == ControlV1ActivityRequestState.completed) {
       final completed = terminal.completed;
       if (completed == null) {

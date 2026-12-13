@@ -34,11 +34,19 @@ func singleStreamTLSOffer(offer tlsHelloOffer) bool {
 }
 
 func singleStreamClientHello(b []byte) *tlsHelloOffer {
+	offer := singleRecordClientHello(b)
+	if offer == nil || !singleStreamTLSOffer(*offer) {
+		return nil
+	}
+	return offer
+}
+
+func singleRecordClientHello(b []byte) *tlsHelloOffer {
 	if len(b) < 6 || len(b) > maxClientHelloRecord || b[0] != 22 || b[1] != 3 || b[2] < 1 || b[2] > 3 || int(binary.BigEndian.Uint16(b[3:])) != len(b)-5 {
 		return nil
 	}
 	offer, ok := parseScopedClientHello(b[5:])
-	if !ok || !singleStreamTLSOffer(offer) {
+	if !ok {
 		return nil
 	}
 	return &offer

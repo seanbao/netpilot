@@ -18,6 +18,19 @@ from scripts.assert_android_debug_apk import (
 
 
 class AndroidDebugApkContractTest(unittest.TestCase):
+    def test_rejects_apk_replaced_during_signature_inspection(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            apk = self._write_apk(root / "app-debug.apk", "arm64-v8a")
+            analyzer = self._write_analyzer(root, debuggable="true", expected_apk=apk)
+            with patch(
+                "scripts.assert_android_debug_apk.verify_apk_signature",
+                side_effect=lambda *_: apk.write_bytes(b"concurrent build"),
+            ), self.assertRaisesRegex(AndroidDebugApkVerificationError, "changed during verification"):
+                verify_android_debug_apk(
+                    apk, expected_abi="arm64-v8a", apkanalyzer=analyzer, apksigner=Path("fixture")
+                )
+
     def test_accepts_only_debuggable_single_abi_arm64_with_all_native_libraries(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

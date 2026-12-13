@@ -1,4 +1,6 @@
 import 'dart:async';
+import 'dart:io';
+import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
@@ -10,6 +12,7 @@ import 'package:netpilot/bridge/control_v1_transport.dart';
 import 'package:netpilot/design/netpilot_haptics.dart';
 import 'package:netpilot/design/netpilot_qr_code.dart';
 import 'package:netpilot/home/app_settings_sheet.dart';
+import 'package:netpilot/help/netpilot_help_center.dart';
 import 'package:netpilot/home/home_controller.dart';
 
 import 'support/control_v1_test_support.dart';
@@ -112,6 +115,10 @@ void main() {
     await tester.tap(find.text('设置'));
     await tester.pumpAndSettle();
     expect(tester.getSize(find.byType(AppSettingsSheet)).width, 640);
+    final controls = tester.getRect(find.text('显示与交互'));
+    final data = tester.getRect(find.text('应用与数据'));
+    expect(data.top, controls.top);
+    expect(data.left, greaterThan(controls.right));
     await tester.ensureVisible(find.byKey(toggle));
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(toggle));
@@ -141,6 +148,15 @@ void main() {
         image.dispose();
       }
     });
+    tester.view.physicalSize = const Size(360, 780);
+    await tester.pumpAndSettle();
+    final stackedData = tester.getRect(find.text('应用与数据'));
+    final stackedControls = tester.getRect(find.text('显示与交互'));
+    expect(stackedData.left, stackedControls.left);
+    expect(stackedData.top, greaterThan(stackedControls.bottom));
+    expect(tester.widget<SwitchListTile>(find.byKey(toggle)).value, isTrue);
+    expect(endpoint, findsOneWidget);
+    expect(find.byType(NetPilotQrCode), findsOneWidget);
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
@@ -335,6 +351,232 @@ void main() {
     await tester.pump(const Duration(seconds: 20));
     expect(host.reads, disposed);
   });
+
+  testWidgets('Returning from the background waits for a current LAN address',
+      (tester) async {
+    final host = _LanSharingHost(tester)..enabled = true;
+    await tester.pumpWidget(_settings(AppLanguage.en));
+    await tester.pumpAndSettle();
+    expect(find.byType(NetPilotQrCode), findsOneWidget);
+    host.holdStatus = true;
+    await tester.pump(const Duration(seconds: 5));
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pumpAndSettle();
+    expect(find.byType(NetPilotQrCode), findsNothing);
+    expect(find.text('Copy IP:Port'), findsNothing);
+    host.ip = '192.168.1.25';
+    host.holdStatus = false;
+    host.readReply.complete({
+      'enabled': true,
+      'active': true,
+      'ip': '192.168.255.255',
+      'port': host.port,
+      'interface': 'ap0',
+    });
+    await tester.pumpAndSettle();
+    expect(find.textContaining('192.168.255.255'), findsNothing);
+    expect(find.textContaining('192.168.1.25'), findsOneWidget);
+    expect(find.byType(NetPilotQrCode), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  for (final size in const [Size(1070, 900), Size(854, 604)]) {
+    testWidgets(
+        'Settings keeps each column stable on disclosure and language change at $size',
+        (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = size;
+      addTearDown(tester.view.reset);
+      _LanSharingHost(tester);
+      final controller = _SettingsController();
+      addTearDown(controller.dispose);
+      addTearDown(() => tester.pumpWidget(const SizedBox.shrink()));
+      var language = AppLanguage.zh;
+      const zh = AppStrings(AppLanguage.zh);
+      const en = AppStrings(AppLanguage.en);
+      await tester.pumpWidget(StatefulBuilder(
+          builder: (context, setState) => AppStringsScope(
+                language: language,
+                onLanguageChanged: (value) => setState(() => language = value),
+                child: MaterialApp(
+                    theme: NetPilotTheme.data()
+                        .copyWith(platform: TargetPlatform.android),
+                    home: Builder(
+                        builder: (context) => Scaffold(
+                              body: TextButton(
+                                onPressed: () => showNetPilotSettingsSheet(
+                                    context,
+                                    controller: controller),
+                                child: const Text('open'),
+                              ),
+                            ))),
+              )));
+      Future<void> tap(String text) async {
+        final target = find.text(text);
+        if (target.hitTestable().evaluate().isEmpty) {
+          await tester.ensureVisible(target);
+          await tester.pumpAndSettle();
+        }
+        await tester.tap(target.hitTestable());
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+      }
+
+      await tap('open');
+      final close =
+          find.bySemanticsIdentifier(appSettingsCloseSemanticsIdentifier);
+      final anchor = tester.getTopLeft(close);
+      final controls = find.text('显示与交互');
+      final initial = tester.getTopLeft(controls);
+      await tap(zh.aboutNetPilot);
+      expect(find.text(zh.previewStageNotice).hitTestable(), findsOneWidget);
+      expect(tester.getTopLeft(close), anchor);
+      expect(tester.getTopLeft(controls), initial);
+      await tap(zh.aboutNetPilot);
+      expect(tester.getTopLeft(controls), initial);
+      await tap(zh.privacyAndData);
+      await tester.ensureVisible(find.text(zh.privacyRedactionBoundary));
+      await tester.pumpAndSettle();
+      expect(tester.getTopLeft(controls), initial);
+      await tap('English');
+      expect(find.text(en.privacyRedactionBoundary), findsOneWidget);
+      expect(tester.getTopLeft(close), anchor);
+      expect(tester.getTopLeft(find.text('Display and controls')), initial);
+      await tap('中文');
+      expect(tester.getTopLeft(close), anchor);
+      expect(tester.getTopLeft(controls), initial);
+      await tester.tap(close);
+      await tester.pumpAndSettle();
+      expect(find.byType(AppSettingsSheet), findsNothing);
+    });
+  }
+
+  for (final (mode, size) in const [
+    ('slab', Size(390, 844)),
+    ('outer', Size(360, 530)),
+    ('book', Size(740, 820)),
+    ('wide', Size(870, 615)),
+    ('short', Size(760, 360)),
+  ]) {
+    testWidgets(
+        'Settings, focused Quick Settings guide and Help remain usable on $mode',
+        (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = size;
+      addTearDown(tester.view.reset);
+      _LanSharingHost(tester);
+      final controller = _SettingsController();
+      addTearDown(controller.dispose);
+      addTearDown(() => tester.pumpWidget(const SizedBox.shrink()));
+      const frame = Key('settings-screen');
+      var seen = false;
+      var opened = false;
+      const t = AppStrings(AppLanguage.zh);
+      await tester.pumpWidget(AppStringsScope(
+          language: AppLanguage.zh,
+          onLanguageChanged: (_) {},
+          child: MaterialApp(
+              debugShowCheckedModeBanner: false,
+              theme: NetPilotTheme.data()
+                  .copyWith(platform: TargetPlatform.android),
+              builder: (context, child) =>
+                  RepaintBoundary(key: frame, child: child),
+              home: Builder(
+                  builder: (context) => Scaffold(
+                        appBar: AppBar(title: const Text('NetPilot'), actions: [
+                          IconButton(
+                              icon: const Icon(Icons.settings_outlined),
+                              onPressed: () => showNetPilotSettingsSheet(
+                                  context,
+                                  controller: controller,
+                                  onOpenDiagnostics: () => opened = true)),
+                          IconButton(
+                              icon: const Icon(Icons.help_outline),
+                              onPressed: () => showNetPilotHelpCenter(context)),
+                          IconButton(
+                              icon: const Icon(
+                                  Icons.dashboard_customize_outlined),
+                              onPressed: () => showNetPilotSettingsSheet(
+                                      context,
+                                      controller: controller,
+                                      openQuickSettingsGuide: true,
+                                      onQuickSettingsAcknowledged: () async {
+                                    seen = true;
+                                  })),
+                        ]),
+                      )))));
+      Future<void> capture(String name) async {
+        expect(tester.takeException(), isNull);
+        const output = String.fromEnvironment('NETPILOT_SETTINGS_PREVIEW_DIR');
+        if (output.isEmpty) return;
+        final boundary =
+            tester.renderObject<RenderRepaintBoundary>(find.byKey(frame));
+        await tester.runAsync(() async {
+          final image = await boundary.toImage(pixelRatio: 2);
+          try {
+            final bytes =
+                await image.toByteData(format: ui.ImageByteFormat.png);
+            final file = File('$output/$mode/$name.png');
+            await file.parent.create(recursive: true);
+            await file.writeAsBytes(bytes!.buffer.asUint8List());
+          } finally {
+            image.dispose();
+          }
+        });
+      }
+
+      Future<void> tap(Finder item) async {
+        await tester.ensureVisible(item);
+        await tester.pumpAndSettle();
+        await tester.tap(item.hitTestable());
+        await tester.pumpAndSettle();
+      }
+
+      await tap(find.byIcon(Icons.settings_outlined));
+      await capture('settings');
+      await tap(find.text(t.aboutNetPilot));
+      await capture('about');
+      expect(find.text(t.previewStageNotice).hitTestable(), findsOneWidget);
+      await tap(find.text(t.aboutNetPilot));
+      await tap(find.text(t.diagnostics));
+      expect(opened, isTrue);
+      await tap(
+          find.bySemanticsIdentifier(appSettingsCloseSemanticsIdentifier));
+      await tap(find.byIcon(Icons.dashboard_customize_outlined));
+      expect(find.text(t.quickSettingsSettingsSteps), findsOneWidget);
+      expect(find.text(t.diagnostics), findsNothing);
+      expect(find.byKey(toggle), findsNothing);
+      await capture('guide');
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(seen, isFalse);
+      await tap(find.byIcon(Icons.dashboard_customize_outlined));
+      await tap(find.byKey(const Key('quick-settings-guide-acknowledge')));
+      expect(seen, isTrue);
+      await tap(find.byIcon(Icons.help_outline));
+      await capture('help');
+      await tap(find.text(t.helpUnderstandStatus));
+      await capture('map');
+      expect(find.text(t.helpStatusEvidenceBoundary), findsOneWidget);
+      await tap(find.text(t.helpDiagnosticsAndRecovery));
+      await capture('diagnosis');
+      expect(find.text(t.helpDiagnosticsRefresh), findsOneWidget);
+      if (mode == 'wide') {
+        tester.view.physicalSize = const Size(375, 680);
+        await tester.pumpAndSettle();
+        expect(find.text(t.helpDiagnosticsAndRecovery).hitTestable(),
+            findsOneWidget);
+        expect(find.text(t.helpDiagnosticsRefresh), findsOneWidget);
+        tester.view.physicalSize = size;
+        await tester.pumpAndSettle();
+        expect(find.text(t.helpDiagnosticsRefresh), findsOneWidget);
+      }
+      await tap(find
+          .bySemanticsIdentifier(netPilotHelpCenterCloseSemanticsIdentifier));
+      expect(find.byType(NetPilotHelpCenterSheet), findsNothing);
+    });
+  }
 
   testWidgets('LAN sharing is hidden on non-Android Settings', (tester) async {
     _LanSharingHost(tester);

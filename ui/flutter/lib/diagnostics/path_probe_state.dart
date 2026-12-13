@@ -3,6 +3,8 @@ import '../profile/profile_workspace_state.dart';
 import 'runtime_session_scope.dart';
 import 'tunnel_lifecycle.dart';
 
+const defaultPathProbeUrl = 'https://cp.cloudflare.com/generate_204';
+
 class PathProbeRequestPlan {
   const PathProbeRequestPlan({
     required this.url,

@@ -346,6 +346,9 @@ void main() {
     await coordinator.refresh();
     await showPage(tester, client, coordinator, exact: true);
     expect(find.textContaining('files.example.test'), findsWidgets);
+    expect(find.textContaining('Snapshot captured'), findsNothing);
+    await tester.tap(find.byKey(const Key('cache-history-mode')));
+    await tester.pumpAndSettle();
     expect(find.textContaining('Snapshot captured'), findsOneWidget);
     expect(find.textContaining('Page last received'), findsOneWidget);
     expect(find.textContaining('not proof'), findsOneWidget);
@@ -458,6 +461,17 @@ void main() {
     await coordinator.refresh();
     await showPage(tester, client, coordinator);
     expect(find.byKey(const Key('cache-empty')), findsOneWidget);
+    expect(find.byKey(const Key('cache-clear-all')), findsNothing);
+    final summary = find.byKey(const Key('activity-review-overview'));
+    final details = find.byKey(const Key('activity-review-details'));
+    expect(
+        tester.getRect(summary).right, lessThan(tester.getRect(details).left));
+    tester.view.physicalSize = const Size(393, 873);
+    await tester.pumpAndSettle();
+    expect(
+        tester.getRect(summary).bottom, lessThan(tester.getRect(details).top));
+    expect(client.reads, 1);
+    expect(client.prepares, 0);
     client.readError = StateError('unavailable');
     await tester.tap(find.byKey(const Key('cache-refresh')));
     await tester.pumpAndSettle();

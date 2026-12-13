@@ -271,6 +271,62 @@ void main() {
     expect(explanation.rollback, RuleExplanationRollback.addRule);
   });
 
+  for (final enabled in [true, false]) {
+    test(
+        'configured exit stays separate from a changed route (enabled=$enabled)',
+        () {
+      RuleExplanation explain(String? original, String actual) =>
+          explainRoutingForQuery(
+              config: _runtimeConfig(),
+              smartRouting: enabled,
+              query: 'example.org',
+              observations: [
+                RuntimeObservationView.fromJson({
+                  'host': 'example.org',
+                  'rule': 'DomainSuffix,example.org',
+                  'outbound': actual,
+                  'outbound_type': actual == 'DIRECT' ? 'direct' : 'proxy',
+                  'chain': [actual],
+                  'route_source': 'netpilot',
+                  'route_change_reason': 'fallback',
+                  if (original != null) 'route_original_adapter': original,
+                  'route_original_leaf': 'old-node',
+                }),
+              ]);
+      final changed = explain('Review', 'DIRECT');
+      expect(changed.selectedPath?.label, 'Review');
+      expect(changed.matchKind, 'DOMAIN-SUFFIX');
+      expect(changed.matchValue, 'example.org');
+      expect(explain('DIRECT', 'Review').selectedPath?.type, 'direct');
+      expect(explain(null, 'DIRECT').selectedPath, isNull);
+    });
+  }
+
+  test('native rule payload retains embedded spaces and delimiters', () {
+    for (final (raw, kind, value) in [
+      ('RuleSet,My Rules,  Group B', 'RULE-SET', 'My Rules,  Group B'),
+      ('DOMAIN-KEYWORD  foo  bar', 'DOMAIN-KEYWORD', 'foo  bar'),
+      ('IPCIDR,2001:db8::/32', 'IP-CIDR6', '2001:db8::/32'),
+      ('IPCIDR,192.0.2.0/24', 'IP-CIDR', '192.0.2.0/24'),
+      ('Match', 'MATCH', ''),
+    ]) {
+      final result = explainRoutingForQuery(
+        config: _runtimeConfig(),
+        smartRouting: true,
+        query: 'example.org',
+        observations: [
+          _observation(
+              host: 'example.org',
+              rule: raw,
+              outbound: 'Review',
+              outboundType: 'proxy'),
+        ],
+      );
+      expect((result.matchKind, result.matchValue), (kind, value));
+      expect(result.selectedPath?.label, 'Review');
+    }
+  });
+
   test('runtime policy is the fallback when no cache, overlay, or static rule',
       () {
     final explanation = explainRoutingForQuery(

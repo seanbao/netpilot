@@ -36,6 +36,7 @@ pb.RuntimeEnhancementTargetCacheEntry _uiEntry(int now, {int? deadline}) {
       protocol: targetFixtureIdentity.protocol,
       family: targetFixtureIdentity.family);
   if (deadline != null) {
+    entry.validUntilUnixMs = Int64(deadline + 120000);
     entry.transfer.createdAtUnixMs = Int64(now - 1000);
     entry.transfer.validUntilUnixMs = Int64(deadline);
   }
@@ -101,6 +102,8 @@ void main() {
     await t.pumpAndSettle();
     await _click(t, const Key('target-enhancement-learning'));
     expect(find.byType(EnhancementTargetCachePageWidget), findsOneWidget);
+    expect(find.textContaining('Original issued ceiling'), findsNothing);
+    await _click(t, const Key('cache-history-mode'));
     await t.scrollUntilVisible(
         find.textContaining('Original issued ceiling'), 250,
         scrollable: find.byType(Scrollable).last);
@@ -158,11 +161,13 @@ void main() {
                 isCurrent: () => true,
                 nowMs: () => now))));
     await t.pumpAndSettle();
-    expect(find.text('This transfer history expired'), findsNothing);
+    expect(find.text('Expired connection record'), findsNothing);
     expect(cache.reads, 1);
     now = start + 1100;
     await t.pump(const Duration(milliseconds: 1100));
     await t.pump();
+    expect(find.text('Expired connection record'), findsOneWidget);
+    await _click(t, const Key('cache-history-mode'));
     expect(find.text('This transfer history expired'), findsOneWidget);
     expect(cache.reads, 1);
     expect(cache.queries, 0);

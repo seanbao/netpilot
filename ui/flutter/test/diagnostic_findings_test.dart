@@ -1042,8 +1042,14 @@ void main() {
       nowSeconds: 4001,
     );
 
-    expect(finding(findings, 'runtime_data_stale').severity,
-        DiagnosticSeverity.warning);
+    final stale = finding(findings, 'runtime_data_stale');
+    expect(stale.severity, DiagnosticSeverity.warning);
+    expect(stale.action, strings.refreshRuntimeData);
+    expect(stale.intent, DiagnosticIntent.refresh);
+    expect(finding(findings, 'path_probe_not_run').intent,
+        DiagnosticIntent.inspectProbe);
+    expect(finding(findings, 'path_probe_not_run').severity,
+        DiagnosticSeverity.info);
   });
 
   test('does not use a start-time fallback for records without exact refs', () {
@@ -1095,54 +1101,70 @@ void main() {
     );
   });
 
-  test('suspect closures are a warning aggregated by distinct target', () {
-    final session = _session();
-    final artifact = _artifact();
-    final provenance = _runtimeProvenance(
-      session: session,
-      artifact: artifact,
-    );
-    final findings = diagnosticFindings(
-      t: strings,
-      profile: profile(),
-      runtimeConfig: runtimeConfig(
-        observations: [
-          observation(
-            host: 'same.example',
-            suspect: true,
-            observedAt: 101,
-            provenance: provenance,
-          ),
-          observation(
-            host: 'same.example',
-            suspect: true,
-            observedAt: 102,
-            provenance: provenance,
-          ),
-          observation(
-            host: 'other.example',
-            suspect: true,
-            observedAt: 103,
-            provenance: provenance,
-          ),
-        ],
-      ),
-      smartRouting: true,
-      compileWarningCount: 0,
-      tunnelStatus: runningStatus(
-        tunnelSession: session,
-        artifactApply: _appliedArtifact(artifact),
-      ),
-      hostDiagnostics: null,
-      notificationPermission: null,
-      pathProbeResult: null,
-      nowSeconds: 104,
-    );
+  for (final reason in ['closed without downstream traffic', 'timeout']) {
+    test('runtime findings distinguish one-way traffic from errors ($reason)',
+        () {
+      final session = _session();
+      final artifact = _artifact();
+      final provenance = _runtimeProvenance(
+        session: session,
+        artifact: artifact,
+      );
+      final findings = diagnosticFindings(
+        t: strings,
+        profile: profile(),
+        runtimeConfig: runtimeConfig(
+          observations: [
+            observation(
+              host: 'same.example',
+              suspect: true,
+              reason: reason,
+              observedAt: 101,
+              provenance: provenance,
+            ),
+            observation(
+              host: 'same.example',
+              suspect: true,
+              reason: reason,
+              observedAt: 102,
+              provenance: provenance,
+            ),
+            observation(
+              host: 'other.example',
+              suspect: true,
+              reason: reason,
+              observedAt: 103,
+              provenance: provenance,
+            ),
+          ],
+        ),
+        smartRouting: true,
+        compileWarningCount: 0,
+        tunnelStatus: runningStatus(
+          tunnelSession: session,
+          artifactApply: _appliedArtifact(artifact),
+        ),
+        hostDiagnostics: null,
+        notificationPermission: null,
+        pathProbeResult: null,
+        nowSeconds: 104,
+      );
 
-    final suspect = finding(findings, 'runtime_suspect');
-    expect(suspect.severity, DiagnosticSeverity.warning);
-    expect(suspect.detail, contains('3 次 TCP 连接在收到下行前关闭，涉及 2 个目标'));
-  });
+      if (reason == 'timeout') {
+        final suspect = finding(findings, 'runtime_suspect');
+        expect(suspect.severity, DiagnosticSeverity.warning);
+        expect(suspect.intent, DiagnosticIntent.reviewErrors);
+        expect(suspect.detail, contains('2 个目标有 3 条连接报错'));
+      } else {
+        final uncertain = finding(findings, 'runtime_inconclusive');
+        expect(uncertain.severity, DiagnosticSeverity.info);
+        expect(uncertain.detail, contains('仅发送数据也可能是正常行为'));
+        expect(findings.map((item) => item.key),
+            isNot(contains('runtime_suspect')));
+        expect(findings.map((item) => item.key), isNot(contains('runtime_ok')));
+      }
+    });
+  }
 
   test('runtime findings use only the exact current owner predicate', () {
     final session = _session();
@@ -1302,6 +1324,7 @@ RuntimeConfigView runtimeConfig({
 RuntimeObservationView observation({
   required String host,
   bool suspect = false,
+  String reason = 'closed without downstream traffic',
   required int observedAt,
   String network = 'tcp',
   RuntimeEvidenceProvenanceView? provenance,
@@ -1321,7 +1344,7 @@ RuntimeObservationView observation({
     observedAt: observedAt,
     closedAt: observedAt,
     suspect: suspect,
-    reason: suspect ? 'closed without downstream traffic' : '',
+    reason: suspect ? reason : '',
     provenance: provenance,
   );
 }

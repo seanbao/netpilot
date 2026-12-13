@@ -8,8 +8,12 @@ pb.EnhancementGrantRuleChoice? _ordinaryChoice(
 
 extension _OrdinaryTrafficSetup on _EnhancementGrantsPageState {
   bool get _scopedUDPActive {
-    final status = _tunnel?.runtime.monitor?.scopedEnhancement;
-    return status != null && status.current && status.udpEnabled;
+    final status = _runtimeStatus;
+    return status != null &&
+        status.installed &&
+        status.current &&
+        status.validUntilUnixMs > _nowMs &&
+        status.udpEnabled;
   }
 
   void _returnFromOrdinarySetup() {
@@ -25,9 +29,69 @@ extension _OrdinaryTrafficSetup on _EnhancementGrantsPageState {
     Navigator.of(context).maybePop();
   }
 
+  // Show grants only after a current readback. A local checkbox or a draft
+  // does not prove that an authorization was stored.
+  List<pb.EnhancementGrantRecord> _savedOrdinaryRules() {
+    final desired = _desired;
+    if (desired == null ||
+        desired.profileId != widget.profileId ||
+        !_ordinaryCatalogRead ||
+        !_sourceCurrent ||
+        _snapshotStale ||
+        _busy ||
+        _error != null) {
+      return const [];
+    }
+    final byOrdinal = {
+      for (final rule in _dailyRules) rule.bindingOrdinal: rule
+    };
+    final now = _nowMs;
+    return [
+      for (final slot in desired.slots)
+        if (slot.profileId == desired.profileId &&
+            currentOrdinaryPermission(slot, desired, now))
+          if (byOrdinal[slot.record.scope.rule.bindingOrdinal] case final rule?
+              when dailyBindingMatches(slot.record.scope.rule, rule))
+            slot.record,
+    ];
+  }
+
   Widget _savedOrdinarySetupPage() {
     final t = context.t;
     final zh = t.isZh;
+    final policy = widget.currentPolicyName?.trim();
+    final rules = _savedOrdinaryRules();
+    final saved = _SelectionIntro(
+      saved: true,
+      profile: widget.profileName,
+      title: zh ? '换线授权已保存' : 'Rerouting permission saved',
+      summary: _scopedUDPActive
+          ? zh
+              ? '符合所选规则的新 TCP 连接和符合条件的新 UDP/QUIC 会话可尝试备用线路。实际换线会显示在线路图。'
+              : 'Matching new TCP connections and eligible new UDP/QUIC sessions may try other paths. Look for switches on the map.'
+          : zh
+              ? '符合所选规则的新 TCP 连接可尝试备用线路。实际换线会显示在线路图。'
+              : 'New TCP connections matching these rules may try other paths. Look for switches on the map.',
+    );
+    final options = [
+      if (policy != null && policy.isNotEmpty)
+        AtlasEntry(
+          buttonKey: const Key('ordinary-guide-open-policy'),
+          icon: Icons.tune_rounded,
+          accent: NetPilotTheme.selectedRoute,
+          title: zh ? '排序偏好 · $policy' : 'Ranking · $policy',
+          description: zh ? '调整线路的优先顺序' : 'Adjust how paths are ranked',
+          onPressed: _busy || _pending ? null : widget.onOpenRoutingPolicy,
+        ),
+      if (widget.onOpenAppScope != null)
+        AtlasEntry(
+          buttonKey: const Key('ordinary-guide-open-app-scope'),
+          icon: Icons.apps_outlined,
+          title: t.appScopeTitle,
+          description: zh ? '选择哪些应用使用 VPN' : 'Choose which apps use the VPN',
+          onPressed: _busy || _pending ? null : widget.onOpenAppScope,
+        ),
+    ];
     return Scaffold(
       appBar: AppBar(title: Text(t.automaticRerouting)),
       body: Column(children: [
@@ -35,52 +99,37 @@ extension _OrdinaryTrafficSetup on _EnhancementGrantsPageState {
           controls(context, localOperationInProgress: _busy, compact: true),
         Expanded(
           child: ExperiencePageContent(
-            child: ListView(
+            child: ListView.builder(
               padding: NetPilotLayout.pagePadding,
-              children: [
-                ExperienceMessage(
-                  icon: Icons.check_circle_outline,
-                  tone: ExperienceTone.positive,
-                  title: zh ? '换线授权已保存' : 'Rerouting permission saved',
-                  body: _scopedUDPActive
-                      ? zh
-                          ? '符合所选规则的新 TCP 连接和符合条件的新 UDP/QUIC 会话可尝试备用线路。'
-                          : 'Matching new TCP connections and eligible new UDP/QUIC sessions may try backup paths.'
-                      : zh
-                          ? '符合所选规则的新 TCP 连接可尝试备用线路。实际换线会显示在线路图。'
-                          : 'New TCP connections matching the selected rules may try backup paths. The map shows when a connection switches.',
-                  details: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        if (widget.currentPolicyName?.trim() case final name?
-                            when name.isNotEmpty)
-                          Wrap(
-                              spacing: 6,
-                              crossAxisAlignment: WrapCrossAlignment.center,
-                              children: [
-                                Text(zh
-                                    ? '✓ 排序偏好：$name'
-                                    : '✓ Ranking preference: $name'),
-                                if (widget.onOpenRoutingPolicy != null)
-                                  TextButton(
-                                      key: const Key(
-                                          'ordinary-guide-open-policy'),
-                                      onPressed: _busy || _pending
-                                          ? null
-                                          : widget.onOpenRoutingPolicy,
-                                      child: Text(zh ? '调整' : 'Adjust')),
-                              ]),
-                        if (widget.onOpenAppScope != null)
-                          TextButton.icon(
-                              key: const Key('ordinary-guide-open-app-scope'),
-                              onPressed: _busy || _pending
-                                  ? null
-                                  : widget.onOpenAppScope,
-                              icon: const Icon(Icons.apps_outlined, size: 16),
-                              label: Text(t.appScopeTitle)),
-                      ]),
-                ),
-              ],
+              itemCount: rules.length + 1,
+              itemBuilder: (context, index) {
+                if (index > 0) return _SavedOrdinaryRule(rules[index - 1]);
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    if (options.isEmpty)
+                      saved
+                    else
+                      RoutingColumns(
+                        primary: saved,
+                        secondary: LayoutBuilder(
+                            builder: (context, constraints) =>
+                                AtlasPageLayout(constraints.maxWidth)
+                                    .group(context, options)),
+                      ),
+                    if (rules.isNotEmpty) ...[
+                      const SizedBox(height: 16),
+                      ExperienceSectionHeading(
+                        zh
+                            ? '已授权规则 · ${rules.length}'
+                            : 'Authorized rules · ${rules.length}',
+                        compact: true,
+                      ),
+                      const SizedBox(height: 8),
+                    ],
+                  ],
+                );
+              },
             ),
           ),
         ),
@@ -92,12 +141,21 @@ extension _OrdinaryTrafficSetup on _EnhancementGrantsPageState {
           child: Align(
               alignment: AlignmentDirectional.centerEnd,
               heightFactor: 1,
-              child: FilledButton(
-                key: const Key('ordinary-guide-finish'),
-                onPressed: _busy || _pending || !_current
-                    ? null
-                    : _returnFromOrdinarySetup,
-                child: Text(zh ? '返回线路图' : 'Back to the map'),
+              child: ConstrainedBox(
+                constraints: BoxConstraints(
+                    maxWidth: MediaQuery.sizeOf(context).width >= 660
+                        ? 300
+                        : double.infinity),
+                child: SizedBox(
+                    width: double.infinity,
+                    child: FilledButton.icon(
+                      key: const Key('ordinary-guide-finish'),
+                      onPressed: _busy || _pending || !_current
+                          ? null
+                          : _returnFromOrdinarySetup,
+                      icon: const Icon(Icons.route_outlined),
+                      label: Text(zh ? '返回线路图' : 'Back to the map'),
+                    )),
               )),
         ),
       ),
@@ -227,22 +285,16 @@ extension _OrdinaryTrafficSetup on _EnhancementGrantsPageState {
               child: ExperiencePageContent(
                   child:
                       ListView(padding: NetPilotLayout.pagePadding, children: [
-            ExperienceMessage(
-              icon: Icons.alt_route_rounded,
-              tone: ExperienceTone.action,
-              title: widget.profileName,
-              body: _scopedUDPActive
-                  ? s('未命中前面 YAML 规则的其余流量（新 TCP 连接和符合条件的新 UDP/QUIC 会话）可自动换线。前面已指定出口、内网和拦截规则按原有优先级执行。',
-                      'Remaining traffic not matched by earlier YAML rules (new TCP connections and eligible new UDP/QUIC sessions) may switch paths. Specific exits, local traffic and blocks keep their original priorities.')
-                  : guided
-                      ? s('核对“其余流量”可以使用的线路。授权后，未命中前面 YAML 规则的新 TCP 连接才可自动换线。',
-                          'Review the paths for remaining traffic. Approval lets new TCP connections unmatched by earlier YAML rules switch paths.')
-                      : s('此处授权适用于未命中前面 YAML 规则的其余流量（新 TCP 连接）。前面已指定出口、内网和拦截规则按原有优先级执行。',
-                          'This permission covers remaining traffic (new TCP connections unmatched by earlier YAML rules). Specific exits, local traffic and blocks keep their original priorities.'),
+            _SelectionIntro(
+              profile: widget.profileName,
+              title: s('其余流量', 'Remaining traffic'),
+              summary: _scopedUDPActive
+                  ? s('仅覆盖未命中前面规则的新 TCP 连接和符合条件的新 UDP/QUIC 会话。内网与拦截规则仍按原顺序执行。',
+                      'Only new TCP connections and eligible new UDP/QUIC sessions unmatched by earlier rules are covered. Local and block rules keep their priority.')
+                  : s('仅覆盖未命中前面规则的新 TCP 连接。内网与拦截规则仍按原顺序执行。',
+                      'Only new TCP connections unmatched by earlier rules are covered. Local and block rules keep their priority.'),
             ),
-            const SizedBox(height: 16),
-            _rankingContext(
-                crossesOrRaces: _hedge || _proxyToDirect || _directToProxy),
+            const SizedBox(height: 12),
             if (_pending)
               TargetOperationPendingCard(
                   coordinator: widget.operations,
@@ -260,11 +312,8 @@ extension _OrdinaryTrafficSetup on _EnhancementGrantsPageState {
                     if (managed) ...[
                       Text(s('自动选路授权已保存', 'Automatic routing permission saved'),
                           style: Theme.of(context).textTheme.titleMedium),
-                      Text(slot.record.permissions.proxyToDirect
-                          ? s('可用出口：${slot.record.scope.rule.originalAdapter}、直连。',
-                              'Allowed paths: ${slot.record.scope.rule.originalAdapter} and direct.')
-                          : s('可用出口：直连、${slot.record.permissions.otherGroups.single.name}。',
-                              'Allowed paths: direct and ${slot.record.permissions.otherGroups.single.name}.')),
+                      const SizedBox(height: 8),
+                      _AvailablePaths.saved(slot.record),
                       const SizedBox(height: 8),
                       if (_ordinaryPaused && !_snapshotStale)
                         Text(s('当前选路策略已暂停自动调整。可在选路设置中恢复。',
@@ -272,8 +321,11 @@ extension _OrdinaryTrafficSetup on _EnhancementGrantsPageState {
                       if (!_ordinaryCatalogRead || _snapshotStale)
                         Text(s('点“$readLabel”核对这条授权现在允许使用的线路。',
                             'Choose “$readLabel” to check the paths this permission covers.')),
-                      Text(s('关闭后撤销“其余流量”的自动换线授权。其他单独保存的规则授权仍按各自范围执行。',
-                          'Turning this off revokes automatic routing permission for remaining traffic. Separate rule permissions keep their own scopes.')),
+                      _SelectionNotice(
+                        s('关闭只撤销其余流量的授权，其他规则不受影响。',
+                            'Turning this off revokes only the permission for remaining traffic. Other rules stay unchanged.'),
+                        icon: Icons.info_outline_rounded,
+                      ),
                     ] else if (slots.isNotEmpty)
                       Text(s('此配置已有“其余流量”授权需要单独管理。请在授权详情中查看或重新审阅。',
                           'This profile already has a separate permission for remaining traffic. Open its details to inspect or review it.'))
@@ -289,14 +341,13 @@ extension _OrdinaryTrafficSetup on _EnhancementGrantsPageState {
                       Text(s('当前配置没有可确认的其余流量出口，继续按原规则连接。',
                           'No eligible exit was found for remaining traffic. Connections follow the original rules.'))
                     else if (rule != null) ...[
-                      Text(
-                          s('YAML 中其余流量的默认出口：${rule.originalAdapter}',
-                              'YAML default exit for remaining traffic: ${rule.originalAdapter}'),
-                          style: Theme.of(context).textTheme.titleMedium),
-                      const SizedBox(height: 12),
+                      _AvailablePaths(
+                        original: rule.originalAdapter,
+                        alternate:
+                            direct ? _otherGroups.singleOrNull : 'DIRECT',
+                      ),
+                      const SizedBox(height: 8),
                       if (direct) ...[
-                        Text(s('选择直连表现不佳时允许使用的代理组。经代理连接时，该代理能看到连接目标。',
-                            'Choose the proxy group allowed when direct access performs poorly. The proxy can see the destination of those connections.')),
                         ExperienceAnimatedSize(
                             child: names.isNotEmpty
                                 ? _OrdinaryBackupButton(
@@ -310,24 +361,27 @@ extension _OrdinaryTrafficSetup on _EnhancementGrantsPageState {
                                         : null)
                                 : Text(s('没有可用的备用代理组。',
                                     'No eligible backup group is available.'))),
-                      ] else
-                        Text(s(
-                            '可选线路：${rule.originalAdapter} 和直连。直连时，网站可能看到当前网络的公网 IP。',
-                            'Available paths: ${rule.originalAdapter} and direct. A direct connection may expose your network’s public IP to the site.')),
-                      const SizedBox(height: 8),
-                      Text(_scopedUDPActive
-                          ? s('NetPilot 根据当前网络上同一目标的传输记录和 UDP 报文记录为后续新会话选路。已有会话继续原路。',
-                              'NetPilot uses transfer and UDP datagram evidence for the same destination and network to select paths for new sessions. Existing sessions stay on their path.')
-                          : s('NetPilot 根据当前网络上同一目标的连接和传输表现，为后续新 TCP 连接选择线路。已有连接继续原路。',
-                              'NetPilot uses connection and transfer evidence for the same destination and network to select paths for new TCP connections. Existing connections stay on their path.')),
+                      ],
+                      _SelectionNotice(
+                        s('根据同一目标在当前网络的表现选线。已有连接保持原路。',
+                            'Paths are compared for this destination on this network. Existing connections keep their path.'),
+                        icon: Icons.insights_rounded,
+                      ),
+                      if (!direct || names.isNotEmpty)
+                        _SelectionNotice(direct
+                            ? s('直连表现不佳时可用备用组，代理可见连接目标。',
+                                'If direct access performs poorly, the backup proxy can be used and can see the destination.')
+                            : s('直连时网站可能看到你的公网 IP。',
+                                'Direct access may expose your public IP to the site.')),
                       if (_ordinaryPaused)
                         Text(s('当前选路策略已关闭。请先在选路设置中开启。',
                             'Routing is switched off in the current policy. Enable it in routing settings first.')),
-                      const SizedBox(height: 12),
                     ],
                   ],
                 )),
-            const SizedBox(height: 8),
+            const SizedBox(height: 12),
+            _rankingContext(
+                crossesOrRaces: _hedge || _proxyToDirect || _directToProxy),
             if (guided && slots.isEmpty) Text(t.reopenAutomaticRerouting),
           ]))),
         ]),
@@ -351,7 +405,21 @@ extension _OrdinaryTrafficSetup on _EnhancementGrantsPageState {
                       child: Text(
                           s('关闭其余流量自动选路', 'Turn off for remaining traffic')),
                     ),
-                  if (!managed && slots.isEmpty && rule != null)
+                  if (!managed &&
+                      slots.isEmpty &&
+                      rule != null &&
+                      _reviewNeedsRefresh)
+                    FilledButton(
+                      key: const Key('ordinary-routing-review-again'),
+                      onPressed: !_busy &&
+                              _sourceCurrent &&
+                              _mayReview &&
+                              !_ordinaryPaused
+                          ? _load
+                          : null,
+                      child: Text(s('重新预览', 'Review again')),
+                    )
+                  else if (!managed && slots.isEmpty && rule != null)
                     FilledButton(
                       key: const Key('ordinary-routing-enable'),
                       onPressed: canConfirm
@@ -377,10 +445,14 @@ extension _OrdinaryTrafficSetup on _EnhancementGrantsPageState {
                           : null,
                       child: Text(s('允许并开启', 'Allow and enable')),
                     ),
-                  TextButton(
-                      key: const Key('ordinary-routing-refresh'),
-                      onPressed: !_busy && _current ? _load : null,
-                      child: Text(readLabel)),
+                  if (!_reviewNeedsRefresh ||
+                      managed ||
+                      slots.isNotEmpty ||
+                      rule == null)
+                    TextButton(
+                        key: const Key('ordinary-routing-refresh'),
+                        onPressed: !_busy && _current ? _load : null,
+                        child: Text(readLabel)),
                   if (slots.isEmpty && (rule != null || guided))
                     TextButton(
                         onPressed: _busy || (guided && _pending)

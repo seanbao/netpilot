@@ -302,6 +302,13 @@ func summarizeTargetEvidence(events []TargetObservation, limits TargetEvidenceLi
 			lastDefiniteOutcome = event.Outcome
 			latencies = append(latencies, event.LatencyMS)
 		case TargetEvidenceFailure:
+			// Recompute from the raw, possibly persisted events. Do not edit
+			// their identities or let an old upload-only close count towards
+			// a new cooldown, even when mixed with genuine failures.
+			if event.FailureCode == TargetFailureZeroDownloadStall {
+				result.UnknownCount++
+				continue
+			}
 			result.FailureCount++
 			// Concurrent receipts have millisecond timestamps. Keep every
 			// failure, but a success at the same instant breaks the streak

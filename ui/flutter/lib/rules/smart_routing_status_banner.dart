@@ -5,6 +5,7 @@ import '../bridge/models.dart';
 import '../design/experience_components.dart';
 import '../home/routing_policy_presentation.dart';
 import 'routing_grant_status.dart';
+import 'routing_layout.dart';
 
 class SmartRoutingStatusBanner extends StatelessWidget {
   const SmartRoutingStatusBanner({
@@ -14,6 +15,7 @@ class SmartRoutingStatusBanner extends StatelessWidget {
     required this.paused,
     required this.connected,
     this.execution,
+    this.source,
     required this.busy,
     required this.catalog,
     required this.onSelect,
@@ -26,6 +28,7 @@ class SmartRoutingStatusBanner extends StatelessWidget {
   final RuntimeConfigView config;
   final String profileName;
   final ScopedEnhancementExecutionStatusView? execution;
+  final RouteAuthoritySourceView? source;
   final bool paused, connected, busy;
   final BuiltInPolicyCatalogView? catalog;
   final ValueChanged<BuiltInPolicyResolutionView> onSelect;
@@ -56,16 +59,21 @@ class SmartRoutingStatusBanner extends StatelessWidget {
             .firstOrNull ??
         recommendations?.where((p) => p.ref.id == 'low-latency-v1').firstOrNull;
     final native = execution;
+    final owner = source;
     final pending = native == null ||
+        owner == null ||
+        owner.profileId != config.profileId ||
+        owner.ownerEpoch != native.ownerEpoch ||
+        owner.artifactSha256 != native.artifactSha256 ||
         !native.installed ||
         !native.current ||
         native.scopeCount == 0 ||
         native.validUntilUnixMs <= DateTime.now().millisecondsSinceEpoch;
     final String summary;
+    String? preference;
     Widget? action;
     if (paused) {
-      summary = s('智能选路已暂停 · 当前 100% 按原 YAML 规则执行',
-          'Smart routing is paused · Original YAML routing is in effect');
+      summary = s('智能选路已暂停', 'Smart routing is paused');
       action = TextButton(
           onPressed: busy ? null : onResumeSmartRouting ?? onOpenCustom,
           child: Text(onResumeSmartRouting != null
@@ -74,11 +82,10 @@ class SmartRoutingStatusBanner extends StatelessWidget {
     } else if (count == null) {
       summary = s('换线授权状态暂未确认', 'Rerouting permissions are unconfirmed');
     } else if (count == 0) {
-      summary = policy.kind == RoutingPolicyPresentationKind.unavailable
-          ? s('尚未授权换线范围 · 当前仍按原 YAML 执行',
-              'No rerouting scope authorized · Original YAML routing is in effect')
-          : s('已选排序偏好「$name」，但尚未授权换线范围 · 当前仍按原 YAML 执行',
-              'Ranking preference: “$name” · No rerouting scope authorized. Original YAML routing is in effect.');
+      if (policy.kind != RoutingPolicyPresentationKind.unavailable) {
+        preference = s('已选排序偏好「$name」', 'Selected preference “$name”');
+      }
+      summary = s('尚未授权自动换线', 'No rerouting permissions saved');
       if (onOpenGrants != null) {
         action = FilledButton(
             key: const Key('smart-routing-authorize-cta'),
@@ -86,18 +93,20 @@ class SmartRoutingStatusBanner extends StatelessWidget {
             child: Text(s('去授权范围', 'Authorize scopes')));
       }
     } else if (!connected) {
-      summary = s('已保存 $count 条换线授权 · 连接这份配置后按「$name」排序',
-          '$count rerouting scopes saved · Connect this profile to rank by “$name”');
+      summary = s('已保存 $count 条授权 · 连接后查看加载状态',
+          '$count saved · Connect this profile to check loading status');
     } else if (pending) {
-      summary = s('已保存 $count 条换线授权 · 等待当前 VPN 会话加载',
-          '$count rerouting scopes saved · Waiting for the current VPN session to apply them');
-    } else if (policy.kind == RoutingPolicyPresentationKind.unavailable ||
-        policy.needsAttention) {
-      summary = s('已授权 $count 条范围 · 请核对当前排序偏好',
-          '$count scopes authorized · Check the current ranking preference');
+      summary = s('已保存 $count 条授权 · 加载状态待确认',
+          '$count saved · Loading status unconfirmed');
     } else {
-      summary = s('智能选路生效中 · 已授权 $count 条范围 · 按「$name」排序',
-          'Smart routing is active · $count scopes authorized · Ranked by “$name”');
+      // The runtime reports loaded scopes, not which permissions were used.
+      final ranking =
+          policy.kind == RoutingPolicyPresentationKind.unavailable ||
+                  policy.needsAttention
+              ? s('请核对排序偏好', 'Check ranking preference')
+              : name;
+      summary = s('已授权 $count 条 · 本次加载 ${native.scopeCount} 条 · $ranking',
+          '$count saved · ${native.scopeCount} loaded · $ranking');
     }
     final boundaries = [
       if (showBoundaryPills &&
@@ -109,18 +118,15 @@ class SmartRoutingStatusBanner extends StatelessWidget {
       if (races) s('握手竞速', 'Handshake racing'),
     ];
     return ExperienceAnimatedSize(
-        child: ExperienceMessage(
+        child: RoutingSummaryCard(
       icon: paused ? Icons.pause_circle_outline : Icons.alt_route_rounded,
-      tone: paused || count == null
-          ? ExperienceTone.neutral
-          : ExperienceTone.action,
-      title: summary,
-      body: profileName,
-      action: action,
+      title: preference ?? summary,
+      profileName: profileName,
+      body: preference == null ? '' : summary,
       details: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         if (!paused && boundaries.isNotEmpty)
           Padding(
-              padding: const EdgeInsets.only(top: 6),
+              padding: const EdgeInsets.only(top: 12),
               child: Wrap(spacing: 6, runSpacing: 4, children: [
                 for (final label in boundaries)
                   ExperienceStatusPill(label: label),
@@ -128,8 +134,8 @@ class SmartRoutingStatusBanner extends StatelessWidget {
         if (mismatch) ...[
           const SizedBox(height: 8),
           Text(
-              s('已开启跨界/竞速授权，但当前排序偏好为「$name」（偏保守或固定顺序）。可切换为「大流量」或「低延迟」以匹配你的授权意图。',
-                  'Cross-boundary or race permissions are active, while the current ranking preference is “$name”. Consider switching to Large transfer or Low latency to match.'),
+              s('当前偏好为「$name」。也可在授权范围内优先比较吞吐量或响应时间。',
+                  '“$name” is selected. You can also rank allowed paths by throughput or latency.'),
               key: const Key('smart-routing-mismatch'),
               style: Theme.of(context).textTheme.bodySmall),
           if (suggested != null && !busy)
@@ -139,6 +145,10 @@ class SmartRoutingStatusBanner extends StatelessWidget {
                 child: Text(s('切至「${t.policyName(suggested.ref.id)}」',
                     'Switch to ${t.policyName(suggested.ref.id)}'))),
         ],
+        if (action != null) ...[
+          const SizedBox(height: 14),
+          action,
+        ]
       ]),
     ));
   }

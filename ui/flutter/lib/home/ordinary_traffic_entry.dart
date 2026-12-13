@@ -89,6 +89,7 @@ class OrdinaryTrafficEntry extends StatefulWidget {
       required this.configurationRevision,
       required this.connected,
       required this.onOpen,
+      this.onOpenSaved,
       this.cache,
       this.owner = '',
       this.artifact = '',
@@ -104,10 +105,46 @@ class OrdinaryTrafficEntry extends StatefulWidget {
   final bool connected, paused;
   final bool safetyFences;
   final Future<void> Function() onOpen;
+  final Future<void> Function()? onOpenSaved;
   final ValueChanged<TargetIdentityView>? onInspectTarget;
   final ClearTargetMemory? onClearTargetMemory;
+
+  /// Only the two actions share a row. The asynchronously read observations
+  /// below them need the width of the entire workspace.
+  Widget withHomeShortcut(Widget shortcut, {required bool sideBySide}) =>
+      _HomeShortcuts(shortcut: shortcut, sideBySide: sideBySide, child: this);
+
   @override
   State<OrdinaryTrafficEntry> createState() => _OrdinaryTrafficEntryState();
+}
+
+class _HomeShortcuts extends InheritedWidget {
+  const _HomeShortcuts({
+    required this.shortcut,
+    required this.sideBySide,
+    required super.child,
+  });
+
+  final Widget shortcut;
+  final bool sideBySide;
+
+  @override
+  bool updateShouldNotify(_HomeShortcuts oldWidget) =>
+      sideBySide != oldWidget.sideBySide || shortcut != oldWidget.shortcut;
+
+  Widget actions(Widget entry) => ExperienceSection(
+        child: sideBySide
+            ? Row(children: [
+                Expanded(child: shortcut),
+                const SizedBox(height: 48, child: VerticalDivider(width: 1)),
+                Expanded(child: entry),
+              ])
+            : Column(mainAxisSize: MainAxisSize.min, children: [
+                shortcut,
+                const Divider(height: 1, indent: 16, endIndent: 16),
+                entry,
+              ]),
+      );
 }
 
 class _OrdinaryTrafficEntryState extends State<OrdinaryTrafficEntry> {
@@ -124,7 +161,9 @@ class _OrdinaryTrafficEntryState extends State<OrdinaryTrafficEntry> {
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    final v = (ModalRoute.isCurrentOf(context) ?? true) || _inspectingWins;
+    final v = _inspectingWins ||
+        (TickerMode.valuesOf(context).enabled &&
+            (ModalRoute.isCurrentOf(context) ?? true));
     if (v != visible) {
       visible = v;
       _restart(keepHistory: true);
@@ -344,194 +383,178 @@ class _OrdinaryTrafficEntryState extends State<OrdinaryTrafficEntry> {
           ?.where((record) => record.permissions.withinOriginalGroup)
           .length;
       final across = active?.any(permitsOtherGroups);
-      final crossover = active?.any((record) =>
-          record.permissions.directToProxy || record.permissions.proxyToDirect);
-      String flag(bool? enabled) => enabled == null
-          ? '—'
-          : enabled
-              ? t('已授权', 'Allowed')
-              : t('关闭', 'Off');
+      final toProxy = active?.any((record) => record.permissions.directToProxy);
+      final toDirect =
+          active?.any((record) => record.permissions.proxyToDirect);
+      final crossing = toProxy == true || toDirect == true;
+      final unknown = t('待确认', 'Unknown');
+      final off = t('未授权', 'Not allowed');
+      final scope = switch ((toProxy, toDirect)) {
+        (true, true) => t('双向', 'Both directions'),
+        (true, _) => t('直连 → 代理', 'Direct → proxy'),
+        (_, true) => t('代理 → 直连', 'Proxy → direct'),
+        (false, false) => off,
+        _ => unknown,
+      };
       final entries = [
         (
           Icons.tune_rounded,
-          t('组内候选优选', 'Within-group ranking'),
+          t('组内选线', 'Within a group'),
           within == null
-              ? '—'
-              : t('$within 条授权',
-                  within == 1 ? '1 permission' : '$within permissions'),
-          t('仅调整授权内的新连接', 'New connections in approved scope'),
-          (within ?? 0) > 0
+              ? unknown
+              : within == 0
+                  ? off
+                  : t('$within 条授权',
+                      within == 1 ? '1 permission' : '$within permissions'),
+          (within ?? 0) > 0,
         ),
         (
           Icons.hub_outlined,
           t('跨策略组选路', 'Other groups'),
-          flag(across),
-          t('逐条规则单独授权', 'Each rule needs its own approval'),
-          across == true
+          across == null
+              ? unknown
+              : across
+                  ? t('已授权', 'Allowed')
+                  : off,
+          across == true,
         ),
         (
-          Icons.shield_outlined,
-          t('直连与代理隔离', 'Direct and proxy boundary'),
-          flag(crossover),
-          t('跨边界单独授权', 'Crossing needs separate approval'),
-          crossover == true
+          Icons.swap_horiz_rounded,
+          t('直连与代理互切', 'Direct / proxy switching'),
+          scope,
+          crossing
         ),
       ];
       final theme = Theme.of(context);
-      Widget card((IconData, String, String, String, bool) entry) {
-        final enabled = entry.$5 && !widget.paused;
-        final status =
-            widget.paused && entry.$3 != '—' ? t('已暂停', 'Paused') : entry.$3;
-        final contents = Padding(
-          padding: const EdgeInsets.all(9),
-          child:
-              Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            SizedBox(
-              width: double.infinity,
-              child: Wrap(
-                alignment: WrapAlignment.spaceBetween,
-                crossAxisAlignment: WrapCrossAlignment.center,
-                spacing: 6,
-                runSpacing: 4,
-                children: [
-                  Row(mainAxisSize: MainAxisSize.min, children: [
-                    Icon(entry.$1,
-                        size: 14,
-                        color: enabled
-                            ? const Color(0xff046c4e)
-                            : const Color(0xff64748b)),
-                    const SizedBox(width: 5),
-                    Flexible(
-                      child: Text(entry.$2,
-                          style: theme.textTheme.labelLarge?.copyWith(
-                              fontSize: 12, fontWeight: FontWeight.w700)),
-                    ),
-                  ]),
-                  Tooltip(
-                    message: entry.$3,
-                    child: DecoratedBox(
-                      decoration: BoxDecoration(
-                        color: enabled
-                            ? const Color(0xffecfdf5)
-                            : const Color(0xfff1f5f9),
-                        borderRadius: BorderRadius.circular(5),
-                      ),
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(
-                            horizontal: 5, vertical: 2),
-                        child: Text(status,
-                            style: theme.textTheme.labelSmall?.copyWith(
-                              fontSize: 10,
-                              fontWeight: FontWeight.w700,
-                              color: enabled
-                                  ? const Color(0xff046c4e)
-                                  : const Color(0xff475569),
-                            )),
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(height: 5),
-            Text(entry.$4,
-                style: theme.textTheme.labelSmall
-                    ?.copyWith(fontSize: 10.5, color: const Color(0xff64748b))),
-          ]),
+      final colors = theme.colorScheme;
+      Widget permission(
+          (IconData, String, String, bool) item, bool horizontal) {
+        final enabled = item.$4 && !widget.paused;
+        final ink = enabled ? const Color(0xff00765f) : colors.onSurfaceVariant;
+        final state = Text(
+            widget.paused && item.$4 ? t('已暂停', 'Paused') : item.$3,
+            style: theme.textTheme.labelLarge
+                ?.copyWith(color: ink, fontWeight: FontWeight.w700));
+        final title = Text(item.$2,
+            style: theme.textTheme.bodyMedium?.copyWith(
+                color: colors.onSurface, fontWeight: FontWeight.w600));
+        final badge = Container(
+          width: 31,
+          height: 31,
+          decoration: BoxDecoration(
+              color: enabled
+                  ? const Color(0xffe0f8f0)
+                  : colors.surfaceContainerLow,
+              borderRadius: BorderRadius.circular(11)),
+          child: Icon(item.$1, size: 18, color: enabled ? ink : colors.primary),
         );
-        return Semantics(
-          button: true,
-          child: AnimatedContainer(
-            duration: ExperienceMotion.transition(context),
-            curve: ExperienceMotion.curve,
-            decoration: BoxDecoration(
-              color:
-                  enabled ? const Color(0xfff5fcf9) : const Color(0xfff8fafc),
-              borderRadius: BorderRadius.circular(9),
-              border: Border.all(
-                  color: enabled
-                      ? const Color(0xffa7f3d0)
-                      : const Color(0xffe2e7f0)),
-            ),
-            child: Material(
-              type: MaterialType.transparency,
-              child: InkWell(
-                borderRadius: BorderRadius.circular(9),
-                onTap: widget.onOpen,
-                child: contents,
-              ),
-            ),
-          ),
-        );
+        return Row(children: [
+          badge,
+          const SizedBox(width: 10),
+          Expanded(
+              child: horizontal
+                  ? Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [title, const SizedBox(height: 3), state])
+                  : OverflowBar(
+                      alignment: MainAxisAlignment.spaceBetween,
+                      spacing: 6,
+                      overflowSpacing: 4,
+                      children: [title, state])),
+        ]);
       }
 
+      // The three values describe one action. One focus stop lets TalkBack
+      // read the scope before opening the same review as a pointer tap.
       return ExperienceSection(
-        child: Padding(
-          padding: const EdgeInsets.all(8),
-          child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                ExperienceSectionHeading(
-                  t('安全边界', 'Routing authorization'),
-                  compact: true,
-                  trailing: TextButton(
-                    onPressed: widget.onOpen,
-                    style: TextButton.styleFrom(
-                      visualDensity: VisualDensity.standard,
-                      tapTargetSize: MaterialTapTargetSize.padded,
-                      foregroundColor: const Color(0xff1456f0),
-                      minimumSize: const Size(48, 28),
-                      padding: const EdgeInsets.symmetric(
-                          horizontal: 6, vertical: 2),
-                      textStyle: theme.textTheme.labelSmall?.copyWith(
-                        fontWeight: FontWeight.w700,
-                      ),
-                    ),
-                    child: Text(t('审阅', 'Review')),
-                  ),
-                ),
-                const SizedBox(height: 2),
-                LayoutBuilder(builder: (context, box) {
-                  final three = box.maxWidth >= 400 &&
-                      MediaQuery.textScalerOf(context).scale(1) <= 1.3;
-                  if (three) {
-                    return IntrinsicHeight(
-                      child: Row(
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          children: [
-                            for (final (i, entry) in entries.indexed) ...[
-                              if (i > 0) const SizedBox(width: 6),
-                              Expanded(child: card(entry)),
-                            ],
+        radius: 21,
+        child: Semantics(
+          button: true,
+          child: InkWell(
+            key: const Key('routing-permissions-overview'),
+            onTap: widget.onOpen,
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(17, 15, 17, 16),
+              child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    OverflowBar(
+                        alignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          Text(t('安全边界', 'Routing authorization'),
+                              style: theme.textTheme.titleMedium),
+                          Row(mainAxisSize: MainAxisSize.min, children: [
+                            Flexible(
+                                child: Text(t('管理授权', 'Manage permissions'),
+                                    style: theme.textTheme.labelLarge
+                                        ?.copyWith(color: colors.primary))),
+                            Icon(Icons.chevron_right_rounded,
+                                color: colors.primary, size: 18),
                           ]),
-                    );
-                  }
-                  return Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        for (final (i, entry) in entries.indexed) ...[
-                          if (i > 0) const SizedBox(height: 6),
-                          card(entry),
+                        ]),
+                    const SizedBox(height: 12),
+                    LayoutBuilder(builder: (context, box) {
+                      final horizontal = box.maxWidth >= 570 &&
+                          MediaQuery.textScalerOf(context).scale(1) <= 1.15;
+                      if (horizontal) {
+                        return Row(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              for (final (i, item) in entries.indexed) ...[
+                                if (i > 0) const SizedBox(width: 12),
+                                Expanded(child: permission(item, true)),
+                              ],
+                            ]);
+                      }
+                      return Column(children: [
+                        for (final (i, item) in entries.indexed) ...[
+                          if (i > 0) const SizedBox(height: 10),
+                          permission(item, false),
                         ],
                       ]);
-                }),
-              ]),
+                    }),
+                  ]),
+            ),
+          ),
         ),
       );
     }
-    final enabled = d?.slots
-            .where((s) => currentOrdinaryPermission(
-                s, d, DateTime.now().millisecondsSinceEpoch))
-            .length ??
-        0;
-    final ruleCount = enabled == 1 ? '1 rule' : '$enabled rules';
-    final waiting = d?.slots.any((s) =>
-            s.record.scope.hasRule() &&
-            (s.desiredState == 'needs_review' ||
-                s.desiredState == 'imported_pending_review')) ??
-        false;
-    final a = adoption;
+    final now = DateTime.now().millisecondsSinceEpoch;
+    // The daily rule picker only edits a subset of saved scopes. If it
+    // would hide a permission, open the full saved list instead.
+    var ordinary = 0, rules = 0, groups = 0, targets = 0;
+    var waiting = false;
+    if (d != null && d.configurationRevision.isNotEmpty) {
+      for (final slot in d.slots) {
+        if (slot.profileId != d.profileId) continue;
+        if (slot.desiredState == 'needs_review' ||
+            slot.desiredState == 'imported_pending_review') {
+          waiting = true;
+          continue;
+        }
+        if (!currentFastestRoutePermission(slot, d, now)) continue;
+        final scope = slot.record.scope;
+        if (scope.hasGroup()) {
+          groups++;
+        } else if (scope.hasTarget()) {
+          targets++;
+        } else if (scope.hasRule()) {
+          rules++;
+          if (ordinaryPermissionShape(slot)) ordinary++;
+        }
+      }
+    }
+    final needsSaved = waiting || groups > 0 || targets > 0 || rules > ordinary;
+    final counts = [
+      if (rules > 0) t('$rules 条规则', rules == 1 ? '1 rule' : '$rules rules'),
+      if (groups > 0)
+        t('$groups 个策略组', groups == 1 ? '1 group' : '$groups groups'),
+      if (targets > 0)
+        t('$targets 个目标', targets == 1 ? '1 target' : '$targets targets'),
+    ].join(zh ? '、' : ', ');
+    final approved = t('已授权 $counts', '$counts approved');
+    final a = ordinary > 0 && (adoption?.until ?? 0) > now ? adoption : null;
     String observationTime(int timestamp) {
       final observed = DateTime.fromMillisecondsSinceEpoch(timestamp);
       final localization = MaterialLocalizations.of(context);
@@ -544,63 +567,68 @@ class _OrdinaryTrafficEntryState extends State<OrdinaryTrafficEntry> {
           : '${localization.formatShortDate(observed)} $time';
     }
 
-    final summary = waiting
-        ? t('有换线规则需要重新确认', 'Some rerouting rules need your review')
-        : widget.paused
-            ? t('自动换线已暂停', 'Automatic rerouting is paused')
-            : enabled > 0 && !widget.connected
-                ? t('已保存 $enabled 条规则的换线许可',
-                    'Saved rerouting permission for $ruleCount')
-                : enabled > 0 &&
-                        a != null &&
-                        a.until > DateTime.now().millisecondsSinceEpoch
-                    ? t('${a.target} 已改走${a.direction == "direct" ? "直连" : "备用代理"} · ${observationTime(a.at)}',
-                        '${a.target} switched to ${a.direction == "direct" ? "direct access" : "the backup proxy"} · ${observationTime(a.at)}')
-                    : scopeReadFailed
-                        ? t('换线授权或记录暂不可读',
-                            'Rerouting permissions or records are unavailable')
-                        : enabled > 0
-                            ? t('已允许 $enabled 条规则换线，暂无换线记录',
-                                '$ruleCount allowed to reroute · No switches recorded yet')
-                            : d == null
-                                ? t('查看换线规则', 'View rerouting rules')
-                                : widget.connected
-                                    ? t('可选择哪些规则允许自动换线',
-                                        'Choose which rules may reroute')
-                                    : t('连接后可选择允许换线的规则',
-                                        'Connect to choose which rules may reroute');
-    final badgeLabel = waiting
-        ? t('待确认', 'Review')
-        : widget.paused
-            ? t('已暂停', 'Paused')
-            : enabled > 0
-                ? t('$enabled 条规则已获换线授权', 'Rerouting allowed for $ruleCount')
-                : null;
-    final badgeTone = waiting
-        ? ExperienceTone.caution
-        : widget.paused
-            ? ExperienceTone.neutral
-            : ExperienceTone.action;
-    final entry = Semantics(
+    // The most recent transfer comparison covers only part of the route
+    // history. No such comparison says nothing about TLS or a fallback win.
+    final String summary;
+    if (widget.paused) {
+      summary = t('自动换线已暂停', 'Automatic rerouting is paused');
+    } else if (waiting) {
+      summary = t('有换线授权需要重新确认', 'Review saved permissions');
+    } else if (scopeReadFailed) {
+      summary =
+          t('换线授权或记录暂不可读', 'Rerouting permissions or records are unavailable');
+    } else if (a != null && widget.connected) {
+      summary = t(
+          '${a.target} 已改走${a.direction == "direct" ? "直连" : "备用代理"} · ${observationTime(a.at)}',
+          '${a.target} switched to ${a.direction == "direct" ? "direct access" : "the backup proxy"} · ${observationTime(a.at)}');
+    } else if (needsSaved) {
+      summary = approved;
+    } else if (ordinary > 0) {
+      summary = widget.connected
+          ? t('$approved · 管理选线范围', '$approved · Manage routing')
+          : t('$approved · 连接后查看线路', '$approved · Connect to see routes');
+    } else if (d == null) {
+      summary = t('查看换线规则', 'View rerouting rules');
+    } else {
+      summary = widget.connected
+          ? t('选择参与智能选线的规则', 'Choose rules for smart routing')
+          : t('连接后设置智能选线', 'Connect to set up smart routing');
+    }
+    final showGrantCount = !widget.paused &&
+        !scopeReadFailed &&
+        counts.isNotEmpty &&
+        (waiting || a != null && widget.connected);
+    final type = Theme.of(context).textTheme;
+    final shortcuts =
+        context.dependOnInheritedWidgetOfExactType<_HomeShortcuts>();
+    final action = Semantics(
         identifier: 'netpilot.home.daily_routing',
         container: true,
         child: ListTile(
             key: const Key('home-ordinary-routing'),
-            leading: const ExperienceIconTile(Icons.alt_route_rounded,
-                tone: ExperienceTone.action, size: 32),
-            title: Text(context.t.automaticRerouting),
+            leading: ExperienceIconTile(Icons.alt_route_rounded,
+                tone: widget.paused
+                    ? ExperienceTone.neutral
+                    : waiting
+                        ? ExperienceTone.caution
+                        : ExperienceTone.action,
+                size: 32),
+            title: Text(context.t.automaticRerouting, style: type.titleSmall),
             subtitle: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(summary),
-                if (badgeLabel != null)
+                Text(summary, style: type.bodySmall),
+                if (showGrantCount)
                   ExperienceStatusPill(
-                      label: badgeLabel, tone: badgeTone, maxLines: 3),
+                      label: approved,
+                      tone: ExperienceTone.action,
+                      maxLines: 3),
               ],
             ),
             trailing: const Icon(Icons.chevron_right_rounded, size: 19),
-            onTap: widget.onOpen));
-    final now = DateTime.now().millisecondsSinceEpoch;
+            onTap: needsSaved && !widget.paused
+                ? widget.onOpenSaved ?? widget.onOpen
+                : widget.onOpen));
     final grants = {
       if (d != null)
         for (final slot in d.slots)
@@ -611,9 +639,11 @@ class _OrdinaryTrafficEntryState extends State<OrdinaryTrafficEntry> {
       for (final insight in insights)
         if (grants.contains(insight.grant)) insight.observation,
     ];
+    final entry = shortcuts?.actions(action) ?? action;
     if (observations.isEmpty) return entry;
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       entry,
+      const SizedBox(height: 10),
       FastestRouteInsightsCard(
           observations: observations,
           peakDownloadBps: grants

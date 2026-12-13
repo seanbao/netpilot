@@ -67,6 +67,22 @@ final class NotificationPermissionRequestTimedOut
             retryable: true);
 }
 
+/// Polling stopped while the picker was still pending. The host has not
+/// confirmed expiry or cancellation of this request.
+final class ProfileFilePickerTimedOut extends NetPilotControlV1Exception {
+  const ProfileFilePickerTimedOut()
+      : super('profile file request exceeded its bounded query budget',
+            retryable: true);
+}
+
+/// A validated terminal OP211 receipt confirms that this picker expired.
+final class ProfileFilePickerExpired extends NetPilotControlV1Exception {
+  const ProfileFilePickerExpired()
+      : super('profile file request ended as expired',
+            code: common.ErrorCode.ERROR_CODE_DEADLINE_EXCEEDED,
+            origin: common.ErrorOrigin.ERROR_ORIGIN_PLATFORM_HOST);
+}
+
 /// Stable reference for one logical mutation across request retries and
 /// process recovery. The protobuf value is cloned on both input and output so
 /// callers cannot mutate the identity retained by the client.

@@ -2,10 +2,12 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show RenderAbstractViewport;
 import 'package:crypto/crypto.dart';
 
 import '../app_strings.dart';
 import '../app/netpilot_theme.dart';
+import '../design/atlas_sections.dart';
 import '../design/experience_components.dart';
 import '../design/netpilot_haptics.dart';
 import '../design/technical_details.dart';
@@ -19,6 +21,7 @@ import '../bridge/models.dart';
 import '../bridge/subscription_url_prefill.dart';
 import '../bridge/gen/netpilot/v1/common.pb.dart' as common;
 import '../config/config_widgets.dart' show ProfileImportAssessmentCard;
+import 'profile_empty_panel.dart';
 import 'profile_import_presentation.dart';
 import 'profile_name_presentation.dart';
 import 'profile_update_changes.dart';
@@ -29,6 +32,8 @@ enum ProfileMaintenanceSection { updates, backups, history }
 
 /// Creation routes never offer replacement of an existing profile.
 enum ProfileCreationSource { subscription, backup }
+
+enum _PasteIssue { empty, unreadable, invalid }
 
 enum _ProfileOperation {
   load,
@@ -120,6 +125,7 @@ class _ProfileLifecyclePageState extends State<ProfileLifecyclePage>
   bool _reloadAfterBusy = false;
   bool _busy = false;
   bool _initialLoadScheduled = true;
+  final _outcomeKey = GlobalKey();
   String? _message;
   bool _failed = false;
   bool _profileUnavailable = false;
@@ -134,9 +140,10 @@ class _ProfileLifecyclePageState extends State<ProfileLifecyclePage>
   final _importName = _SubscriptionImportController();
   final _importUrl = _SubscriptionImportController();
   late TextEditingValue _previousImportUrl;
-  bool _importUrlWasEdited = false;
+  bool _importNameWasEdited = false;
   bool _importLinkUnwrapped = false;
-  SubscriptionPrefillCandidate? _clipboardSubscription;
+  Object? _clipboardRead;
+  _PasteIssue? _pasteIssue;
   bool _importTrustedLanHttps = false;
   String? _importTrustedLanUrl;
   bool _scanningSubscriptionQr = false;
@@ -185,29 +192,61 @@ class _ProfileLifecyclePageState extends State<ProfileLifecyclePage>
       _initialLoadScheduled = false;
       if (widget.creationSource == null) {
         unawaited(_loadInitial());
-      } else if (widget.creationSource == ProfileCreationSource.subscription &&
-          _importUrl.text.isEmpty) {
-        unawaited(_suggestClipboardSubscription());
       }
     });
   }
 
-  Future<void> _suggestClipboardSubscription() async {
-    if (_importUrlWasEdited || _importUrl.text.isNotEmpty) return;
-    final String? copied;
+  bool get _canPasteSubscription =>
+      widget.creationSource == ProfileCreationSource.subscription &&
+      _importUrl.text.isEmpty &&
+      !_profileMutationBlocked &&
+      !_scanningSubscriptionQr &&
+      !_busy &&
+      _pendingHandle == null &&
+      _createdProfileName == null;
+
+  Future<void> _pasteClipboardSubscription() async {
+    if (!_canPasteSubscription || _clipboardRead != null) return;
+    // Never cache clipboard contents across app switches. A later edit, even
+    // one followed by Clear, invalidates the in-flight result.
+    final epoch = _ownerEpoch;
+    final token = Object();
+    setState(() {
+      _clipboardRead = token;
+      _pasteIssue = null;
+    });
+    SubscriptionPrefillCandidate? candidate;
+    _PasteIssue? issue;
+    var unwrapped = false;
     try {
-      copied = await readPlatformClipboardText();
+      final copied =
+          await readPlatformClipboardText().timeout(const Duration(seconds: 5));
+      if (copied == null || copied.trim().isEmpty) {
+        issue = _PasteIssue.empty;
+      } else {
+        candidate = parseSubscriptionPrefillInput(copied);
+        if (candidate == null) {
+          issue = _PasteIssue.invalid;
+        } else {
+          unwrapped = candidate.url != copied.trim();
+        }
+      }
     } catch (_) {
-      return; // Clipboard access is optional.
+      issue = _PasteIssue.unreadable;
     }
-    if (!mounted || _importUrlWasEdited || _importUrl.text.isNotEmpty) {
+    if (!mounted || _clipboardRead != token) return;
+    setState(() => _clipboardRead = null);
+    if (epoch != _ownerEpoch ||
+        !_canPasteSubscription ||
+        ModalRoute.isCurrentOf(context) == false) {
       return;
     }
-    final candidate =
-        copied == null ? null : parseSubscriptionPrefillInput(copied);
-    if (candidate != null) {
-      setState(() => _clipboardSubscription = candidate);
+    if (candidate == null) {
+      setState(() => _pasteIssue = issue);
+      return;
     }
+    _prefillSubscription(candidate, unwrapped: unwrapped);
+    unawaited(const NetPilotHaptics().selectionClick());
   }
 
   void _setImportUrl(String url) {
@@ -222,24 +261,27 @@ class _ProfileLifecyclePageState extends State<ProfileLifecyclePage>
 
   void _prefillSubscription(SubscriptionPrefillCandidate candidate,
       {bool unwrapped = false}) {
-    final name = candidate.suggestedName;
-    if (_importName.text.trim().isEmpty && name != null) {
-      _importName.text = name;
+    // Replace suggestions from earlier links, never a name the user typed.
+    if (!_importNameWasEdited || _importName.text.trim().isEmpty) {
+      _importName.text = candidate.suggestedName ?? '';
+      _importNameWasEdited = false;
     }
     _setImportUrl(candidate.url);
     _subscriptionUrlEdited(unwrapped: unwrapped);
   }
 
-  void _pasteClipboardSubscription(SubscriptionPrefillCandidate candidate) {
-    if (_importUrl.text.isNotEmpty || _profileMutationBlocked) return;
-    _prefillSubscription(candidate);
-    unawaited(const NetPilotHaptics().selectionClick());
-  }
-
   void _subscriptionUrlEdited({bool unwrapped = false}) => setState(() {
-        _importUrlWasEdited = true;
+        _clipboardRead = null;
+        _pasteIssue = null;
+        // A failed download described the previous URL, not this edit.
+        if (!_busy &&
+            _pendingHandle == null &&
+            _createdProfileName == null &&
+            _failed) {
+          _message = null;
+          _failed = false;
+        }
         _importLinkUnwrapped = unwrapped;
-        _clipboardSubscription = null;
         if (_importTrustedLanUrl != _importUrl.text.trim()) {
           _importTrustedLanHttps = false;
           _importTrustedLanUrl = null;
@@ -263,6 +305,9 @@ class _ProfileLifecyclePageState extends State<ProfileLifecyclePage>
         return;
       }
     }
+    if (!_importNameWasEdited && (replacesField || next.text.isEmpty)) {
+      _importName.clear();
+    }
     _subscriptionUrlEdited();
   }
 
@@ -281,23 +326,36 @@ class _ProfileLifecyclePageState extends State<ProfileLifecyclePage>
 
   Future<void> _scanSubscriptionQr() async {
     final scan = widget.scanSubscriptionQr;
-    if (scan == null || _scanningSubscriptionQr || _profileMutationBlocked) {
+    if (scan == null ||
+        _scanningSubscriptionQr ||
+        _profileMutationBlocked ||
+        _busy ||
+        _pendingHandle != null) {
       return;
     }
     FocusScope.of(context).unfocus();
     unawaited(const NetPilotHaptics().selection());
-    setState(() => _scanningSubscriptionQr = true);
+    final epoch = _ownerEpoch;
+    final previous = _importUrl.text;
+    setState(() {
+      _clipboardRead = null;
+      _pasteIssue = null;
+      _scanningSubscriptionQr = true;
+    });
     try {
       final result =
           await scan(context.appLanguage == AppLanguage.zh ? 'zh' : 'en');
       if (result == null ||
           !mounted ||
+          epoch != _ownerEpoch ||
+          previous != _importUrl.text ||
+          _profileMutationBlocked ||
+          _busy ||
+          _pendingHandle != null ||
           ModalRoute.isCurrentOf(context) == false) {
         return;
       }
-      _setImportUrl(result.url);
-      if (result.name case final name?) _importName.text = name;
-      _subscriptionUrlEdited();
+      _prefillSubscription((url: result.url, suggestedName: result.name));
     } catch (_) {
       if (mounted) {
         ScaffoldMessenger.maybeOf(context)?.showSnackBar(
@@ -334,6 +392,9 @@ class _ProfileLifecyclePageState extends State<ProfileLifecyclePage>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state != AppLifecycleState.resumed && _clipboardRead != null) {
+      setState(() => _clipboardRead = null);
+    }
     if (state == AppLifecycleState.resumed &&
         widget.creationSource == null &&
         _section == ProfileMaintenanceSection.updates &&
@@ -604,9 +665,18 @@ class _ProfileLifecyclePageState extends State<ProfileLifecyclePage>
           'The query has not confirmed the save outcome yet. Your selection is still here. Tap “Check save outcome” to try again.');
     }
     if (operation == _ProfileOperation.restoreBackup &&
+        error is ProfileFilePickerTimedOut) {
+      return context.t.profileFilePickerTimedOut;
+    }
+    if (operation == _ProfileOperation.restoreBackup &&
+        error is ProfileFilePickerExpired) {
+      return context.t.profileFilePickerExpired;
+    }
+    if (operation == _ProfileOperation.restoreBackup &&
         error is NetPilotControlV1Exception &&
         error.origin == common.ErrorOrigin.ERROR_ORIGIN_PLATFORM_HOST) {
       final fileFailure = switch (error.activityRequestBrokerCode) {
+        'ACTIVITY_REF_EXPIRED' => context.t.profileFilePickerExpired,
         'PROFILE_FILE_TOO_LARGE' => context.t.profileBackupFileTooLarge,
         'PROFILE_FILE_SOURCE_INVALID' => _t(
             '所选文件类型或内容无法读取。请重新选择 YAML 或 NetPilot 配置备份，当前配置未更改。',
@@ -716,6 +786,60 @@ class _ProfileLifecyclePageState extends State<ProfileLifecyclePage>
     };
   }
 
+  // The trigger may be far from the result, especially after a file picker
+  // closes or the keyboard hides. Leave a visible card in place.
+  void _revealOutcome() {
+    if (_message == null) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted ||
+          _busy ||
+          _message == null ||
+          ModalRoute.isCurrentOf(context) == false) {
+        return;
+      }
+      final target = _outcomeKey.currentContext;
+      final render = target?.findRenderObject();
+      if (target == null || render == null || !render.attached) return;
+      final position = Scrollable.of(target).position;
+      final viewport = RenderAbstractViewport.of(render);
+      if (position.pixels >= viewport.getOffsetToReveal(render, 1).offset &&
+          position.pixels <= viewport.getOffsetToReveal(render, 0).offset) {
+        return;
+      }
+      unawaited(Scrollable.ensureVisible(target,
+          alignment:
+              position.viewportDimension < render.paintBounds.height ? 0 : .3,
+          duration: ExperienceMotion.transition(context),
+          curve: ExperienceMotion.curve));
+    });
+  }
+
+  // Reveal the retry button together with a failed import on short screens.
+  Widget _outcome({Widget? action}) => Column(
+          key: _outcomeKey,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            if (_message != null) ...[
+              if (action != null) const SizedBox(height: 8),
+              Semantics(
+                  key: const Key('profile-maintenance-outcome'),
+                  liveRegion: true,
+                  child: ExperienceMessage(
+                    tone: _failed
+                        ? ExperienceTone.caution
+                        : ExperienceTone.positive,
+                    icon: _failed
+                        ? Icons.info_outline
+                        : Icons.check_circle_outline,
+                    title: _failed
+                        ? _t('需要处理', 'Needs attention')
+                        : _t('操作结果', 'Operation result'),
+                    body: _message,
+                  )),
+            ],
+            if (action != null) ...[const SizedBox(height: 16), action],
+          ]);
+
   Future<void> _run(Future<void> Function() action,
       {required _ProfileOperation operation}) async {
     if (_busy) return;
@@ -759,6 +883,7 @@ class _ProfileLifecyclePageState extends State<ProfileLifecyclePage>
     } finally {
       if (mounted) {
         setState(() => _busy = false);
+        _revealOutcome();
         if (_reloadAfterBusy) {
           _reloadAfterBusy = false;
           // Preserve the action outcome while loading the newly selected owner.
@@ -828,8 +953,16 @@ class _ProfileLifecyclePageState extends State<ProfileLifecyclePage>
               final blocked = changesProfile && _profileMutationBlocked;
               return AlertDialog(
                 scrollable: true,
+                insetPadding:
+                    const EdgeInsets.symmetric(horizontal: 16, vertical: 20),
+                titlePadding: const EdgeInsets.fromLTRB(20, 20, 20, 8),
+                contentPadding: const EdgeInsets.fromLTRB(20, 4, 20, 12),
+                actionsPadding: const EdgeInsets.fromLTRB(12, 6, 14, 14),
                 title: Text(title),
-                content: SingleChildScrollView(
+                // AlertDialog already scrolls its body. Keep one viewport so a
+                // drag starting over a detail row can reach the whole review.
+                content: SizedBox(
+                  width: changesProfile ? 468 : null,
                   child: changesProfile
                       ? Column(
                           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -906,6 +1039,9 @@ class _ProfileLifecyclePageState extends State<ProfileLifecyclePage>
       'current_enhancement_grants_require_review',
       'restored_enhancement_inputs_require_review',
     }.contains);
+    final extraRules = preview.restoredRuleCount == 1
+        ? '1 extra rule'
+        : '${preview.restoredRuleCount} extra rules';
     final accepted = await _confirm(
         changesProfile: true,
         title: widget.creationSource != null
@@ -917,7 +1053,8 @@ class _ProfileLifecyclePageState extends State<ProfileLifecyclePage>
             crossAxisAlignment: CrossAxisAlignment.start,
             mainAxisSize: MainAxisSize.min,
             children: [
-              Text(profilePresentationName(preview.profile.sourceName)),
+              _reviewIdentity(preview.profile.sourceName,
+                  creation: creation, requiresGrantReview: requiresGrantReview),
               const SizedBox(height: 12),
               if (compatibility.ownerRules != null ||
                   compatibility.readiness ==
@@ -925,42 +1062,26 @@ class _ProfileLifecyclePageState extends State<ProfileLifecyclePage>
                 ProfileImportAssessmentCard(presentation: compatibility),
                 const SizedBox(height: 12),
               ],
-              ExperienceMessage(
-                key: const Key('profile-update-impact'),
-                icon: requiresGrantReview
-                    ? Icons.rule_outlined
-                    : Icons.history_rounded,
-                tone: requiresGrantReview
-                    ? ExperienceTone.caution
-                    : ExperienceTone.action,
-                title: requiresGrantReview
-                    ? _t('增强授权需要重新审阅', 'Routing permissions require review')
-                    : creation
-                        ? _t('将添加独立配置', 'A separate profile will be added')
-                        : _t(
-                            '可以恢复到当前版本', 'You can restore the current version'),
-                body: creation
-                    ? _t('配置保存后，可连接并检查实际访问结果。',
-                        'After saving the profile, connect and check actual access.')
-                    : _t('配置变化时会保留当前版本。若 VPN 正在连接，应用时可能短暂中断。',
-                        'Changes keep a copy of the current version. An active VPN may briefly disconnect while applying them.'),
-              ),
-              const SizedBox(height: 12),
               _metadataReview(changes, isCreation: creation),
               const SizedBox(height: 12),
-              Text(command.newSubscriptionUrl.isNotEmpty
-                  ? _t('新配置使用默认选路策略，不继承其他配置的自定义规则。订阅地址与配置一同保存。',
-                      'The new profile uses default routing without inheriting another profile’s custom rules. Its subscription URL is saved with the profile.')
-                  : preview.preservesUserConfiguration
-                      ? _t('保留当前自定义策略、覆盖规则和应用分流设置。',
-                          'Keep your current policies, overlay rules, and application VPN settings.')
-                      : _t(
-                          command.kind == ProfileUpdateKindView.revision
-                              ? '恢复历史版本中的策略、${preview.restoredRuleCount} 条附加规则和应用范围。'
-                              : '恢复备份中的策略、${preview.restoredRuleCount} 条附加规则和应用范围。',
-                          command.kind == ProfileUpdateKindView.revision
-                              ? 'Restore the previous version’s policy, ${preview.restoredRuleCount} extra rules, and application scope.'
-                              : 'Restore the backup’s policy, ${preview.restoredRuleCount} extra rules, and application scope.')),
+              Text(
+                  command.newSubscriptionUrl.isNotEmpty
+                      ? _t('一并保存订阅地址。使用默认选路策略，不继承其他配置的自定义规则。',
+                          'Saves the subscription URL and uses default routing. Custom rules from other profiles are not inherited.')
+                      : preview.preservesUserConfiguration
+                          ? _t('保留当前策略、覆盖规则和应用分流。',
+                              'Keeps your policies, rule overrides and app selection.')
+                          : _t(
+                              command.kind == ProfileUpdateKindView.revision
+                                  ? '恢复历史版本中的策略、${preview.restoredRuleCount} 条附加规则和应用范围。'
+                                  : '恢复备份中的策略、${preview.restoredRuleCount} 条附加规则和应用范围。',
+                              command.kind == ProfileUpdateKindView.revision
+                                  ? 'Restore the previous version’s policy, $extraRules, and application scope.'
+                                  : 'Restore the backup’s policy, $extraRules, and application scope.'),
+                  style: Theme.of(context)
+                      .textTheme
+                      .bodySmall
+                      ?.copyWith(height: 1.5, color: NetPilotTheme.graphMuted)),
               const SizedBox(height: 12),
               ProfileUpdateSettingsReview(
                   preview: preview,
@@ -1023,15 +1144,105 @@ class _ProfileLifecyclePageState extends State<ProfileLifecyclePage>
     }
   }
 
+  Widget _reviewIdentity(String sourceName,
+      {required bool creation, required bool requiresGrantReview}) {
+    final title = profilePresentationName(sourceName);
+    final theme = Theme.of(context).textTheme;
+    return Container(
+        key: const Key('profile-update-impact'),
+        padding: const EdgeInsets.all(14),
+        decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(16),
+            gradient: const LinearGradient(
+                colors: [Color(0xffeaf3ff), Color(0xfff1edff)])),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Row(children: [
+            ExperienceIconTile(
+                creation ? Icons.note_add_outlined : Icons.history_rounded,
+                tone: ExperienceTone.action,
+                size: 36),
+            const SizedBox(width: 10),
+            Expanded(
+                child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                  Text(
+                      creation
+                          ? _t('添加独立配置', 'New profile')
+                          : _t('更新后可恢复当前版本', 'Current version will be kept'),
+                      style: theme.labelMedium
+                          ?.copyWith(color: NetPilotTheme.navigation)),
+                  if (title.isNotEmpty)
+                    Text(title,
+                        style: theme.titleMedium
+                            ?.copyWith(fontWeight: FontWeight.w800)),
+                ])),
+          ]),
+          if (!creation) ...[
+            const SizedBox(height: 8),
+            Text(
+                _t('应用时 VPN 可能短暂断开。',
+                    'Applying changes may briefly interrupt the VPN.'),
+                style: theme.bodySmall),
+          ],
+          if (requiresGrantReview) ...[
+            const SizedBox(height: 8),
+            Text(_t('增强授权需要重新审阅', 'Routing permissions require review'),
+                style:
+                    theme.labelLarge?.copyWith(color: NetPilotTheme.caution)),
+          ]
+        ]));
+  }
+
   Widget _metadataReview(ProfileUpdateChanges changes,
       {required bool isCreation}) {
-    String totals(String name, ProfileMetadataChanges section,
+    final theme = Theme.of(context).textTheme;
+    Widget metric(String id, String name, ProfileMetadataChanges section,
+        IconData icon, Color accent,
         {bool ordered = false}) {
-      if (!changes.comparesExisting) return '$name: ${section.afterCount}';
-      final counts = '$name: ${section.beforeCount} → ${section.afterCount}';
-      return ordered
-          ? '$counts · ${_t('新增', 'added')} ${section.addedCount}, ${_t('移除', 'removed')} ${section.removedCount}, ${_t('原有位置内容变化', 'existing positions changed')} ${section.changedCount}'
-          : '$counts · ${_t('新增', 'added')} ${section.addedCount}, ${_t('移除', 'removed')} ${section.removedCount}, ${_t('修改', 'modified')} ${section.changedCount}';
+      final compare = changes.comparesExisting;
+      final before = section.beforeCount;
+      final count = compare && before != section.afterCount
+          ? '$before → ${section.afterCount}'
+          : '${section.afterCount}';
+      final edits = [
+        if (section.addedCount > 0)
+          _t('新增 ${section.addedCount}', '${section.addedCount} added'),
+        if (section.removedCount > 0)
+          _t('移除 ${section.removedCount}', '${section.removedCount} removed'),
+        if (section.changedCount > 0)
+          ordered
+              ? _t('${section.changedCount} 个位置变化',
+                  '${section.changedCount} ${section.changedCount == 1 ? 'position' : 'positions'} changed')
+              : _t('修改 ${section.changedCount}',
+                  '${section.changedCount} modified'),
+      ];
+      return Padding(
+          key: ValueKey('profile-review-$id'),
+          padding: const EdgeInsets.symmetric(vertical: 9),
+          child: Row(children: [
+            Icon(icon, size: 18, color: accent),
+            const SizedBox(width: 10),
+            Expanded(
+                flex: 7,
+                child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(name, style: theme.labelLarge),
+                      if (compare && edits.isNotEmpty)
+                        Text(edits.join(' · '),
+                            style: theme.bodySmall?.copyWith(
+                                color: NetPilotTheme.graphMuted, height: 1.5)),
+                    ])),
+            const SizedBox(width: 8),
+            Expanded(
+                flex: count.length < 5 ? 2 : 4,
+                child: Text(count,
+                    textAlign: TextAlign.end,
+                    style: theme.titleMedium?.copyWith(
+                        color: NetPilotTheme.graphInk,
+                        fontWeight: FontWeight.w800))),
+          ]));
     }
 
     Widget row(ProfileMetadataChange change) {
@@ -1069,12 +1280,30 @@ class _ProfileLifecyclePageState extends State<ProfileLifecyclePage>
               'The current comparison snapshot is unavailable. Only new content is shown; check the source first.')),
           const SizedBox(height: 8),
         ],
-        Text(totals(sections[0].$1, changes.nodes)),
-        Text(totals(sections[1].$1, changes.groups)),
-        Text(totals(sections[2].$1, changes.rules, ordered: true)),
-        const SizedBox(height: 8),
-        Text(_t('仅比较节点名称、类型与端点变化，代理组名称与类型，以及导入规则内容与顺序。其他配置项不在此摘要内。',
-            'This summary compares node names, types and endpoint changes, group names and types, and imported rule metadata and order. Other configuration settings are outside this summary.')),
+        Container(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 2),
+            decoration: BoxDecoration(
+                color: const Color(0xfff5f8fc),
+                borderRadius: BorderRadius.circular(16)),
+            child: Column(children: [
+              metric('nodes', sections[0].$1, changes.nodes, Icons.dns_outlined,
+                  NetPilotTheme.navigation),
+              const Divider(height: 1, color: NetPilotTheme.hairline),
+              metric('groups', sections[1].$1, changes.groups,
+                  Icons.hub_outlined, NetPilotTheme.healthy),
+              const Divider(height: 1, color: NetPilotTheme.hairline),
+              metric('rules', sections[2].$1, changes.rules,
+                  Icons.alt_route_rounded, NetPilotTheme.selectedRoute,
+                  ordered: true),
+            ])),
+        if (changes.comparesExisting && changes.hasProjectedChanges) ...[
+          const SizedBox(height: 8),
+          Text(
+              _t('仅摘要节点、代理组和导入规则，其他配置需核对源文件。',
+                  'Summary covers nodes, groups and imported rules. Check the source file for other changes.'),
+              style: theme.bodySmall
+                  ?.copyWith(color: NetPilotTheme.graphMuted, height: 1.5)),
+        ],
         if (changes.comparesExisting && !changes.hasProjectedChanges) ...[
           const SizedBox(height: 8),
           Text(changes.contentChanged == true
@@ -1083,8 +1312,8 @@ class _ProfileLifecyclePageState extends State<ProfileLifecyclePage>
               : changes.contentChanged == false
                   ? _t('上述元数据与原始 YAML 内容相同；策略、附加规则和应用范围单独比较。',
                       'The metadata above and original YAML are unchanged. Policy, extra rules, and application scope are compared separately.')
-                  : _t('上述元数据相同；未能确认其他配置内容是否变化，应用前请核对来源。',
-                      'The metadata above is unchanged. Other configuration content could not be compared; check the source before applying.')),
+                  : _t('这三项相同。其他内容无法比较，请核对源文件。',
+                      'These items match. Other content could not be compared. Check the source file.')),
         ],
         if (changes.hasProjectedChanges)
           ExpansionTile(
@@ -1093,7 +1322,9 @@ class _ProfileLifecyclePageState extends State<ProfileLifecyclePage>
             childrenPadding: const EdgeInsets.only(bottom: 8),
             expandedCrossAxisAlignment: CrossAxisAlignment.start,
             title: Text(
-                _t('查看明细（每类最多 3 条）', 'View details (up to 3 per section)')),
+                _t('查看明细（每类最多 3 条）', 'View details (up to 3 per section)'),
+                style: theme.labelLarge
+                    ?.copyWith(color: NetPilotTheme.navigation)),
             children: [
               for (final (name, section) in sections)
                 if (section.rowCount > 0) ...[
@@ -1107,8 +1338,18 @@ class _ProfileLifecyclePageState extends State<ProfileLifecyclePage>
                     Text(_t('另有 ${section.hiddenCount} 条变化未展开。',
                         '${section.hiddenCount} more changed entries are not shown.')),
                 ],
-              Text(_t('规则增删按完整元数据计数，明细按位置比较；插入或移动会改变后续位置。',
-                  'Rule additions and removals count complete metadata. Details compare positions; inserting or moving rules can shift later positions.')),
+              if (changes.comparesExisting) ...[
+                const SizedBox(height: 8),
+                Text(
+                    _t('比较节点名称、类型和端点，代理组名称和类型，以及导入规则内容和顺序。',
+                        'Compares node names, types and endpoints, group names and types, and the contents and order of imported rules.'),
+                    style: theme.bodySmall),
+                if (changes.rules.rowCount > 0)
+                  Text(
+                      _t('按完整规则统计增删。明细按位置比较，插入或移动规则也会影响后续位置。',
+                          'Additions and removals count whole rules. Inserting or moving rules can shift later positions.'),
+                      style: theme.bodySmall),
+              ],
             ],
           ),
       ],
@@ -1257,16 +1498,9 @@ class _ProfileLifecyclePageState extends State<ProfileLifecyclePage>
             initialUrl: source?.url ?? '',
             connectionControlsBuilder: widget.connectionControlsBuilder,
             initialTrustedLanHttps: source?.trustedLanHttps ?? false));
-    if (!mounted) return;
-    if (choice == null) {
-      final client = widget.client;
-      if (source != null && client is SubscriptionQuotaClientPort) {
-        await (client as SubscriptionQuotaClientPort)
-            .clearQuota(state.profileId, source.sourceId);
-        if (mounted && epoch == _ownerEpoch) await _load();
-      }
-      return;
-    }
+    // Cancel and Back are read-only. The host invalidates the old quota
+    // when an updated subscription is committed.
+    if (!mounted || choice == null) return;
     if (epoch != _ownerEpoch) {
       _selectionChanged();
       return;
@@ -1366,10 +1600,16 @@ class _ProfileLifecyclePageState extends State<ProfileLifecyclePage>
         if (!didPop && !_busy && _pendingHandle != null) {
           setState(() => _message = _t('保存结果尚未确认。请先查询本次操作的结果，再返回；不要重新保存。',
               'The save outcome is still unknown. Check this operation before leaving; do not save again.'));
+          _revealOutcome();
         }
       },
       child: Scaffold(
         appBar: AppBar(
+          backgroundColor: colors.surface,
+          shape: const Border(),
+          titleTextStyle: Theme.of(context).textTheme.headlineSmall?.copyWith(
+              fontSize: MediaQuery.sizeOf(context).width >= 720 ? 24 : 21,
+              color: colors.onSurface),
           toolbarHeight:
               MediaQuery.textScalerOf(context).scale(1) > 1.3 ? 104 : 64,
           title: Text(switch (widget.creationSource) {
@@ -1416,154 +1656,11 @@ class _ProfileLifecyclePageState extends State<ProfileLifecyclePage>
                           const SizedBox(height: 12),
                         ],
                         if (widget.creationSource != null)
-                          ..._creationContent(
-                              blocked || _profileMutationBlocked)
-                        else ...[
-                          ExperienceSection(
-                            tone: ExperienceTone.action,
-                            padding: const EdgeInsets.all(14),
-                            child: Row(
-                              spacing: 12,
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                const ExperienceIconTile(
-                                    Icons.description_outlined,
-                                    tone: ExperienceTone.action,
-                                    size: 38),
-                                Expanded(
-                                  child: Column(
-                                    crossAxisAlignment:
-                                        CrossAxisAlignment.start,
-                                    spacing: 4,
-                                    children: [
-                                      Text(_t('已保存的配置', 'Saved configuration'),
-                                          style: Theme.of(context)
-                                              .textTheme
-                                              .labelMedium
-                                              ?.copyWith(
-                                                  color:
-                                                      colors.onSurfaceVariant)),
-                                      Text(
-                                        _sourceName == null
-                                            ? _t('还没有当前配置',
-                                                'No current configuration')
-                                            : profilePresentationName(
-                                                _sourceName!),
-                                        style: Theme.of(context)
-                                            .textTheme
-                                            .titleLarge,
-                                      ),
-                                      Text(
-                                          _t('管理已保存的配置、更新来源和备份。',
-                                              'Manage saved configurations, update sources, and backups.'),
-                                          style: Theme.of(context)
-                                              .textTheme
-                                              .bodySmall),
-                                      if (state != null &&
-                                          state
-                                              .configurationRevision.isNotEmpty)
-                                        Text(
-                                            _t('配置修订 · ${state.configurationRevision}',
-                                                'Configuration revision · ${state.configurationRevision}'),
-                                            style: Theme.of(context)
-                                                .textTheme
-                                                .bodySmall
-                                                ?.copyWith(
-                                                    fontFamily: 'monospace',
-                                                    color: colors
-                                                        .onSurfaceVariant)),
-                                    ],
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                          if (_message != null) ...[
-                            const SizedBox(height: 16),
-                            Semantics(
-                              key: const Key('profile-maintenance-outcome'),
-                              liveRegion: true,
-                              child: ExperienceMessage(
-                                icon: _failed
-                                    ? Icons.info_outline
-                                    : Icons.check_circle_outline,
-                                title: _failed
-                                    ? _t('需要处理', 'Needs attention')
-                                    : _t('操作结果', 'Operation result'),
-                                body: _message,
-                              ),
-                            ),
-                          ],
-                          const SizedBox(height: 12),
-                          Wrap(spacing: 8, runSpacing: 6, children: [
-                            for (final (section, label, icon) in [
-                              (
-                                ProfileMaintenanceSection.updates,
-                                _t('更新', 'Updates'),
-                                Icons.sync
-                              ),
-                              (
-                                ProfileMaintenanceSection.backups,
-                                _t('备份', 'Backups'),
-                                Icons.inventory_2_outlined
-                              ),
-                              (
-                                ProfileMaintenanceSection.history,
-                                _t('历史版本', 'History'),
-                                Icons.history
-                              ),
-                            ])
-                              Semantics(
-                                selected: _section == section,
-                                button: true,
-                                child: TextButton.icon(
-                                  key: ValueKey(
-                                      'profile-maintenance-tab-${section.name}'),
-                                  style: TextButton.styleFrom(
-                                    foregroundColor: _section == section
-                                        ? colors.onPrimary
-                                        : colors.onSurface,
-                                    backgroundColor: _section == section
-                                        ? colors.primary
-                                        : colors.surfaceContainerLowest,
-                                    textStyle: Theme.of(context)
-                                        .textTheme
-                                        .labelLarge
-                                        ?.copyWith(fontWeight: FontWeight.w700),
-                                    padding: const EdgeInsets.symmetric(
-                                        horizontal: 14, vertical: 8),
-                                    shape: const StadiumBorder(),
-                                    side: BorderSide(
-                                      color: _section == section
-                                          ? colors.primary
-                                          : colors.outlineVariant,
-                                    ),
-                                  ),
-                                  onPressed: () =>
-                                      setState(() => _section = section),
-                                  icon: Icon(icon, size: 20),
-                                  label: Text(label),
-                                ),
-                              ),
-                          ]),
-                          AnimatedSwitcher(
-                              duration: ExperienceMotion.transition(context),
-                              switchInCurve: ExperienceMotion.curve,
-                              switchOutCurve: ExperienceMotion.curve,
-                              layoutBuilder: experienceSwitchLayout,
-                              child: Column(
-                                  key: ValueKey(_section),
-                                  crossAxisAlignment:
-                                      CrossAxisAlignment.stretch,
-                                  children: switch (_section) {
-                                    ProfileMaintenanceSection.updates =>
-                                      _subscriptionContent(state, blocked),
-                                    ProfileMaintenanceSection.backups =>
-                                      _backupContent(state, blocked),
-                                    ProfileMaintenanceSection.history =>
-                                      _historyContent(state, blocked),
-                                  })),
-                        ],
+                          ..._creationContent(blocked ||
+                              _profileMutationBlocked ||
+                              _scanningSubscriptionQr)
+                        else
+                          _maintenanceContent(state, blocked),
                       ],
                     )),
                     if (_pendingHandle != null)
@@ -1591,8 +1688,217 @@ class _ProfileLifecyclePageState extends State<ProfileLifecyclePage>
     );
   }
 
+  Widget _maintenanceContent(ProfileLifecycleView? state, bool blocked) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final profile = widget.profile;
+    return LayoutBuilder(builder: (context, bounds) {
+      final layout = AtlasPageLayout(
+          bounds.maxWidth + NetPilotLayout.pagePadding.horizontal);
+      final split =
+          layout.split && MediaQuery.textScalerOf(context).scale(1) <= 1.5;
+      final width = bounds.maxWidth -
+          (layout.inset - NetPilotLayout.pagePadding.left) * 2;
+      final left = split ? (width - layout.gap) * .43 : width;
+      return Wrap(
+        alignment: WrapAlignment.center,
+        spacing: layout.gap,
+        runSpacing: layout.gap,
+        children: [
+          SizedBox(
+              width: left,
+              child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Container(
+                      decoration: BoxDecoration(
+                        borderRadius: BorderRadius.circular(layout.radius),
+                        gradient: LinearGradient(
+                            begin: Alignment.topLeft,
+                            end: Alignment.bottomRight,
+                            colors: [
+                              colors.surfaceContainerLowest,
+                              colors.primaryContainer
+                            ]),
+                      ),
+                      padding: EdgeInsets.fromLTRB(layout.cardInset,
+                          layout.cardVertical, layout.cardInset, 10),
+                      child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Row(children: [
+                              const ExperienceIconTile(Icons.folder_outlined,
+                                  tone: ExperienceTone.action, size: 44),
+                              const SizedBox(width: 12),
+                              Expanded(
+                                  child: Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: [
+                                    Text(_t('已保存的配置', 'Saved configuration'),
+                                        style: theme.textTheme.bodySmall
+                                            ?.copyWith(
+                                                color:
+                                                    colors.onSurfaceVariant)),
+                                    const SizedBox(height: 4),
+                                    Text(
+                                        _sourceName == null
+                                            ? _t('还没有当前配置',
+                                                'No current configuration')
+                                            : profilePresentationName(
+                                                _sourceName!),
+                                        style: theme.textTheme.headlineSmall),
+                                  ])),
+                            ]),
+                            if (profile != null &&
+                                profile.id == state?.profileId) ...[
+                              const SizedBox(height: 18),
+                              Row(children: [
+                                for (final (count, label) in [
+                                  (profile.nodes.length, _t('代理节点', 'Nodes')),
+                                  (
+                                    profile.proxyGroups.length,
+                                    _t('策略组', 'Groups')
+                                  ),
+                                  (profile.rules.length, _t('规则', 'Rules')),
+                                ])
+                                  Expanded(
+                                      child: Column(children: [
+                                    Text('$count',
+                                        style: theme.textTheme.headlineSmall),
+                                    const SizedBox(height: 4),
+                                    Text(label,
+                                        textAlign: TextAlign.center,
+                                        style: theme.textTheme.bodySmall
+                                            ?.copyWith(
+                                                color:
+                                                    colors.onSurfaceVariant)),
+                                  ]))
+                              ]),
+                            ],
+                            if (state != null &&
+                                state.configurationRevision.isNotEmpty)
+                              ExpansionTile(
+                                key: ValueKey(state.configurationRevision),
+                                tilePadding: EdgeInsets.zero,
+                                minTileHeight: 48,
+                                title: Text(
+                                    _t('配置修订', 'Configuration revision'),
+                                    style: theme.textTheme.labelLarge?.copyWith(
+                                        color: colors.onSurfaceVariant)),
+                                children: [
+                                  SelectableText(state.configurationRevision,
+                                      style: theme.textTheme.bodySmall
+                                          ?.copyWith(fontFamily: 'monospace'))
+                                ],
+                              ),
+                          ]),
+                    ),
+                    if (_message != null) ...[
+                      const SizedBox(height: 16),
+                      _outcome(),
+                    ],
+                    SizedBox(height: layout.gap),
+                    Material(
+                      color: colors.surfaceContainerLowest,
+                      borderRadius: BorderRadius.circular(layout.radius),
+                      child: Padding(
+                          padding: const EdgeInsets.all(6),
+                          child: Wrap(
+                            spacing: 2,
+                            runSpacing: 4,
+                            alignment: WrapAlignment.spaceEvenly,
+                            children: [
+                              for (final (section, label, icon) in [
+                                (
+                                  ProfileMaintenanceSection.updates,
+                                  _t('更新', 'Updates'),
+                                  Icons.sync_rounded
+                                ),
+                                (
+                                  ProfileMaintenanceSection.backups,
+                                  _t('备份', 'Backups'),
+                                  Icons.inventory_2_outlined
+                                ),
+                                (
+                                  ProfileMaintenanceSection.history,
+                                  _t('历史版本', 'History'),
+                                  Icons.history_rounded
+                                ),
+                              ])
+                                Semantics(
+                                  selected: _section == section,
+                                  button: true,
+                                  child: TextButton.icon(
+                                    key: ValueKey(
+                                        'profile-maintenance-tab-${section.name}'),
+                                    style: TextButton.styleFrom(
+                                      minimumSize: Size(split ? left - 12 : 48,
+                                          split ? 56 : 48),
+                                      foregroundColor: _section == section
+                                          ? colors.primary
+                                          : colors.onSurface,
+                                      backgroundColor: _section == section
+                                          ? colors.primaryContainer
+                                          : Colors.transparent,
+                                      padding: EdgeInsets.symmetric(
+                                          horizontal: split ? 16 : 8,
+                                          vertical: 10),
+                                      alignment: split
+                                          ? AlignmentDirectional.centerStart
+                                          : Alignment.center,
+                                      textStyle: theme.textTheme.titleMedium,
+                                    ),
+                                    onPressed: () =>
+                                        setState(() => _section = section),
+                                    icon: Icon(icon, size: 20),
+                                    label: split
+                                        ? Row(children: [
+                                            Expanded(child: Text(label)),
+                                            const Icon(
+                                                Icons.chevron_right_rounded,
+                                                size: 19),
+                                          ])
+                                        : Text(label),
+                                  ),
+                                ),
+                            ],
+                          )),
+                    ),
+                  ])),
+          SizedBox(
+              width: split ? width - layout.gap - left : width,
+              child: AnimatedSwitcher(
+                  duration: ExperienceMotion.transition(context),
+                  switchInCurve: ExperienceMotion.curve,
+                  switchOutCurve: ExperienceMotion.curve,
+                  layoutBuilder: experienceSwitchLayout,
+                  child: Column(
+                      key: ValueKey(_section),
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: switch (_section) {
+                        ProfileMaintenanceSection.updates =>
+                          _subscriptionContent(state, blocked),
+                        ProfileMaintenanceSection.backups =>
+                          _backupContent(state, blocked),
+                        ProfileMaintenanceSection.history =>
+                          _historyContent(state, blocked),
+                      }))),
+        ],
+      );
+    });
+  }
+
   List<Widget> _creationContent(bool blocked) {
     final input = _importUrl.text.trim();
+    final pasteError = switch (_pasteIssue) {
+      _PasteIssue.empty => _t('剪贴板里没有文字。', 'No text on the clipboard.'),
+      _PasteIssue.unreadable => _t('无法读取剪贴板，请手动输入链接。',
+          'Could not read the clipboard. Enter the link manually.'),
+      _PasteIssue.invalid =>
+        _t('请复制一条有效的 HTTPS 订阅链接。', 'Copy one valid HTTPS subscription link.'),
+      null => null,
+    };
     final validUrl = _subscriptionUri(input) != null ||
         parseInstallLinkPrefillInput(input) != null;
     final createdId = _createdProfileId;
@@ -1600,135 +1906,184 @@ class _ProfileLifecyclePageState extends State<ProfileLifecyclePage>
     final connect = !_failed && loaded != null && loaded.id == createdId
         ? widget.onConnectProfile
         : null;
+    final actionStyle = FilledButton.styleFrom(
+      minimumSize: const Size(64, 52),
+      textStyle: Theme.of(context).textTheme.titleMedium,
+    );
     return [
       if (_createdProfileName == null &&
           widget.creationSource == ProfileCreationSource.subscription) ...[
-        Text(
-          _t('从服务商面板复制 Clash/Mihomo 格式的订阅链接，或填写可直接下载 YAML 的地址。',
-              'Copy the Clash/Mihomo subscription link from your provider, or enter a direct YAML URL.'),
-          style: Theme.of(context).textTheme.bodyMedium,
-        ),
-        const SizedBox(height: 12),
-        TextField(
-          key: const Key('subscription-import-url'),
-          autofocus:
-              widget.initialSubscription == null && _importUrl.text.isEmpty,
-          controller: _importUrl,
-          onSubmitted: _submitImportUrl,
-          enabled: !blocked,
-          keyboardType: TextInputType.url,
-          textInputAction: TextInputAction.next,
-          autocorrect: false,
-          enableSuggestions: false,
-          enableIMEPersonalizedLearning: false,
-          minLines: 1,
-          maxLines: 4,
-          decoration: InputDecoration(
-              constraints: const BoxConstraints(minHeight: 49),
-              counterText: '',
-              errorText: input.isNotEmpty && !validUrl
-                  ? _t('请输入有效的 HTTPS 订阅地址。',
-                      'Enter a valid HTTPS subscription URL.')
-                  : null,
-              helperText: _importLinkUnwrapped
-                  ? _t('已提取订阅地址，请核对后再下载。',
-                      'Subscription URL extracted. Review it before downloading.')
-                  : null,
-              helperMaxLines: 2,
-              labelText: _t('HTTPS 订阅地址', 'HTTPS subscription URL')),
-        ),
-        SubscriptionShareButton(
-          url: _importUrl.text.trim(),
-          enabled: !blocked,
-          connectionControlsBuilder: widget.connectionControlsBuilder,
-        ),
-        if (_clipboardSubscription case final suggestion? when !blocked) ...[
-          const SizedBox(height: 6),
-          Align(
-            alignment: AlignmentDirectional.centerStart,
-            child: ActionChip(
-              key: const Key('subscription-import-clipboard'),
-              visualDensity: VisualDensity.standard,
-              materialTapTargetSize: MaterialTapTargetSize.padded,
-              labelPadding: const EdgeInsets.symmetric(vertical: 4),
-              avatar: const Icon(Icons.content_paste_rounded, size: 16),
-              label: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(_t('使用复制的订阅链接', 'Use copied link')),
-                  Text(
-                    Uri.parse(suggestion.url).host,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: Theme.of(context).textTheme.bodySmall,
+        _ImportLayout(
+          icon: Icons.link_rounded,
+          title: _t('HTTPS 订阅', 'HTTPS subscription'),
+          description: _t('粘贴服务商提供的 Clash/Mihomo 订阅链接，或输入 YAML 文件的下载地址。',
+              'Copy a Clash/Mihomo subscription link from your provider or enter a direct YAML URL.'),
+          note: AtlasNote(
+              _t('先预览，再保存', 'Preview before saving'),
+              _t('下载后可检查节点和规则。订阅链接可能包含访问凭据，请勿公开分享。',
+                  'Review nodes and rules after downloading. Keep the URL private as it may contain credentials.')),
+          form:
+              Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            TextField(
+              key: const Key('subscription-import-url'),
+              autofocus:
+                  widget.initialSubscription == null && _importUrl.text.isEmpty,
+              controller: _importUrl,
+              onSubmitted: _submitImportUrl,
+              enabled: !blocked,
+              keyboardType: TextInputType.url,
+              textInputAction: TextInputAction.next,
+              autocorrect: false,
+              enableSuggestions: false,
+              enableIMEPersonalizedLearning: false,
+              minLines: 1,
+              maxLines: 4,
+              decoration: InputDecoration(
+                  constraints: const BoxConstraints(minHeight: 52),
+                  prefixIcon: const Icon(Icons.link_rounded),
+                  suffixIcon: _importUrl.text.isEmpty
+                      ? null
+                      : IconButton(
+                          tooltip: _t('清空订阅地址', 'Clear subscription URL'),
+                          onPressed: blocked ? null : _importUrl.clear,
+                          icon: const Icon(Icons.close_rounded),
+                        ),
+                  errorMaxLines: 3,
+                  counterText: '',
+                  errorText: input.isNotEmpty && !validUrl
+                      ? _subscriptionUrlError(input, context.t.isZh)
+                      : pasteError,
+                  helperText: _importLinkUnwrapped
+                      ? _t('已提取订阅地址，请核对后再下载。',
+                          'Subscription URL extracted. Review it before downloading.')
+                      : null,
+                  helperMaxLines: 4,
+                  labelText: _t('HTTPS 订阅地址', 'HTTPS subscription URL')),
+            ),
+            Wrap(
+              crossAxisAlignment: WrapCrossAlignment.center,
+              spacing: 4,
+              children: [
+                if (_importUrl.text.isEmpty)
+                  TextButton.icon(
+                    key: const Key('subscription-import-clipboard'),
+                    onPressed: blocked || _clipboardRead != null
+                        ? null
+                        : _pasteClipboardSubscription,
+                    style: TextButton.styleFrom(
+                        minimumSize: const Size(48, 48),
+                        visualDensity: VisualDensity.standard),
+                    icon: const Icon(Icons.content_paste_rounded),
+                    label: Text(_clipboardRead == null
+                        ? _t('粘贴链接', 'Paste link')
+                        : _t('读取中…', 'Reading…')),
                   ),
-                ],
-              ),
-              onPressed: () => _pasteClipboardSubscription(suggestion),
+                if (widget.scanSubscriptionQr != null)
+                  TextButton.icon(
+                    key: const Key('subscription-import-scan-qr'),
+                    onPressed: blocked || _scanningSubscriptionQr
+                        ? null
+                        : _scanSubscriptionQr,
+                    style: TextButton.styleFrom(
+                        minimumSize: const Size(48, 48),
+                        visualDensity: VisualDensity.standard),
+                    icon: const Icon(Icons.qr_code_scanner_rounded),
+                    label: Text(_t('扫码导入', 'Scan QR')),
+                  ),
+                IntrinsicWidth(
+                  child: SubscriptionShareButton(
+                    url: _importUrl.text.trim(),
+                    enabled: !blocked,
+                    connectionControlsBuilder: widget.connectionControlsBuilder,
+                  ),
+                ),
+              ],
             ),
-          ),
-        ],
-        if (widget.scanSubscriptionQr != null)
-          Align(
-            alignment: AlignmentDirectional.centerStart,
-            child: TextButton.icon(
-              key: const Key('subscription-import-scan-qr'),
-              onPressed: blocked || _scanningSubscriptionQr
-                  ? null
-                  : _scanSubscriptionQr,
-              style: TextButton.styleFrom(
-                  minimumSize: const Size(48, 48),
-                  visualDensity: VisualDensity.standard),
-              icon: const Icon(Icons.qr_code_scanner_rounded),
-              label: Text(_t('扫码导入', 'Scan QR')),
+            const SizedBox(height: 12),
+            TextField(
+              key: const Key('subscription-import-name'),
+              controller: _importName,
+              onChanged: (_) => _importNameWasEdited = true,
+              enabled: !blocked,
+              textInputAction: TextInputAction.done,
+              decoration: InputDecoration(
+                  constraints: const BoxConstraints(minHeight: 52),
+                  prefixIcon: const Icon(Icons.description_outlined),
+                  labelText: _t('配置名称（可选）', 'Profile name (optional)')),
             ),
-          ),
-        const SizedBox(height: 12),
-        TextField(
-          key: const Key('subscription-import-name'),
-          controller: _importName,
-          enabled: !blocked,
-          textInputAction: TextInputAction.done,
-          decoration: InputDecoration(
-              constraints: const BoxConstraints(minHeight: 49),
-              labelText: _t('配置名称（可选）', 'Profile name (optional)')),
-        ),
-        _TrustedLanSubscriptionChoice(
-            value: _importTrustedLanHttps,
-            onChanged:
-                blocked || _subscriptionUri(_importUrl.text.trim()) == null
-                    ? null
-                    : (value) => setState(() {
-                          _importTrustedLanHttps = value;
-                          _importTrustedLanUrl =
-                              value ? _importUrl.text.trim() : null;
-                        })),
-        const SizedBox(height: 16),
-        FilledButton.icon(
-          key: const Key('subscription-import-download'),
-          onPressed: blocked || !validUrl
-              ? null
-              : () {
-                  FocusScope.of(context).unfocus();
-                  _run(_importSubscription,
-                      operation: _ProfileOperation.importSubscription);
-                },
-          icon: const Icon(Icons.cloud_download_outlined),
-          label: Text(_t('下载并预览', 'Download and preview')),
+            const SizedBox(height: 8),
+            _TrustedLanSubscriptionChoice(
+                value: _importTrustedLanHttps,
+                onChanged:
+                    blocked || _subscriptionUri(_importUrl.text.trim()) == null
+                        ? null
+                        : (value) => setState(() {
+                              _importTrustedLanHttps = value;
+                              _importTrustedLanUrl =
+                                  value ? _importUrl.text.trim() : null;
+                            })),
+          ]),
+          action: _outcome(
+              action: FilledButton.icon(
+            style: actionStyle,
+            key: const Key('subscription-import-download'),
+            onPressed: blocked || !validUrl
+                ? null
+                : () {
+                    FocusScope.of(context).unfocus();
+                    _run(_importSubscription,
+                        operation: _ProfileOperation.importSubscription);
+                  },
+            icon: const Icon(Icons.cloud_download_outlined),
+            label: Text(_t('下载并预览', 'Download and preview')),
+          )),
         ),
       ] else if (_createdProfileName == null) ...[
-        Text(_t('从备份创建一份独立配置，保留其中的策略、规则和应用范围。现有配置不会被替换。',
-            'Create a separate profile with the backup’s policies, rules, and application scope. Existing profiles are kept.')),
-        const SizedBox(height: 24),
-        FilledButton.icon(
-          key: const Key('backup-import-pick'),
-          onPressed: blocked
-              ? null
-              : () => _run(_restoreBackup,
-                  operation: _ProfileOperation.restoreBackup),
-          icon: const Icon(Icons.file_open_outlined),
-          label: Text(_t('选择备份并预览', 'Choose backup and preview')),
+        _ImportLayout(
+          icon: Icons.restore_rounded,
+          title: _t('NetPilot 备份', 'NetPilot backup'),
+          description: _t('选择 NetPilot 导出的 .txt 备份文件，预览后保存为独立配置。现有配置会保留。',
+              'Select a NetPilot backup (.txt) and preview it before saving a separate profile. Existing profiles are kept.'),
+          note: AtlasNote(
+              _t('备份范围', 'Backup scope'),
+              _t('订阅地址和运行记录不包含在备份中。请只打开来源可信的备份文件。',
+                  'Backups exclude subscription URLs and runtime records. Only open files you trust.')),
+          form:
+              Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            Text(_t('随配置恢复', 'Restored with the profile'),
+                style: Theme.of(context).textTheme.titleLarge),
+            const SizedBox(height: 10),
+            for (final (icon, label) in [
+              (Icons.dns_outlined, _t('节点与凭据', 'Nodes and credentials')),
+              (
+                Icons.route_outlined,
+                _t('选路策略与覆盖规则', 'Routing policies and overlay rules')
+              ),
+              (Icons.apps_rounded, _t('应用分流设置', 'Application VPN settings')),
+            ])
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 10),
+                child: Row(children: [
+                  ExperienceIconTile(icon,
+                      tone: ExperienceTone.action, size: 36),
+                  const SizedBox(width: 12),
+                  Expanded(
+                      child: Text(label,
+                          style: Theme.of(context).textTheme.bodyLarge)),
+                ]),
+              ),
+          ]),
+          action: _outcome(
+              action: FilledButton.icon(
+            style: actionStyle,
+            key: const Key('backup-import-pick'),
+            onPressed: blocked
+                ? null
+                : () => _run(_restoreBackup,
+                    operation: _ProfileOperation.restoreBackup),
+            icon: const Icon(Icons.file_open_outlined),
+            label: Text(_t('选择备份并预览', 'Choose backup and preview')),
+          )),
         ),
       ] else ...[
         ExperienceMessage(
@@ -1757,18 +2112,9 @@ class _ProfileLifecyclePageState extends State<ProfileLifecyclePage>
           ),
         ),
       ],
-      if (_message != null && (_createdProfileName == null || _failed)) ...[
-        const SizedBox(height: 16),
-        Semantics(
-          liveRegion: true,
-          child: ExperienceMessage(
-            icon: _failed ? Icons.info_outline : Icons.check_circle_outline,
-            title: _failed
-                ? _t('需要处理', 'Needs attention')
-                : _t('操作结果', 'Operation result'),
-            body: _message,
-          ),
-        ),
+      if (_message != null && _createdProfileName != null && _failed) ...[
+        const SizedBox(height: 12),
+        _outcome(),
       ],
     ];
   }
@@ -1841,19 +2187,30 @@ class _ProfileLifecyclePageState extends State<ProfileLifecyclePage>
           body: _t('先导入或恢复配置；已有配置暂时未显示时，可刷新重新读取。',
               'Import or restore a configuration first. If an existing configuration is missing here, refresh to reload it.'),
         )
+      else if (state.subscription == null)
+        ProfileEmptyPanel(
+          icon: Icons.link_rounded,
+          title: _t('尚未设置订阅地址', 'No subscription URL configured'),
+          body: _t('添加 HTTPS 订阅后，可检查节点和规则变化。每次更新都需要你确认。',
+              'Add an HTTPS subscription to check for node and rule changes. You review each update before applying it.'),
+          action: FilledButton.icon(
+            onPressed: blocked || _profileMutationBlocked
+                ? null
+                : () => _run(_editSubscription,
+                    operation: _ProfileOperation.editSubscription),
+            icon: const Icon(Icons.add_link_rounded),
+            label: Text(_t('添加订阅地址', 'Add subscription URL')),
+          ),
+        )
       else
         ExperienceMessage(
           icon: Icons.cloud_download_outlined,
-          title: state.subscription?.displayUrl ??
-              _t('尚未设置订阅地址', 'No subscription URL configured'),
-          body: state.subscription == null
-              ? _t('添加 HTTPS 地址后可检查更新。',
-                  'Add an HTTPS URL to check for updates.')
-              : trustedLan
-                  ? _t('请连接信任的 Wi-Fi 或以太网，再手动检查此订阅。应用前会先展示配置变化。',
-                      'Join trusted Wi-Fi or Ethernet to check this subscription manually. Review changes before applying.')
-                  : _t('手动检查 HTTPS 来源，查看变化后再应用。检查失败会保留当前配置。',
-                      'Check the HTTPS source manually, then review changes before applying. A failed check preserves this configuration.'),
+          title: state.subscription!.displayUrl,
+          body: trustedLan
+              ? _t('请连接信任的 Wi-Fi 或以太网，再手动检查此订阅。应用前会先展示配置变化。',
+                  'Join trusted Wi-Fi or Ethernet to check this subscription manually. Review changes before applying.')
+              : _t('手动检查 HTTPS 来源，查看变化后再应用。检查失败会保留当前配置。',
+                  'Check the HTTPS source manually, then review changes before applying. A failed check preserves this configuration.'),
           action:
               Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
             if (state.subscription?.quota case final quota?)
@@ -1862,10 +2219,8 @@ class _ProfileLifecyclePageState extends State<ProfileLifecyclePage>
                 state.subscription!.lastAppliedAt > 0) ...[
               Text(
                   _t('上次应用：', 'Last applied: ') +
-                      DateTime.fromMillisecondsSinceEpoch(
-                              state.subscription!.lastAppliedAt * 1000)
-                          .toLocal()
-                          .toString(),
+                      formatUnixTimestampMinute(
+                          state.subscription!.lastAppliedAt),
                   style: const TextStyle(fontFamily: 'monospace')),
               const SizedBox(height: 12),
             ],
@@ -1929,10 +2284,8 @@ class _ProfileLifecyclePageState extends State<ProfileLifecyclePage>
               }),
               Text(
                   _t('上次检查：', 'Last checked: ') +
-                      DateTime.fromMillisecondsSinceEpoch(
-                              currentSettings.lastCheckedUnixMs)
-                          .toLocal()
-                          .toString(),
+                      formatUnixTimestampMinute(
+                          currentSettings.lastCheckedUnixMs ~/ 1000),
                   style: const TextStyle(fontFamily: 'monospace')),
               const SizedBox(height: 12),
             ],
@@ -1959,9 +2312,7 @@ class _ProfileLifecyclePageState extends State<ProfileLifecyclePage>
                     ? null
                     : () => _run(_editSubscription,
                         operation: _ProfileOperation.editSubscription),
-                child: Text(state.subscription == null
-                    ? _t('添加订阅地址', 'Add subscription URL')
-                    : _t('编辑地址', 'Edit URL'))),
+                child: Text(_t('编辑地址', 'Edit URL'))),
           ]),
         ),
     ];
@@ -2019,7 +2370,15 @@ class _ProfileLifecyclePageState extends State<ProfileLifecyclePage>
       ];
 
   List<Widget> _historyContent(ProfileLifecycleView? state, bool blocked) => [
-        ExperienceSectionHeading(_t('最近 5 个历史版本', 'Up to 5 previous versions')),
+        ExperienceSectionHeading(
+          _t('可恢复版本', 'Versions to restore'),
+          trailing: state == null || state.revisions.isEmpty
+              ? null
+              : ExperienceStatusPill(
+                  label: _t('${state.revisions.length} 份',
+                      '${state.revisions.length} ${state.revisions.length == 1 ? 'version' : 'versions'}'),
+                ),
+        ),
         if (state == null)
           ExperienceMessage(
               icon: Icons.sync_problem,
@@ -2027,28 +2386,35 @@ class _ProfileLifecyclePageState extends State<ProfileLifecyclePage>
               body: _t('请先读取当前配置，再查看可以恢复的历史版本。',
                   'Load the current configuration to see available previous versions.'))
         else if (state.revisions.isEmpty)
-          ExperienceMessage(
-              icon: Icons.history,
+          ProfileEmptyPanel(
+              icon: Icons.history_rounded,
               title: _t('还没有可恢复的版本', 'No versions to restore yet'),
               body: _t('修改配置后，这里会保留先前版本。',
-                  'Previous versions appear here after configuration changes.')),
+                  'Previous versions appear here after configuration changes.'),
+              action: OutlinedButton.icon(
+                onPressed: () => setState(
+                    () => _section = ProfileMaintenanceSection.backups),
+                icon: const Icon(Icons.inventory_2_outlined),
+                label: Text(_t('前往备份', 'Open backups')),
+              )),
         if (state != null)
           for (final revision in state.revisions)
             Padding(
               padding: const EdgeInsets.only(bottom: 8),
               child: ExperienceSection(
-                padding: const EdgeInsets.all(12),
+                radius: 22,
+                padding: const EdgeInsets.fromLTRB(18, 18, 18, 8),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
-                  spacing: 6,
+                  spacing: 10,
                   children: [
                     Row(spacing: 8, children: [
                       const ExperienceIconTile(Icons.history,
                           tone: ExperienceTone.action),
                       Expanded(
-                          child: ExperienceSectionHeading(
+                          child: Text(
                               profilePresentationName(revision.sourceName),
-                              compact: true)),
+                              style: Theme.of(context).textTheme.titleLarge)),
                     ]),
                     Text(
                       '${formatUnixTimestampMinute(revision.savedAt)} · ${revision.nodeCount} ${_t('节点', 'nodes')} · ${revision.ruleCount} ${_t('附加规则', 'overlay rules')}',
@@ -2056,6 +2422,9 @@ class _ProfileLifecyclePageState extends State<ProfileLifecyclePage>
                     Align(
                       alignment: AlignmentDirectional.centerEnd,
                       child: TextButton.icon(
+                        style: TextButton.styleFrom(
+                            backgroundColor:
+                                Theme.of(context).colorScheme.primaryContainer),
                         onPressed: blocked || _profileMutationBlocked
                             ? null
                             : () => _run(
@@ -2088,6 +2457,113 @@ class _ProfileLifecyclePageState extends State<ProfileLifecyclePage>
       ];
 }
 
+/// Keep the field subtree in place when the display folds with the IME open.
+class _ImportLayout extends StatelessWidget {
+  const _ImportLayout({
+    required this.icon,
+    required this.title,
+    required this.description,
+    required this.note,
+    required this.form,
+    required this.action,
+  });
+
+  final IconData icon;
+  final String title, description;
+  final Widget note, form, action;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    return LayoutBuilder(builder: (context, constraints) {
+      final layout = AtlasPageLayout(
+          constraints.maxWidth + NetPilotLayout.pagePadding.horizontal);
+      final split = layout.split;
+      final inset = layout.inset - NetPilotLayout.pagePadding.left;
+      final width =
+          (constraints.maxWidth - inset * 2).clamp(0.0, split ? 1000.0 : 530.0);
+      final introWidth = split ? (width - layout.gap) * .42 : width;
+      final formWidth = split ? width - introWidth - layout.gap : width;
+      final radius = BorderRadius.circular(layout.radius);
+      final padding = EdgeInsets.symmetric(
+          horizontal: layout.cardInset, vertical: layout.cardVertical);
+      return Wrap(
+        alignment: WrapAlignment.center,
+        spacing: layout.gap,
+        runSpacing: layout.gap,
+        children: [
+          SizedBox(
+            width: introWidth,
+            child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Container(
+                    decoration: BoxDecoration(
+                      gradient: LinearGradient(
+                        begin: Alignment.topLeft,
+                        end: Alignment.bottomRight,
+                        colors: [
+                          colors.surfaceContainerLowest,
+                          colors.primaryContainer
+                        ],
+                      ),
+                      borderRadius: radius,
+                    ),
+                    padding: padding,
+                    child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(children: [
+                            ExperienceIconTile(icon,
+                                tone: ExperienceTone.action,
+                                size: split ? 44 : 38),
+                            const SizedBox(width: 12),
+                            Expanded(
+                                child: Semantics(
+                                    header: true,
+                                    child: Text(title,
+                                        style: theme.textTheme.headlineSmall
+                                            ?.copyWith(
+                                                fontSize: split ? 21 : 18,
+                                                height: 1.35)))),
+                          ]),
+                          SizedBox(height: split ? 20 : 10),
+                          Text(description,
+                              style: theme.textTheme.bodyLarge?.copyWith(
+                                  color: colors.onSurfaceVariant,
+                                  height: 1.55)),
+                        ]),
+                  ),
+                  if (split) ...[SizedBox(height: layout.gap), note],
+                ]),
+          ),
+          SizedBox(
+            width: formWidth,
+            child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Material(
+                    color: colors.surfaceContainerLowest,
+                    borderRadius: radius,
+                    child: Padding(
+                        padding: padding,
+                        child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              form,
+                              action,
+                            ])),
+                  ),
+                  if (!split) ...[SizedBox(height: layout.gap), note],
+                ]),
+          ),
+        ],
+      );
+    });
+  }
+}
+
 /// Import inputs are displayed in the form and omitted from widget diagnostics.
 class _SubscriptionImportController extends TextEditingController {
   @override
@@ -2096,6 +2572,17 @@ class _SubscriptionImportController extends TextEditingController {
 
 Uri? _subscriptionUri(String url) =>
     subscriptionPrefillUri(url, allowInternationalHost: true);
+
+String _subscriptionUrlError(String value, bool zh) {
+  // Installation links wrap the URL and have their own larger input limit.
+  if (value.startsWith(RegExp(r'https://', caseSensitive: false)) &&
+      (value.length > 4096 || utf8.encode(value).length > 4096)) {
+    return zh
+        ? '订阅地址超过 4096 字节，请向服务商获取较短的完整链接。'
+        : 'This URL exceeds 4096 bytes. Ask your provider for a shorter, complete link.';
+  }
+  return zh ? '请输入有效的 HTTPS 订阅地址。' : 'Enter a valid HTTPS subscription URL.';
+}
 
 /// The input owns its controller until the route actually unmounts, including
 /// the exit transition while a pending-save or tunnel status update rebuilds.
@@ -2113,7 +2600,8 @@ class _SubscriptionUrlDialog extends StatefulWidget {
 }
 
 class _SubscriptionUrlDialogState extends State<_SubscriptionUrlDialog> {
-  late final _controller = TextEditingController(text: widget.initialUrl);
+  late final _controller = _SubscriptionImportController()
+    ..text = widget.initialUrl;
   late bool _trustedLanHttps = widget.initialTrustedLanHttps;
   String? _addressError;
 
@@ -2127,11 +2615,18 @@ class _SubscriptionUrlDialogState extends State<_SubscriptionUrlDialog> {
   Widget build(BuildContext context) {
     String text(String zh, String en) =>
         context.appLanguage == AppLanguage.zh ? zh : en;
+    final existing = widget.initialUrl.isNotEmpty;
+    final empty = _controller.text.trim().isEmpty;
+    final removing = existing && empty;
+    void resetAddressState() => setState(() {
+          _trustedLanHttps = false;
+          _addressError = null;
+        });
     void saveAddress() {
       final url = _controller.text.trim();
       if (url.isNotEmpty && _subscriptionUri(url) == null) {
-        setState(() => _addressError = text(
-            '请输入有效的 HTTPS 订阅地址。', 'Enter a valid HTTPS subscription URL.'));
+        setState(
+            () => _addressError = _subscriptionUrlError(url, context.t.isZh));
         return;
       }
       Navigator.pop(context, (url: url, trustedLanHttps: _trustedLanHttps));
@@ -2144,23 +2639,35 @@ class _SubscriptionUrlDialogState extends State<_SubscriptionUrlDialog> {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text(text('地址仅保存在本机。清空地址可移除订阅。',
-                'The URL stays on this device. Clear it to remove the subscription.')),
+            Text(removing
+                ? text('移除订阅后，已保存的配置仍会保留。',
+                    'Removing this subscription keeps the saved profile.')
+                : text('订阅地址可能包含访问凭据，请勿公开分享。',
+                    'Keep this URL private. It may contain credentials.')),
             const SizedBox(height: 12),
             TextField(
                 controller: _controller,
-                onChanged: (_) => setState(() {
-                      _trustedLanHttps = false;
-                      _addressError = null;
-                    }),
-                maxLength: 4096,
+                onChanged: (_) => resetAddressState(),
+                // Validate the full UTF-8 address. A character limiter would
+                // silently turn a long pasted token into a different URL.
                 enableIMEPersonalizedLearning: false,
                 autocorrect: false,
                 enableSuggestions: false,
                 keyboardType: TextInputType.url,
                 decoration: InputDecoration(
                     labelText: text('HTTPS 订阅地址', 'HTTPS subscription URL'),
+                    suffixIcon: _controller.text.isEmpty
+                        ? null
+                        : IconButton(
+                            tooltip: text('清空订阅地址', 'Clear subscription URL'),
+                            onPressed: () {
+                              _controller.clear();
+                              resetAddressState();
+                            },
+                            icon: const Icon(Icons.close_rounded),
+                          ),
                     counterText: '',
+                    errorMaxLines: 4,
                     errorText: _addressError),
                 minLines: 1,
                 maxLines: 4),
@@ -2170,7 +2677,7 @@ class _SubscriptionUrlDialogState extends State<_SubscriptionUrlDialog> {
             ),
             _TrustedLanSubscriptionChoice(
                 value: _trustedLanHttps,
-                onChanged: _controller.text.trim().isEmpty
+                onChanged: _subscriptionUri(_controller.text.trim()) == null
                     ? null
                     : (value) => setState(() => _trustedLanHttps = value)),
           ]),
@@ -2179,7 +2686,10 @@ class _SubscriptionUrlDialogState extends State<_SubscriptionUrlDialog> {
             onPressed: () => Navigator.pop(context),
             child: Text(text('取消', 'Cancel'))),
         FilledButton(
-            onPressed: saveAddress, child: Text(text('保存地址', 'Save URL'))),
+            onPressed: !existing && empty ? null : saveAddress,
+            child: Text(removing
+                ? text('移除订阅', 'Remove subscription')
+                : text('保存地址', 'Save URL'))),
       ],
     );
   }
@@ -2201,9 +2711,15 @@ class _TrustedLanSubscriptionChoice extends StatelessWidget {
       contentPadding: EdgeInsets.zero,
       value: value,
       title: Text(zh ? '此地址位于可信局域网' : 'This URL is on a trusted local network'),
-      subtitle: Text(zh
-          ? '仅通过 Wi-Fi 或以太网手动检查。服务器需提供 Android 信任的 HTTPS 证书。'
-          : 'Check manually over Wi-Fi or Ethernet. The server needs an HTTPS certificate Android trusts.'),
+      subtitle: Text(
+        zh
+            ? '仅通过 Wi-Fi 或以太网手动检查。服务器需提供 Android 信任的 HTTPS 证书。'
+            : 'Check manually over Wi-Fi or Ethernet. The server needs an HTTPS certificate Android trusts.',
+        style: Theme.of(context).textTheme.bodySmall?.copyWith(
+              color: Theme.of(context).colorScheme.onSurfaceVariant,
+              height: 1.45,
+            ),
+      ),
       onChanged: change == null ? null : (value) => change(value ?? false),
     );
   }

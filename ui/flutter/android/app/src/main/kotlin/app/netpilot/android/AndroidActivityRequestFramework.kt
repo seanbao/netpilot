@@ -28,6 +28,10 @@ internal interface AndroidActivityRequestFrameworkPort {
 
     fun hasNotificationPermission(): Boolean
 
+    fun notificationPromptAnswered(): Boolean
+
+    fun markNotificationPromptAnswered()
+
     fun requestNotificationPermission(requestCode: Int): Boolean
 
     fun shouldShowNotificationPermissionRationale(): Boolean
@@ -811,8 +815,12 @@ internal class AndroidActivityRequestLifecycleAdapter(
             permanentlyDenied = permanentlyDenied,
         )
         when (result) {
-            is AndroidActivityRequestCallbackResult.Applied ->
+            is AndroidActivityRequestCallbackResult.Applied -> {
                 session.clearCallbackOwner(requestCode, callbackFence)
+                // Only a matching, answered prompt counts. Cancellation and lost
+                // callbacks must not prevent a later first request.
+                if (granted != null) framework.markNotificationPromptAnswered()
+            }
             is AndroidActivityRequestCallbackResult.Rejected -> if (
                 result.reason in setOf(
                     // The framework has returned this exact callback, even if the broker's
@@ -975,6 +983,11 @@ internal class AndroidActivityRequestFrameworkLauncher(
         }
         if (!session.isResumed()) {
             return AndroidActivityRequestLaunchOutcome.Failed(NOT_RESUMED_FAILURE)
+        }
+        // An older installation may already have a denial known to Android.
+        // Never infer a grant or permanent denial from prompt history.
+        if (framework.notificationPromptAnswered() || framework.shouldShowNotificationPermissionRationale()) {
+            return completedPermission(granted = false, required = true, requested = false)
         }
         session.bindCallbackOwner(NOTIFICATION_PERMISSION_REQUEST_CODE, callbackFence)
         return try {

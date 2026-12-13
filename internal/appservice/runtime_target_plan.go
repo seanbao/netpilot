@@ -159,7 +159,8 @@ func targetRankSummary(record routing.TargetEvidenceRecord, now int64) routing.T
 	}
 	for i := len(record.Events) - 1; i >= 0; i-- {
 		e := record.Events[i]
-		if e.ValidUntilUnixMS > now && (e.Outcome == routing.TargetEvidenceSuccess || e.Outcome == routing.TargetEvidenceFailure) {
+		if e.ValidUntilUnixMS > now && (e.Outcome == routing.TargetEvidenceSuccess ||
+			e.Outcome == routing.TargetEvidenceFailure && e.FailureCode != routing.TargetFailureZeroDownloadStall) {
 			summary.LastObservedUnixMS = e.ObservedAtUnixMS
 			break
 		}

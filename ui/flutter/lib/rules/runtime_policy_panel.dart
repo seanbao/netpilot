@@ -10,6 +10,7 @@ import '../diagnostics/runtime_overview.dart';
 import '../widgets/presentation.dart';
 import 'path_order_editor.dart';
 import 'routing_intervention_panel.dart';
+import 'routing_layout.dart';
 import 'rule_overlay_editor.dart';
 import 'runtime_policy_editor.dart';
 
@@ -102,7 +103,7 @@ class _RuntimePolicyPanelState extends State<RuntimePolicyPanel> {
       config.availablePaths.map((path) => path.key).toList(),
     ]);
     final proxyPath = firstNonDirectPath(config.availablePaths);
-    return Column(
+    final options = Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         SwitchListTile(
@@ -219,15 +220,22 @@ class _RuntimePolicyPanelState extends State<RuntimePolicyPanel> {
                   _submitPolicy(policy.copyWith(cacheTtlSeconds: value));
                 },
         ),
-        const SizedBox(height: 8),
-        PathOrderEditor(
-          selectionAuthority: selectionAuthority,
-          paths: config.availablePaths,
-          selectedPaths: policy.candidatePaths,
-          enabled: !widget.busy,
-          onChanged: (paths) => _submitPolicyPaths(policy, paths),
+      ],
+    );
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        RoutingColumns(
+          primary: options,
+          secondary: PathOrderEditor(
+            selectionAuthority: selectionAuthority,
+            paths: config.availablePaths,
+            selectedPaths: policy.candidatePaths,
+            enabled: !widget.busy,
+            onChanged: (paths) => _submitPolicyPaths(policy, paths),
+          ),
         ),
-        const SizedBox(height: 12),
+        const SizedBox(height: 18),
         RoutingInterventionPanel(
           config: config,
           smartRouting: widget.smartRouting,

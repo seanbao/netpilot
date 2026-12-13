@@ -53,7 +53,7 @@ RuntimeObservationPanelModel buildRuntimeObservationPanelModel({
   final suspectObservations = <RuntimeObservationView>[];
   final normalObservations = <RuntimeObservationView>[];
   for (final observation in observations) {
-    if (observation.suspect) {
+    if (observation.actionableFailure) {
       suspectObservations.add(observation);
     } else {
       normalObservations.add(observation);
@@ -66,7 +66,7 @@ RuntimeObservationPanelModel buildRuntimeObservationPanelModel({
     if (observation.active) {
       activeObservationCount++;
     }
-    if (observation.suspect) {
+    if (observation.actionableFailure) {
       suspectObservationCount++;
     }
   }
@@ -166,7 +166,7 @@ bool runtimeObservationModeAllowsObservation(
 ) {
   return switch (filterMode) {
     'all' => true,
-    'suspect' => observation.suspect,
+    'suspect' => observation.actionableFailure,
     'active' => observation.active,
     'observations' => true,
     'samples' => false,
@@ -180,7 +180,7 @@ bool runtimeObservationModeAllowsSample(
 ) {
   return switch (filterMode) {
     'all' => true,
-    'suspect' => !sample.success || sample.failureReason.isNotEmpty,
+    'suspect' => sample.actionableFailure,
     'active' => false,
     'observations' => false,
     'samples' => true,
@@ -223,7 +223,11 @@ bool runtimeMetricSampleMatchesQuery(
     sample.path.label,
     sample.path.name,
     sample.path.type,
-    sample.success ? 'success succeeded' : 'failed failure',
+    sample.inconclusive
+        ? 'inconclusive'
+        : sample.confirmedSuccess
+            ? 'success succeeded'
+            : 'failed failure',
     sample.failureReason,
   ].join(' ').toLowerCase();
   return terms.any(haystack.contains);

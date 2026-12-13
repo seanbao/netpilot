@@ -9,128 +9,103 @@ import 'experience_strings.dart';
 const connectionDestinationIdentifier = 'netpilot.nav.home';
 const activityDestinationIdentifier = 'netpilot.nav.activity';
 const profilesDestinationIdentifier = 'netpilot.nav.profiles';
-const _railLabelSize = 11.0;
 
-double _compactRailWidth(TextScaler scaler) =>
-    (68 * scaler.scale(_railLabelSize) / _railLabelSize).clamp(68.0, 88.0);
-
-double homeNavigationRailWidth(BuildContext context) =>
-    MediaQuery.sizeOf(context).width >= NetPilotLayout.navigationRailMinWidth
-        ? _compactRailWidth(MediaQuery.textScalerOf(context))
-        : 0;
-
-/// Three daily tasks map to existing authoritative controller routes.
+/// The same three task destinations move between the tablet toolbar and the
+/// phone's bottom edge without changing the controller's selected route.
 class ExperienceNavigation extends StatelessWidget {
   const ExperienceNavigation({
     super.key,
     required this.route,
     required this.onSelected,
-    this.rail = false,
-    this.extended = false,
+    this.inToolbar = false,
   });
 
   final HomeRoute route;
   final ValueChanged<HomeRoute> onSelected;
-  final bool rail;
-  final bool extended;
+  final bool inToolbar;
 
   @override
   Widget build(BuildContext context) {
     final t = context.t;
     final destinations = [
-      (
-        HomeRoute.home,
-        t.connectionWorkspace,
-        Icons.swap_calls_rounded,
-        connectionDestinationIdentifier
-      ),
-      (
-        HomeRoute.activity,
-        t.accessWorkspace,
-        Icons.analytics_outlined,
-        activityDestinationIdentifier
-      ),
+      (HomeRoute.home, t.connectionWorkspace, connectionDestinationIdentifier),
+      (HomeRoute.activity, t.accessWorkspace, activityDestinationIdentifier),
       (
         HomeRoute.advancedProfiles,
         t.profilesWorkspace,
-        Icons.tune_rounded,
         profilesDestinationIdentifier
       ),
     ];
     final colors = Theme.of(context).colorScheme;
     final shortScreen = MediaQuery.sizeOf(context).height < 440;
-    final items = <Widget>[
-      for (final (target, label, icon, identifier) in destinations)
-        _TaskDestination(
-          target: target,
-          label: label,
-          icon: icon,
-          identifier: identifier,
-          selected: route.primaryDestination == target,
-          rail: rail,
-          extended: extended,
-          compact: rail
-              ? !extended && MediaQuery.textScalerOf(context).scale(1) > 1.3
-              : shortScreen,
-          onSelected: onSelected,
-        ),
-    ];
-    return DecoratedBox(
-      decoration: BoxDecoration(
-        color: colors.surfaceContainerLowest,
-      ),
-      child: Material(
-        color: colors.surfaceContainerLowest,
-        child: DecoratedBox(
-          decoration: BoxDecoration(
-            border: rail
-                ? BorderDirectional(
-                    end: BorderSide(color: colors.outlineVariant))
-                : Border(top: BorderSide(color: colors.outlineVariant)),
-          ),
-          child: SafeArea(
-            top: false,
-            child: rail
-                ? SizedBox(
-                    width: extended
-                        ? 168
-                        : _compactRailWidth(MediaQuery.textScalerOf(context)),
-                    child: SingleChildScrollView(
-                      padding: EdgeInsets.symmetric(
-                          vertical: 10, horizontal: extended ? 8 : 6),
-                      child: Column(children: items),
-                    ),
-                  )
-                : Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 8),
-                    child: Stack(
-                      children: [
-                        Positioned.fill(
-                          child: _BottomSelection(
-                              index: route.primaryDestinationIndex),
-                        ),
-                        IntrinsicHeight(
-                          child: Row(
-                            crossAxisAlignment: CrossAxisAlignment.stretch,
-                            children: [
-                              for (final item in items) Expanded(child: item)
-                            ],
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
+    final large = MediaQuery.textScalerOf(context).scale(1) > 1.3;
+    final compact = inToolbar ? large : shortScreen;
+    final navigation = Stack(
+      children: [
+        Positioned.fill(
+          child: _Selection(
+            index: route.primaryDestinationIndex,
+            inToolbar: inToolbar,
+            compact: compact,
           ),
         ),
+        Row(children: [
+          for (final (target, label, identifier) in destinations)
+            Expanded(
+              child: _TaskDestination(
+                target: target,
+                label: label,
+                identifier: identifier,
+                selected: route.primaryDestination == target,
+                inToolbar: inToolbar,
+                compact: compact,
+                onSelected: onSelected,
+              ),
+            ),
+        ]),
+      ],
+    );
+    if (inToolbar) {
+      return Material(
+        color: Colors.white.withValues(alpha: .58),
+        shape: const StadiumBorder(side: BorderSide(color: Colors.white)),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 4),
+          child: navigation,
+        ),
+      );
+    }
+    return Material(
+      color: colors.surfaceContainerLowest,
+      shape: const Border(top: BorderSide(color: NetPilotTheme.hairline)),
+      child: SafeArea(
+        top: false,
+        minimum: const EdgeInsets.symmetric(horizontal: 6),
+        child: LayoutBuilder(builder: (context, constraints) {
+          // Even a very narrow split window needs three full-size tap targets.
+          final minimum =
+              NetPilotLayout.minimumTouchTarget * destinations.length;
+          if (constraints.maxWidth >= minimum) return navigation;
+          return SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: SizedBox(width: minimum, child: navigation),
+          );
+        }),
       ),
     );
   }
 }
 
-class _BottomSelection extends StatelessWidget {
-  const _BottomSelection({required this.index});
+class _Selection extends StatelessWidget {
+  const _Selection({
+    required this.index,
+    required this.inToolbar,
+    required this.compact,
+  });
 
   final int index;
+  final bool inToolbar;
+  final bool compact;
 
   @override
   Widget build(BuildContext context) {
@@ -139,27 +114,54 @@ class _BottomSelection extends StatelessWidget {
     final alignment = AlignmentDirectional((index - 1).toDouble(), 0);
     final marker = FractionallySizedBox(
       widthFactor: 1 / 3,
-      child: Center(
-          child: DecoratedBox(
-        key: const ValueKey('primary-destination-marker'),
-        decoration: BoxDecoration(
-          color: colors.primaryContainer,
-          border: Border.all(
-            color: colors.primary.withValues(alpha: .20),
+      child: Align(
+        alignment:
+            inToolbar || compact ? Alignment.center : Alignment.topCenter,
+        child: Padding(
+          padding: EdgeInsets.symmetric(
+            horizontal: inToolbar ? 3 : 0,
+            vertical: inToolbar || compact ? 0 : 7,
           ),
-          borderRadius: BorderRadius.circular(NetPilotRadii.control),
+          child: DecoratedBox(
+            key: const ValueKey('primary-destination-marker'),
+            decoration: BoxDecoration(
+              color: inToolbar
+                  ? colors.surfaceContainerLowest
+                  : colors.primaryContainer,
+              borderRadius: BorderRadius.circular(NetPilotRadii.pill),
+              boxShadow: inToolbar
+                  ? const [
+                      BoxShadow(
+                        color: Color(0x1821508a),
+                        blurRadius: 10,
+                        offset: Offset(0, 3),
+                      ),
+                      BoxShadow(color: Color(0x12315b90), blurRadius: 2),
+                    ]
+                  : null,
+            ),
+            child: SizedBox(
+              width: inToolbar ? double.infinity : 52,
+              height: inToolbar
+                  ? (NetPilotLayout.compactControlsOf(
+                          MediaQuery.sizeOf(context))
+                      ? 34
+                      : 38)
+                  : 29,
+            ),
+          ),
         ),
-        child: const SizedBox(width: 96, height: 38),
-      )),
+      ),
     );
     return IgnorePointer(
-        child: duration == Duration.zero
-            ? Align(alignment: alignment, child: marker)
-            : AnimatedAlign(
-                duration: duration,
-                curve: ExperienceMotion.curve,
-                alignment: alignment,
-                child: marker));
+      child: duration == Duration.zero
+          ? Align(alignment: alignment, child: marker)
+          : AnimatedAlign(
+              duration: duration,
+              curve: ExperienceMotion.curve,
+              alignment: alignment,
+              child: marker),
+    );
   }
 }
 
@@ -167,58 +169,44 @@ class _TaskDestination extends StatelessWidget {
   const _TaskDestination({
     required this.target,
     required this.label,
-    required this.icon,
     required this.identifier,
     required this.selected,
-    required this.rail,
-    required this.extended,
+    required this.inToolbar,
     required this.compact,
     required this.onSelected,
   });
 
   final HomeRoute target;
   final String label;
-  final IconData icon;
   final String identifier;
   final bool selected;
-  final bool rail;
-  final bool extended;
+  final bool inToolbar;
   final bool compact;
   final ValueChanged<HomeRoute> onSelected;
 
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
-    final foreground = selected ? colors.primary : colors.onSurfaceVariant;
-    final duration = ExperienceMotion.transition(context);
-    final horizontal = rail
-        ? extended
-        : !compact &&
-            MediaQuery.sizeOf(context).width >= 340 &&
-            MediaQuery.textScalerOf(context).scale(1) <= 1.3;
+    final foreground =
+        selected ? NetPilotTheme.navigation : colors.onSurfaceVariant;
+    final dense = NetPilotLayout.compactControlsOf(MediaQuery.sizeOf(context));
     final text = Text(
       label,
-      textAlign: rail && extended ? TextAlign.start : TextAlign.center,
-      style: Theme.of(context).textTheme.labelSmall?.copyWith(
-            fontSize: rail && !extended ? _railLabelSize : 12,
+      textAlign: TextAlign.center,
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+      style: Theme.of(context).textTheme.labelMedium?.copyWith(
+            fontSize: inToolbar ? (dense ? 13 : 14) : 12,
+            letterSpacing: .2,
             color: foreground,
+            height: 1.25,
             fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
           ),
     );
-    final rawGlyph = Icon(
-      selected && target == HomeRoute.activity ? Icons.analytics_rounded : icon,
-      color: foreground,
-      size: 19,
+    final glyph = SizedBox.square(
+      dimension: inToolbar ? (dense ? 18 : 20) : (dense ? 20 : 23),
+      child: CustomPaint(painter: _NavigationGlyph(target, foreground)),
     );
-    final glyph = duration == Duration.zero
-        ? rawGlyph
-        : AnimatedScale(
-            scale: selected ? 1.06 : 1.0,
-            duration: duration,
-            curve: ExperienceMotion.curve,
-            child: rawGlyph,
-          );
-    final radius = BorderRadius.circular(NetPilotRadii.control);
     return Semantics(
       identifier: identifier,
       label: target == HomeRoute.home
@@ -230,86 +218,44 @@ class _TaskDestination extends StatelessWidget {
       child: ExcludeSemantics(
         child: ExperienceTactile(
           pressedScale: 0.95,
-          child: Padding(
-            padding: EdgeInsets.symmetric(
-                horizontal: 2, vertical: rail || compact ? 3 : 5),
-            child: Material(
-              color: rail && selected
-                  ? colors.primaryContainer
-                  : Colors.transparent,
-              animateColor: rail,
-              animationDuration: duration,
-              shape: RoundedRectangleBorder(
-                borderRadius: radius,
-                side: rail && selected
-                    ? BorderSide(color: colors.primary.withValues(alpha: .22))
-                    : BorderSide.none,
-              ),
-              child: Tooltip(
-                message: label,
-                child: InkWell(
-                  onTap: () => onSelected(target),
-                  borderRadius: radius,
-                  hoverColor: colors.surfaceContainer,
-                  focusColor: colors.primary.withValues(alpha: .16),
-                  child: Stack(
-                    alignment: Alignment.center,
-                    children: [
-                      if (rail)
-                        PositionedDirectional(
-                          start: 0,
-                          top: 10,
-                          bottom: 10,
-                          child: AnimatedOpacity(
-                            duration: duration,
-                            opacity: selected ? 1 : 0,
-                            child: AnimatedScale(
-                              duration: duration,
-                              curve: ExperienceMotion.springCurve,
-                              scale: selected ? 1 : 0.4,
-                              child: Container(
-                                width: 3,
-                                decoration: BoxDecoration(
-                                  color: colors.primary,
-                                  borderRadius: BorderRadius.circular(2),
+          child: Material(
+            color: Colors.transparent,
+            child: Tooltip(
+              message: label,
+              child: InkWell(
+                onTap: () => onSelected(target),
+                borderRadius: BorderRadius.circular(inToolbar ? 24 : 16),
+                hoverColor: colors.primary.withValues(alpha: .05),
+                focusColor: colors.primary.withValues(alpha: .16),
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(minHeight: 48),
+                  child: Center(
+                    heightFactor: 1,
+                    child: compact
+                        ? glyph
+                        : inToolbar
+                            ? Row(
+                                mainAxisAlignment: MainAxisAlignment.center,
+                                children: [
+                                  glyph,
+                                  const SizedBox(width: 8),
+                                  Flexible(child: text),
+                                ],
+                              )
+                            : Padding(
+                                padding: EdgeInsets.only(
+                                    top: 7, bottom: dense ? 6 : 12),
+                                child: Column(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    SizedBox(
+                                        height: 29,
+                                        child: Center(child: glyph)),
+                                    const SizedBox(height: 2),
+                                    text,
+                                  ],
                                 ),
                               ),
-                            ),
-                          ),
-                        ),
-                      Container(
-                        width: rail ? double.infinity : null,
-                        constraints:
-                            const BoxConstraints(minHeight: 48, minWidth: 48),
-                        padding: EdgeInsets.symmetric(
-                            horizontal: extended ? 12 : 4,
-                            vertical: compact ? 2 : 5),
-                        alignment: extended
-                            ? AlignmentDirectional.centerStart
-                            : Alignment.center,
-                        child: compact
-                            ? glyph
-                            : horizontal
-                                ? Row(
-                                    mainAxisSize: extended
-                                        ? MainAxisSize.max
-                                        : MainAxisSize.min,
-                                    children: [
-                                      glyph,
-                                      SizedBox(width: extended ? 8 : 5),
-                                      Flexible(child: text),
-                                    ],
-                                  )
-                                : Column(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      glyph,
-                                      const SizedBox(height: 2),
-                                      text
-                                    ],
-                                  ),
-                      ),
-                    ],
                   ),
                 ),
               ),
@@ -319,4 +265,67 @@ class _TaskDestination extends StatelessWidget {
       ),
     );
   }
+}
+
+/// The toolbar and bottom bar share the same 24-unit outline symbols.
+class _NavigationGlyph extends CustomPainter {
+  const _NavigationGlyph(this.target, this.color);
+  final HomeRoute target;
+  final Color color;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    canvas.scale(size.width / 24, size.height / 24);
+    final stroke = Paint()
+      ..color = color
+      ..strokeWidth = 2
+      ..style = PaintingStyle.stroke
+      ..strokeCap = StrokeCap.round
+      ..strokeJoin = StrokeJoin.round;
+    final path = Path();
+    switch (target.primaryDestination) {
+      case HomeRoute.home:
+        path
+          ..moveTo(12, 2)
+          ..lineTo(12, 12)
+          ..moveTo(6.2, 5.1)
+          ..arcToPoint(const Offset(17.8, 5.1),
+              radius: const Radius.circular(9),
+              largeArc: true,
+              clockwise: false);
+      case HomeRoute.activity:
+        path
+          ..moveTo(3, 12)
+          ..lineTo(7, 12)
+          ..lineTo(10, 4)
+          ..lineTo(14.2, 20)
+          ..lineTo(17, 12)
+          ..lineTo(21, 12)
+          ..moveTo(4, 18)
+          ..lineTo(6, 18)
+          ..moveTo(18, 6)
+          ..lineTo(20, 6);
+      default:
+        path
+          ..addRRect(RRect.fromRectAndRadius(
+              const Rect.fromLTWH(3, 3, 18, 18), const Radius.circular(1.5)))
+          ..moveTo(7, 9)
+          ..lineTo(11, 9)
+          ..moveTo(14, 9)
+          ..lineTo(17, 9)
+          ..moveTo(11, 7.5)
+          ..lineTo(11, 10.5)
+          ..moveTo(7, 15)
+          ..lineTo(14, 15)
+          ..moveTo(17, 15)
+          ..lineTo(17.01, 15)
+          ..moveTo(14, 13.5)
+          ..lineTo(14, 16.5);
+    }
+    canvas.drawPath(path, stroke);
+  }
+
+  @override
+  bool shouldRepaint(_NavigationGlyph oldDelegate) =>
+      target != oldDelegate.target || color != oldDelegate.color;
 }

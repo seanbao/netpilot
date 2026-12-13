@@ -7,7 +7,6 @@ import (
 	"math"
 	"slices"
 	"strings"
-	"time"
 
 	"github.com/seanbao/netpilot/internal/importer/clash"
 	"github.com/seanbao/netpilot/internal/model"
@@ -123,7 +122,7 @@ func validateSetSelectorGroupSelection(payload setSelectorGroupSelectionPayload)
 	return errors.New("selector override requires exactly one selection or reset action with nonblank names")
 }
 
-func applySetSelectorGroupSelection(state *stateFile, payload setSelectorGroupSelectionPayload, version model.StateVersion, now time.Time) (json.RawMessage, *mutationRejection) {
+func applySetSelectorGroupSelection(state *stateFile, payload setSelectorGroupSelectionPayload, version model.StateVersion) (json.RawMessage, *mutationRejection) {
 	reject := func(code, message string) (json.RawMessage, *mutationRejection) {
 		return nil, &mutationRejection{code: code, message: message}
 	}
@@ -165,22 +164,15 @@ func applySetSelectorGroupSelection(state *stateFile, payload setSelectorGroupSe
 	if overrides == nil {
 		overrides = &storedSelectorOverrides{}
 	}
-	var affectedGroup string
-	var clearedGroups map[string]string
 	switch {
 	case payload.Select != nil:
 		if overrides.Selections == nil {
 			overrides.Selections = make(map[string]string)
 		}
 		overrides.Selections[payload.Select.GroupName] = payload.Select.MemberName
-		affectedGroup = payload.Select.GroupName
 	case payload.ResetGroup != nil:
-		if _, exists := overrides.Selections[payload.ResetGroup.GroupName]; exists {
-			affectedGroup = payload.ResetGroup.GroupName
-		}
 		delete(overrides.Selections, payload.ResetGroup.GroupName)
 	case payload.ResetAll != nil:
-		clearedGroups = overrides.Selections
 		overrides.Selections = nil
 	}
 	if len(overrides.Selections) == 0 {
@@ -191,19 +183,8 @@ func applySetSelectorGroupSelection(state *stateFile, payload setSelectorGroupSe
 	if err != nil {
 		return reject("internal", "selector override receipt could not be encoded")
 	}
-	if affectedGroup != "" || len(clearedGroups) > 0 {
-		// A return to the same member can reproduce the native group digest.
-		// Preserve the saved record but require fresh consent after a manual choice.
-		if _, err := suspendProfileEnhancementGrants(state, payload.ProfileID, "selector_selection_changed", now.UnixMilli(), func(scope model.EnhancementGrantScope) bool {
-			if scope.Group == nil {
-				return false
-			}
-			_, cleared := clearedGroups[scope.Group.Name]
-			return cleared || scope.Group.Name == affectedGroup
-		}); err != nil {
-			return reject("failed_precondition", "selector group grant could not be paused")
-		}
-	}
+	// OP166 edits the group's default, never its grants. The native switch
+	// retires old execution handles and requires a new, validated capture.
 	profile.SelectorOverrides = overrides
 	state.Profiles[payload.ProfileID] = profile
 	return result, nil

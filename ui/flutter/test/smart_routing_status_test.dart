@@ -78,11 +78,20 @@ void main() {
     final grant = record('group')..permissions.directToProxy = true;
     var resumes = 0;
     var enables = 0;
+    final sample = status(DateTime.now().millisecondsSinceEpoch + 60000);
+    RouteAuthoritySourceView source(
+            {String profile = 'p', String? owner, String? artifact}) =>
+        RouteAuthoritySourceView(
+            profileId: profile,
+            ownerEpoch: owner ?? sample.ownerEpoch,
+            artifactSha256: artifact ?? sample.artifactSha256);
     Future<void> show(String id,
         {bool paused = false,
         bool connected = true,
         bool busy = false,
         bool disabled = false,
+        List<pb.EnhancementGrantRecord>? grants,
+        RouteAuthoritySourceView? authority,
         bool showBoundaryPills = true,
         ScopedEnhancementExecutionStatusView? execution,
         RoutingPolicyCompatibilityView compatibility =
@@ -113,13 +122,14 @@ void main() {
           child: MaterialApp(
               home: Scaffold(
                   body: RoutingGrantStatus(
-                      active: [grant],
+                      active: grants ?? [grant],
                       child: SmartRoutingStatusBanner(
                           config: runtime.copyWith(routingPolicy: bundle),
                           profileName: 'Profile',
                           paused: paused,
                           connected: connected,
                           execution: execution,
+                          source: authority,
                           onResumeSmartRouting:
                               disabled ? () => enables++ : null,
                           showBoundaryPills: showBoundaryPills,
@@ -137,6 +147,7 @@ void main() {
 
     await show('stable-v1', paused: true);
     expect(find.textContaining('Smart routing is paused'), findsOneWidget);
+    expect(find.textContaining('Original YAML'), findsNothing);
     await tester.tap(find.text('Resume in advanced customization'));
     expect(resumes, 1);
     expect(find.byKey(const Key('smart-routing-mismatch')), findsNothing);
@@ -147,18 +158,36 @@ void main() {
     expect(enables, 1);
     expect(resumes, 1);
     expect(find.text('Resume in advanced customization'), findsNothing);
+    await show('stable-v1', grants: const []);
+    expect(find.text('No rerouting permissions saved'), findsOneWidget);
+    expect(find.textContaining('Original YAML'), findsNothing);
+    expect(
+        find.byKey(const Key('smart-routing-authorize-cta')), findsOneWidget);
     await show('stable-v1', showBoundaryPills: false);
     expect(find.text('DIRECT / proxy'), findsNothing);
-    expect(find.textContaining('Waiting for the current VPN session'),
-        findsOneWidget);
+    expect(find.textContaining('Loading status unconfirmed'), findsOneWidget);
+    await show('stable-v1', execution: sample, authority: source());
+    expect(find.textContaining('1 saved · 1 loaded'), findsOneWidget);
     await show('stable-v1',
-        execution: status(DateTime.now().millisecondsSinceEpoch + 60000));
-    expect(find.textContaining('Smart routing is active'), findsOneWidget);
+        grants: [grant, record('rule')],
+        execution: sample,
+        authority: source());
+    expect(find.textContaining('2 saved · 1 loaded'), findsOneWidget);
+    expect(find.textContaining('Smart routing is active'), findsNothing);
+    for (final mismatch in [
+      null,
+      source(profile: 'other'),
+      source(owner: 'old'),
+      source(artifact: 'old'),
+    ]) {
+      await show('stable-v1', execution: sample, authority: mismatch);
+      expect(find.textContaining('Loading status unconfirmed'), findsOneWidget);
+      expect(find.textContaining('1 loaded'), findsNothing);
+    }
     await show('stable-v1', connected: false);
     expect(find.textContaining('Connect this profile'), findsOneWidget);
-    await show('stable-v1', execution: status(1));
-    expect(find.textContaining('Waiting for the current VPN session'),
-        findsOneWidget);
+    await show('stable-v1', execution: status(1), authority: source());
+    expect(find.textContaining('Loading status unconfirmed'), findsOneWidget);
     for (final id in ['stable-v1', 'direct-first-v1', 'proxy-first-v1']) {
       await show(id);
       expect(find.text('Switch to Large transfer'), findsOneWidget);

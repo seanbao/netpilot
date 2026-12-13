@@ -18,7 +18,7 @@ func (e *Executor) buildCatalogRouteSnapshot(ctx context.Context, config *model.
 			return appservice.RuntimeRoutePlanSnapshotResult{}, err
 		}
 		if err := e.BeforeScopedEnhancementCatalogAdmission(ctx, e.Service); err != nil {
-			return appservice.RuntimeRoutePlanSnapshotResult{}, err
+			return appservice.RuntimeRoutePlanSnapshotResult{}, routePlanSnapshotHookError(err)
 		}
 		if err := ctx.Err(); err != nil {
 			return appservice.RuntimeRoutePlanSnapshotResult{}, err

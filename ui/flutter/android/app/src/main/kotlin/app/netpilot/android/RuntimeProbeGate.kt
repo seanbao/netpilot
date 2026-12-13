@@ -57,7 +57,9 @@ internal class RuntimeProbeGate(
 ) {
     private data class SuspectCounter(
         val count: Int,
-        val lastSeenMs: Long,
+        val firstSeenMs: Long,
+        val connectionID: String,
+        val closedAt: Long,
     )
 
     private data class ProbeState(
@@ -82,8 +84,10 @@ internal class RuntimeProbeGate(
         require(suspectRetentionMs > 0L) { "suspectRetentionMs must be positive" }
     }
 
-    private data class SuspectMatchKey(val policy: RuntimeMatchKey, val host: String, val port: Int, val network: String) {
-        fun cacheKey(): String = "${policy.cacheKey()}\u0000$host\u0000$port\u0000$network"
+    private data class SuspectMatchKey(
+        val policy: RuntimeMatchKey, val host: String, val port: Int, val network: String, val route: String,
+    ) {
+        fun cacheKey(): String = "${policy.cacheKey()}\u0000$host\u0000$port\u0000$network\u0000$route"
     }
 
     private fun suspectMatchKey(
@@ -96,7 +100,9 @@ internal class RuntimeProbeGate(
             host.isBlank() || host.length > MAX_PROBE_HOST_LENGTH || host.any(Char::isISOControl) ||
             snapshot.destinationPort !in 1..65535 || (network != "tcp" && network != "udp")
         ) return null
-        return SuspectMatchKey(policyMatch, host, snapshot.destinationPort, network)
+        val route = stableEvidenceID("route", snapshot.rule, snapshot.outbound, snapshot.routePlanWinnerAdapter,
+            *snapshot.chain.toTypedArray())
+        return SuspectMatchKey(policyMatch, host, snapshot.destinationPort, network, route)
     }
 
     fun shouldProbeSuspiciousHost(
@@ -105,29 +111,32 @@ internal class RuntimeProbeGate(
         policyMatch: RuntimeMatchKey,
         contextID: String,
     ): Boolean {
-        if (!policy.enabled || contextID.isBlank() || !RuntimeConnectionEventMapper.isSuspect(snapshot)) return false
+        if (!policy.enabled || contextID.isBlank() || !snapshot.closed || snapshot.id.isBlank() ||
+            !RuntimeConnectionEventMapper.isSuspect(snapshot)
+        ) return false
         val matchKey = suspectMatchKey(snapshot, policyMatch) ?: return false
         val key = scopedKey(contextID, matchKey.cacheKey())
         return synchronized(lock) {
             val now = nowMs()
+            if (!isFresh(snapshot.closedAt, now, suspectRetentionMs)) return@synchronized false
             pruneExpiredSuspects(now)
             val previous = suspectCounts[key]
-            val count =
-                if (previous == null || !isFresh(previous.lastSeenMs, now, suspectRetentionMs)) {
-                    1
-                } else if (previous.count == Int.MAX_VALUE) {
-                    Int.MAX_VALUE
-                } else {
-                    previous.count + 1
-                }
-            suspectCounts[key] = SuspectCounter(count = count, lastSeenMs = now)
+            // Parallel attempts (including a race loser) and redelivered terminal
+            // snapshots do not count as a second independent attempt.
+            if (previous != null &&
+                (snapshot.id == previous.connectionID || snapshot.createdAt < previous.closedAt)
+            ) return@synchronized false
+            val threshold = maxOf(2, policy.suspectThreshold)
+            val count = if (previous == null) 1 else minOf(previous.count, threshold - 1) + 1
+            suspectCounts[key] = SuspectCounter(count, previous?.firstSeenMs ?: snapshot.closedAt, snapshot.id, snapshot.closedAt)
             trimSuspectsToCapacity()
-            count >= policy.suspectThreshold
+            count >= threshold
         }
     }
 
     fun clearSuspect(snapshot: RuntimeConnectionSnapshot, policyMatch: RuntimeMatchKey, contextID: String) {
-        if (!snapshot.closed || snapshot.upload <= 0 || snapshot.download <= 0 || contextID.isBlank()) return
+        if (snapshot.download <= 0 || contextID.isBlank()) return
+        if (synchronized(lock) { suspectCounts.isEmpty() }) return
         val matchKey = suspectMatchKey(snapshot, policyMatch) ?: return
         synchronized(lock) {
             suspectCounts.remove(scopedKey(contextID, matchKey.cacheKey()))
@@ -249,7 +258,7 @@ internal class RuntimeProbeGate(
     private fun pruneExpiredSuspects(now: Long) {
         val iterator = suspectCounts.entries.iterator()
         while (iterator.hasNext()) {
-            if (!isFresh(iterator.next().value.lastSeenMs, now, suspectRetentionMs)) {
+            if (!isFresh(iterator.next().value.firstSeenMs, now, suspectRetentionMs)) {
                 iterator.remove()
             }
         }
@@ -291,7 +300,7 @@ internal class RuntimeProbeGate(
         const val MAX_PENDING_PROBES = 4
         const val MAX_COOLDOWN_ENTRIES = 4_096
         const val MAX_SUSPECT_ENTRIES = 4_096
-        const val SUSPECT_RETENTION_MS = 10 * 60_000L
+        const val SUSPECT_RETENTION_MS = 60_000L
         const val MAX_BACKOFF_EXPONENT = 8
         const val MAX_PROBE_HOST_LENGTH = 2_048
         const val MAX_PROBE_KEY_LENGTH = 4_096
