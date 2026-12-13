@@ -509,7 +509,7 @@ class AndroidProfileSubscriptionFetcherTest {
             assertEquals("subscription.example", received.getHeader("Host"))
             assertEquals("/feed?token=fixture", received.path)
             assertEquals("gzip, identity", received.getHeader("Accept-Encoding"))
-            assertEquals("NetPilot/0.1.1 mihomo", received.getHeader("User-Agent"))
+            assertEquals("NetPilot/0.1.2 mihomo", received.getHeader("User-Agent"))
             assertTrue(directory.listFiles().orEmpty().isEmpty())
         }
     }

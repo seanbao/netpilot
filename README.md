@@ -71,6 +71,21 @@ NetPilot 是一个基于 **Flutter + Go Core + 嵌入式 Mihomo** 构建的本�
 
 ## 快速上手
 
+[下载 Android ARM64 安装包](https://github.com/seanbao/netpilot/releases/latest) · Android 7.0 及以上
+
+从 v0.1.2 起，GitHub 发布包使用固定的 NetPilot 签名。若已安装旧签名测试包，请先将每份配置备份到应用外，确认可读取后再卸载旧版。卸载会清除应用内数据。
+
+<details>
+<summary>核对 APK 签名</summary>
+
+运行 `apksigner verify --print-certs NetPilot.apk`，将文件名换为下载的 APK。确认验证成功，且签名证书的 SHA-256 指纹与下方一致。
+
+```text
+a0416229fe7ebc62964bc74c516f8c34ba8c705997be535e595f0af1e5a8e101
+```
+
+</details>
+
 1. **导入配置**：打开「配置 → 添加配置」，导入本地 Clash/Mihomo YAML、粘贴/扫码 HTTPS 订阅链接（支持 `clash://` 与 `netpilot://`），或恢复本地备份，预览无误后保存。
 2. **连接并查看线路图**：点击「连接」并确认系统 VPN 授权。随便打开几个常用网站或应用，回到首页线路图，点击任意连线查看它命中的规则、实际出口与上下行流量。
 3. **按需开启智能选路**：根据首页引导点击「选择规则」（或前往「配置 → 智能选路」），勾选允许自动优选的规则与出口；如果暂时只想当普通客户端用，选「暂按原配置」即可。

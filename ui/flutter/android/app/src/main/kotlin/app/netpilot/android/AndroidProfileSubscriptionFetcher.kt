@@ -242,7 +242,7 @@ internal class AndroidProfileSubscriptionFetcher(
     override fun close() { worker.shutdownNow() }
 
     companion object {
-        private const val DEFAULT_VERSION = "0.1.1"
+        private const val DEFAULT_VERSION = "0.1.2"
         const val MAX_CONTENT_BYTES = 1L * 1024 * 1024
         const val TOTAL_DEADLINE_MS = 20_000L
         const val MAX_REDIRECTS = 3

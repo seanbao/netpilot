@@ -1,5 +1,6 @@
 import hashlib
 from pathlib import Path
+import shlex
 import stat
 import tempfile
 import unittest
@@ -9,6 +10,7 @@ from zipfile import ZIP_DEFLATED, ZIP_STORED, ZipFile
 from scripts.assert_android_release import (
     AndroidReleaseVerificationError,
     assert_control_v1_protobuf_fields,
+    expected_flutter_version,
     flutter_split_version_code,
     normalize_sha256,
     parse_apksigner_output,
@@ -19,6 +21,9 @@ from scripts.assert_android_release import (
 
 
 CERTIFICATE_SHA256 = "0123456789abcdef" * 4
+VERSION_NAME, VERSION_CODE = expected_flutter_version(
+    Path(__file__).resolve().parents[2] / "ui/flutter/pubspec.yaml"
+)
 ABI_MACHINE = {
     "armeabi-v7a": (1, 40),
     "arm64-v8a": (2, 183),
@@ -136,7 +141,7 @@ class AndroidReleaseContractTest(unittest.TestCase):
                 return_value=(CERTIFICATE_SHA256, "CN=NetPilot Release"),
             ), patch(
                 "scripts.assert_android_release.read_release_manifest_identity",
-                return_value=("app.netpilot.android", "0.1.1", 8010),
+                return_value=("app.netpilot.android", VERSION_NAME, 8010),
             ), patch("scripts.assert_android_release.verify_not_debuggable"):
                 def verify(build_number: int) -> None:
                     verify_android_release(
@@ -195,8 +200,8 @@ class AndroidReleaseContractTest(unittest.TestCase):
                 "case \"$2\" in\n"
                 "  debuggable) echo false ;;\n"
                 "  application-id) echo app.netpilot.android ;;\n"
-                "  version-name) echo 0.1.1 ;;\n"
-                "  version-code) echo 2 ;;\n"
+                f"  version-name) echo {shlex.quote(VERSION_NAME)} ;;\n"
+                f"  version-code) echo {VERSION_CODE} ;;\n"
                 "  *) exit 9 ;;\n"
                 "esac\n",
                 encoding="utf-8",
@@ -216,8 +221,8 @@ class AndroidReleaseContractTest(unittest.TestCase):
             self.assertEqual(apk.stat().st_size, result.apk_size_bytes)
             self.assertFalse(result.debuggable)
             self.assertEqual("app.netpilot.android", result.application_id)
-            self.assertEqual("0.1.1", result.version_name)
-            self.assertEqual(2, result.version_code)
+            self.assertEqual(VERSION_NAME, result.version_name)
+            self.assertEqual(VERSION_CODE, result.version_code)
             self.assertEqual("x86_64", result.abi)
 
     def test_rejects_apk_replaced_during_manifest_inspection(self) -> None:
@@ -229,7 +234,7 @@ class AndroidReleaseContractTest(unittest.TestCase):
 
             def inspect_manifest(*args):
                 apk.write_bytes(b"concurrent build")
-                return "app.netpilot.android", "0.1.1", 2
+                return "app.netpilot.android", VERSION_NAME, VERSION_CODE
 
             with patch(
                 "scripts.assert_android_release.verify_apk_release_signer",

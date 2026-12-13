@@ -59,7 +59,7 @@ override ANDROID_BIND_FULL_TAGS := foss,with_gvisor,cmfa
 override ANDROID_BIND_LDFLAGS := -s -w
 ANDROID_RELEASE_APK ?= ui/flutter/build/app/outputs/flutter-apk/app-arm64-v8a-release.apk
 # The public ARM64 APK has its own upgrade sequence. Flutter adds the ABI offset.
-ANDROID_ARM64_RELEASE_BUILD_NUMBER := 6322
+ANDROID_ARM64_RELEASE_BUILD_NUMBER := 6323
 ANDROID_RELEASE_X64_APK ?= ui/flutter/build/app/outputs/flutter-apk/app-release.apk
 ANDROID_DEBUG_X64_APK ?= ui/flutter/build/app/outputs/flutter-apk/app-debug.apk
 ANDROID_DEBUG_X64_GRADLE_APK ?= ui/flutter/build/app/outputs/apk/debug/app-debug.apk

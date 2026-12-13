@@ -71,6 +71,21 @@ Traditional rule-based proxy clients are powerful, yet everyday use often runs i
 
 ## Quick Start
 
+[Download the Android ARM64 APK](https://github.com/seanbao/netpilot/releases/latest) · Android 7.0 or later
+
+GitHub builds use the NetPilot release certificate starting with v0.1.2. If you have a test build signed with the previous key, export each profile outside the app and check that you can read the backups before uninstalling. Uninstalling clears local app data.
+
+<details>
+<summary>Verify the APK signature</summary>
+
+Run `apksigner verify --print-certs NetPilot.apk` with the downloaded file name. Check that verification succeeds and that the signing certificate's SHA-256 fingerprint matches the value below.
+
+```text
+a0416229fe7ebc62964bc74c516f8c34ba8c705997be535e595f0af1e5a8e101
+```
+
+</details>
+
 1. **Import a profile**: Go to **Setup → Add profile** to import a Clash/Mihomo YAML file, paste or scan an HTTPS subscription (`clash://` and `netpilot://` supported), or restore a NetPilot backup. Review the preview and save.
 2. **Connect & explore the map**: Tap **Connect** and approve Android's VPN prompt. Use a few apps or websites, then tap any branch on the live route map to inspect its matched rule, exit node, and traffic volume.
 3. **Enable smart routing where you want it**: Tap **Choose rules** in the onboarding prompt (or visit **Setup → Smart routing**) to select which rules and exits NetPilot may optimize—or tap **Use original rules for now**.
