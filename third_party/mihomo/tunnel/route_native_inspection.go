@@ -73,15 +73,16 @@ type RouteNativeRoot struct {
 // ABA. It is never installed as a selector, authorization or replacement rule.
 // Current is a validation, not a lease; a consumer must recheck at admission.
 type RouteNativeInspection struct {
-	token      ruleauthority.Token
-	source     ruleauthority.Source
-	objects    []RouteNativeObject
-	roots      []RouteNativeRoot
-	retained   []C.Proxy
-	groupBases []routeNativeGroupAnchors
-	complete   bool
-	semantic   string
-	incomplete uint32
+	hasAutomaticGroups bool
+	token              ruleauthority.Token
+	source             ruleauthority.Source
+	objects            []RouteNativeObject
+	roots              []RouteNativeRoot
+	retained           []C.Proxy
+	groupBases         []routeNativeGroupAnchors
+	complete           bool
+	semantic           string
+	incomplete         uint32
 }
 
 func (c *RouteNativeInspection) Current() bool {
@@ -306,6 +307,9 @@ func (b *routeNativeBuilder) visit(p C.Proxy, depth int) (string, error) {
 				row.dialerNetwork = facts.DialerNetwork
 			}
 		}
+	}
+	if nativeKind == C.URLTest || nativeKind == C.Fallback {
+		b.capture.hasAutomaticGroups = true
 	}
 	switch nativeKind {
 	case C.Selector, C.URLTest, C.Fallback, C.LoadBalance, C.Relay:

@@ -143,10 +143,14 @@ def package_processes(raw):
 def current_networks_without_vpn(raw):
     text = raw.decode('utf-8')
     starts = list(re.finditer(r'(?m)^Current Networks:[ \t]*\r?$', text))
-    ends = list(re.finditer(r'(?m)^Restrict background: (?:true|false)[ \t]*\r?$', text))
-    need(len(starts) == len(ends) == 1 and starts[0].end() < ends[0].start(),
-         'complete_current_networks_frame_required')
-    section = text[starts[0].end():ends[0].start()]
+    need(len(starts) == 1, 'complete_current_networks_frame_required')
+    remainder = text[starts[0].end():]
+    # API 37 starts per-UID status immediately after the live network records.
+    # Require a known next heading so a truncated or unfamiliar dump cannot prove idle.
+    next_heading = re.search(r'(?m)^\S[^\r\n]*', remainder)
+    need(next_heading and re.fullmatch(r'(?:Restrict background: (?:true|false)|Status for known UIDs:)[ \t]*',
+                                       next_heading.group()), 'complete_current_networks_frame_required')
+    section = remainder[:next_heading.start()]
     lines = [line for line in section.splitlines() if line.strip()]
     # Empty, completely framed current networks is also stopped (e.g. offline).
     # Transport reachability is a separate workload/peer precondition.

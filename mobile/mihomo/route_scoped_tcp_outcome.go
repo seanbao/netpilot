@@ -114,8 +114,12 @@ func (o *ScopedEnhancementTCPOutcome) ResponseStartTiming() (appservice.RuntimeE
 		return appservice.RuntimeEnhancementResponseStartTiming{}, false
 	}
 	elapsed, started, finished, valid := o.native.ResponseStartWaiting()
+	var exchange time.Duration
+	if valid && o.facts.Kind == "transport_closed" {
+		exchange, _ = o.native.ShortExchangeWaiting()
+	}
 	return appservice.RuntimeEnhancementResponseStartTiming{AttemptID: o.facts.AttemptID, CandidateIdentity: o.facts.CandidateIdentity,
-		Elapsed: elapsed, StartedAtUnixMS: started, FinishedAtUnixMS: finished}, valid
+		Elapsed: elapsed, ShortExchangeElapsed: exchange, StartedAtUnixMS: started, FinishedAtUnixMS: finished}, valid
 }
 
 // The deadline belongs to the actual native Close, never to dequeue/retry or
@@ -255,7 +259,7 @@ func (s *ScopedEnhancementExecution) ObserveRouteScopedTCPOutcome(native *tunnel
 	o := &ScopedEnhancementTCPOutcome{session: s, native: native, facts: appservice.RuntimeEnhancementTargetOutcome{
 		Query: query, CandidateIdentity: f.CandidateIdentity, AttemptID: f.AttemptID, Kind: f.Kind, ErrorKind: f.ErrorKind,
 		StartedAtUnixMS: f.StartedAtUnixMS, ObservedAtUnixMS: f.ObservedAtUnixMS, ElapsedMS: f.ElapsedMS,
-		UploadBytes: f.UploadBytes, DownloadBytes: f.DownloadBytes, CloseFailed: f.CloseFailed, AdapterChain: append([]string(nil), f.AdapterChain...),
+		UploadBytes: f.UploadBytes, DownloadBytes: f.DownloadBytes, CloseFailed: f.CloseFailed, ClosedBulkProgress: f.ClosedBulkProgress, AdapterChain: append([]string(nil), f.AdapterChain...),
 		OriginAddress: f.OriginAddress, RequestedAddress: f.RequestedAddress, DestinationIsFakeIP: f.DestinationIsFakeIP}}
 	if chain, ok := native.ObservationCustody().(*scopedEnhancementNativeChainCustody); ok && chain.session == s {
 		o.facts.NativeChain = chain
@@ -350,6 +354,25 @@ func (w *scopedEnhancementFlowAdmission) NativeCurrent() bool {
 	return w != nil && w.session != nil && w.native != nil && w.native.NativeCurrent() && w.session.observationNativeCurrent() &&
 		w.native.Facts().Permit == w.session.facts
 }
+
+// This is a denial-only observation of the originally qualified automatic
+// groups. The closure retains their bounded branches, never the flow/socket.
+func (w *scopedEnhancementFlowAdmission) AutomaticGroupCurrent() func(context.Context) bool {
+	q := w.facts.Query
+	lane := w.session.networks[string(q.Target.Identity.Protocol)]
+	branches := lane.branches
+	if q.CandidateWindow != 0 {
+		if int(q.CandidateWindow) > len(lane.windows) {
+			return nil
+		}
+		branches = lane.windows[q.CandidateWindow-1]
+	}
+	digest := q.AutomaticGroupSHA256
+	return func(ctx context.Context) bool {
+		return ctx != nil && ctx.Err() == nil && digest != "" && scopedWindowAutomaticGroupDigest(ctx, branches) == digest
+	}
+}
+
 func (w *scopedEnhancementFlowAdmission) Lease() *appservice.RuntimeEnhancementExecutionLease {
 	if w == nil || w.session == nil {
 		return nil
@@ -578,7 +601,7 @@ func scopedEnhancementFlowOutcome(s *ScopedEnhancementExecution, native *tunnel.
 	query := retained.facts.Query
 	facts := appservice.RuntimeEnhancementTargetOutcome{Query: query, CandidateIdentity: f.CandidateIdentity, AttemptID: f.AttemptID, Kind: f.Kind,
 		StartedAtUnixMS: f.StartedAtUnixMS, ObservedAtUnixMS: f.ObservedAtUnixMS, StartedUnixNS: f.StartedUnixNS, ObservedUnixNS: f.ObservedUnixNS, ElapsedMS: f.ElapsedMS,
-		UploadBytes: f.UploadBytes, DownloadBytes: f.DownloadBytes, CloseFailed: f.CloseFailed, AdapterChain: append([]string(nil), f.AdapterChain...),
+		UploadBytes: f.UploadBytes, DownloadBytes: f.DownloadBytes, CloseFailed: f.CloseFailed, ClosedBulkProgress: f.ClosedBulkProgress, AdapterChain: append([]string(nil), f.AdapterChain...),
 		OriginAddress: f.OriginAddress, RequestedAddress: f.RequestedAddress, DestinationIsFakeIP: f.DestinationIsFakeIP, Flow: retained.flow}
 	facts.NativeChain = retained.facts.NativeChain
 	for _, window := range f.Windows {
@@ -597,8 +620,12 @@ func scopedEnhancementSelectionFacts(f tunnel.RouteScopedTCPSelectionFacts) *app
 	if f.RankBasis == "" {
 		return nil
 	}
+	selected := f.RankSelectedCandidateIdentity
+	if f.ActualAttemptLane == "tls_hello_race" {
+		selected = f.SelectedCandidateIdentity
+	}
 	return &appservice.RuntimeEnhancementTargetSelectionFacts{RankBasis: f.RankBasis, ActualAttemptLane: f.ActualAttemptLane,
-		SelectedCandidateIdentity: f.RankSelectedCandidateIdentity, ComparisonIdentitySHA256: f.ComparisonIdentitySHA256, TrialIdentitySHA256: f.TrialIdentitySHA256}
+		SelectedCandidateIdentity: selected, ComparisonIdentitySHA256: f.ComparisonIdentitySHA256, TrialIdentitySHA256: f.TrialIdentitySHA256}
 }
 
 // Wake is notification only; no caller can supply an outcome or authorize a
@@ -754,7 +781,7 @@ func scopedEnhancementActualCandidateInfos(facts []tunnel.RouteScopedCandidateFa
 	infos := make([]ScopedEnhancementCandidate, 0, len(facts))
 	found := false
 	for _, f := range facts {
-		infos = append(infos, ScopedEnhancementCandidate{Identity: f.Identity, Direction: f.Direction, Original: f.Original, SemanticSHA256: f.SemanticSHA256})
+		infos = append(infos, ScopedEnhancementCandidate{automaticGroupVersion: f.AutomaticGroupVersion, CandidateWindow: f.CandidateWindow, Identity: f.Identity, Direction: f.Direction, Original: f.Original, SemanticSHA256: f.SemanticSHA256})
 		found = found || f.Identity == selected
 	}
 	return infos, found
@@ -772,7 +799,7 @@ func scopedEnhancementTargetQuery(resolution tunnel.RouteResolution, candidates 
 	if !ok {
 		return appservice.RuntimeEnhancementTargetQuery{}, false
 	}
-	query := appservice.RuntimeEnhancementTargetQuery{SpeedDestination: scopedSpeedPriorDestination(resolution, dnsContextID), Target: target, DNSContextID: dnsContextID,
+	query := appservice.RuntimeEnhancementTargetQuery{AutomaticGroupSHA256: scopedCandidateAutomaticGroupDigest(candidates), CandidateWindow: candidates[0].CandidateWindow, SpeedDestination: scopedSpeedPriorDestination(resolution, dnsContextID), Target: target, DNSContextID: dnsContextID,
 		RuleSpace: resolution.RuleSpace, BindingOrdinal: binding.BindingOrdinal,
 		RuleFingerprint: resolution.RuleFingerprint, OriginalAdapter: resolution.OriginalAdapter,
 		RuleProviderSemanticSHA256: binding.RuleProviderSemanticSHA256,

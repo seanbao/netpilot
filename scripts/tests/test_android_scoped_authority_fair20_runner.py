@@ -6,6 +6,7 @@ import io
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -426,6 +427,15 @@ class PreparationAndBarrierControls(unittest.TestCase):
 
 
 class InstrumentationTerminalControls(unittest.TestCase):
+    def setUp(self):
+        repository = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        (repository / "scripts").mkdir()
+        verifier = Path("scripts/assert_android_instrumentation_one_test.py")
+        shutil.copyfile(ROOT / verifier, repository / verifier)
+        self.receipt_root = repository / "tmp"
+        self.receipt_root.mkdir()
+        self.enterContext(mock.patch.object(A, "ROOT", repository))
+
     def terminal_output(self, verdict):
         identity = (f"INSTRUMENTATION_STATUS: class={R.D.CLASS}\n"
                     "INSTRUMENTATION_STATUS: numtests=1\n"
@@ -454,7 +464,7 @@ class InstrumentationTerminalControls(unittest.TestCase):
         return raw, entry
 
     def run_terminal(self, verdict, *, archive_error=False, host_read_failure=False, missing_JUnit=False, selection_diagnostics=None):
-        temporary = tempfile.TemporaryDirectory(prefix="fair20-terminal-control-", dir=ROOT / "tmp")
+        temporary = tempfile.TemporaryDirectory(prefix="fair20-terminal-control-", dir=self.receipt_root)
         self.addCleanup(temporary.cleanup)
         receipt = Path(temporary.name) / "receipt"
         pair = A.planned("0123456789abcdef", "smoke")[0]
@@ -624,7 +634,7 @@ class InstrumentationTerminalControls(unittest.TestCase):
                  "input_sha256": V.sha(V.go_json(batch)), "stage": "original_failure_and_remaining_not_started_cells_retained", "arms": [entry]}
         for fault in ("wrong_run", "wrong_input", "wrong_arm", "unknown_worker", "unknown_cleanup", "wrong_hash", "cleanup_pending",
                       "missing_diagnostic", "native_unknown", "native_present", "worker_active", "worker_count", "worker_explicitly_alive"):
-            with self.subTest(fault=fault), tempfile.TemporaryDirectory(dir=ROOT/"tmp") as temporary:
+            with self.subTest(fault=fault), tempfile.TemporaryDirectory(dir=self.receipt_root) as temporary:
                 directory = Path(temporary); (directory/"batch.json").write_bytes(V.go_json(batch))
                 changed = deepcopy(index); report = V.json_bytes(raw)
                 if fault == "wrong_run": changed["global_run_id"] = "f"*16

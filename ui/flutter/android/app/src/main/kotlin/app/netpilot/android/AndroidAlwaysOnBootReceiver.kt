@@ -13,6 +13,7 @@ import android.os.IBinder
 import android.os.Looper
 import android.os.UserManager
 import android.provider.Settings
+import androidx.annotation.ChecksSdkIntAtLeast
 import java.util.concurrent.atomic.AtomicBoolean
 
 /** Requests one recovery through Android's post-unlock foreground-service allowance. */
@@ -28,6 +29,7 @@ class AndroidAlwaysOnBootReceiver : BroadcastReceiver() {
     }
 }
 
+@ChecksSdkIntAtLeast(api = Build.VERSION_CODES.Q)
 internal fun canUseAndroidAlwaysOnBoot(context: Context): Boolean =
     Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && !context.isDeviceProtectedStorage &&
         context.getSystemService(UserManager::class.java)?.isUserUnlocked == true

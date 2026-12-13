@@ -331,6 +331,7 @@ internal class AndroidUnderlayTransaction<Owner : Any, NetworkValue : Any>(
     private val retryPolicy: AndroidUnderlayRetryPolicy = AndroidUnderlayRetryPolicy(),
     private val nowMs: () -> Long = System::currentTimeMillis,
     private val selfHeal: AndroidUnderlaySelfHealCoordinator? = null,
+    private val routeBindingChanged: (AndroidUnderlayKey?) -> Unit = {},
 ) {
     init {
         require(monitorGeneration > 0L) { "monitor generation must be positive" }
@@ -494,6 +495,7 @@ internal class AndroidUnderlayTransaction<Owner : Any, NetworkValue : Any>(
             return
         }
 
+        routeBindingChanged(null)
         val suspendedLease = synchronized(stateLock) {
             if (stopped || cleanupRequired || pending?.key != candidate.key) {
                 return
@@ -552,6 +554,7 @@ internal class AndroidUnderlayTransaction<Owner : Any, NetworkValue : Any>(
                     lastFailure = null
                     finishMutationLocked(AndroidUnderlayPhase.Ready(committed))
                 }
+                routeBindingChanged(committed.key)
                 selfHeal?.onRouteCommitted()
             }
             is EffectOutcome.UnderlayFailedAndRolledBack -> {
@@ -872,8 +875,9 @@ internal class AndroidUnderlayTransaction<Owner : Any, NetworkValue : Any>(
             NetworkUnavailablePlan(cancellation, routeLease, committed, failure)
         }
         plan.cancellation?.cancel()
-        plan.routeLease?.let(leaseGate::invalidate)
         val committed = plan.committed ?: return
+        routeBindingChanged(null)
+        plan.routeLease?.let(leaseGate::invalidate)
         val clearFailure = clearAppliedRoute().exceptionOrNull()
         synchronized(stateLock) {
             val failure = if (clearFailure == null) {
@@ -933,6 +937,7 @@ internal class AndroidUnderlayTransaction<Owner : Any, NetworkValue : Any>(
         synchronized(stateLock) {
             currentRouteLease = restored
         }
+        routeBindingChanged(restored?.key)
     }
 
     private fun normalized(

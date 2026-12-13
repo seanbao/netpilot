@@ -280,6 +280,7 @@ class VpnPermissionFlutterEndToEndInstrumentedTest {
             val categories = launchIntent.categories.orEmpty()
             val command = buildString {
                 append("am start -W")
+                append(" --esal dart_entrypoint_args netpilot-ui-heartbeat")
                 append(" -a ")
                 append(shellSingleQuote(action))
                 for (category in categories) {
@@ -406,15 +407,15 @@ class VpnPermissionFlutterEndToEndInstrumentedTest {
                     )
                 }
                 identified.singleOrNull()?.let { identifiedControl ->
-                    val actions = clickableDescendants(identifiedControl)
+                    val actions = clickableSelfOrDescendants(identifiedControl)
                     lastNode =
                         "identifierEnabled=${identifiedControl.isEnabled} " +
                         "identifierClickable=${identifiedControl.isClickable} " +
-                        "clickableDescendants=${actions.size}"
+                            "clickableSelfOrDescendants=${actions.size}"
                     if (actions.size > 1) {
                         throw AssertionError(
                             "Flutter $controlLabel semantics node exposed multiple clickable " +
-                                "descendants: id=$semanticsID count=${actions.size}",
+                            "nodes: id=$semanticsID count=${actions.size}",
                         )
                     }
                     val action = actions.singleOrNull()
@@ -434,18 +435,11 @@ class VpnPermissionFlutterEndToEndInstrumentedTest {
         )
     }
 
-    /**
-     * Each Flutter identifier is carried by a stable Semantics container. Android's accessibility
-     * bridge exposes the real button as a child, so only that identifier's unique enabled
-     * ACTION_CLICK descendant is eligible. No text or screen-coordinate fallback is allowed
-     * because either could invoke a different action after localization/layout changes.
-     */
-    private fun clickableDescendants(root: AccessibilityNodeInfo): List<AccessibilityNodeInfo> {
+    // Flutter can merge the button action into its identified semantics node or expose it on a child.
+    private fun clickableSelfOrDescendants(root: AccessibilityNodeInfo): List<AccessibilityNodeInfo> {
         val matches = mutableListOf<AccessibilityNodeInfo>()
         val queue = ArrayDeque<AccessibilityNodeInfo>()
-        for (index in 0 until root.childCount) {
-            root.getChild(index)?.let(queue::addLast)
-        }
+        queue.add(root)
         while (queue.isNotEmpty()) {
             val node = queue.removeFirst()
             if (

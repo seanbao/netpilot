@@ -6,11 +6,10 @@ import (
 	"crypto/sha256"
 	"errors"
 	"net"
+	"net/netip"
 	"strings"
 	"testing"
-	"time"
 
-	C "github.com/metacubex/mihomo/constant"
 	"github.com/metacubex/mihomo/tunnel"
 	"github.com/seanbao/netpilot/internal/appservice"
 	"github.com/seanbao/netpilot/internal/routing"
@@ -21,8 +20,9 @@ import (
 // source association; reusing an admitted UDP pc cannot stand in for a read.
 func TestScopedPrepareReasonActualUDPSuccessPreservesColdAndWarmHealthReadStage(t *testing.T) {
 	f, planning, relay, otherRelay, origin, otherOrigin, destination := scopedUDPActualLab(t, "udp4")
+	wire := netip.AddrPortFrom(destination, 81)
 	relay.mu.Lock()
-	relay.allowed[net.JoinHostPort(destination.String(), "81")] = origin.pc.LocalAddr().(*net.UDPAddr)
+	relay.allowed[wire.String()] = origin.pc.LocalAddr().(*net.UDPAddr)
 	relay.mu.Unlock()
 	ordinal := uint32(0)
 	_, learner := scopedMigrationInstall(t, f, planning, &ordinal, 61262)
@@ -48,7 +48,7 @@ func TestScopedPrepareReasonActualUDPSuccessPreservesColdAndWarmHealthReadStage(
 		t.Fatal(err)
 	}
 	defer prime.Close()
-	scopedUDPActualSend(t, prime.LocalAddr(), "scope.example", destination, body, "A:")
+	scopedUDPActualSend(t, prime.LocalAddr(), "scope.example", destination, body, "A:", relay)
 	ingest()
 	results := make(chan tunnel.RouteSelectionDiagnosticResult, 2)
 	restore := tunnel.SetRouteSelectionDiagnosticObserver(func(row tunnel.RouteSelectionDiagnosticResult) {
@@ -66,20 +66,9 @@ func TestScopedPrepareReasonActualUDPSuccessPreservesColdAndWarmHealthReadStage(
 			t.Fatal(err)
 		}
 		defer local.Close()
-		packet := &scopedIngressPacket{payload: append([]byte(nil), body...), local: local.LocalAddr(), reply: make(chan []byte, 1), dropped: make(chan struct{})}
-		tunnel.Tunnel.HandleUDPPacket(packet, &C.Metadata{Type: C.INNER, NetWork: C.UDP, Host: "scope.example", DstIP: destination, DstPort: 81})
-		select {
-		case reply := <-packet.reply:
-			if !bytes.Equal(reply, append([]byte("A:"), body...)) {
-				t.Fatal("actual complete UDP reply changed")
-			}
-		case <-time.After(3 * time.Second):
-			t.Fatal("actual UDP reply absent")
-		}
-		select {
-		case <-packet.dropped:
-		case <-time.After(time.Second):
-			t.Fatal("actual UDP packet ownership unsettled")
+		_, reply := scopedUDPActualExchange(t, local.LocalAddr(), "scope.example", destination, wire, body, relay)
+		if !bytes.Equal(reply, append([]byte("A:"), body...)) {
+			t.Fatal("actual complete UDP reply changed")
 		}
 		select {
 		case row := <-results:

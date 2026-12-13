@@ -94,9 +94,12 @@ class AndroidVpnPermissionEndToEndGateTest(unittest.TestCase):
         self.assertIn("VPN_CONSENT_VISIBLE_TIMEOUT_MS = 60_000L", instrumented_test)
         self.assertIn("FLUTTER_CONTROL_BUTTON_TIMEOUT_MS = 180_000L", instrumented_test)
         self.assertIn("grantNotificationPermission", instrumented_test)
+        self.assertIn('append(" --esal dart_entrypoint_args netpilot-ui-heartbeat")', instrumented_test)
         self.assertIn("clickFlutterStart(instrumentation.uiAutomation)", instrumented_test)
         self.assertIn("clickFlutterStop(instrumentation.uiAutomation)", instrumented_test)
-        self.assertIn("val actions = clickableDescendants(identifiedControl)", instrumented_test)
+        self.assertIn("val actions = clickableSelfOrDescendants(identifiedControl)", instrumented_test)
+        clickable_search = instrumented_test.split("private fun clickableSelfOrDescendants(", 1)[1]
+        self.assertIn("queue.add(root)", clickable_search.split("while (queue.isNotEmpty())", 1)[0])
         self.assertIn("actions.size > 1", instrumented_test)
         self.assertIn("actions.singleOrNull()", instrumented_test)
         self.assertIn("AccessibilityNodeInfo.ACTION_CLICK", instrumented_test)

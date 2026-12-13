@@ -20,10 +20,157 @@ type selectionTestAdmission struct {
 	current atomic.Bool
 }
 
+func TestSelectionOnlyRecognizesExactNativeMatchOccurrence(t *testing.T) {
+	q := RuntimeEnhancementTargetQuery{BindingOrdinal: 1, RuleSpace: "main", RuleFingerprint: "match-fingerprint", OriginalAdapter: "daily"}
+	r := RuntimeCatalogNativeRule{BindingOrdinal: 1, RuleSpace: "main", RuleFingerprint: "match-fingerprint", OriginalAdapter: "daily",
+		ResolutionKind: routing.RuleResolutionProfileFallback, Disposition: routing.RouteCatalogRoute}
+	c := &runtimeCatalogAccepted{NativeRules: []RuntimeCatalogNativeRule{
+		{BindingOrdinal: 0, RuleSpace: "main", RuleFingerprint: "explicit-fingerprint", OriginalAdapter: "daily",
+			ResolutionKind: routing.RuleResolutionConcreteRule, Disposition: routing.RouteCatalogRoute}, r}}
+	if !c.matchedProfileFallback(q) {
+		t.Fatal("live MATCH occurrence missing")
+	}
+	for _, change := range []func(*RuntimeEnhancementTargetQuery){
+		func(q *RuntimeEnhancementTargetQuery) {
+			q.BindingOrdinal = 0
+			q.RuleFingerprint = "explicit-fingerprint"
+		},
+		func(q *RuntimeEnhancementTargetQuery) { q.RuleSpace = "sub-rules" },
+		func(q *RuntimeEnhancementTargetQuery) { q.OriginalAdapter = "another-group" },
+		func(q *RuntimeEnhancementTargetQuery) { q.RuleFingerprint = "other-match" },
+		func(q *RuntimeEnhancementTargetQuery) { q.BindingOrdinal = ^uint32(0) },
+	} {
+		other := q
+		change(&other)
+		if c.matchedProfileFallback(other) {
+			t.Fatal("unrelated occurrence acquired MATCH preference", other)
+		}
+	}
+}
+
 func (w *selectionTestAdmission) NativeCurrent() bool                      { return w != nil && w.current.Load() }
 func (w *selectionTestAdmission) Lease() *RuntimeEnhancementExecutionLease { return w.lease }
 func (w *selectionTestAdmission) Facts() RuntimeEnhancementTargetSelectionAdmissionFacts {
 	return cloneSelectionAdmission(w.facts)
+}
+
+type selectionInterleavedChain struct {
+	*scopedChainTestCustody
+	onMetadata func()
+}
+
+func (c *selectionInterleavedChain) Metadata() RuntimeEnhancementTargetNativeChainMetadata {
+	if next := c.onMetadata; next != nil {
+		c.onMetadata = nil
+		next()
+	}
+	return c.scopedChainTestCustody.Metadata()
+}
+
+func TestScopedSelectionLaterRequestSurvivesEarlierPrepareAndAdoption(t *testing.T) {
+	for _, phase := range []string{"prepare", "adopt"} {
+		t.Run(phase, func(t *testing.T) {
+			f := newSelectionFixture(t)
+			var newer *RuntimeEnhancementTargetSelectionTicket
+			// Complete a later request after the earlier rank timestamp but
+			// before its store lock. Neither clock nor route source rolls back.
+			interleave := func() {
+				f.clock.Add(1)
+				_, newer = f.prepare(t)
+			}
+			if phase == "prepare" {
+				w := &selectionTestAdmission{lease: f.lease, facts: cloneSelectionAdmission(f.admission.facts)}
+				w.current.Store(true)
+				chain := &w.facts.CandidateChains[0]
+				chain.NativeChain = &selectionInterleavedChain{f.chains[chain.CandidateIdentity], interleave}
+				_, earlier, err := f.learner.PrepareSelection(t.Context(), w)
+				if err != nil || earlier == nil || !earlier.Current() {
+					t.Fatal("earlier prepare lost its live scope", err)
+				}
+			} else {
+				w := &selectionPrepareDiagnosticAdmission{base: f.admission}
+				ranked, earlier, err := f.learner.PrepareSelection(t.Context(), w)
+				if err != nil {
+					t.Fatal(err)
+				}
+				w.onCurrent = func(int64) {
+					w.onCurrent = nil
+					interleave()
+				}
+				f.adopt(t, ranked, earlier, 0)
+			}
+			if newer == nil || !newer.Current() {
+				t.Fatal("earlier request retired a newer unexpired ticket")
+			}
+		})
+	}
+}
+
+func TestScopedSelectionEarlierRankPreservesLaterStickyAdoption(t *testing.T) {
+	f := newSelectionFixtureWithPolicy(t, nil, "sticky")
+	f.sample(t, 0, "sticky-interleaved-baseline", "transport_closed", 30)
+	f.sample(t, 1, "sticky-interleaved-alternate", "transport_closed", 40)
+	w := &selectionTestAdmission{lease: f.lease, facts: cloneSelectionAdmission(f.admission.facts)}
+	w.current.Store(true)
+	chain := &w.facts.CandidateChains[0]
+	var prior *runtimeScopedSelectionPrior
+	chain.NativeChain = &selectionInterleavedChain{f.chains[chain.CandidateIdentity], func() {
+		f.clock.Add(1)
+		ranked, ticket := f.prepare(t)
+		f.adopt(t, ranked, ticket, 1)
+		prior = ticket.private.store.priors[ticket.private.key]
+	}}
+	if _, _, err := f.learner.PrepareSelection(t.Context(), w); err != nil {
+		t.Fatal(err)
+	}
+	if prior == nil || prior.retired.Load() {
+		t.Fatal("earlier ranking retired the later actual path")
+	}
+	ranked, _ := f.prepare(t)
+	if ranked.Plan.ReasonCode != routing.RoutePlanReasonPreviousHysteresis || ranked.OrderedCandidateIdentities[0] != prior.actual {
+		t.Fatal("subsequent request lost sticky adoption", ranked)
+	}
+}
+
+func TestScopedSelectionUsesFailureSettledDuringAdmission(t *testing.T) {
+	f := newSelectionFixture(t)
+	f.sample(t, 1, "parallel-healthy-backup", "transport_closed", 5)
+	start := f.clock.Load()
+	w := &selectionTestAdmission{lease: f.lease, facts: cloneSelectionAdmission(f.admission.facts)}
+	w.current.Store(true)
+	chain := &w.facts.CandidateChains[0]
+	chain.NativeChain = &selectionInterleavedChain{f.chains[chain.CandidateIdentity], func() {
+		f.sample(t, 0, "parallel-primary-refusal", "adapter_error", 5)
+	}}
+	ranked, ticket, err := f.learner.PrepareSelection(t.Context(), w)
+	if err != nil || ticket == nil || !ticket.Current() || ranked.OrderedCandidateIdentities[0] != f.query.Candidates[1].Identity ||
+		ticket.private.issued != start || ticket.private.until > f.lease.Binding().ValidUntilUnixMS {
+		t.Fatal("concurrent refusal broke selection or changed the admission bounds", ranked, err)
+	}
+}
+
+func TestScopedSelectionHealthReadDuringPublicationHonorsClear(t *testing.T) {
+	f := newSelectionFixture(t)
+	f.sample(t, 0, "prior-target-success", "transport_closed", 5)
+	for _, clear := range []bool{false, true} {
+		previousClock := f.learner.private.clock
+		f.learner.private.clock = func() time.Time {
+			f.learner.private.clock = previousClock
+			sampled := previousClock()
+			next := *f.learner.private.cache.view.Load()
+			next.observedAt = f.clock.Add(1)
+			if clear {
+				next.discardThrough = next.observedAt
+				next.entries = nil
+			}
+			f.learner.private.cache.view.Store(&next)
+			return sampled
+		}
+		health, ok := f.learner.Read(f.lease, f.query, f.clock.Load())
+		if ok == clear || ok && len(health.Health) != 1 {
+			t.Fatal("concurrent publication lost intact health or ignored its removal", clear, health)
+		}
+	}
 }
 
 type selectionTestAdoption struct {
@@ -249,6 +396,52 @@ func TestCancelledTCPClientKeepsEvidenceAndRecoveryTriesOriginal(t *testing.T) {
 	}
 }
 
+func TestScopedFallbackWithoutOriginalReceiptDoesNotWarmFromOneSocket(t *testing.T) {
+	for _, recovery := range []string{"original_refused", "dial_timeout", "independent_success"} {
+		t.Run(recovery, func(t *testing.T) {
+			f := newSelectionFixture(t)
+			f.query.Candidates[1].Direction = "direct"
+			f.admission.facts.Query = f.query
+			original, fallback := f.query.Candidates[0].Identity, f.query.Candidates[1].Identity
+			// One fallback socket can publish connect timing, an adapter return
+			// and two-way handshake bytes before the original dial is settled.
+			start := f.clock.Add(10)
+			for _, stage := range []string{"target_tcp_connected", "adapter_return", "transport_closed"} {
+				facts := RuntimeEnhancementTargetOutcome{
+					Query: f.query, CandidateIdentity: fallback, AttemptID: "only-fallback", Kind: stage,
+					StartedAtUnixMS: start, ObservedAtUnixMS: f.clock.Add(1), NativeChain: f.chains[fallback],
+					Selection: &RuntimeEnhancementTargetSelectionFacts{RankBasis: string(routing.RoutePlanReasonOriginalPreferred),
+						ActualAttemptLane: "ordered_prebusiness_fallback", SelectedCandidateIdentity: original},
+				}
+				if stage == "transport_closed" {
+					facts.UploadBytes, facts.DownloadBytes = 31, 97
+				}
+				w := &connectTimingTestWitness{enhancementLearningTestWitness: &enhancementLearningTestWitness{
+					lease: f.lease, current: true, facts: facts}, elapsed: time.Millisecond, valid: true}
+				if got, err := f.learner.Ingest(t.Context(), []RuntimeEnhancementTargetOutcomeWitness{w}); err != nil || got.Accepted != 1 {
+					t.Fatal(stage, got, err)
+				}
+				plan, _ := f.prepare(t)
+				if plan.OrderedCandidateIdentities[0] != original || plan.Plan.ReasonCode != routing.RoutePlanReasonOriginalPreferred {
+					t.Fatal(stage, "a single fallback socket displaced an unobserved original", plan.Plan.ReasonCode)
+				}
+			}
+			switch recovery {
+			case "original_refused":
+				f.sample(t, 0, "confirmed-refusal", "adapter_error", 4)
+			case "dial_timeout":
+				enhancementLearningIngest(t, f.learner, f.lease, f.query, f.clock, "confirmed-timeout", original, "adapter_error", "dial_timeout")
+			default:
+				f.sample(t, 1, "second-socket", "transport_closed", 4)
+			}
+			warm, _ := f.prepare(t)
+			if warm.OrderedCandidateIdentities[0] != fallback {
+				t.Fatal("independent evidence did not enable the fallback", warm.Plan.ReasonCode)
+			}
+		})
+	}
+}
+
 func TestScopedSelectionStickyPublicPolicyRetainsActualPathUntilFailureOrOriginalExpiry(t *testing.T) {
 	f := newSelectionFixtureWithPolicy(t, nil, "sticky")
 	behavior := f.learner.private.collection.private.planning.Behavior
@@ -385,6 +578,23 @@ func (f selectionFixture) sample(t *testing.T, candidate int, id, kind string, l
 	result, err := f.learner.Ingest(context.Background(), []RuntimeEnhancementTargetOutcomeWitness{&enhancementLearningTestWitness{lease: f.lease, current: true, facts: facts}})
 	if err != nil || result.Accepted != 1 {
 		t.Fatal("actual scoped native sample", result, err)
+	}
+}
+
+func TestScopedSelectionLateCloseCannotUndoNewDialFailure(t *testing.T) {
+	f := newSelectionFixture(t)
+	f.clock.Add(100)
+	f.sample(t, 0, "new-refusal", "adapter_error", 2)
+	f.sample(t, 0, "previously-established", "transport_closed", 50)
+	plan, _ := f.prepare(t)
+	if plan.OrderedCandidateIdentities[0] != f.query.Candidates[1].Identity {
+		t.Fatal("closing an older flow promoted the newly refused path", plan)
+	}
+
+	f.sample(t, 0, "reconnected", "transport_closed", 2)
+	plan, _ = f.prepare(t)
+	if plan.OrderedCandidateIdentities[0] != f.query.Candidates[0].Identity {
+		t.Fatal("a successful connection initiated after refusal did not restore the path", plan)
 	}
 }
 

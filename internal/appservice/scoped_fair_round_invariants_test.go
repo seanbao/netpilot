@@ -3,6 +3,7 @@ package appservice
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"reflect"
 	"strings"
 	"sync/atomic"
@@ -153,7 +154,7 @@ func TestScopedFairRoundSettlementUnknownReadAndImmutableCompletedHistory(t *tes
 	firstMetadata := first.Metadata()
 	budget := f.budgets[firstMetadata.IdentitySHA256]
 	original := cloneScopedTransferState(f.entry(t).transfer)
-	if original.ExplorationSchemaVersion != 1 || len(original.Decision.Samples) != 6 || original.Decision.BaselineTrialIdentitySHA256 != "" {
+	if original.ExplorationSchemaVersion != 2 || len(original.Decision.Samples) != 6 || original.Decision.BaselineTrialIdentitySHA256 != "" {
 		t.Fatal("fresh cohort lacks exact original immutable 3+3 baseline", original)
 	}
 	page, err := f.svc.ListRuntimeEnhancementTargetCachePage(t.Context(), RuntimeEnhancementTargetCachePageRequest{
@@ -194,7 +195,7 @@ func TestScopedFairRoundSettlementUnknownReadAndImmutableCompletedHistory(t *tes
 	secondMetadata := second.Metadata()
 	f.budget(t, second)
 	if secondMetadata.CandidateIdentity == firstMetadata.CandidateIdentity || secondMetadata.CandidateIdentity == f.query.Candidates[0].Identity ||
-		secondMetadata.ValidUntilUnixMS > firstMetadata.ValidUntilUnixMS ||
+		secondMetadata.ValidUntilUnixMS != min(secondMetadata.IssuedAtUnixMS+defaultTransferTrialTTLMS, original.ExplorationUntilUnixMS) ||
 		entry.transfer.Decision.CreatedUnixMS != original.Decision.CreatedUnixMS || entry.transfer.Decision.ValidUntilUnixMS != original.Decision.ValidUntilUnixMS ||
 		entry.transfer.Decision.RelearnAfterUnixMS != original.Decision.RelearnAfterUnixMS ||
 		entry.transfer.Decision.BaselineTrialIdentitySHA256 != entry.transfer.CompletedRounds[0].Decision.Trial.IdentitySHA256 {
@@ -230,7 +231,7 @@ func TestScopedFairRoundOriginalExpiryAndRestartCannotRefill(t *testing.T) {
 	for i := 0; i < 3; i++ {
 		health, _ := f.learner.Read(f.lease, f.query, f.clock.Load())
 		if health.Trial != nil || first.Current() || first.Metadata() != metadata || !reflect.DeepEqual(before, f.entry(t).transfer) {
-			t.Fatal("original common deadline or time-only read refilled a round")
+			t.Fatal("reading after the original trial expired refilled a round")
 		}
 	}
 	if err := f.svc.Flush(t.Context()); err != nil {
@@ -256,6 +257,78 @@ func TestScopedFairRoundOriginalExpiryAndRestartCannotRefill(t *testing.T) {
 		if entry.trial != nil || entry.nativeAuthenticated || entry.transferAuthenticated {
 			t.Fatal("serialized ledger restored execution/normal learning authority")
 		}
+	}
+}
+
+func TestScopedFairRoundLegacyHistoryAndOriginalDNSLimit(t *testing.T) {
+	f := newScopedFairRoundFixture(t, nil)
+	until := f.clock.Load() + 27_000
+	f.query.Target.DNSValidUntilUnixMS = until
+	second := scopedFairRoundSecondIssued(t, f)
+	produced := cloneStateFile(f.svc.stateStore().state)
+	entry := produced.RuntimeScopedTargetCache.Entries[0]
+	first := entry.Transfer.CompletedRounds[0].Decision.Trial
+	if entry.Transfer.ExplorationUntilUnixMS != until || first.ValidUntilUnixMS != until ||
+		second.Metadata().ValidUntilUnixMS != until || first.IssuedAtUnixMS >= second.Metadata().IssuedAtUnixMS {
+		t.Fatal("successive candidates did not respect the initial DNS limit")
+	}
+	// This is exactly the historical wire shape. Its two token identities
+	// already bind the same original expiry. Loading history cannot issue one.
+	entry.Transfer.ExplorationSchemaVersion = 1
+	entry.Transfer.ExplorationUntilUnixMS = 0
+	if err := validateRuntimeEnhancementTargetCacheState(&produced); err != nil {
+		t.Fatal("valid legacy shared-deadline history rejected", err)
+	}
+	raw := newRuntimeEnhancementTargetLearningStore(produced.RuntimeScopedTargetCache)
+	for _, restored := range raw.view.Load().entries {
+		if restored.trial != nil || restored.transferAuthenticated || restored.nativeAuthenticated || !reflect.DeepEqual(restored.transfer, entry.Transfer) {
+			t.Fatal("legacy load changed the original ledger or restored allocation authority")
+		}
+	}
+	f.query.Target.DNSValidUntilUnixMS = until + 60_000
+	f.clock.Store(until)
+	health, _ := f.learner.Read(f.lease, f.query, f.clock.Load())
+	if health.Trial != nil || second.Current() || f.entry(t).transfer.ExplorationUntilUnixMS != until {
+		t.Fatal("later clock or DNS lifetime renewed the original trial")
+	}
+}
+
+func TestScopedFairRoundConcurrentSettlementIssuesOnce(t *testing.T) {
+	f := newScopedFairRoundFixture(t, nil)
+	first, flow := f.firstComparison(t)
+	metadata := first.Metadata()
+	f.budgets[metadata.IdentitySHA256].active = 0
+	facts := scopedTransferNextFacts(flow, f.clock, 4, time.Second, 512<<10)
+	facts.Kind = "transport_closed"
+	facts.Windows[0].Terminal = true
+	w := &enhancementLearningTestWitness{lease: f.lease, current: true, facts: facts}
+	type result struct {
+		count RuntimeEnhancementTargetIngestResult
+		err   error
+	}
+	begin := make(chan struct{})
+	results := make(chan result, 2)
+	for i := 0; i < cap(results); i++ {
+		go func() {
+			<-begin
+			count, err := f.learner.Ingest(t.Context(), []RuntimeEnhancementTargetOutcomeWitness{w})
+			results <- result{count, err}
+		}()
+	}
+	close(begin)
+	accepted := 0
+	for i := 0; i < cap(results); i++ {
+		r := <-results
+		if r.err != nil && !errors.Is(r.err, context.DeadlineExceeded) {
+			t.Fatal(r.err)
+		}
+		accepted += r.count.Accepted
+	}
+	e := f.entry(t)
+	if accepted != 1 || !flow.TerminalSettled() || e.trial == nil || e.trial == first || !e.trial.Current() ||
+		first.Current() || first.Metadata() != metadata || len(e.transfer.CompletedRounds) != 1 ||
+		e.transfer.CompletedRounds[0].OpaqueIdentitySHA256 != metadata.IdentitySHA256 {
+		t.Fatal("concurrent terminal delivery lost or duplicated the next round", accepted)
 	}
 }
 
@@ -305,7 +378,13 @@ func TestScopedFairRoundCopiedPersistedLedgerCorruptionIsRejected(t *testing.T) 
 		{"duplicate_candidate", func(v *runtimeScopedTransferState) {
 			v.Decision.Trial.Candidate = v.CompletedRounds[0].Decision.Trial.Candidate
 		}},
-		{"extend_common_expiry", func(v *runtimeScopedTransferState) { v.Decision.Trial.ValidUntilUnixMS++ }},
+		{"extend_issued_trial", func(v *runtimeScopedTransferState) { v.Decision.Trial.ValidUntilUnixMS++ }},
+		{"exploration_outlives_decision", func(v *runtimeScopedTransferState) { v.ExplorationUntilUnixMS = v.Decision.ValidUntilUnixMS + 1 }},
+		{"trial_outlives_exploration", func(v *runtimeScopedTransferState) { v.ExplorationUntilUnixMS = v.Decision.Trial.ValidUntilUnixMS - 1 }},
+		{"legacy_trial_past_original_deadline", func(v *runtimeScopedTransferState) {
+			v.ExplorationSchemaVersion = 1
+			v.ExplorationUntilUnixMS = 0
+		}},
 		{"wrong_incumbent_trial_marker", func(v *runtimeScopedTransferState) {
 			v.Decision.BaselineTrialIdentitySHA256 = "sha256:" + strings.Repeat("f", 64)
 		}},
@@ -318,7 +397,7 @@ func TestScopedFairRoundCopiedPersistedLedgerCorruptionIsRejected(t *testing.T) 
 			}
 			t.Fatal("actual issued round has no copied incumbent sample")
 		}},
-		{"unknown_exploration_schema", func(v *runtimeScopedTransferState) { v.ExplorationSchemaVersion = 2 }},
+		{"unknown_exploration_schema", func(v *runtimeScopedTransferState) { v.ExplorationSchemaVersion = 3 }},
 	} {
 		t.Run(scenario.name, func(t *testing.T) {
 			copy := cloneStateFile(produced)
@@ -381,7 +460,7 @@ func TestScopedFairRoundSQLiteIssuanceFailureKeepsExactTerminalRetryable(t *test
 	entry := f.entry(t)
 	if err != nil || result.Accepted != 1 || result.Ignored != 0 || entry.trial == nil || entry.trial == first ||
 		len(entry.transfer.CompletedRounds) != 1 || !flow.TerminalSettled() || first.Metadata() != metadata ||
-		entry.trial.Metadata().ValidUntilUnixMS > metadata.ValidUntilUnixMS || budget.used != 3 || budget.remaining != 0 {
+		entry.trial.Metadata().ValidUntilUnixMS != min(entry.trial.Metadata().IssuedAtUnixMS+defaultTransferTrialTTLMS, ledgerBefore.ExplorationUntilUnixMS) || budget.used != 3 || budget.remaining != 0 {
 		t.Fatal("same accepted source terminal could not commit new round without refilling old allowance", result, err)
 	}
 }

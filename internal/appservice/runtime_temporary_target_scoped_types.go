@@ -48,6 +48,9 @@ type RuntimeTemporaryTargetScopedPrepareRequest struct {
 	ObservationReference string
 	Target               routing.TargetIdentity
 	Grant                *RuntimeEnhancementExecutionLease
+	// Set only when preparing execution for a committed preference. The
+	// producer still derives and checks both exact branches from live actors.
+	CommittedCandidateReference string
 }
 
 // Detached source facts, never a capability. A trusted witness retains the

@@ -491,7 +491,7 @@ func TestScopedTransferCheckpointRequiresSealedTrialBaselineDependencies(t *test
 			blocked, passive := failed, *failed.completedPassive
 			passive.checkpoint = vetoed
 			blocked.completedPassive = &passive
-			if retried := learner.private.issueScopedTransferTrial(blocked, lease, now); retried.trial != nil || retried.transfer.Decision.Trial != nil {
+			if retried := learner.private.issueScopedTransferTrial(blocked, lease, now, 0); retried.trial != nil || retried.transfer.Decision.Trial != nil {
 				t.Fatal("invalid/spent original pending trial was reissued", invalid)
 			}
 		})

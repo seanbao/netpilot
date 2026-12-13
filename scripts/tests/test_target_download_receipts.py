@@ -1,15 +1,13 @@
 """Synthetic verifier tests only; fixtures here are never device acceptance evidence."""
 import base64
 import copy
-import importlib.util
 from pathlib import Path
 import subprocess
 import unittest
 
+from scripts.targetlab import verify_download_report as AUDIT
+
 ROOT = Path(__file__).resolve().parents[2]
-SPEC = importlib.util.spec_from_file_location('download_audit', ROOT / 'scripts/targetlab/verify_download_report.py')
-AUDIT = importlib.util.module_from_spec(SPEC)
-SPEC.loader.exec_module(AUDIT)
 
 
 class DownloadReceiptsTest(unittest.TestCase):
@@ -33,7 +31,11 @@ class DownloadReceiptsTest(unittest.TestCase):
                   'temporary_profile_id': 'profile-test', 'saved_routing_policy_sha256': policy_sha,
                   'profile_yaml_sha256': content_sha, 'configuration_revision': 'config-1', 'applied_artifact_sha256': 'd' * 64,
                   'session_generation': 1, 'session_revision': 1, 'owner_epoch': 'owner-1', 'underlay_network_handle': 100,
-                  'initial_native_snapshot': {'catalog_identity_sha256': 'e' * 64}, 'rows': []}
+                  'initial_native_snapshot': {'installed': True, 'owner_epoch': 'owner-1',
+                                              'catalog_identity_sha256': 'sha256:' + 'e' * 64},
+                  'download_route_source': {'native_epoch': 9, 'rule_revision': 'sha256:' + 'a' * 64,
+                                            'proxy_revision': 'sha256:' + 'b' * 64,
+                                            'loaded_artifact_sha256': 'sha256:' + 'd' * 64}, 'rows': []}
         bodies = {}
         for name in ['download', 'download-control']:
             seed = f'netpilot-controlled-download-v1:{run}:{name}\n'.encode()
@@ -52,8 +54,9 @@ class DownloadReceiptsTest(unittest.TestCase):
             host = f'{name}.business.{run}.targetlab.test'
             request_id, connection_id = f'req-{index:032x}', f'proxy-{index}'
             flow = {'id': f'flow-{index}', 'chains': ['TargetLabProxy'], 'rule': 'Domain', 'rulePayload': host,
-                    'metadata': {'type': 'Tun', 'network': 'tcp', 'host': host, 'sourcePort': 41000 + index, 'destinationPort': 443, 'routeOwnerEpoch': 'owner-1',
-                                 'routeCatalogIdentitySha256': 'e' * 64, 'routeOriginalAdapter': 'TargetLabProxy',
+                    'metadata': {'type': 'Tun', 'network': 'tcp', 'host': host, 'sourcePort': 41000 + index, 'destinationPort': 443,
+                                 'routeAuthorityEpoch': 9, 'routeAuthorityRuleRevision': 'sha256:' + 'a' * 64,
+                                 'routeAuthorityProxyRevision': 'sha256:' + 'b' * 64, 'routeOriginalAdapter': 'TargetLabProxy',
                                  'routeResolutionMode': 'rule', 'routeResolutionKind': 'concrete_rule', 'routeRuleIndexKnown': True, 'routeRuleSpace': 'main'}}
             row = {'request_id': request_id, 'target': name, 'label': label, 'hostname': host, 'port': 443,
                    'tls_identity_verified': True, 'configured_sni': host, 'endpoint_identification_algorithm': 'HTTPS',
@@ -87,6 +90,18 @@ class DownloadReceiptsTest(unittest.TestCase):
         self.assertFalse(result['speed_improvement_accepted'])
         self.assertFalse(result['e4e_accepted'])
 
+    def test_only_unconnected_rejections_can_repeat_without_connection_ids(self):
+        fixture, report, sources, proxies = self.evidence()
+        rejected = dict(connection_id='', scope='unattributed', outcome='denied_before_connect',
+                        http_status=403, upstream_connect_state='not_started',
+                        rejection_reason='unknown_authority', authority_sha256='a' * 64)
+        result = AUDIT.verify(fixture, report, sources, proxies + [rejected, rejected])
+        self.assertEqual(3, len(result['rows']))
+        for invalid in (proxies[0], dict(rejected, scope='business'), dict(rejected, outcome='connected'),
+                        dict(rejected, outbound_remote='10.0.0.2:443'), dict(rejected, upstream_connect_state='started')):
+            with self.assertRaises(AssertionError):
+                AUDIT.verify(fixture, report, sources, proxies + [invalid])
+
     def test_truncated_duplicate_unaccounted_and_cross_target_source_data_fail(self):
         baseline = self.evidence()
         mutations = [
@@ -96,7 +111,15 @@ class DownloadReceiptsTest(unittest.TestCase):
             lambda f, a, s, p: s[0].update(target='download'),
             lambda f, a, s, p: a['rows'][1].update(success=True, complete_response_bytes=65536),
             lambda f, a, s, p: p[0].update(outbound_local='10.0.0.2:9'),
-            lambda f, a, s, p: a['rows'][0]['native_flow']['metadata'].update(routeOwnerEpoch='other'),
+            lambda f, a, s, p: a['initial_native_snapshot'].update(owner_epoch='other'),
+            lambda f, a, s, p: a['download_route_source'].update(loaded_artifact_sha256='sha256:' + '0' * 64),
+            lambda f, a, s, p: a['rows'][0]['native_flow']['metadata'].update(routeAuthorityEpoch=10),
+            lambda f, a, s, p: a['rows'][1]['native_flow']['metadata'].update(routeAuthorityRuleRevision='sha256:' + '0' * 64),
+            lambda f, a, s, p: a['rows'][2]['native_flow']['metadata'].update(routeAuthorityProxyRevision='sha256:' + '0' * 64),
+            lambda f, a, s, p: a['rows'][0]['native_flow']['metadata'].update(routeOwnerEpoch=a['owner_epoch']),
+            lambda f, a, s, p: a['rows'][0]['native_flow']['metadata'].update(routeCatalogIdentitySha256=a['initial_native_snapshot']['catalog_identity_sha256']),
+            lambda f, a, s, p: a['rows'][1]['native_flow']['metadata'].update(routePlanApplied=True),
+            lambda f, a, s, p: a['rows'][1]['native_flow']['metadata'].update(routeTargetEpoch=1),
             lambda f, a, s, p: a['rows'][0].update(response_eof=False),
             lambda f, a, s, p: a['rows'][0].update(session_generation=2),
             lambda f, a, s, p: a['rows'][0].update(dns_network_handle=a['underlay_network_handle']),

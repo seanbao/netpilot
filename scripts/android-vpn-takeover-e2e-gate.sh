@@ -103,6 +103,7 @@ TEST_VPN_APPOP_RESTORE_MODE="default"
 APP_VPN_APPOP_SNAPSHOT_TAKEN=0
 TEST_VPN_APPOP_SNAPSHOT_TAKEN=0
 GATE_DEVICE_MUTATION_STARTED=0
+LOGCAT_START_MARKER=""
 device_api=""
 
 
@@ -254,9 +255,22 @@ capture_logcat() {
     local unfiltered="$destination.unfiltered.$$"
     local redaction_status=0
 
-    timeout --signal=TERM --kill-after=2s "${DIAGNOSTIC_ADB_TIMEOUT_SECONDS}s" \
-        "$ADB_BIN" -s "$ADB_SERIAL" logcat -d -v threadtime -t 8000 \
-        >"$unfiltered" 2>&1 || true
+    if [[ -z "$LOGCAT_START_MARKER" ]]; then
+        printf 'takeover log capture has not started\n' >"$destination"
+        return 1
+    fi
+    # Leave shared device history intact. A missing or ambiguous boundary cannot prove this run.
+    if ! timeout --signal=TERM --kill-after=2s "${DIAGNOSTIC_ADB_TIMEOUT_SECONDS}s" \
+        "$ADB_BIN" -s "$ADB_SERIAL" logcat -d -v threadtime | tr -d '\r' |
+        awk -v marker="$LOGCAT_START_MARKER" '
+            $NF == marker && $(NF-1) == "NetpilotTakeover:" { matches++; next }
+            matches == 1 { print }
+            END { if (matches != 1) exit 1 }
+        ' >"$unfiltered"; then
+        rm -f "$unfiltered"
+        printf 'unique takeover log boundary unavailable\n' >"$destination"
+        return 1
+    fi
     PYTHONDONTWRITEBYTECODE=1 python3 "$RUNTIME_LOG_REDACTOR" \
         --input "$unfiltered" \
         --output "$destination" \
@@ -393,7 +407,7 @@ capture_exit_diagnostics() {
             >"$OUT_DIR/diagnostic-capture.txt"
         return 0
     fi
-    [[ -s "$OUT_DIR/logcat.txt" ]] || capture_logcat "$OUT_DIR/logcat-exit.txt"
+    [[ -s "$OUT_DIR/logcat.txt" ]] || capture_logcat "$OUT_DIR/logcat-exit.txt" || true
     [[ -s "$OUT_DIR/connectivity.txt" ]] ||
         capture_adb_text "$OUT_DIR/connectivity-exit.txt" shell dumpsys connectivity || true
     [[ -s "$OUT_DIR/competing-services.txt" ]] ||
@@ -607,7 +621,8 @@ adb_shell appops set "$PACKAGE_NAME" ACTIVATE_VPN allow
 adb_shell appops set "$TEST_PACKAGE_NAME" ACTIVATE_VPN default
 adb_shell appops get "$PACKAGE_NAME" ACTIVATE_VPN | tee "$OUT_DIR/appops-app-before.txt"
 adb_shell appops get "$TEST_PACKAGE_NAME" ACTIVATE_VPN | tee "$OUT_DIR/appops-test-before.txt"
-adb_shell logcat -c
+LOGCAT_START_MARKER="start-$(python3 -c 'import uuid; print(uuid.uuid4().hex)')"
+adb_shell log -p i -t NetpilotTakeover "$LOGCAT_START_MARKER"
 
 {
     printf 'android_vpn_takeover_run_id=%s-%s\n' "$(date -u +%Y%m%dT%H%M%SZ)" "$$"

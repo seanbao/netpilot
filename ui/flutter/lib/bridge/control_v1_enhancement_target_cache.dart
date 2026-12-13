@@ -298,9 +298,14 @@ List<ScopedDatagramAttemptView> validateScopedDatagramAttempts(
 List<ScopedResponseStartPriorView> validateScopedResponseStartPriors(
     pb.RuntimeEnhancementTargetCacheEntry entry,
     {required int snapshotUnixMs}) {
-  _require(entry.responseStartPriors.length <= 8 &&
+  _require(entry.responseStartPriors.length <= 16 &&
       entry.responseStartPriors
               .map((p) => p.candidateIdentity)
+              .toSet()
+              .length <=
+          8 &&
+      entry.responseStartPriors
+              .map((p) => (p.candidateIdentity, p.measurementKind))
               .toSet()
               .length ==
           entry.responseStartPriors.length);
@@ -318,7 +323,9 @@ List<ScopedResponseStartPriorView> validateScopedResponseStartPriors(
         {'direct', 'proxy_group', 'node'}.contains(p.path.type));
     _require(prior.identityKind == 'scoped_branch' &&
         _text(prior.candidateIdentity, 512) &&
-        prior.measurementKind == 'dial_to_first_down' &&
+        (prior.measurementKind == 'dial_to_first_down' ||
+            prior.measurementKind == 'short_exchange_waiting' &&
+                prior.waitingP50Ms <= 30000) &&
         paths.isNotEmpty &&
         paths.every((p) =>
             p.path == paths.first.path &&

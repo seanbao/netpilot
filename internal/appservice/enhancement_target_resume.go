@@ -36,6 +36,8 @@ func (p *runtimeEnhancementTargetLearner) resumedPassiveHealth(lease *RuntimeEnh
 	for previous, entry := range view.entries {
 		if (!entry.nativeAuthenticated && entry.nativeAuthenticationOrigin != nativeAuthenticationRawLoad) ||
 			previous.RuleProviderSemanticSHA256 != key.RuleProviderSemanticSHA256 ||
+			previous.CandidateWindow != key.CandidateWindow ||
+			previous.AutomaticGroupSHA256 != key.AutomaticGroupSHA256 ||
 			previous.RuleSpace != key.RuleSpace || previous.RuleFingerprint != key.RuleFingerprint ||
 			previous.OriginalAdapter != key.OriginalAdapter || previous.BindingOrdinal != key.BindingOrdinal || previous.Target != key.Target {
 			continue

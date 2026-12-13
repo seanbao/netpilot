@@ -5,7 +5,6 @@ import (
 	"reflect"
 	"time"
 
-	"github.com/metacubex/mihomo/tunnel"
 	"github.com/seanbao/netpilot/internal/appservice"
 )
 
@@ -61,7 +60,7 @@ func prepareTemporaryScopedFromCompleted(ctx context.Context, proof *nativeTempo
 		return nil, appservice.ErrRuntimeTemporaryTargetRouteSource
 	}
 	p := &nativeTemporaryScopedPreparation{grant: grant, observed: origin.observed, attempt: origin.attempt, native: parent,
-		branches: make(map[string]*tunnel.RouteScopedExecution), comparison: proof, committed: record, facts: origin.Facts()}
+		comparison: proof, committed: record, facts: origin.Facts()}
 	// Historical Target/DNS/Observation fields remain byte-for-byte original.
 	// Only current preparation/inspection identifiers and execution time change.
 	p.facts.IssuedAtUnixMS, p.facts.ValidUntilUnixMS = now, until
@@ -69,7 +68,7 @@ func prepareTemporaryScopedFromCompleted(ctx context.Context, proof *nativeTempo
 	p.facts.CaptureReference = temporaryScopedNativeReference("comparison-capture", []any{proof.facts.ComparisonReference, binding.CaptureID, binding.RecordID, now})
 	p.facts.Candidates = nil
 	p.facts.OriginalCandidateReference, p.facts.OriginalDirection = "", ""
-	return prepareNativeTemporaryScopedBranches(ctx, p, proof.facts.Target)
+	return prepareNativeTemporaryScopedBranches(ctx, p, proof.facts.Target, "")
 }
 
 // A saved preference can retain its original successful proof after the

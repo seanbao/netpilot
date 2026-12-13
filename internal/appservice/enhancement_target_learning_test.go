@@ -421,6 +421,7 @@ func TestEnhancementTargetLearningReadReducesMixedDeadlinesWithoutClearingLiveDi
 
 func TestEnhancementTargetLearningLateOldFlowCloseCannotClearNewConnectCooldown(t *testing.T) {
 	_, l, lease, q, _, clock := enhancementLearningFixture(t)
+	q.CandidateWindow = 1
 	oldStart := clock.Load()
 	enhancementLearningIngest(t, l, lease, q, clock, "native:refusal-1", q.Candidates[0].Identity, "adapter_error", "connection_refused")
 	enhancementLearningIngest(t, l, lease, q, clock, "native:refusal-2", q.Candidates[0].Identity, "adapter_error", "connection_refused")
@@ -445,6 +446,83 @@ func TestEnhancementTargetLearningLateOldFlowCloseCannotClearNewConnectCooldown(
 	}
 	if !found {
 		t.Fatal("availability safeguard discarded truthful older-flow bidirectional layer")
+	}
+	if window := l.CandidateWindow(lease, q, 3, nil); window != 2 {
+		t.Fatal("late close selected a cooling window instead of exploring", window)
+	}
+	q.CandidateWindow = 3
+	enhancementLearningIngest(t, l, lease, q, clock, "later-window-success", q.Candidates[1].Identity, "two_way", "")
+	if window := l.CandidateWindow(lease, q, 3, nil); window != 3 {
+		t.Fatal("cooling window displaced a live backup window", window)
+	}
+}
+
+func TestCandidateWindowUsesEachWindowsCurrentAutomaticGroup(t *testing.T) {
+	_, learner, lease, q, _, clock := enhancementLearningFixture(t)
+	a := "sha256:" + strings.Repeat("a", 64)
+	b := "sha256:" + strings.Repeat("b", 64)
+	current := []string{a, b}
+	for i, group := range current {
+		q.CandidateWindow, q.AutomaticGroupSHA256 = uint16(i+1), group
+		enhancementLearningIngest(t, learner, lease, q, clock, fmt.Sprintf("window-%d", i), q.Candidates[1].Identity, "two_way", "")
+	}
+	hint := q
+	hint.Candidates = q.Candidates[:1]
+	hint.AutomaticGroupSHA256 = ""
+	version := func(window uint16) string { return current[window-1] }
+	if got := learner.CandidateWindow(lease, hint, len(current), version); got != 1 {
+		t.Fatal("initial healthy window missing", got)
+	}
+	current[0] = "sha256:" + strings.Repeat("c", 64)
+	if got := learner.CandidateWindow(lease, hint, len(current), version); got != 2 {
+		t.Fatal("changed automatic group borrowed its previous healthy window", got)
+	}
+}
+
+func TestCandidateWindowConcurrentPublicationAndRevokedEvidence(t *testing.T) {
+	_, l, lease, q, _, clock := enhancementLearningFixture(t)
+	q.CandidateWindow = 3
+	id := q.Candidates[1].Identity
+	enhancementLearningIngest(t, l, lease, q, clock, "window-3-success", id, "two_way", "")
+	key, _ := l.private.key(lease, q, clock.Load())
+	original := l.private.cache.view.Load()
+	previousClock := l.private.clock
+	l.private.clock = func() time.Time {
+		l.private.clock = previousClock
+		sampled := previousClock()
+		next := *original
+		next.observedAt = clock.Add(1)
+		l.private.cache.view.Store(&next)
+		return sampled
+	}
+	if got := l.CandidateWindow(lease, q, 3, nil); got != 3 {
+		t.Fatal("forward publication discarded a live learned window", got)
+	}
+	for _, state := range []string{"clock_rollback", "chain_retired", "chain_changed", "raw_load"} {
+		t.Run(state, func(t *testing.T) {
+			next := *original
+			entry := next.entries[key]
+			switch state {
+			case "clock_rollback":
+				next.observedAt = clock.Load() + 1
+			case "chain_retired":
+				entry.chainFence = &runtimeScopedTransferChainFence{}
+				for i, candidate := range entry.candidates {
+					if candidate.Identity == id {
+						entry.chainFence.retired.Store(1 << uint(i))
+					}
+				}
+			case "chain_changed":
+				entry.chainCaptures = map[string]runtimeScopedNativeChainCapture{id: {custody: &scopedChainTestCustody{}}}
+			case "raw_load":
+				entry.nativeAuthenticated = false
+			}
+			next.entries = map[runtimeEnhancementLearningKey]runtimeEnhancementTargetLearningEntry{key: entry}
+			l.private.cache.view.Store(&next)
+			if got := l.CandidateWindow(lease, q, 3, nil); got != 1 {
+				t.Fatal("invalid evidence kept a later window", got)
+			}
+		})
 	}
 }
 
@@ -579,6 +657,10 @@ func TestEnhancementTargetLearningCapacityAndHistoryRemainBounded(t *testing.T) 
 	for i := 0; i < 260; i++ {
 		next := q
 		next.Target.Identity.Value = fmt.Sprintf("target-%03d.example", i)
+		if i%2 == 1 {
+			next.Target.Identity.Value = "rotating.example"
+			next.AutomaticGroupSHA256 = fmt.Sprintf("sha256:%064x", i)
+		}
 		enhancementLearningIngest(t, l, lease, next, clock, fmt.Sprintf("native:%d", i), next.Candidates[1].Identity, "two_way", "")
 	}
 	view := l.private.cache.view.Load()
@@ -597,6 +679,16 @@ func TestEnhancementTargetLearningCapacityAndHistoryRemainBounded(t *testing.T) 
 	old.Target.Identity.Value = "target-000.example"
 	if _, ok := l.Read(lease, old, clock.Load()); ok {
 		t.Fatal("least-recently observed target survived eviction")
+	}
+	rotating := q
+	rotating.Target.Identity.Value = "rotating.example"
+	rotating.AutomaticGroupSHA256 = fmt.Sprintf("sha256:%064x", 1)
+	if _, ok := l.Read(lease, rotating, clock.Load()); ok {
+		t.Fatal("retired automatic generations bypassed the common eviction limit")
+	}
+	rotating.AutomaticGroupSHA256 = fmt.Sprintf("sha256:%064x", 259)
+	if _, ok := l.Read(lease, rotating, clock.Load()); !ok {
+		t.Fatal("current generation was evicted before the oldest")
 	}
 	stale := &enhancementLearningTestWitness{lease: lease, current: true, facts: RuntimeEnhancementTargetOutcome{Query: old, CandidateIdentity: old.Candidates[1].Identity, AttemptID: "native:0", Kind: "adapter_return", StartedAtUnixMS: view.discardThrough - 5, ObservedAtUnixMS: view.discardThrough}}
 	got, err := l.Ingest(context.Background(), []RuntimeEnhancementTargetOutcomeWitness{stale})

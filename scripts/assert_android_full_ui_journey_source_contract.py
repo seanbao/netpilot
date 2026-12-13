@@ -1142,24 +1142,22 @@ def validate(repo_root: Path) -> list[str]:
     picker_selection = method_body(
         test,
         "private fun selectExactSystemPickerFile(",
-        "private fun isExactColorOsAllFilesSearchTabState(",
+        "private fun isColorOsSearchResultPageReady(",
     )
     for token in (
         "if (systemPickerPackage == COLOROS_SYSTEM_PICKER_PACKAGE)",
         "require(displayName.length <= COLOROS_SEARCH_MAX_TEXT_LENGTH)",
         "isExactColorOsResultTitle(node, displayName)",
-        "!isExactColorOsAllFilesSearchTabState(current)",
-        "selectAndVerifyColorOsAllFilesSearchTab(uiAutomation)",
+        "!browsingDownloads && !isColorOsSearchResultPageReady(current, displayName)",
+        "awaitColorOsSearchResultPage(uiAutomation, displayName)",
         "continue",
         "val currentNodes = allNodes(current)",
-        "lastColorOsTitleCandidateCount = colorOsTitleNodes.size",
-        "lastColorOsTitleCandidates = colorOsTitleNodes",
-        ".take(MAX_COLOROS_DIAGNOSTIC_TITLE_CANDIDATES)",
+        "lastColorOsTitleCandidateCount = currentNodes.count { node ->",
+        "browsingDownloads = openColorOsDownloadsIfAvailable(uiAutomation, displayName)",
+        "node.packageName?.toString() == COLOROS_SYSTEM_PICKER_PACKAGE &&",
+        "node.isVisibleToUser && isExactColorOsResultTitle(node, displayName)",
         "val exact = currentNodes.filter",
-        '?.replace("\\r", "\\\\r")',
-        '?.replace("\\n", "\\\\n")',
-        '"colorOsTitleCandidateCount=$lastColorOsTitleCandidateCount "',
-        '"colorOsTitleCandidates=$lastColorOsTitleCandidates"',
+        '"colorOsTitleCandidateCount=$lastColorOsTitleCandidateCount"',
     ):
         require(picker_selection, token, "ColorOS exact picker selection")
     if picker_selection.count("enterExactColorOsPickerSearch(") != 1:
@@ -1167,10 +1165,10 @@ def validate(repo_root: Path) -> list[str]:
             "ColorOS exact picker selection must enter its exact search path exactly once"
         )
     result_guard_position = picker_selection.index(
-        "!isExactColorOsAllFilesSearchTabState(current)"
+        "!isColorOsSearchResultPageReady(current, displayName)"
     )
     result_reselection_position = picker_selection.index(
-        "selectAndVerifyColorOsAllFilesSearchTab(uiAutomation)",
+        "awaitColorOsSearchResultPage(uiAutomation, displayName)",
         result_guard_position,
     )
     result_continue_position = picker_selection.index(
@@ -1187,14 +1185,59 @@ def validate(repo_root: Path) -> list[str]:
         < exact_candidate_scan_position
     ):
         raise ValueError(
-            "ColorOS result loop must verify the same current root, reselect 全部 and "
+            "ColorOS result loop must verify the same current root, await its confirmed state and "
             "continue before scanning exact filename candidates"
         )
+
+    for token in (
+        "if (systemPickerPackage == COLOROS_SYSTEM_PICKER_PACKAGE && !browsingDownloads) {",
+        "selectable.performAction(AccessibilityNodeInfo.ACTION_CLICK)",
+        "tapExactAccessibilityNode(",
+        "root = current,",
+        "node = selectable,",
+        "scrollColorOsFileList(uiAutomation, current)",
+    ):
+        require(picker_selection, token, "ColorOS exact Downloads row")
+    for token in ("colorOsTitleNodes", "lastColorOsTitleCandidates", "colorOsTitleCandidates="):
+        forbid(picker_selection, token, "ColorOS private title diagnostics")
+    folder_selection = method_body(
+        test, "private fun openColorOsDownloadsIfAvailable(", "private fun scrollColorOsFileList("
+    )
+    for token in (
+        "root.packageName?.toString() == pkg",
+        "it.isVisibleToUser && it.packageName?.toString() == pkg",
+        'val downloadNames = setOf("Download", "下载")',
+        'val folderIds = setOf(container, "$pkg:id/item_title", COLOROS_SEARCH_RESULT_TITLE_RESOURCE_ID)',
+        "node.viewIdResourceName in folderIds",
+        "node.text?.toString() in downloadNames",
+        "check(folders.size <= 1)",
+        "folderTappedAt == 0L && folder != null",
+        "check(node.isEnabled && node.isVisibleToUser && node.packageName?.toString() == pkg)",
+        "scanLimit && hasUniqueColorOsSearchControl(visible)",
+        "isExactColorOsResultTitle(it, displayName)",
+        "scrollColorOsFileList(uiAutomation, root)",
+    ):
+        require(folder_selection, token, "ColorOS guarded Downloads transition")
+    downloads_swipe = method_body(
+        test, "private fun scrollColorOsFileList(", "private fun isExactColorOsResultTitle("
+    )
+    for token in (
+        "if (root.packageName?.toString() != COLOROS_SYSTEM_PICKER_PACKAGE) return",
+        ".filter { it.isVisibleToUser && it.isEnabled && it.isScrollable }",
+        ".maxByOrNull(::accessibilityNodeArea) ?: return",
+        "val bounds = Rect().also(list::getBoundsInScreen)",
+        "if (!bounds.intersect(Rect().also(root::getBoundsInScreen)) || bounds.height() < 8) return",
+        "val x = bounds.centerX()",
+        "val start = bounds.bottom - bounds.height() / 5",
+        "val end = bounds.top + bounds.height() / 4",
+        'executeUiAutomationShellCommand(uiAutomation, "input swipe $x $start $x $end 350")',
+    ):
+        require(downloads_swipe, token, "ColorOS bounded Downloads swipe")
 
     coloros_result_title = method_body(
         test,
         "private fun isExactColorOsResultTitle(",
-        "private fun isExactColorOsAllFilesSearchTabState(",
+        "private fun isColorOsSearchResultPageReady(",
     )
     for token in (
         "node.viewIdResourceName == COLOROS_SEARCH_RESULT_TITLE_RESOURCE_ID",
@@ -1224,16 +1267,19 @@ def validate(repo_root: Path) -> list[str]:
 
     coloros_result_category_state = method_body(
         test,
-        "private fun isExactColorOsAllFilesSearchTabState(",
-        "private fun enterExactColorOsPickerSearch(",
+        "private fun isColorOsSearchResultPageReady(",
+        "private fun hasUniqueColorOsSearchResult(",
     )
     for token in (
         "node.contentDescription?.toString() ==",
         "COLOROS_SEARCH_ALL_FILES_TAB_CONTENT_DESCRIPTION",
         "COLOROS_SEARCH_ARCHIVE_TAB_CONTENT_DESCRIPTION",
         "allFilesTabs.size > 1 || archiveTabs.size > 1",
-        "allFilesTabs.singleOrNull() ?: return false",
-        "archiveTabs.singleOrNull() ?: return false",
+        "root.packageName?.toString() != COLOROS_SYSTEM_PICKER_PACKAGE",
+        "val allFilesTab = allFilesTabs.singleOrNull()",
+        "val archiveTab = archiveTabs.singleOrNull()",
+        "if (allFilesTab == null || archiveTab == null)",
+        "return archiveTab?.isSelected != true && hasUniqueColorOsSearchResult(root, displayName)",
         "return allFilesTab.isSelected && !archiveTab.isSelected",
     ):
         require(
@@ -1253,10 +1299,24 @@ def validate(repo_root: Path) -> list[str]:
         "ColorOS same-root result category state",
     )
 
+    tabless_result = method_body(
+        test, "private fun hasUniqueColorOsSearchResult(", "private fun enterExactColorOsPickerSearch(",
+    )
+    for token in (
+        "val nodes = allNodes(root)",
+        "nodes.singleOrNull { it.viewIdResourceName == COLOROS_SEARCH_FIELD_RESOURCE_ID }",
+        "if (field?.text?.toString() != displayName) return false",
+        "isExactColorOsResultTitle(it, displayName) && it.isVisibleToUser",
+        "check(titles.size <= 1)",
+        "val title = titles.singleOrNull() ?: return false",
+        "return clickableSelfOrAncestor(title) != null",
+    ):
+        require(tabless_result, token, "ColorOS exact result without search tabs")
+
     coloros_search = method_body(
         test,
         "private fun enterExactColorOsPickerSearch(",
-        "private fun selectAndVerifyColorOsAllFilesSearchTab(",
+        "private fun awaitColorOsSearchResultPage(",
     )
     for token in (
         "COLOROS_SEARCH_BUTTON_RESOURCE_ID",
@@ -1268,7 +1328,7 @@ def validate(repo_root: Path) -> list[str]:
         "searchFields.size > 1",
         ".ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE",
         "awaitExactColorOsSearchText(",
-        "selectAndVerifyColorOsAllFilesSearchTab(uiAutomation)",
+        "awaitColorOsSearchResultPage(uiAutomation, displayName)",
     ):
         require(coloros_search, token, "ColorOS exact picker search")
     if coloros_search.count("AccessibilityNodeInfo.ACTION_SET_TEXT") != 2:
@@ -1276,7 +1336,7 @@ def validate(repo_root: Path) -> list[str]:
             "ColorOS exact picker search must both expose and perform ACTION_SET_TEXT"
         )
     select_all_position = coloros_search.index(
-        "selectAndVerifyColorOsAllFilesSearchTab(uiAutomation)"
+        "awaitColorOsSearchResultPage(uiAutomation, displayName)"
     )
     set_text_position = coloros_search.index(
         "searchField.performAction("
@@ -1296,12 +1356,12 @@ def validate(repo_root: Path) -> list[str]:
     ):
         raise ValueError(
             "ColorOS exact search must perform ACTION_SET_TEXT, verify the exact query, "
-            "then select and verify 全部 before accepting the result"
+            "then verify the search results before accepting the file"
         )
 
     coloros_all_files_category = method_body(
         test,
-        "private fun selectAndVerifyColorOsAllFilesSearchTab(",
+        "private fun awaitColorOsSearchResultPage(",
         "private fun awaitExactColorOsSearchText(",
     )
     for token in (
@@ -1311,6 +1371,8 @@ def validate(repo_root: Path) -> list[str]:
         "allFilesTabs.size > 1 || archiveTabs.size > 1",
         "val allFilesTab = allFilesTabs.singleOrNull()",
         "val archiveTab = archiveTabs.singleOrNull()",
+        "if (allFilesTab == null || archiveTab == null)",
+        "if (archiveTab?.isSelected != true && hasUniqueColorOsSearchResult(root, displayName)) return",
         "if (allFilesTab.isSelected)",
         "allFilesTab.isEnabled",
         "assertFalse(",
@@ -1540,7 +1602,6 @@ def validate(repo_root: Path) -> list[str]:
         'const val HIDDEN_EXTENSION_POLICY_NONE = "none"',
         'const val DIAGNOSTICS_EXPORT_FILE_NAME_SUFFIX = ".txt"',
         'Regex("^netpilot-diagnostics-[0-9]{8}-[0-9]{6}\\\\.txt$")',
-        "const val MAX_COLOROS_DIAGNOSTIC_TITLE_CANDIDATES = 8",
     ):
         require(test, token, "ColorOS exact picker constants")
 
@@ -4422,9 +4483,9 @@ def validate(repo_root: Path) -> list[str]:
         "android_full_ui_journey_picker_visibility=debug_target_uid_only",
         "android_full_ui_journey_coloros_picker_search=exact_bounded_filename",
         "android_full_ui_journey_coloros_search_category="
-        "query_verified_then_all_selected_before_result",
+        "verified_query_with_all_category_or_exact_result",
         "android_full_ui_journey_coloros_result_scan_guard="
-        "same_root_all_selected_archive_unselected",
+        "same_root_category_or_unique_query_and_result",
         "android_full_ui_journey_coloros_result_title="
         "exact_resource_id_crlf_soft_wrap_normalization",
         "android_full_ui_journey_coloros_search_max_text_length="

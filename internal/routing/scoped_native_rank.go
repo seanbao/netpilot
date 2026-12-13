@@ -49,13 +49,16 @@ type ScopedNativeRankHealth struct {
 }
 
 type ScopedNativeRankInput struct {
-	SpeedPriors                  []SpeedPriorPair
-	NowUnixMS                    int64
-	ValidUntilUnixMS             int64 // Fixed admitted scope/branch deadline, never renewed here.
-	Network                      NetworkContext
-	MatchKey                     RouteMatchKey
-	ColdOriginalIdentity         string
-	OriginalGroup                []string // Qualified branches rooted in the original group, including DIRECT if it is a member.
+	ShortExplorationIdentity string
+	SpeedPriors              []SpeedPriorPair
+	NowUnixMS                int64
+	ValidUntilUnixMS         int64 // Fixed admitted scope/branch deadline, never renewed here.
+	Network                  NetworkContext
+	MatchKey                 RouteMatchKey
+	ColdOriginalIdentity     string
+	OriginalGroup            []string // Qualified branches rooted in the original group, including DIRECT if it is a member.
+	// Set only for an actual MATCH occurrence with proxy-to-DIRECT consent.
+	ProfileFallbackProtocol      TargetProtocol
 	Health                       []ScopedNativeRankHealth
 	HealthObservedAtUnixMS       int64
 	HealthValidUntilUnixMS       int64
@@ -215,9 +218,17 @@ func (r *ScopedNativeRanker) Rank(input ScopedNativeRankInput) (ScopedNativeRank
 		}
 		members = append(members, path)
 	}
+	var short *BoundPathRef
+	if input.ShortExplorationIdentity != "" {
+		path, ok := r.paths[input.ShortExplorationIdentity]
+		if !ok {
+			return ScopedNativeRankResult{}, ErrRankFence
+		}
+		short = &path
+	}
 	plan, err := rank(RankInput{SpeedPriors: input.SpeedPriors, Prepared: r.prepared, Network: network, Flow: flow, Health: health, ColdOriginalPath: cold, PreviousRoutePlan: previous,
 		NowUnixMS: input.NowUnixMS, PlanGeneration: r.generation, TransferComparison: input.TransferComparison,
-		TransferTrialPreference: input.TransferTrialPreference, TransferCollectionPreference: input.TransferCollectionPreference}, &speed, members)
+		TransferTrialPreference: input.TransferTrialPreference, TransferCollectionPreference: input.TransferCollectionPreference}, &speed, members, input.ProfileFallbackProtocol, short)
 	if err != nil {
 		return ScopedNativeRankResult{}, err
 	}
@@ -241,6 +252,26 @@ func (r *ScopedNativeRanker) Rank(input ScopedNativeRankInput) (ScopedNativeRank
 		result.OrderedCandidateIdentities = append(result.OrderedCandidateIdentities, id)
 	}
 	return result, nil
+}
+
+// InitialTLSRaceHasShortExchangeLead checks the two actors that would first
+// run in parallel. A third actor can only replace a failed transport.
+func (r ScopedNativeRankResult) InitialTLSRaceHasShortExchangeLead(health []ScopedNativeRankHealth) bool {
+	if len(r.OrderedCandidateIdentities) < 2 {
+		return false
+	}
+	waiting := func(identity string) uint32 {
+		for _, candidate := range health {
+			h := candidate.Health
+			if candidate.Identity == identity && h.hasShortExchangeTiming() {
+				return h.ShortExchangeWaitingP50MS
+			}
+		}
+		return 0
+	}
+	primary := waiting(r.OrderedCandidateIdentities[0])
+	secondary := waiting(r.OrderedCandidateIdentities[1])
+	return primary > 0 && secondary > primary && secondary-primary >= minimumHedgeDelayMS
 }
 
 // StrongL1 reports an exact decisive comparison at the supplied time. The

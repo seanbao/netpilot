@@ -52,6 +52,42 @@ type nativeTransferTrialBudget struct {
 	retired      bool
 }
 
+// Catalog and scoped trials share one owner limit. Either allocation path
+// must reclaim expired slots even when the other stops publishing plans.
+// A spent, closed account is still evidence for its own target until that
+// exploration ends. A live dial or an outstanding socket always keeps its slot.
+func (r *nativeTransferTrialRegistry) makeTrialRoomLocked(now int64) bool {
+	for id, entry := range r.entries {
+		if entry.active == 0 && now >= entry.trial.ValidUntilUnixMS {
+			delete(r.entries, id)
+		}
+	}
+	var oldest *scopedEnhancementTransferTrialBudget
+	var oldestKey string
+	for key, budget := range r.scopedEntries {
+		m := budget.metadata
+		if budget.active != 0 || now < m.ValidUntilUnixMS {
+			continue
+		}
+		if budget.used == 0 || budget.retired || now >= m.ExplorationUntilUnixMS {
+			delete(r.scopedEntries, key)
+			continue
+		}
+		if oldest == nil || m.ExplorationUntilUnixMS < oldest.metadata.ExplorationUntilUnixMS ||
+			m.ExplorationUntilUnixMS == oldest.metadata.ExplorationUntilUnixMS && key < oldestKey {
+			oldest, oldestKey = budget, key
+		}
+	}
+	if len(r.scopedEntries)+len(r.entries) < maxNativeTransferTrialBudgets {
+		return true
+	}
+	if oldest != nil && len(r.scopedEntries)+len(r.entries) == maxNativeTransferTrialBudgets {
+		delete(r.scopedEntries, oldestKey)
+		return true
+	}
+	return false
+}
+
 func (r *nativeTransferTrialRegistry) register(trial routing.RouteTransferTrial, now int64) (*nativeTransferTrialBudget, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -65,18 +101,13 @@ func (r *nativeTransferTrialRegistry) register(trial routing.RouteTransferTrial,
 	if r.entries == nil {
 		r.entries = make(map[string]*nativeTransferTrialBudget)
 	}
-	for id, entry := range r.entries {
-		if entry.active == 0 && now >= entry.trial.ValidUntilUnixMS {
-			delete(r.entries, id)
-		}
-	}
 	if old := r.entries[trial.IdentitySHA256]; old != nil {
 		if old.trial != trial {
 			return nil, errors.New("conflicting transfer trial identity")
 		}
 		return old, nil
 	}
-	if len(r.entries) >= maxNativeTransferTrialBudgets {
+	if !r.makeTrialRoomLocked(now) {
 		return nil, nil
 	}
 	budget := &nativeTransferTrialBudget{registry: r, trial: trial}

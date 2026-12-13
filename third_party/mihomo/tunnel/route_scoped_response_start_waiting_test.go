@@ -50,8 +50,12 @@ func (p *responseWaitingPermit) allRows() []*RouteScopedTCPOutcome {
 
 func responseWaitingSocket(t *testing.T, exchange func(net.Conn)) (C.Conn, *responseWaitingPermit, <-chan struct{}) {
 	t.Helper()
+	return responseWaitingSocketWithSetup(t, nil, exchange)
+}
+func responseWaitingSocketWithSetup(t *testing.T, beforeReply func(), exchange func(net.Conn)) (C.Conn, *responseWaitingPermit, <-chan struct{}) {
+	t.Helper()
 	scopedTestConfig(t)
-	port, hits, closed := scopedTestSocksPeer(t, nil, exchange)
+	port, hits, closed := scopedTestSocksPeer(t, beforeReply, exchange)
 	direct := adapter.NewProxy(outbound.NewDirect())
 	leaf := scopedTestSocketLeaf(t, "response-real-proxy", port)
 	_, rootProxy := nativeInspectionSelector(t, "root", "response-real-proxy", direct, []C.Proxy{leaf, direct})
@@ -311,5 +315,28 @@ func TestScopedResponseStartWaitingConcurrentReadBeforePublishedWriteNeverBackfi
 	}
 	if terminal.Facts().UploadBytes != 16<<20 || terminal.Facts().DownloadBytes != 2 {
 		t.Fatal("unknown measurement changed original byte counters")
+	}
+}
+
+func TestScopedResponseStartWaitingIncludesSlowSetupAndPromptConsumer(t *testing.T) {
+	conn, permit, _ := responseWaitingSocketWithSetup(t, func() { time.Sleep(625 * time.Millisecond) }, func(n net.Conn) {
+		b := make([]byte, 1)
+		if _, e := io.ReadFull(n, b); e != nil {
+			return
+		}
+		_, _ = n.Write(b)
+	})
+	if _, e := conn.Write([]byte("U")); e != nil {
+		t.Fatal(e)
+	}
+	b := make([]byte, 1)
+	if _, e := io.ReadFull(conn, b); e != nil || string(b) != "U" {
+		t.Fatal(e, b)
+	}
+	o := responseWaitingTerminal(t, conn, permit)
+	duration, _, _, ok := o.ResponseStartWaiting()
+	t.Logf("adapter setup=%dms, measured dial-to-first-positive=%v, valid=%v", permit.flow.Facts().ElapsedMS, duration, ok)
+	if !ok || duration < 600*time.Millisecond {
+		t.Fatal("real adapter setup discarded prompt native read/write")
 	}
 }

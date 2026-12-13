@@ -75,12 +75,7 @@ func runtimeTransferSamplesComparison(binding routing.RouteObservedBinding, base
 	}
 	comparison := &routing.TargetTransferComparison{Baseline: baselinePath, Candidate: candidatePath,
 		BaselineSamples: uint32(len(baseline)), CandidateSamples: uint32(len(candidate)), BaselineLowerBPS: math.MaxUint64, CandidateLowerBPS: math.MaxUint64, ValidUntilUnixMS: until}
-	comparison.RequestedDestinationRelation = routing.TransferSameRequestedDestination
-	if baseline[0].RequestedAddress == "" || candidate[0].RequestedAddress == "" || baseline[0].DestinationIsFakeIP || candidate[0].DestinationIsFakeIP {
-		comparison.RequestedDestinationRelation = routing.TransferOriginUnobserved
-	} else if baseline[0].RequestedAddress != candidate[0].RequestedAddress {
-		comparison.RequestedDestinationRelation = routing.TransferChangedRequestedDestination
-	}
+	comparison.RequestedDestinationRelation = runtimeTransferDestinationRelation(baseline[0], candidate[0])
 	for groupIndex, samples := range [][]runtimeTransferSample{baseline, candidate} {
 		for _, sample := range samples {
 			observed := sample.ObservedUnixNS / 1_000_000
@@ -115,6 +110,16 @@ func runtimeTransferSamplesComparison(binding routing.RouteObservedBinding, base
 		*capture[0] = runtimeTransferComparedSamples{baseline, candidate}
 	}
 	return comparison
+}
+
+func runtimeTransferDestinationRelation(a, b runtimeTransferSample) routing.RequestedDestinationRelation {
+	if a.RequestedAddress == "" || b.RequestedAddress == "" || a.DestinationIsFakeIP || b.DestinationIsFakeIP {
+		return routing.TransferOriginUnobserved
+	}
+	if a.RequestedAddress != b.RequestedAddress {
+		return routing.TransferChangedRequestedDestination
+	}
+	return routing.TransferSameRequestedDestination
 }
 
 // Read and Rank use the same pair of three-association cohorts. Partial

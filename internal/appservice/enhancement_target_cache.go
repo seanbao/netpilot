@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"reflect"
+	"slices"
 	"sort"
 
 	"github.com/seanbao/netpilot/internal/model"
@@ -23,6 +24,7 @@ type runtimeEnhancementTargetCacheState struct {
 	Saved                                  *runtimeEnhancementTargetCacheSaved
 }
 type runtimeEnhancementTargetCacheStoredEntry struct {
+	ShortBudget               *runtimeShortExplorationBudget     `json:",omitempty"`
 	PassiveQualification      *runtimeScopedPassiveQualification `json:",omitempty"`
 	Key                       runtimeEnhancementLearningKey
 	Candidates                []routing.ScopedNativeRankCandidate
@@ -94,7 +96,7 @@ func newRuntimeEnhancementTargetLearningStore(v *runtimeEnhancementTargetCacheSt
 	}
 	view := &runtimeEnhancementTargetLearningView{entries: map[runtimeEnhancementLearningKey]runtimeEnhancementTargetLearningEntry{}, observedAt: v.ObservedAtUnixMS, discardThrough: v.DiscardThroughUnixMS, barriers: append([]runtimeEnhancementTargetClearBarrier{}, v.Barriers...)}
 	for _, stored := range v.Entries {
-		entry := runtimeEnhancementTargetLearningEntry{passiveQualification: stored.PassiveQualification, candidates: stored.Candidates, snapshot: stored.Snapshot, lastUsed: stored.LastUsedUnixMS, udpTransfer: cloneUDPTransferLedger(stored.UDPTransfer), transfer: cloneScopedTransferState(stored.Transfer), adoptions: cloneScopedAdoptions(stored.Adoptions), datagramAttempts: cloneScopedDatagramAttempts(stored.DatagramAttempts), datagramAttemptsTruncated: stored.DatagramAttemptsTruncated}
+		entry := runtimeEnhancementTargetLearningEntry{shortBudget: stored.ShortBudget, passiveQualification: stored.PassiveQualification, candidates: stored.Candidates, snapshot: stored.Snapshot, lastUsed: stored.LastUsedUnixMS, udpTransfer: cloneUDPTransferLedger(stored.UDPTransfer), transfer: cloneScopedTransferState(stored.Transfer), adoptions: cloneScopedAdoptions(stored.Adoptions), datagramAttempts: cloneScopedDatagramAttempts(stored.DatagramAttempts), datagramAttemptsTruncated: stored.DatagramAttemptsTruncated}
 		entry.nativeAuthenticationOrigin = nativeAuthenticationRawLoad
 		entry.paths = append([]routing.BoundPathRef{}, stored.Snapshot.Paths...)
 		encoded, _ := json.Marshal(stored.Key)
@@ -107,7 +109,7 @@ func newRuntimeEnhancementTargetLearningStore(v *runtimeEnhancementTargetCacheSt
 func runtimeEnhancementTargetCacheStateFromView(view *runtimeEnhancementTargetLearningView) *runtimeEnhancementTargetCacheState {
 	v := &runtimeEnhancementTargetCacheState{SchemaVersion: 1, ObservedAtUnixMS: view.observedAt, DiscardThroughUnixMS: view.discardThrough, Barriers: append([]runtimeEnhancementTargetClearBarrier{}, view.barriers...)}
 	for key, entry := range view.entries {
-		v.Entries = append(v.Entries, runtimeEnhancementTargetCacheStoredEntry{PassiveQualification: entry.passiveQualification, Key: key, Candidates: entry.candidates, Snapshot: entry.snapshot, LastUsedUnixMS: entry.lastUsed, UDPTransfer: entry.udpTransfer, Transfer: entry.transfer, Adoptions: cloneScopedAdoptions(entry.adoptions), DatagramAttempts: cloneScopedDatagramAttempts(entry.datagramAttempts), DatagramAttemptsTruncated: entry.datagramAttemptsTruncated})
+		v.Entries = append(v.Entries, runtimeEnhancementTargetCacheStoredEntry{ShortBudget: entry.shortBudget, PassiveQualification: entry.passiveQualification, Key: key, Candidates: entry.candidates, Snapshot: entry.snapshot, LastUsedUnixMS: entry.lastUsed, UDPTransfer: entry.udpTransfer, Transfer: entry.transfer, Adoptions: cloneScopedAdoptions(entry.adoptions), DatagramAttempts: cloneScopedDatagramAttempts(entry.datagramAttempts), DatagramAttemptsTruncated: entry.datagramAttemptsTruncated})
 	}
 	sort.Slice(v.Entries, func(i, j int) bool {
 		a, _ := json.Marshal(v.Entries[i].Key)
@@ -185,10 +187,13 @@ func validateRuntimeEnhancementTargetCacheState(state *stateFile) error {
 		seen := map[runtimeEnhancementLearningKey]bool{}
 		for _, entry := range entries {
 			key := entry.Key
+			if b := entry.ShortBudget; b != nil && (key.Target.Protocol != routing.TargetTCP || b.StartedUnixMS <= 0 || b.StartedUnixMS > entry.LastUsedUnixMS || len(b.Reserved) != len(entry.Candidates) || slices.ContainsFunc(b.Reserved, func(n uint16) bool { return n > shortExplorationSamples })) {
+				return ErrRuntimeEnhancementTargetLearning
+			}
 			if entry.PassiveQualification != nil && !validPassiveQualification(key, entry.Candidates, entry.Snapshot, entry.PassiveQualification) {
 				return ErrRuntimeEnhancementTargetLearning
 			}
-			if seen[key] || state.Profiles[key.Scope.ProfileID].Profile == nil || len(entry.Candidates) == 0 || len(entry.Candidates) > 8 || len(entry.Snapshot.Leases) != 1 ||
+			if seen[key] || key.AutomaticGroupSHA256 != "" && !validConfigurationRevision(key.AutomaticGroupSHA256) || key.CandidateWindow > routing.MaxPolicyPaths || state.Profiles[key.Scope.ProfileID].Profile == nil || len(entry.Candidates) == 0 || len(entry.Candidates) > 8 || len(entry.Snapshot.Leases) != 1 ||
 				entry.LastUsedUnixMS <= 0 || entry.LastUsedUnixMS > v.ObservedAtUnixMS || entry.Snapshot.ObservedAtUnixMS > v.ObservedAtUnixMS || key.Target != entry.Snapshot.Leases[0].Target ||
 				key.Scope.CollectionEpoch == 0 || key.Scope.SlotEpoch == 0 || key.Scope.RecordID == "" || key.RuleSpace == "" || key.OriginalAdapter == "" {
 				return ErrRuntimeEnhancementTargetLearning
@@ -684,7 +689,7 @@ func (s *Service) ClearRuntimeEnhancementTargetCache(ctx context.Context, req Ru
 	auth := map[runtimeEnhancementLearningKey]bool{}
 	for key, entry := range previous.entries {
 		if key.Scope.ProfileID == req.ProfileID && (req.Target == nil || key.Target == *req.Target) {
-			saved.Entries = append(saved.Entries, runtimeEnhancementTargetCacheStoredEntry{PassiveQualification: entry.passiveQualification, Key: key, Candidates: entry.candidates, Snapshot: entry.snapshot, LastUsedUnixMS: entry.lastUsed, UDPTransfer: entry.udpTransfer, Transfer: entry.transfer, Adoptions: cloneScopedAdoptions(entry.adoptions), DatagramAttempts: cloneScopedDatagramAttempts(entry.datagramAttempts), DatagramAttemptsTruncated: entry.datagramAttemptsTruncated})
+			saved.Entries = append(saved.Entries, runtimeEnhancementTargetCacheStoredEntry{ShortBudget: entry.shortBudget, PassiveQualification: entry.passiveQualification, Key: key, Candidates: entry.candidates, Snapshot: entry.snapshot, LastUsedUnixMS: entry.lastUsed, UDPTransfer: entry.udpTransfer, Transfer: entry.transfer, Adoptions: cloneScopedAdoptions(entry.adoptions), DatagramAttempts: cloneScopedDatagramAttempts(entry.datagramAttempts), DatagramAttemptsTruncated: entry.datagramAttemptsTruncated})
 			saved.ValidUntilUnixMS = max(saved.ValidUntilUnixMS, scopedCacheDiagnosticUntil(saved.Entries[len(saved.Entries)-1]))
 			auth[key] = entry.nativeAuthenticated
 			delete(next.entries, key)
@@ -775,7 +780,7 @@ func (s *Service) RestoreRuntimeEnhancementTargetCache(ctx context.Context, req 
 			// Undo never replaces newer post-clear evidence or active cooling.
 			continue
 		}
-		entry := runtimeEnhancementTargetLearningEntry{passiveQualification: stored.PassiveQualification, candidates: stored.Candidates, paths: stored.Snapshot.Paths, snapshot: stored.Snapshot, lastUsed: stored.LastUsedUnixMS, nativeAuthenticated: cache.savedAuthenticated[req.SnapshotID][stored.Key], udpTransfer: cloneUDPTransferLedger(stored.UDPTransfer), transfer: cloneScopedTransferState(stored.Transfer), adoptions: cloneScopedAdoptions(stored.Adoptions), datagramAttempts: cloneScopedDatagramAttempts(stored.DatagramAttempts), datagramAttemptsTruncated: stored.DatagramAttemptsTruncated}
+		entry := runtimeEnhancementTargetLearningEntry{shortBudget: stored.ShortBudget, passiveQualification: stored.PassiveQualification, candidates: stored.Candidates, paths: stored.Snapshot.Paths, snapshot: stored.Snapshot, lastUsed: stored.LastUsedUnixMS, nativeAuthenticated: cache.savedAuthenticated[req.SnapshotID][stored.Key], udpTransfer: cloneUDPTransferLedger(stored.UDPTransfer), transfer: cloneScopedTransferState(stored.Transfer), adoptions: cloneScopedAdoptions(stored.Adoptions), datagramAttempts: cloneScopedDatagramAttempts(stored.DatagramAttempts), datagramAttemptsTruncated: stored.DatagramAttemptsTruncated}
 		if !entry.nativeAuthenticated {
 			entry.nativeAuthenticationOrigin = nativeAuthenticationRawLoad
 		}

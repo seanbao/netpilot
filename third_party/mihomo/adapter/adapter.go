@@ -34,12 +34,14 @@ type internalProxyState struct {
 
 type Proxy struct {
 	C.ProxyAdapter
-	alive               atomic.Bool
-	history             *queue.Queue[C.DelayHistory]
-	extra               xsync.Map[string, *internalProxyState]
-	routeNodeInspection C.RouteNativeNodeInspection
-	routeNodeAdapter    C.ProxyAdapter
-	routeNodeValidator  func() bool
+	alive                  atomic.Bool
+	history                *queue.Queue[C.DelayHistory]
+	extra                  xsync.Map[string, *internalProxyState]
+	routeNodeInspection    C.RouteNativeNodeInspection
+	routeNodeAdapter       C.ProxyAdapter
+	routeNodeValidator     func() bool
+	routeAdapterComparable bool
+	routeMemberValid       bool
 }
 
 // Adapter implements C.Proxy

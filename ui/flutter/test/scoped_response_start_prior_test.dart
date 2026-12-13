@@ -192,6 +192,19 @@ void main() {
       expect(prior.facts.isFrozen, true);
     }
   });
+  test('two timing phases retain their own candidate, count and median',
+      () async {
+    final entry = _entry();
+    entry.responseStartPriors.add(entry.responseStartPriors.single.deepCopy()
+      ..measurementKind = 'short_exchange_waiting'
+      ..waitingP50Ms = 176);
+    final page = await _read(entry);
+    final priors = validateScopedResponseStartPriors(page.facts.entries.single,
+        snapshotUnixMs: page.readUnixMs);
+    expect(priors.map((p) => p.facts.waitingP50Ms), [86, 176]);
+    entry.responseStartPriors.add(entry.responseStartPriors.last.deepCopy());
+    await expectLater(_read(entry), throwsA(isA<NetPilotControlV1Exception>()));
+  });
   test(
       'response waiting is detached frozen and missing eligibility stays unknown',
       () async {

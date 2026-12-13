@@ -217,12 +217,12 @@ func (p *runtimeEnhancementTargetLearner) lookupSpeedPriors(lease *RuntimeEnhanc
 	if p.core == nil {
 		return speedPriorMatch{}
 	}
-	view := p.core.speedPriorsAt(now)
-	if view == nil || len(view.rows) == 0 || !scopedTransferControlEnabled(p.collection.private.store, k.Scope.ProfileID, k.Target) {
-		return speedPriorMatch{}
-	}
 	scope, ok := speedScope(k)
 	if !ok || !speedBranches(q, lease.private.binding.Permissions) {
+		return speedPriorMatch{}
+	}
+	view, _, _ := p.core.observeSpeedPriorClock(p.clock)
+	if view == nil || len(view.rows) == 0 || !scopedTransferControlEnabled(p.collection.private.store, k.Scope.ProfileID, k.Target) {
 		return speedPriorMatch{}
 	}
 	type source struct {
@@ -322,6 +322,22 @@ func speedSampleSide(k runtimeEnhancementLearningKey, scope speedPriorScope, c r
 	return side, len(side.keys) > 0
 }
 
+func sealedSpeedPriorCohort(groups runtimeTransferComparedSamples) string {
+	seals := make([]string, 0, len(groups.baseline)+len(groups.candidate))
+	for _, group := range [][]runtimeTransferSample{groups.baseline, groups.candidate} {
+		for _, s := range group {
+			seals = append(seals, s.StreamSHA256)
+		}
+	}
+	slices.Sort(seals)
+	for i, id := range seals {
+		if !validConfigurationRevision(id) || i > 0 && seals[i-1] == id {
+			return ""
+		}
+	}
+	return speedPriorHash(seals)
+}
+
 func (p *runtimeEnhancementTargetLearner) confirmedSpeedRows(ctx context.Context, k runtimeEnhancementLearningKey, e runtimeEnhancementTargetLearningEntry, now int64) []speedPriorRow {
 	scope, ok := speedScope(k)
 	if !ok || !e.nativeAuthenticated || k.Target.Protocol == routing.TargetTCP && (!e.transferAuthenticated || e.transfer == nil || e.transfer.IdentityChangedBy != nil || e.transfer.DialStoppedAtUnixMS != 0 || e.transfer.Decision.TrialStoppedBy != nil || e.transfer.Decision.CohortInvalidatedBy != nil || e.transfer.Decision.PathInvalidatedBy != nil) || !scopedComparisonWriteCurrent(e) ||
@@ -337,20 +353,8 @@ func (p *runtimeEnhancementTargetLearner) confirmedSpeedRows(ctx context.Context
 	if comparison == nil || len(e.candidates) != len(e.paths) {
 		return nil
 	}
-	seals := make([]string, 0, len(groups.baseline)+len(groups.candidate))
-	for _, group := range [][]runtimeTransferSample{groups.baseline, groups.candidate} {
-		for _, s := range group {
-			seals = append(seals, s.StreamSHA256)
-		}
-	}
-	slices.Sort(seals)
-	for i, id := range seals {
-		if !validConfigurationRevision(id) || i > 0 && seals[i-1] == id {
-			return nil
-		}
-	}
-	cohort := speedPriorHash(seals)
-	if cohort == e.speedCohort {
+	cohort := sealedSpeedPriorCohort(groups)
+	if cohort == "" || cohort == e.speedCohort {
 		return nil
 	}
 	a, b := slices.Index(e.paths, comparison.Baseline), slices.Index(e.paths, comparison.Candidate)
@@ -524,5 +528,5 @@ func (p *runtimeEnhancementTargetLearner) persistConfirmedSpeedPriors(ctx contex
 		}
 		return ctx.Err() == nil
 	}
-	return true, p.core.writeSpeedPriors(result, now, current)
+	return true, p.core.writeSpeedPriors(result, p.clock, current)
 }

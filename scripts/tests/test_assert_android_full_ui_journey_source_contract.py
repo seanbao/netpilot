@@ -132,12 +132,12 @@ class AndroidFullUiJourneySourceContractTest(unittest.TestCase):
         )
         self.assertIn(
             "android_full_ui_journey_coloros_search_category="
-            "query_verified_then_all_selected_before_result",
+            "verified_query_with_all_category_or_exact_result",
             completed.stdout,
         )
         self.assertIn(
             "android_full_ui_journey_coloros_result_scan_guard="
-            "same_root_all_selected_archive_unselected",
+            "same_root_category_or_unique_query_and_result",
             completed.stdout,
         )
         self.assertIn(
@@ -1717,13 +1717,13 @@ class AndroidFullUiJourneySourceContractTest(unittest.TestCase):
         mutations = (
             (
                 "        val searchFieldDeadline =",
-                "        selectAndVerifyColorOsAllFilesSearchTab(uiAutomation)\n\n"
+                "        awaitColorOsSearchResultPage(uiAutomation, displayName)\n\n"
                 "        val searchFieldDeadline =",
             ),
             (
                 "                        awaitExactColorOsSearchText(",
                 "                        "
-                "selectAndVerifyColorOsAllFilesSearchTab(uiAutomation)\n"
+                "awaitColorOsSearchResultPage(uiAutomation, displayName)\n"
                 "                        awaitExactColorOsSearchText(",
             ),
         )
@@ -1734,7 +1734,7 @@ class AndroidFullUiJourneySourceContractTest(unittest.TestCase):
                 source = test.read_text(encoding="utf-8")
                 call = (
                     "                        "
-                    "selectAndVerifyColorOsAllFilesSearchTab(uiAutomation)\n"
+                    "awaitColorOsSearchResultPage(uiAutomation, displayName)\n"
                 )
                 self.assertEqual(1, source.count(call))
                 source = source.replace(call, "", 1)
@@ -1748,15 +1748,60 @@ class AndroidFullUiJourneySourceContractTest(unittest.TestCase):
 
                 self.assertEqual(2, completed.returncode)
                 self.assertIn(
-                    "perform ACTION_SET_TEXT, verify the exact query, then select",
+                    "perform ACTION_SET_TEXT, verify the exact query, then verify",
                     completed.stderr,
                 )
+
+    def test_rejects_unbound_coloros_downloads_row_or_swipe(self) -> None:
+        cases = (
+            ("exactColorOsDownloadsRow", "check(folders.size <= 1)",
+             "check(folders.size <= 2)", "ColorOS guarded Downloads transition"),
+            ("exactColorOsDownloadsRow", "node.viewIdResourceName in folderIds",
+             "true", "ColorOS guarded Downloads transition"),
+            ("exactColorOsDownloadsRow", "node.text?.toString() in downloadNames",
+             "true", "ColorOS guarded Downloads transition"),
+            ("openColorOsDownloadsIfAvailable", "scanLimit && hasUniqueColorOsSearchControl(visible)",
+             "scanLimit", "ColorOS guarded Downloads transition"),
+            ("openColorOsDownloadsIfAvailable", "isExactColorOsResultTitle(it, displayName)",
+             "true", "ColorOS guarded Downloads transition"),
+            ("scrollColorOsFileList", "if (root.packageName?.toString() != COLOROS_SYSTEM_PICKER_PACKAGE) return",
+             "if (false) return", "ColorOS bounded Downloads swipe"),
+            ("scrollColorOsFileList", "val end = bounds.top + bounds.height() / 4",
+             "val end = 1", "ColorOS bounded Downloads swipe"),
+            ("selectExactSystemPickerFile",
+             "systemPickerPackage == COLOROS_SYSTEM_PICKER_PACKAGE && !browsingDownloads) {",
+             "systemPickerPackage == COLOROS_SYSTEM_PICKER_PACKAGE) {", "ColorOS exact Downloads row"),
+        )
+        for method, original, mutated, expected in cases:
+            with self.subTest(method=method, original=original):
+                _, repo = self._copied_repo()
+                path = repo / TEST_RELATIVE
+                source = path.read_text(encoding="utf-8")
+                start = source.index(f"private fun {method}(")
+                stop = source.index("    private fun ", start + 1)
+                body = source[start:stop]
+                self.assertEqual(1, body.count(original))
+                path.write_text(source[:start] + body.replace(original, mutated) + source[stop:], encoding="utf-8")
+                result = self._run(repo)
+                self.assertEqual(2, result.returncode, result.stderr)
+                self.assertIn(expected, result.stderr)
 
     def test_rejects_coloros_result_category_guard_mutations(self) -> None:
         mutations = (
             (
-                "!isExactColorOsAllFilesSearchTabState(current)",
-                "!isExactColorOsAllFilesSearchTabState(root)",
+                "lastColorOsTitleCandidateCount = currentNodes.count { node ->",
+                "val lastColorOsTitleCandidates = currentNodes.map { it.text }\n"
+                "                    lastColorOsTitleCandidateCount = currentNodes.count { node ->",
+                "ColorOS private title diagnostics",
+            ),
+            (
+                "node.isVisibleToUser && isExactColorOsResultTitle(node, displayName)",
+                "isExactColorOsResultTitle(node, displayName)",
+                "ColorOS exact picker selection is missing required source token",
+            ),
+            (
+                "!isColorOsSearchResultPageReady(current, displayName)",
+                "!isColorOsSearchResultPageReady(root, displayName)",
                 "ColorOS exact picker selection is missing required source token",
             ),
             (
@@ -1765,18 +1810,18 @@ class AndroidFullUiJourneySourceContractTest(unittest.TestCase):
                 "ColorOS same-root result category state is missing required source token",
             ),
             (
-                "selectAndVerifyColorOsAllFilesSearchTab(uiAutomation)",
+                "awaitColorOsSearchResultPage(uiAutomation, displayName)",
                 "enterExactColorOsPickerSearch(uiAutomation, displayName)",
                 "ColorOS exact picker selection is missing required source token",
             ),
             (
-                "                    selectAndVerifyColorOsAllFilesSearchTab(uiAutomation)\n"
+                "                    awaitColorOsSearchResultPage(uiAutomation, displayName)\n"
                 "                    SystemClock.sleep(POLL_INTERVAL_MS)\n"
                 "                    continue\n",
-                "                    selectAndVerifyColorOsAllFilesSearchTab(uiAutomation)\n"
+                "                    awaitColorOsSearchResultPage(uiAutomation, displayName)\n"
                 "                    SystemClock.sleep(POLL_INTERVAL_MS)\n"
                 "                    break\n",
-                "ColorOS result loop must verify the same current root, reselect 全部 and "
+                "ColorOS result loop must verify the same current root, await its confirmed state and "
                 "continue before scanning exact filename candidates",
             ),
         )
@@ -1803,9 +1848,9 @@ class AndroidFullUiJourneySourceContractTest(unittest.TestCase):
         guard = (
             "                if (\n"
             "                    systemPickerPackage == COLOROS_SYSTEM_PICKER_PACKAGE &&\n"
-            "                    !isExactColorOsAllFilesSearchTabState(current)\n"
+            "                    !browsingDownloads && !isColorOsSearchResultPageReady(current, displayName)\n"
             "                ) {\n"
-            "                    selectAndVerifyColorOsAllFilesSearchTab(uiAutomation)\n"
+            "                    awaitColorOsSearchResultPage(uiAutomation, displayName)\n"
             "                    SystemClock.sleep(POLL_INTERVAL_MS)\n"
             "                    continue\n"
             "                }\n"
@@ -1834,6 +1879,26 @@ class AndroidFullUiJourneySourceContractTest(unittest.TestCase):
     def test_rejects_coloros_wrapped_result_title_mutations(self) -> None:
         mutations = (
             (
+                "if (field?.text?.toString() != displayName) return false",
+                "if (field == null) return false",
+                "ColorOS exact result without search tabs",
+            ),
+            (
+                "val title = titles.singleOrNull() ?: return false",
+                "val title = titles.firstOrNull() ?: return false",
+                "ColorOS exact result without search tabs",
+            ),
+            (
+                "return archiveTab?.isSelected != true && hasUniqueColorOsSearchResult(root, displayName)",
+                "return true",
+                "ColorOS same-root result category state",
+            ),
+            (
+                "if (archiveTab?.isSelected != true && hasUniqueColorOsSearchResult(root, displayName)) return",
+                "return",
+                "ColorOS 全部 exact search category",
+            ),
+            (
                 '"com.coloros.filemanager:id/file_list_item_title"',
                 '"com.coloros.filemanager:id/file_list_item_title_disabled"',
                 "ColorOS exact picker constants",
@@ -1854,8 +1919,8 @@ class AndroidFullUiJourneySourceContractTest(unittest.TestCase):
                 "ColorOS post-selection exact title confirmation is missing required source token",
             ),
             (
-                '?.replace("\\n", "\\\\n")',
-                '?.replace("\\n", "")',
+                "lastColorOsTitleCandidateCount = currentNodes.count { node ->",
+                "lastColorOsTitleCandidateCount = 0",
                 "ColorOS exact picker selection is missing required source token",
             ),
         )

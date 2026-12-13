@@ -5,6 +5,11 @@ import hashlib
 import json
 from pathlib import Path
 
+if __package__:
+    from .proxy_receipts import index_proxy_connections
+else:
+    from proxy_receipts import index_proxy_connections
+
 
 def sha256(value):
     return hashlib.sha256(value).hexdigest()
@@ -26,8 +31,7 @@ def verify(android, sources, proxies):
             key = response['request_id']
             assert key not in receipts, 'one business request ID reached source more than once'
             receipts[key] = receipt
-    proxy_by_id = {p['connection_id']: p for p in proxies}
-    assert len(proxy_by_id) == len(proxies), 'proxy receipt identities must be unique'
+    proxy_by_id = index_proxy_connections(proxies)
     rows = android['rows']
     assert 4 <= len(rows) <= 14
     assert len({row['request_id'] for row in rows}) == len(rows)

@@ -83,7 +83,7 @@ func TestDesktopTrafficAccessAndProbes(t *testing.T) {
 		}
 		return false
 	})
-	if _, _, _, err := observeNetwork(); err != nil {
+	if _, err := observeNetwork(); err != nil {
 		// An isolated host can still display real live and closed traffic.
 		if got := exchange(t, c, request(t, 202, &pb.ProbePathsRequest{MaxPaths: proto.Uint32(1)})); got.GetError().GetCode() != pb.ErrorCode_ERROR_CODE_UNAVAILABLE {
 			t.Fatal(got)
@@ -98,10 +98,23 @@ func TestDesktopTrafficAccessAndProbes(t *testing.T) {
 	if len(detail.Items) == 0 || !detail.TargetFound {
 		t.Fatal("missing retained detail", detail)
 	}
+	readPlan := func() *pb.RuntimeTargetVerificationContext {
+		return result(t, c, request(t, 226, &pb.VerifyRuntimeTargetRequest{Action: &pb.VerifyRuntimeTargetRequest_Context{
+			Context: &pb.RuntimeTargetVerificationContextRequest{ProfileId: id},
+		}})).GetVerifyRuntimeTarget().GetContext()
+	}
 	for _, record := range []bool{false, true} {
+		before := readPlan()
 		p := result(t, c, request(t, 202, &pb.ProbePathsRequest{ProfileId: &id, Url: &origin.URL, TimeoutMs: proto.Uint32(1000), MaxPaths: proto.Uint32(16), Expected: proto.String("204"), RecordSamples: &record})).GetProbePaths()
 		if len(p.Results) == 0 || !p.Results[0].GetOk() || p.Results[0].GetStatusCode() != 204 || p.Results[0].DelayMs == nil || p.GetSamplesRecorded() != record || !proto.Equal(p.Provenance.TunnelSession, owner.TunnelSession) {
 			t.Fatal("unexpected typed probe result", p)
+		}
+		if record {
+			after := readPlan()
+			if before == nil || after == nil || after.RouteSnapshotGeneration <= before.RouteSnapshotGeneration ||
+				!proto.Equal(after.Source, before.Source) || p.GetReloadRequested() {
+				t.Fatal("recorded probe did not refresh the plan in the existing session", before, after, p)
+			}
 		}
 	}
 	mismatch := result(t, c, request(t, 202, &pb.ProbePathsRequest{Url: &origin.URL, Expected: proto.String("200"), MaxPaths: proto.Uint32(1), RecordSamples: proto.Bool(false)})).GetProbePaths()
@@ -200,7 +213,7 @@ rules:
 	status := func() *pb.ScopedEnhancementExecutionStatus {
 		return result(t, c, request(t, 214, &pb.TunnelStatusRequest{})).GetGetTunnelStatus().Runtime.Monitor.ScopedEnhancement
 	}
-	if _, _, _, err := observeNetwork(); err == nil {
+	if _, err := observeNetwork(); err == nil {
 		awaitDesktop(t, func() bool {
 			s := status()
 			return s.GetCurrent() && s.GetScopeCount() > 0 && s.GetOwnerEpoch() == src.OwnerEpoch
@@ -210,12 +223,27 @@ rules:
 	if body, err := httpThrough(address, "http://stage6c.example:18080/"); err != nil || body != "grant" {
 		t.Fatalf("traffic through authorized group: %q %v", body, err)
 	}
-	if _, _, _, err := observeNetwork(); err == nil {
+	if _, err := observeNetwork(); err == nil {
 		cache := request(t, 162, &pb.ReadRuntimeEnhancementTargetCacheRequest{Selector: &pb.ReadRuntimeEnhancementTargetCacheRequest_First{
 			First: &pb.RuntimeEnhancementTargetCachePageFirst{ProfileId: id, PageSize: 2},
 		}})
 		awaitDesktop(t, func() bool {
-			entries := result(t, c, cache).GetReadRuntimeEnhancementTargetCache().Entries
+			reply := exchange(t, c, cache)
+			if err := reply.GetError(); err != nil {
+				// A receipt can advance the cache after Core timestamps this read.
+				// Poll the new snapshot on this specific retryable conflict.
+				fields := err.GetFieldViolations()
+				if err.GetCode() == pb.ErrorCode_ERROR_CODE_CONFLICT && err.GetRetryable() &&
+					len(fields) == 1 && fields[0].GetField() == "read_runtime_enhancement_target_cache.context" {
+					return false
+				}
+				t.Fatalf("read learned target after authorized traffic: %v", err)
+			}
+			cachePage := reply.GetExecute().GetReadRuntimeEnhancementTargetCache()
+			if cachePage == nil {
+				t.Fatal("missing learned target cache response")
+			}
+			entries := cachePage.Entries
 			return slices.ContainsFunc(entries, func(entry *pb.RuntimeEnhancementTargetCacheEntry) bool {
 				return entry.RecordId == record.RecordId && entry.Target.GetPort() == 18080 && len(entry.Paths) != 0
 			})

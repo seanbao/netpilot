@@ -70,4 +70,11 @@ func (c *systemClient) getDnsClients() ([]dnsClient, error) {
 	return nil, err
 }
 
-func (c *systemClient) ResetConnection() {}
+func (c *systemClient) ResetConnection() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	// Re-read the OS servers on the next query, including inside the
+	// five-minute polling interval. Never fall back to the retired list.
+	c.dnsClients = make(map[string]*systemDnsClient)
+	c.lastFlush = time.Time{}
+}

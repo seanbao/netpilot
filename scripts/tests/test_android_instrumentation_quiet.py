@@ -135,6 +135,14 @@ class InstrumentationQuietTest(unittest.TestCase):
             with self.assertRaises(QuietError):
                 current_networks_without_vpn(changed)
 
+    def test_current_networks_end_before_api37_uid_status(self):
+        network = NETWORK.replace(b'Restrict background: false', b'Status for known UIDs:')
+        self.assertEqual(['WIFI'], current_networks_without_vpn(network+b'  Historical Transports: VPN\n'))
+        for invalid in (network.replace(b'Transports: WIFI', b'Transports: VPN'),
+                        network.replace(b'Status for known UIDs:', b'Unknown OEM section:\nStatus for known UIDs:')):
+            with self.assertRaises(QuietError):
+                current_networks_without_vpn(invalid)
+
     def test_transport_error_or_unframed_missing_pid_never_proves_idle(self):
         for code, stdout, stderr in [(1, b'not found', b''), (127, b'', b'pidof missing'), (0, b'', b'')]:
             with self.subTest(code=code), tempfile.TemporaryDirectory() as directory:

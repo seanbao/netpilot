@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"github.com/metacubex/mihomo/adapter/outbound"
-	"github.com/metacubex/mihomo/common/atomic"
 	"github.com/metacubex/mihomo/common/utils"
 	C "github.com/metacubex/mihomo/constant"
 	P "github.com/metacubex/mihomo/constant/provider"
@@ -43,7 +42,7 @@ type GroupBase struct {
 	failedTestMux      sync.Mutex
 	failedTimes        int
 	failedTime         time.Time
-	failedTesting      atomic.Bool
+	failedTesting      bool
 	testTimeout        int
 	maxFailedTimes     int
 	emptyFallback      C.Proxy
@@ -105,7 +104,6 @@ func NewGroupBase(opt GroupBaseOption) *GroupBase {
 		excludeFilterRegs:  excludeFilterRegs,
 		excludeTypeArray:   excludeTypeArray,
 		providers:          opt.Providers,
-		failedTesting:      atomic.NewBool(false),
 		testTimeout:        opt.TestTimeout,
 		maxFailedTimes:     opt.MaxFailedTimes,
 		emptyFallback:      opt.EmptyFallback,
@@ -158,7 +156,7 @@ func (gb *GroupBase) GetProxies(touch bool) []C.Proxy {
 	defer gb.getProxiesMutex.Unlock()
 
 	// return the cached proxies if version not changed
-	if slices.Equal(providerVersions, gb.providerVersions) {
+	if len(gb.providerProxies) != 0 && slices.Equal(providerVersions, gb.providerVersions) {
 		return gb.providerProxies
 	}
 
@@ -359,44 +357,42 @@ func (gb *GroupBase) onDialFailed(adapterType C.AdapterType, err error, fn func(
 		return
 	}
 
-	if errors.Is(err, C.ErrNotSupport) || errors.Is(err, C.ErrTransferPathChanged) {
+	if errors.Is(err, C.ErrNotSupport) || errors.Is(err, C.ErrTransferPathChanged) || errors.Is(err, context.Canceled) {
 		return
 	}
 
+	refused := strings.Contains(err.Error(), "connection refused")
+	gb.failedTestMux.Lock()
+	if gb.failedTesting {
+		gb.failedTestMux.Unlock()
+		return
+	}
+	now := time.Now()
+	if gb.failedTimes == 0 || now.Sub(gb.failedTime) > time.Duration(gb.testTimeout)*time.Millisecond {
+		gb.failedTime, gb.failedTimes = now, 0
+	}
+	gb.failedTimes++
+	if !refused && gb.failedTimes < gb.maxFailedTimes {
+		gb.failedTestMux.Unlock()
+		return
+	}
+	gb.failedTesting = true
+	gb.failedTestMux.Unlock()
+
+	// Coalesce all failures during the probe. Never hold the counter lock
+	// during network I/O or queue one goroutine per failed connection.
 	go func() {
-		if strings.Contains(err.Error(), "connection refused") {
-			fn()
-			return
+		if !refused {
+			log.Warnln("ProxyGroup: %s reached the dial failure threshold, activate health check", gb.Name())
 		}
-
+		fn()
 		gb.failedTestMux.Lock()
-		defer gb.failedTestMux.Unlock()
-
-		gb.failedTimes++
-		if gb.failedTimes == 1 {
-			log.Debugln("ProxyGroup: %s first failed", gb.Name())
-			gb.failedTime = time.Now()
-		} else {
-			if time.Since(gb.failedTime) > time.Duration(gb.testTimeout)*time.Millisecond {
-				gb.failedTimes = 0
-				return
-			}
-
-			log.Debugln("ProxyGroup: %s failed count: %d", gb.Name(), gb.failedTimes)
-			if gb.failedTimes >= gb.maxFailedTimes {
-				log.Warnln("because %s failed multiple times, activate health check", gb.Name())
-				fn()
-			}
-		}
+		gb.failedTimes, gb.failedTesting = 0, false
+		gb.failedTestMux.Unlock()
 	}()
 }
 
 func (gb *GroupBase) healthCheck() {
-	if gb.failedTesting.Load() {
-		return
-	}
-
-	gb.failedTesting.Store(true)
 	wg := sync.WaitGroup{}
 	for _, proxyProvider := range gb.providers {
 		wg.Add(1)
@@ -408,12 +404,10 @@ func (gb *GroupBase) healthCheck() {
 	}
 
 	wg.Wait()
-	gb.failedTesting.Store(false)
-	gb.failedTimes = 0
 }
 
 func (gb *GroupBase) onDialSuccess() {
-	if !gb.failedTesting.Load() {
-		gb.failedTimes = 0
-	}
+	gb.failedTestMux.Lock()
+	gb.failedTimes = 0
+	gb.failedTestMux.Unlock()
 }

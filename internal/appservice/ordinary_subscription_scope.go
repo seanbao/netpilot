@@ -19,6 +19,8 @@ type ordinarySubscriptionProof struct {
 func newOrdinarySubscriptionProof(before, after *stateFile, id string) *ordinarySubscriptionProof {
 	a, b := before.Profiles[id], after.Profiles[id]
 	if a.Profile == nil || b.Profile == nil || a.Subscription == nil || b.Subscription == nil || a.Subscription.URL == "" || a.Subscription.URL != b.Subscription.URL ||
+		a.Subscription.EffectiveSourceID() == "" || a.Subscription.EffectiveSourceID() != b.Subscription.EffectiveSourceID() ||
+		a.Subscription.TrustedLANHTTPS != b.Subscription.TrustedLANHTTPS ||
 		a.Profile.SourceName != b.Profile.SourceName || a.Content == b.Content ||
 		validateProfileContentStringBody(a.Content, a.ContentRef) != nil || validateProfileContentStringBody(b.Content, b.ContentRef) != nil {
 		return nil
@@ -76,8 +78,13 @@ func (p *ordinarySubscriptionProof) matches(record *model.EnhancementGrantRecord
 		return false
 	}
 	r, permissions := record.Scope.Rule, record.Permissions
-	if permissions.WithinOriginalGroup == nil || *permissions.WithinOriginalGroup || permissions.Hedge == nil || *permissions.Hedge || permissions.ActiveProbe == nil || *permissions.ActiveProbe ||
+	if permissions.WithinOriginalGroup == nil || permissions.Hedge == nil || permissions.ActiveProbe == nil || *permissions.ActiveProbe ||
 		permissions.DirectToProxy == nil || permissions.ProxyToDirect == nil {
+		return false
+	}
+	// Daily failover grants authorize both group members and TLS hedging. The
+	// ordered group and every static member must still pass sameExit below.
+	if *permissions.WithinOriginalGroup != *permissions.Hedge || *permissions.WithinOriginalGroup && r.OriginalGroup == nil {
 		return false
 	}
 	direct := r.OriginalAdapter == "DIRECT"

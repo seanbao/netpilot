@@ -243,6 +243,11 @@ func TestScopedUDPActualQUICInitialEstablishedSocketSurvivesLoss(t *testing.T) {
 
 func scopedQUICFallbackOrigin(t *testing.T, version quic.Version, early bool) (net.PacketConn, *tls.Config) {
 	t.Helper()
+	return scopedQUICFallbackOriginAt(t, version, early, "127.0.0.1:0")
+}
+
+func scopedQUICFallbackOriginAt(t *testing.T, version quic.Version, early bool, address string) (net.PacketConn, *tls.Config) {
+	t.Helper()
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
 		t.Fatal(err)
@@ -260,7 +265,7 @@ func scopedQUICFallbackOrigin(t *testing.T, version quic.Version, early bool) (n
 	}
 	roots := x509.NewCertPool()
 	roots.AddCert(root)
-	pc, err := net.ListenPacket("udp4", "127.0.0.1:0")
+	pc, err := net.ListenPacket("udp4", address)
 	if err != nil {
 		t.Fatal(err)
 	}

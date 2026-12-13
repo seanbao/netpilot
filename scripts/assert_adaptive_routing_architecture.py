@@ -273,9 +273,14 @@ def _tls_hello_race_violations(repository: Path) -> list[Violation]:
     hello_path = tunnel / "route_scoped_tls_hello.go"
     inspect = compact(_go_function_body(code(hello_path), "inspectScopedClientHello"))
     sealed = "return&sealedClientHello{wire:string(record),offer:offer}"
-    if ("offer,ok:=parseScopedClientHello(record[5:])if!ok||!time.Now().Before(deadline){returnnil}" + sealed not in inspect
+    if ("record:=peekBytes(size)ifrecord==nil||c.Buffered()!=size{returnnil}"
+            "offer,ok:=parseScopedClientHello(record[5:])if!ok{returnnil}" + sealed not in inspect
             or seal_constructors != 1):
         violations.append(Violation(hello_path, "only full wire inspection may seal a ClientHello"))
+
+    if ("c.SetReadDeadline(deadline)!=nil{returnnil}" not in inspect
+            or "buffered:=c.Buffered()>=nif!buffered&&!time.Now().Before(deadline){returnnil}b,err:=c.Peek(n)" not in inspect):
+        violations.append(Violation(hello_path, "ClientHello socket reads require the shared inspection deadline"))
 
     exchange = compact(_go_function_body(race, "exchange"))
     if (exchange.count("writeSealedClientHello(ctx,a,socket,hello)") != 1
@@ -283,12 +288,14 @@ def _tls_hello_race_violations(repository: Path) -> list[Violation]:
         violations.append(Violation(race_path, "each attempt can write its sealed ClientHello only once"))
 
     run = compact(_go_function_body(race, "run"))
-    cleanup = "iferr:=loser.stopAndJoin();err!=nil{winner.stopAndJoin()returnnil}"
+    cleanup = ("for_,a:=rangeattempts{ifa!=winner&&a.stopAndJoin()!=nil{cancel()}}"
+               "ifwinner==nil||ctx.Err()!=nil{winner.stopAndJoin()"
+               "ifctx.Err()==nil&&failed==len(r.actors)&&r.current(ctx){returnnil,failed}returnnil,0}")
     publish = "inbound.Write(winner.response.wire)"
     join = compact(_go_function_body(race, "stopAndJoin"))
     if (cleanup not in run or publish not in run or run.index(cleanup) >= run.index(publish)
             or "<-winner.done" not in run[run.index(cleanup):run.index(publish)]
-            or "||!winner.authorized(ctx){winner.stopAndJoin()returnnil}" not in run[run.index(cleanup):run.index(publish)]
+            or "||!winner.authorized(ctx){winner.stopAndJoin()returnnil,0}" not in run[run.index(cleanup):run.index(publish)]
             or not re.search(r"a\.cancel\(\).*a\.stopped=truea\.closeLocked\(\).*<-a\.donereturna\.closeErr", join)):
         violations.append(Violation(race_path, "server prefix requires acknowledged loser close and join before publication"))
 
@@ -804,7 +811,7 @@ def check(repository: Path = REPOSITORY) -> list[Violation]:
             )
     for token in (
         "refreshRoutePlanSnapshotAfterMetricReport(receipt, claim)",
-        "refreshed.stateVersion != receipt.commitEvidence.stateVersion",
+        "!refreshed.stateVersion.covers(receipt.commitEvidence.stateVersion)",
         "scheduleRoutePlanSnapshotInstall(refreshed, claim)",
     ):
         if token not in monitor_source:

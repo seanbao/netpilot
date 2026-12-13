@@ -320,6 +320,24 @@ func TestTargetEvidenceCooldownExpiryRecoveryAndEarliestTransition(t *testing.T)
 	}
 }
 
+func TestTargetEvidenceSimultaneousDialOutcomesDoNotDependOnReceiptNames(t *testing.T) {
+	for _, successID := range []string{"a-success", "z-success"} {
+		base, target, _ := targetEvidenceFixture(t)
+		success := targetTestObservation(base, target, base.Paths[0], successID, TargetEvidenceSuccess, 1200)
+		first := targetTestObservation(base, target, base.Paths[0], "failure-1", TargetEvidenceFailure, 1200)
+		second := targetTestObservation(base, target, base.Paths[0], "failure-2", TargetEvidenceFailure, 1200)
+		success.ValidUntilUnixMS = 1500
+		result := reduceTargetTest(t, base, 1250, success, first, second)
+		got := targetTestLookup(t, result, success.Key, 1250).Summary
+		if got.State != TargetEvidenceAvailable || got.ConsecutiveFailures != 0 || got.SuccessCount != 1 || got.FailureCount != 2 || got.ValidUntilUnixMS != 1500 {
+			t.Fatalf("%s: simultaneous successful dial did not break the failure streak: %+v", successID, got)
+		}
+		if got := targetTestLookup(t, result, success.Key, 1500).Summary; got.State != TargetEvidenceCooling || got.CooldownUntilUnixMS != 31200 {
+			t.Fatalf("%s: expired success hid still-live refusals: %+v", successID, got)
+		}
+	}
+}
+
 func TestTargetEvidenceBoundedEvictionAndReplayProtection(t *testing.T) {
 	base, a, b := targetEvidenceFixture(t)
 	base.Limits.MaxEntries = 2

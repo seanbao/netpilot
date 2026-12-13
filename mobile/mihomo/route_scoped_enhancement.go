@@ -2,7 +2,11 @@ package mihomo
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
+	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -31,10 +35,12 @@ type ScopedEnhancementPlanningContext struct {
 }
 
 type ScopedEnhancementCandidate struct {
-	Identity       string
-	Direction      string
-	Original       bool
-	SemanticSHA256 string
+	automaticGroupVersion string
+	CandidateWindow       uint16
+	Identity              string
+	Direction             string
+	Original              bool
+	SemanticSHA256        string
 }
 
 type ScopedEnhancementHealthSnapshot struct {
@@ -58,15 +64,16 @@ type scopedEnhancementHealthReader interface {
 }
 
 type scopedEnhancementBranch struct {
-	info      ScopedEnhancementCandidate
-	execution *tunnel.RouteScopedExecution
+	info            ScopedEnhancementCandidate
+	execution       *tunnel.RouteScopedExecution
+	inOriginalGroup bool
 }
 
 type scopedEnhancementNetwork struct {
-	branches      []scopedEnhancementBranch
-	ranker        *routing.ScopedNativeRanker
-	original      string
-	originalGroup []string
+	branches          []scopedEnhancementBranch
+	windows           [][]scopedEnhancementBranch
+	original          string
+	boundedProjection bool
 }
 
 // Private retained references, not exported Binding metadata, are the join
@@ -252,7 +259,7 @@ func prepareScopedEnhancementExecution(ctx context.Context, lease *appservice.Ru
 		type candidateBranch struct {
 			root     tunnel.RouteNativeObject
 			member   string
-			original bool
+			priority int
 		}
 		branches := []candidateBranch{}
 		members := actual.EffectiveMembers
@@ -260,10 +267,10 @@ func prepareScopedEnhancementExecution(ctx context.Context, lease *appservice.Ru
 			members = []string{actual.ObjectID}
 		}
 		if !s.facts.WithinOriginalGroup && actual.IsGroup {
-			branches = append(branches, candidateBranch{actual, "", true})
+			branches = append(branches, candidateBranch{root: actual})
 		} else {
 			for _, member := range members {
-				branches = append(branches, candidateBranch{actual, member, member == original})
+				branches = append(branches, candidateBranch{root: actual, member: member})
 			}
 		}
 		for _, retained := range b.Roots {
@@ -286,8 +293,30 @@ func prepareScopedEnhancementExecution(ctx context.Context, lease *appservice.Ru
 				member = scopedEnhancementSelectedMember(other, objects)
 			}
 			if member != "" {
-				branches = append(branches, candidateBranch{other, member, false})
+				branches = append(branches, candidateBranch{root: other, member: member})
 			}
+		}
+		if len(branches) > routing.MaxRoutePlanCandidates {
+			// Reserve the actual native baseline even when an automatic group
+			// changes to a child outside this bounded set between connections.
+			// Cover the permitted directions and named roots before using the
+			// remaining slots in native member order. Every branch, including
+			// DIRECT, must still pass the same native qualification below.
+			lane.boundedProjection = true
+			for i := range branches {
+				b := &branches[i]
+				direction, _ := scopedEnhancementBranchDirection(b.member, objects, 0)
+				switch {
+				case direction == "direct":
+					b.priority = 1
+				case b.root.ObjectID != actual.ObjectID:
+					b.priority = 2
+				default:
+					b.priority = 3
+				}
+			}
+			slices.SortStableFunc(branches, func(a, b candidateBranch) int { return a.priority - b.priority })
+			branches = append([]candidateBranch{{root: actual}}, branches...)
 		}
 		for _, branch := range branches {
 			member := branch.member
@@ -300,6 +329,9 @@ func prepareScopedEnhancementExecution(ctx context.Context, lease *appservice.Ru
 			if err != nil {
 				continue
 			} // Unsupported branches never become candidates.
+			if lane.boundedProjection && exec.Original() && lane.original != "" {
+				continue // The unpinned baseline and its current explicit child.
+			}
 			direction := exec.Direction()
 			if direction == "direct" {
 				// The same retained Direct adapter can appear both inside an
@@ -314,14 +346,9 @@ func prepareScopedEnhancementExecution(ctx context.Context, lease *appservice.Ru
 				seenDirectLeaves[leaf] = true
 			}
 			identity := exec.CandidateIdentity()
-			if actual.IsGroup && branch.root.ObjectID == actual.ObjectID {
-				lane.originalGroup = append(lane.originalGroup, identity)
-			}
 			info := ScopedEnhancementCandidate{Identity: identity, Direction: direction, Original: exec.Original(), SemanticSHA256: exec.CandidateSemanticSHA256()}
-			if len(lane.branches) >= routing.MaxRoutePlanCandidates {
-				return nil, ErrScopedEnhancementUnavailable
-			}
-			lane.branches = append(lane.branches, scopedEnhancementBranch{info: info, execution: exec})
+			lane.branches = append(lane.branches, scopedEnhancementBranch{info: info, execution: exec,
+				inOriginalGroup: actual.IsGroup && branch.root.ObjectID == actual.ObjectID})
 			candidates = append(candidates, routing.ScopedNativeRankCandidate{Identity: identity, Direction: direction, SemanticSHA256: info.SemanticSHA256})
 			if info.Original {
 				lane.original = identity
@@ -330,9 +357,28 @@ func prepareScopedEnhancementExecution(ctx context.Context, lease *appservice.Ru
 		if lane.original == "" {
 			continue
 		} // Cold baseline must be representable.
-		lane.ranker, err = routing.PrepareScopedNativeRank(planning.Profile, planning.Generation, planning.Behavior, candidates)
+		_, err = routing.PrepareScopedNativeRank(planning.Profile, planning.Generation, planning.Behavior, candidates)
 		if err != nil {
 			return nil, err
+		}
+		if len(lane.branches) > routing.MaxRoutePlanCandidates {
+			// Each window keeps the current native baseline and the authorized
+			// DIRECT alternative. Qualify only as many branches on the hot path
+			// as native can actually try. Retain every remaining proxy for a
+			// later window instead of permanently truncating the group.
+			fixed := 1
+			if lane.branches[1].info.Direction == "direct" {
+				fixed++
+			}
+			attempts := tunnel.MaxRouteScopedTCPAttempts
+			if network == C.UDP {
+				attempts = tunnel.MaxRouteScopedUDPAttempts
+			}
+			for batch := range slices.Chunk(lane.branches[fixed:], attempts-fixed) {
+				window := append(slices.Clone(lane.branches[:fixed]), batch...)
+				lane.windows = append(lane.windows, window)
+			}
+			lane.branches = lane.windows[0]
 		}
 		s.networks[network.String()] = lane
 	}
@@ -340,6 +386,43 @@ func prepareScopedEnhancementExecution(ctx context.Context, lease *appservice.Ru
 		return nil, ErrScopedEnhancementUnavailable
 	}
 	return s, nil
+}
+
+func scopedAutomaticGroupDigest(versions []string) string {
+	if len(versions) == 0 {
+		return ""
+	}
+	// Native proxy UUIDs and monotonic decimal generations contain no NUL.
+	slices.Sort(versions)
+	sum := sha256.Sum256([]byte(strings.Join(slices.Compact(versions), "\x00")))
+	return "sha256:" + hex.EncodeToString(sum[:])
+}
+
+func scopedWindowAutomaticGroupDigest(ctx context.Context, branches []scopedEnhancementBranch) string {
+	var versions []string
+	for _, branch := range branches {
+		if v := branch.execution.ReadAutomaticGroupVersion(ctx); v != "" {
+			versions = append(versions, v)
+		}
+	}
+	return scopedAutomaticGroupDigest(versions)
+}
+
+func scopedCandidateAutomaticGroupDigest(candidates []ScopedEnhancementCandidate) string {
+	var versions []string
+	for _, c := range candidates {
+		if c.automaticGroupVersion != "" {
+			versions = append(versions, c.automaticGroupVersion)
+		}
+	}
+	return scopedAutomaticGroupDigest(versions)
+}
+
+func (s *ScopedEnhancementExecution) targetQuery(r tunnel.RouteResolution, infos []ScopedEnhancementCandidate, now int64) (appservice.RuntimeEnhancementTargetQuery, bool) {
+	if r.Network == C.UDP.String() {
+		return scopedEnhancementUDPTargetQuery(r, infos, s.dns.source.DNSContextID, now)
+	}
+	return scopedEnhancementTargetQuery(r, infos, s.dns.source.DNSContextID, now)
 }
 
 func scopedEnhancementTerminalLeaf(id string, objects map[string]tunnel.RouteNativeObject, depth int) string {
@@ -778,12 +861,29 @@ func (s *ScopedEnhancementExecution) SelectContext(parent context.Context, resol
 	if !found {
 		return selection
 	}
-	qualified := make(map[string]*tunnel.RouteScopedSelection, len(lane.branches))
-	infos := make([]ScopedEnhancementCandidate, 0, len(lane.branches))
+	branches := lane.branches
+	learner := s.selectionLearner()
+	var window uint16
+	if len(lane.windows) != 0 {
+		window = 1
+		if learner != nil {
+			q, ok := s.targetQuery(resolution, []ScopedEnhancementCandidate{branches[0].info}, time.Now().UnixMilli())
+			if !ok {
+				return selection
+			}
+			window = learner.CandidateWindow(s.lease, q, len(lane.windows), func(i uint16) string {
+				return scopedWindowAutomaticGroupDigest(ctx, lane.windows[i-1])
+			})
+		}
+		branches = lane.windows[window-1]
+	}
+	qualified := make(map[string]*tunnel.RouteScopedSelection, len(branches))
+	infos := make([]ScopedEnhancementCandidate, 0, len(branches))
 	original := ""
-	qualifiedSet := make([]*tunnel.RouteScopedSelection, 0, len(lane.branches))
+	var originalGroup []string
+	qualifiedSet := make([]*tunnel.RouteScopedSelection, 0, len(branches))
 	stage = "scoped_candidate_check_declined"
-	for _, branch := range lane.branches {
+	for _, branch := range branches {
 		if ctx.Err() != nil {
 			return selection
 		}
@@ -793,8 +893,12 @@ func (s *ScopedEnhancementExecution) SelectContext(parent context.Context, resol
 		if value == nil || ctx.Err() != nil {
 			return selection
 		}
-		info := ScopedEnhancementCandidate{Identity: value.CandidateIdentity(), Direction: value.Direction(), Original: value.Original(), SemanticSHA256: value.CandidateSemanticSHA256()}
-		if qualified[info.Identity] != nil {
+		info := ScopedEnhancementCandidate{automaticGroupVersion: value.AutomaticGroupVersion(), CandidateWindow: window, Identity: value.CandidateIdentity(), Direction: value.Direction(), Original: value.Original(), SemanticSHA256: value.CandidateSemanticSHA256()}
+		if previous := qualified[info.Identity]; previous != nil {
+			if lane.boundedProjection && previous.Original() && info.Original &&
+				previous.CandidateSemanticSHA256() == info.SemanticSHA256 {
+				continue // The actual native baseline moved onto this retained child.
+			}
 			return selection
 		}
 		qualified[info.Identity] = value
@@ -805,6 +909,9 @@ func (s *ScopedEnhancementExecution) SelectContext(parent context.Context, resol
 			}
 		}
 		infos = append(infos, info)
+		if learner == nil && branch.inOriginalGroup {
+			originalGroup = append(originalGroup, info.Identity)
+		}
 		if info.Original {
 			original = info.Identity
 		}
@@ -813,10 +920,9 @@ func (s *ScopedEnhancementExecution) SelectContext(parent context.Context, resol
 		return selection
 	}
 	stage = "scoped_candidate_set_declined"
-	if !tunnel.BindRouteScopedCandidateSet(ctx, qualifiedSet) || !s.observeScopedChainTransitions(resolution, qualifiedSet, time.Now().UnixMilli()) {
+	if !tunnel.BindRouteScopedCandidateWindow(ctx, qualifiedSet, window) || !s.observeScopedChainTransitions(resolution, qualifiedSet, time.Now().UnixMilli()) {
 		return selection
 	}
-	learner := s.selectionLearner()
 	var ranker *routing.ScopedNativeRanker
 	var err error
 	if learner == nil {
@@ -840,7 +946,7 @@ func (s *ScopedEnhancementExecution) SelectContext(parent context.Context, resol
 			// MATCH here is a Rank-only control key. Actual occurrence, target,
 			// protocol and port are independently sealed by native Select; this key
 			// must never become a learning/cache identity or a match assertion.
-			MatchKey: routing.RouteMatchKey{Kind: "MATCH"}, ColdOriginalIdentity: original, OriginalGroup: lane.originalGroup}
+			MatchKey: routing.RouteMatchKey{Kind: "MATCH"}, ColdOriginalIdentity: original, OriginalGroup: originalGroup}
 	}
 	reader := s.context.health
 	if reader == nil && s.context.Health != nil {
@@ -853,10 +959,7 @@ func (s *ScopedEnhancementExecution) SelectContext(parent context.Context, resol
 	readDiagnosticStage := ""
 	if learner != nil {
 		stage = "scoped_target_query_declined"
-		query, ok := scopedEnhancementTargetQuery(resolution, infos, s.dns.source.DNSContextID, now)
-		if resolution.Network == C.UDP.String() {
-			query, ok = scopedEnhancementUDPTargetQuery(resolution, infos, s.dns.source.DNSContextID, now)
-		}
+		query, ok := s.targetQuery(resolution, infos, now)
 		if !ok {
 			return selection
 		}
@@ -953,19 +1056,32 @@ func (s *ScopedEnhancementExecution) SelectContext(parent context.Context, resol
 	if selected == nil || ctx.Err() != nil {
 		return selection
 	}
-	if trial != nil && ranked.OrderedCandidateIdentities[0] == trial.Metadata().BaselineIdentity {
-		if target, err := routeResolutionTarget(resolution, now); err == nil {
-			if admission := prepareScopedEnhancementTransferTrialWithContext(ctx, s, trial, target.Identity); admission != nil {
-				if candidate := qualified[trial.Metadata().CandidateIdentity]; candidate != nil {
-					if withTrial := tunnel.PrepareRouteScopedTCPTrial(ctx, selected, candidate, admission); withTrial != nil {
-						selected = withTrial
+	if trial != nil {
+		meta := trial.Metadata()
+		fallback := ranked.OrderedCandidateIdentities[0]
+		successor := fallback != meta.BaselineIdentity && fallback != meta.CandidateIdentity && ticket != nil && ticket.SuccessorTransferFallbackCurrent(ctx, trial, fallback)
+		if fallback == meta.BaselineIdentity || successor {
+			if target, err := routeResolutionTarget(resolution, now); err == nil {
+				admission := prepareScopedEnhancementTransferTrialWithContext(ctx, s, trial, target.Identity)
+				candidate := qualified[meta.CandidateIdentity]
+				if admission != nil && candidate != nil {
+					var bounded *tunnel.RouteScopedSelection
+					if successor {
+						admission.successorTicket, admission.fallbackIdentity = ticket, fallback
+						bounded = tunnel.PrepareRouteScopedTCPSuccessorTrial(ctx, selected, qualified[meta.BaselineIdentity], candidate, admission)
+					} else {
+						bounded = tunnel.PrepareRouteScopedTCPTrial(ctx, selected, candidate, admission)
+					}
+					if bounded != nil {
+						selected = bounded
 					}
 				}
 			}
 		}
 	}
 	observation := tunnel.RouteScopedTCPSelectionFacts{RankBasis: string(ranked.Plan.ReasonCode), RankSelectedCandidateIdentity: ranked.OrderedCandidateIdentities[0]}
-	if ranked.Plan.ReasonCode == routing.RoutePlanReasonTargetTransfer || ranked.Plan.ReasonCode == routing.RoutePlanReasonTransferBaselineRetained {
+	switch ranked.Plan.ReasonCode {
+	case routing.RoutePlanReasonTargetTransfer, routing.RoutePlanReasonTransferConsistency, routing.RoutePlanReasonTransferBaselineRetained:
 		observation.ComparisonIdentitySHA256 = comparisonID
 	}
 	if trial != nil {

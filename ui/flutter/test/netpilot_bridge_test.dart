@@ -103,8 +103,7 @@ void main() {
     expect(typed.hostMutationCount, 1);
     expect(typed.lastStartRoutingPolicySha256, policy);
     expect(typed.startResumeHandles, [isNull]);
-    expect(typed.calls.where((call) => call.startsWith('queryHostCommand:')),
-        ['queryHostCommand:${pending.handle.logicalId}']);
+    expect(typed.queriedHostCommandHandles, List.filled(3, pending.handle));
   });
 
   test('runtimeConfig caps typed request sizes', () async {
@@ -246,12 +245,70 @@ void main() {
     expect(recovered.lifecycle.profileId, 'profile-1');
     expect(typed.hostMutationCount, 1);
     expect(typed.startResumeHandles, [isNull]);
-    expect(typed.hostQueryCount, 1);
-    expect(
-      typed.calls.where((call) => call.startsWith('queryHostCommand:')),
-      ['queryHostCommand:${timeout.handle.logicalId}'],
-    );
+    expect(typed.queriedHostCommandHandles, [timeout.handle, timeout.handle]);
   });
+
+  for (final switchProfile in [true, false]) {
+    test(
+        'timed-out Start releases a different ${switchProfile ? 'profile' : 'policy'} only after its exact rejection',
+        () async {
+      final typed = _RecordingControlV1Client()
+        ..deferStartWitness = true
+        ..hostCommandsRemainPending = true;
+      final bridge = testNetPilotBridge(
+        controlV1Client: typed,
+        hostControlCoordinator:
+            HostControlCoordinator(client: typed, maxPollAttempts: 1),
+      );
+      await expectLater(
+        bridge.startTunnel(profileId: 'old', smartRouting: false),
+        throwsA(isA<HostControlCommandTimeoutException>()),
+      );
+      final prior = typed._pendingHostCommand!;
+      Future<TunnelStatusView> fresh() => bridge.startTunnel(
+            profileId: switchProfile ? 'new' : 'old',
+            smartRouting: false,
+            expectedRoutingPolicySha256:
+                switchProfile ? null : 'sha256:${'b' * 64}',
+          );
+      await expectLater(fresh(), throwsA(isA<NetPilotControlV1Exception>()));
+      expect(typed.hostMutationCount, 1);
+      typed.hostCommandQueryFactory =
+          (_, __) => throw const NetPilotControlV1Exception(
+                'temporary Host query failure',
+                retryable: true,
+              );
+      await expectLater(
+        fresh(),
+        throwsA(isA<HostControlCommandTimeoutException>()),
+      );
+      expect(typed.hostMutationCount, 1);
+      typed
+        ..deferStartWitness = false
+        ..hostCommandQueryFactory = (pending, _) => HostCommandReceiptView(
+              handle: pending.handle,
+              state: common.MutationState.MUTATION_STATE_REJECTED_TERMINAL,
+              phase: HostCommandPhaseView.settled,
+              replayed: false,
+              targetTunnel: pending.targetTunnel,
+              updatedAt: pending.updatedAt + 1,
+              terminalAt: pending.updatedAt + 1,
+              terminalError: HostCommandTerminalErrorView(
+                code: common.ErrorCode.ERROR_CODE_FAILED_PRECONDITION,
+                origin: common.ErrorOrigin.ERROR_ORIGIN_PLATFORM_HOST,
+                message: 'original Start was rejected',
+                fieldViolations: {},
+              ),
+              hostStateVersion: _hostVersion(typed._hostGeneration + 1),
+            );
+      final started = await fresh();
+      expect(started.lifecycle.state, TunnelLifecycleStateView.running);
+      expect(started.lifecycle.profileId, switchProfile ? 'new' : 'old');
+      expect(typed.hostMutationCount, 2);
+      expect(typed.startResumeHandles, [isNull, isNull]);
+      expect(typed.queriedHostCommandHandles, List.filled(3, prior.handle));
+    });
+  }
 
   test('fresh UNKNOWN Start fails closed on every fresh Host snapshot',
       () async {

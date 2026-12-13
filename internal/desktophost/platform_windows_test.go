@@ -466,4 +466,15 @@ func TestWindowsDefaultRoutesIncludeNextHopAndInterfaceMetric(t *testing.T) {
 	if err != nil || !slices.Equal(routes, want) {
 		t.Fatal(routes, err)
 	}
+	routes, err = windowsDefaultRoutes([]windows.MibIpForwardRow2{v4, v6}, map[int]bool{2: true, 3: true},
+		func(row *windows.MibIpInterfaceRow) error {
+			if row.InterfaceLuid == v6.InterfaceLuid {
+				return windows.ERROR_ACCESS_DENIED
+			}
+			row.Connected = 1
+			return nil
+		})
+	if err != windows.ERROR_ACCESS_DENIED || len(routes) != 0 {
+		t.Fatal("partial route table accepted after interface lookup failed", routes, err)
+	}
 }

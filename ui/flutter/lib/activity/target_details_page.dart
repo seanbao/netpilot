@@ -2052,9 +2052,13 @@ Iterable<_ScopedRoutingDecision> _scopedRoutingDecisions(
     yield (
       at: adoption.observedAtUnixMs.toInt(),
       attempt: adoption.attemptId,
-      lane: adoption.selection.rankBasis == 'target_transfer_preferred' &&
-              adoption.selection.actualAttemptLane == 'rank_selected'
-          ? 'target_transfer_preferred'
+      lane: adoption.selection.actualAttemptLane == 'rank_selected' &&
+              const {
+                'target_transfer_preferred',
+                'transfer_consistency_preferred',
+                'short_connection_exploration'
+              }.contains(adoption.selection.rankBasis)
+          ? adoption.selection.rankBasis
           : adoption.selection.actualAttemptLane,
       direct: null,
       chain: adoption.stage == 'adapter_error'
@@ -2128,6 +2132,10 @@ class _TargetEvidenceChain extends StatelessWidget {
       'ordered_prebusiness_fallback' => text('首包回退', 'First-packet fallback'),
       'trial_candidate' => text('获准试用', 'Approved trial'),
       'tls_hello_race' => text('TLS 握手竞速', 'TLS handshake race'),
+      'short_connection_exploration' =>
+        text('短连接比较授权线路', 'Comparing an authorized route'),
+      'transfer_consistency_preferred' =>
+        text('按多次下载的典型速率选线', 'Selected by typical download rate'),
       'target_transfer_preferred' =>
         text('根据传输记录选线', 'Transfer-based selection'),
       _ => text('授权范围选路', 'Scoped routing'),

@@ -14,7 +14,7 @@ SCRIPT = REPO_ROOT / "scripts" / "android-startup-diagnostics.sh"
 
 class AndroidStartupDiagnosticsTest(unittest.TestCase):
     def run_app_diagnostics(self, diagnostics: str) -> str:
-        with tempfile.TemporaryDirectory(dir=REPO_ROOT / "tmp") as temporary:
+        with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             source = root / "netpilot-diagnostics.plain"
             source.write_text(diagnostics, encoding="utf-8")
@@ -123,7 +123,7 @@ class AndroidStartupDiagnosticsTest(unittest.TestCase):
                 "",
             ]
         )
-        with tempfile.TemporaryDirectory(dir=REPO_ROOT / "tmp") as temporary:
+        with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             source = root / "netpilot-diagnostics.plain"
             source.write_text(diagnostics, encoding="utf-8")

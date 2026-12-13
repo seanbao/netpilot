@@ -12,6 +12,7 @@ import (
 	"github.com/metacubex/mihomo/common/ruleauthority"
 	C "github.com/metacubex/mihomo/constant"
 	"github.com/metacubex/mihomo/tunnel"
+	"github.com/seanbao/netpilot/internal/appservice"
 )
 
 func scopedAutoFixture(t *testing.T, kind string, nested bool, socks *scopedSOCKSFixture) (enhancementGrantNativeFixture, ScopedEnhancementPlanningContext) {
@@ -72,6 +73,50 @@ func TestScopedEnhancementActualAutomaticRootAndNestedFullBody(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// A nested automatic group keeps the same outer candidate UUID while the
+// selected leaf (and its semantic digest) changes under that UUID.
+func TestScopedNestedAutomaticGroupLearnsEachMember(t *testing.T) {
+	drainScopedTCPQueueForTest()
+	a, b := newScopedSOCKSFixture(t), newScopedSOCKSFixture(t)
+	yaml := scopedSOCKSYAMLForPrimary(b, a.listener.Addr())
+	yaml = strings.Replace(yaml, "name: Inner, type: select, proxies: [local-proxy, DIRECT]", "name: Inner, type: fallback, url: http://scope.example:80/fixture, interval: 0, lazy: true, proxies: [local-proxy, healthy-alt]", 1)
+	f := newEnhancementGrantNativeFixtureWithYAML(t, yaml)
+	scopedMigrationReadmit(t, &f)
+	planning := scopedEnhancementDNSPlanning(t, f)
+	scopedMigrationIngress(t)
+	_, learner := scopedMigrationInstall(t, f, planning, nil, 48804)
+	source := ruleauthority.Read().Source()
+	exchange := func(peer *scopedSOCKSFixture) appservice.RuntimeEnhancementTargetQuery {
+		t.Helper()
+		before := peer.httpRequests.Load()
+		rows, _ := scopedMigrationBody(t, peer, "scope.example", 80, 2)
+		r, err := learner.Ingest(t.Context(), rows)
+		if err != nil || r.Accepted != len(rows) || peer.httpRequests.Load() != before+1 {
+			t.Fatal("fresh nested member did not settle exactly once", r, err)
+		}
+		q := rows[0].Facts().Query
+		if h, ok := learner.Read(rows[0].Lease(), q, time.Now().UnixMilli()); !ok || len(h.Health) == 0 || q.AutomaticGroupSHA256 == "" {
+			t.Fatal("nested group lost actual target health", h, ok)
+		}
+		return q
+	}
+	first := exchange(a)
+	cancelled, cancel := context.WithCancel(t.Context())
+	cancel()
+	_, _ = tunnel.Proxies()["local-proxy"].URLTest(cancelled, "http://scope.example:80/fixture", nil)
+	if got := tunnel.Proxies()["Inner"].Adapter().(interface{ Now() string }).Now(); got != "healthy-alt" {
+		t.Fatal("nested fallback did not change its genuine choice", got)
+	}
+	second := exchange(b)
+	again := exchange(b)
+	if first.OriginalCandidateIdentity != second.OriginalCandidateIdentity || first.AutomaticGroupSHA256 == second.AutomaticGroupSHA256 || second.AutomaticGroupSHA256 != again.AutomaticGroupSHA256 || ruleauthority.Read().Source() != source {
+		t.Fatal("same outer candidate did not learn a distinct stable new generation", first, second, again)
+	}
+	if _, ok := learner.Read(installedScopedEnhancements.Load().sessions[0].lease, first, time.Now().UnixMilli()); ok {
+		t.Fatal("stale nested group query retained live credit")
 	}
 }
 

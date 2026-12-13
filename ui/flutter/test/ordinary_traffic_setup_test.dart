@@ -1,11 +1,13 @@
 import 'dart:async';
 import 'dart:math' as math;
 
+import 'package:fixnum/fixnum.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:netpilot/app_strings.dart';
 import 'package:netpilot/bridge/gen/netpilot/v1/control.pb.dart' as pb;
 import 'package:netpilot/home/ordinary_traffic_entry.dart';
+import 'package:netpilot/rules/daily_rule_draft.dart';
 import 'package:netpilot/rules/ordinary_traffic_scope.dart';
 import 'enhancement_grants_page_test.dart'
     show Grants, GrantSourceAuthority, show, h, version;
@@ -132,7 +134,45 @@ class _GuidedMatchHost extends OrdinaryHost {
   }
 }
 
+class _AdmissionHost extends OrdinaryHost {
+  _AdmissionHost(super.rows);
+
+  final ruleVersions = <int>[];
+  bool driftOnContinuation = false;
+  bool foreignLineage = false;
+
+  @override
+  Future<pb.ReadEnhancementGrantChoicesResponse> choices(
+      pb.ReadEnhancementGrantChoicesRequest request) async {
+    final response = await super.choices(request);
+    if (request.kind != rules) return response;
+    ruleVersions.add(request.expectedStateVersion.generation.toInt());
+    final state = response.sourceStateVersion.deepCopy()
+      ..generation = Int64(request.offset > 0 && driftOnContinuation ? 3 : 2);
+    if (foreignLineage) state.lineage = 's1:${'b' * 32}';
+    return response..sourceStateVersion = state;
+  }
+}
+
 void main() {
+  test('reread cannot silently assign a different proxy to a DIRECT draft', () {
+    final identity =
+        (profileId: 'p', configurationRevision: h(), catalogIdentity: h());
+    final draft = DailyRuleDraft(identity)
+        .chooseBackup('Selected')
+        .chooseRule(2, selected: true, saved: false, slot: null)
+        .chooseRule(1, selected: true, saved: false, slot: null);
+    final restored = draft.reconcile(
+        currentSource: identity,
+        slots: const {},
+        saved: const {},
+        editable: {1, 2},
+        directDefault: 2,
+        groups: ['Remaining']);
+    expect(restored.conflicts, 1);
+    expect(restored.draft.selection({}), {1});
+  });
+
   testWidgets('restore rereads and revokes only the recorded permission',
       (t) async {
     final host = OrdinaryHost([rule(0, kind: 'Match')])..saved = true;
@@ -163,6 +203,40 @@ void main() {
       profileId: 'p',
       expectedStateVersion: version(),
       expectedConfigurationRevision: h());
+  test('catalog admission pins the accepted generation for subsequent pages',
+      () async {
+    final host = _AdmissionHost([
+      for (var i = 0; i < 128; i++) rule(i),
+      rule(128, kind: 'Match'),
+    ]);
+    final page = await ordinaryTrafficRulePage(host, source, () => true);
+    expect(page!.sourceStateVersion.generation, Int64(2));
+    expect(host.ruleVersions, [1, 2]);
+    expect(source.expectedStateVersion, version());
+    host.driftOnContinuation = true;
+    await expectLater(ordinaryTrafficRulePage(host, source, () => true),
+        throwsFormatException);
+  });
+  test('catalog admission refuses another lineage or an older snapshot',
+      () async {
+    final host = _AdmissionHost([rule(0, kind: 'Match')])
+      ..foreignLineage = true;
+    await expectLater(ordinaryTrafficRulePage(host, source, () => true),
+        throwsFormatException);
+    host.foreignLineage = false;
+    final newer = source.deepCopy()..expectedStateVersion.generation = Int64(3);
+    await expectLater(ordinaryTrafficRulePage(host, newer, () => true),
+        throwsFormatException);
+  });
+  testWidgets('first catalog admission pins the group read and preview',
+      (t) async {
+    final host = _AdmissionHost([rule(0, kind: 'Match', exit: 'DIRECT')]);
+    await show(t, host, ordinaryTraffic: true);
+    expect(host.ruleVersions, [1]);
+    expect(host.choiceGenerations, [2]);
+    expect(host.previewGenerations, [2]);
+    expect(host.sends, 0);
+  });
   test('finds the terminal main rule across pages and ignores sub-rules',
       () async {
     final host = OrdinaryHost([
@@ -301,6 +375,40 @@ void main() {
     expect(find.byKey(const Key('ordinary-routing-enable')), findsOneWidget);
     await t.pumpWidget(const SizedBox());
   });
+  for (final selected in ['DIRECT', 'REJECT']) {
+    testWidgets('direct backup skips a group currently using $selected',
+        (t) async {
+      final host = OrdinaryHost([rule(0, kind: 'Match', exit: 'DIRECT')])
+        ..includeOtherGroup = true
+        ..otherGroupSelection = selected;
+      await show(t, host, ordinaryTraffic: true);
+      expect(host.previews, 1);
+      expect(host.lastPreview!.permissions.otherGroupNames, ['Proxy']);
+      expect(host.sends, 0);
+    });
+  }
+
+  for (final failures in [1, 2]) {
+    testWidgets('group conflicts share one rule catalog retry ($failures)',
+        (t) async {
+      final host = OrdinaryHost([rule(0, kind: 'Match', exit: 'DIRECT')])
+        ..staleChoiceFailures = failures;
+      var reads = 0;
+      await show(t, host,
+          ordinaryTraffic: true, configGeneration: () => ++reads);
+      expect(host.offsets, [0, 0]);
+      expect(host.choiceGenerations, [1, 2]);
+      expect(host.previews, failures == 1 ? 1 : 0);
+      if (failures == 1) {
+        expect(host.previewGenerations, [2]);
+        expect(host.lastPreview!.permissions.otherGroupNames, ['Proxy']);
+      } else {
+        expect(find.byKey(const Key('ordinary-routing-error')), findsOneWidget);
+      }
+      expect(host.sends, 0);
+    });
+  }
+
   testWidgets('direct default waits for the selected actual group', (t) async {
     final host = OrdinaryHost([rule(0, kind: 'Match', exit: 'DIRECT')])
       ..includeOtherGroup = true;

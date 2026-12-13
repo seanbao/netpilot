@@ -10,6 +10,15 @@ import (
 	"github.com/seanbao/netpilot/internal/routing"
 )
 
+func speedPriorTestClock(ms int64) func() time.Time {
+	return func() time.Time { return time.UnixMilli(ms) }
+}
+
+func (s *sqliteCoreStateStore) speedPriorsAt(now int64) *speedPriorView {
+	view, _, _ := s.observeSpeedPriorClock(speedPriorTestClock(now))
+	return view
+}
+
 func sqlitePriorTestRow(profile string, number int, at int64) speedPriorRow {
 	hash := speedPriorHash("test")
 	lookup := speedPriorLookup{speedPriorScope{profile, "s1:1234567890abcdef1234567890abcdef", hash, hash, routing.TargetTCP}, routing.SpeedPriorTarget, hash}
@@ -26,7 +35,7 @@ func TestSQLiteSpeedPriorCoalescesTouchesAndFlushesOnClose(t *testing.T) {
 		defer service.Close()
 		core := service.stateStore().coreState
 		row := sqlitePriorTestRow("profile", 1, 1000)
-		if err := core.writeSpeedPriors([]speedPriorRow{row}, 1000, nil); err != nil {
+		if err := core.writeSpeedPriors([]speedPriorRow{row}, speedPriorTestClock(1000), nil); err != nil {
 			t.Fatal(err)
 		}
 		checkUsed := func(want int64) {
@@ -86,7 +95,7 @@ func TestSQLiteSpeedPriorAtomicReplayTTLAndUse(t *testing.T) {
 	initial := core.priors.view.Load()
 	invalid := b
 	invalid.samples = 2
-	if err := core.writeSpeedPriors([]speedPriorRow{a, invalid}, now, nil); err == nil || core.priors.view.Load() != initial {
+	if err := core.writeSpeedPriors([]speedPriorRow{a, invalid}, speedPriorTestClock(now), nil); err == nil || core.priors.view.Load() != initial {
 		t.Fatal("partial publication on invalid second side", err)
 	}
 	var count int
@@ -95,13 +104,13 @@ func TestSQLiteSpeedPriorAtomicReplayTTLAndUse(t *testing.T) {
 		t.Fatal(count, err)
 	}
 	pair := []speedPriorRow{a, b}
-	if err := core.writeSpeedPriors(pair, now, func() bool { return false }); err == nil || core.priors.view.Load() != initial {
+	if err := core.writeSpeedPriors(pair, speedPriorTestClock(now), func() bool { return false }); err == nil || core.priors.view.Load() != initial {
 		t.Fatal("source fence failed before commit", err)
 	}
 	if err := db.QueryRow("SELECT count(*) FROM core_speed_prior").Scan(&count); err != nil || count != 0 {
 		t.Fatal("withdrawn source left durable contributions", count, err)
 	}
-	if err := core.writeSpeedPriors(pair, now, nil); err != nil {
+	if err := core.writeSpeedPriors(pair, speedPriorTestClock(now), nil); err != nil {
 		t.Fatal(err)
 	}
 	view := core.priors.view.Load()
@@ -116,7 +125,7 @@ func TestSQLiteSpeedPriorAtomicReplayTTLAndUse(t *testing.T) {
 	pair[1].expires++
 	pair[1].observed++
 	pair[1].used++
-	if err := core.writeSpeedPriors(pair, now+100, nil); err != nil {
+	if err := core.writeSpeedPriors(pair, speedPriorTestClock(now+100), nil); err != nil {
 		t.Fatal(err)
 	}
 	for _, r := range core.priors.view.Load().rows[a.speedPriorLookup] {
@@ -129,7 +138,7 @@ func TestSQLiteSpeedPriorAtomicReplayTTLAndUse(t *testing.T) {
 		t.Fatal(err)
 	}
 	fresh := sqlitePriorTestRow("profile", 2, a.expires)
-	if err := core.writeSpeedPriors([]speedPriorRow{fresh}, a.expires, nil); err != nil {
+	if err := core.writeSpeedPriors([]speedPriorRow{fresh}, speedPriorTestClock(a.expires), nil); err != nil {
 		t.Fatal(err)
 	}
 	if got := core.priors.view.Load().rows[a.speedPriorLookup]; len(got) != 1 || got[0] != fresh || len(view.rows[a.speedPriorLookup]) != 2 {
@@ -151,12 +160,12 @@ func TestSQLiteSpeedPriorPerProfileAndGlobalLRU(t *testing.T) {
 			rows = append(rows, sqlitePriorTestRow(fmt.Sprintf("p%d", p), i, 500))
 		}
 	}
-	if err := core.writeSpeedPriors(rows, 500, nil); err != nil {
+	if err := core.writeSpeedPriors(rows, speedPriorTestClock(500), nil); err != nil {
 		t.Fatal(err)
 	}
 	core.usedSpeedPriors(core.priors.view.Load(), []speedPriorKey{first.speedPriorKey}, 510)
 	rows = []speedPriorRow{sqlitePriorTestRow("p0", 512, 520), sqlitePriorTestRow("p8", 0, 520)}
-	if err := core.writeSpeedPriors(rows, 520, nil); err != nil {
+	if err := core.writeSpeedPriors(rows, speedPriorTestClock(520), nil); err != nil {
 		t.Fatal(err)
 	}
 	view := core.priors.view.Load()
@@ -192,7 +201,7 @@ func TestSQLiteSpeedPriorConstraints(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			row := sqlitePriorTestRow("p", 1, 1000)
 			mutate(&row)
-			if err := store.coreState.writeSpeedPriors([]speedPriorRow{row}, 1000, nil); err == nil {
+			if err := store.coreState.writeSpeedPriors([]speedPriorRow{row}, speedPriorTestClock(1000), nil); err == nil {
 				t.Fatal("accepted invalid evidence")
 			}
 		})
@@ -209,7 +218,7 @@ func TestSQLiteSpeedPriorClockRollbackKeepsPastAndLearnsInNewEpoch(t *testing.T)
 	core := service.stateStore().coreState
 	past := sqlitePriorTestRow("p", 1, 100)
 	future := sqlitePriorTestRow("p", 2, 300)
-	if err := core.writeSpeedPriors([]speedPriorRow{past, future}, 300, nil); err != nil {
+	if err := core.writeSpeedPriors([]speedPriorRow{past, future}, speedPriorTestClock(300), nil); err != nil {
 		t.Fatal(err)
 	}
 	old := core.priors.view.Load()
@@ -228,7 +237,7 @@ func TestSQLiteSpeedPriorClockRollbackKeepsPastAndLearnsInNewEpoch(t *testing.T)
 		t.Fatal(err)
 	}
 	fresh := sqlitePriorTestRow("p", 3, 155)
-	if err := core.writeSpeedPriors([]speedPriorRow{fresh}, 155, nil); err != nil {
+	if err := core.writeSpeedPriors([]speedPriorRow{fresh}, speedPriorTestClock(155), nil); err != nil {
 		t.Fatal(err)
 	}
 	if err := service.Close(); err != nil {
@@ -259,7 +268,7 @@ func TestSQLiteSpeedPriorRollbackDuringWriteRejectsOldBatch(t *testing.T) {
 	defer service.Close()
 	core := service.stateStore().coreState
 	old := sqlitePriorTestRow("p", 1, 300)
-	err = core.writeSpeedPriors([]speedPriorRow{old}, 300, func() bool {
+	err = core.writeSpeedPriors([]speedPriorRow{old}, speedPriorTestClock(300), func() bool {
 		core.speedPriorsAt(150)
 		return true
 	})
@@ -267,7 +276,7 @@ func TestSQLiteSpeedPriorRollbackDuringWriteRejectsOldBatch(t *testing.T) {
 		t.Fatal("write crossed the rollback boundary", err)
 	}
 	fresh := sqlitePriorTestRow("p", 2, 151)
-	if err := core.writeSpeedPriors([]speedPriorRow{fresh}, 151, nil); err != nil {
+	if err := core.writeSpeedPriors([]speedPriorRow{fresh}, speedPriorTestClock(151), nil); err != nil {
 		t.Fatal(err)
 	}
 	if rows := core.speedPriorsAt(301).rows[fresh.speedPriorLookup]; len(rows) != 1 || rows[0].cohort != fresh.cohort {
@@ -292,13 +301,13 @@ func TestSQLiteSpeedPriorEvictsWholeCohortsAtBothBudgets(t *testing.T) {
 			rows = append(rows, a, b)
 		}
 	}
-	if err := core.writeSpeedPriors(rows, 100, nil); err != nil {
+	if err := core.writeSpeedPriors(rows, speedPriorTestClock(100), nil); err != nil {
 		t.Fatal(err)
 	}
 	// Force an odd overage first per profile and then globally. Both sides of
 	// every original comparison must still have the same eviction outcome.
 	overflow := []speedPriorRow{sqlitePriorTestRow("p0", 1000, 120), sqlitePriorTestRow("p8", 1001, 120), sqlitePriorTestRow("p8", 1002, 120)}
-	if err := core.writeSpeedPriors(overflow, 120, nil); err != nil {
+	if err := core.writeSpeedPriors(overflow, speedPriorTestClock(120), nil); err != nil {
 		t.Fatal(err)
 	}
 	counts := map[[2]string]int{}

@@ -157,7 +157,7 @@ func currentScenarioFairRounds(t *testing.T, f *currentManualFixture, samples []
 		return learner.private.cache.view.Load().entries[key]
 	}
 	tried := map[string]bool{}
-	var firstUntil int64
+	explorationUntil := entry().transfer.ExplorationUntilUnixMS
 	var completed []runtimeScopedTransferCompletedRound
 	for round := 0; round < len(rates); round++ {
 		health, valid := learner.Read(lease, f.query, f.clock.Load())
@@ -172,10 +172,8 @@ func currentScenarioFairRounds(t *testing.T, f *currentManualFixture, samples []
 			t.Fatal("Core round escaped original rates/candidates or changed finite quota", metadata)
 		}
 		tried[candidate] = true
-		if round == 0 {
-			firstUntil = metadata.ValidUntilUnixMS
-		} else if metadata.ValidUntilUnixMS != firstUntil || !reflect.DeepEqual(completed, entry().transfer.CompletedRounds) {
-			t.Fatal("next round renewed expiry or rewrote original six samples")
+		if metadata.ValidUntilUnixMS != min(metadata.IssuedAtUnixMS+defaultTransferTrialTTLMS, explorationUntil) || round > 0 && !reflect.DeepEqual(completed, entry().transfer.CompletedRounds) {
+			t.Fatal("next round changed its allowance or rewrote the original six samples")
 		}
 		budget := &currentScenarioFairBudget{trial: trial, remaining: 3}
 		budgets[metadata.IdentitySHA256] = budget

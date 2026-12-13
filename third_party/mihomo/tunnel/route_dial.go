@@ -26,17 +26,20 @@ type tcpRouteDialResult struct {
 // that result must be closed before it can become a route winner.
 func rejectCancelledTCPRouteDialResult(ctx context.Context, result tcpRouteDialResult) error {
 	if err := ctx.Err(); err != nil {
-		result.observation.cancelRequested("caller_cancelled")
-		disposition := "caller_cancelled"
-		var closeErr error
-		if result.conn != nil {
-			closeErr = result.conn.Close()
-			disposition = "late_connection_closed"
-		}
-		result.observation.settle(disposition, "caller_cancelled", result.conn != nil, closeErr)
+		result.closeCancelled("caller_cancelled", "caller_cancelled")
 		return err
 	}
 	return nil
+}
+
+func (r tcpRouteDialResult) closeCancelled(reason, disposition string) {
+	r.observation.cancelRequested(reason)
+	var closeErr error
+	if r.conn != nil {
+		closeErr = r.conn.Close()
+		disposition = "late_connection_closed"
+	}
+	r.observation.settle(disposition, reason, r.conn != nil, closeErr)
 }
 
 // completeTCPRouteHandshake is the sole general first write of inbound bytes to the
@@ -75,7 +78,7 @@ func completeTCPRouteHandshake(
 // be reselected by this refresh. Existing connected streams never enter here.
 func dialTCPRoutePlan(ctx context.Context, primary C.Proxy, metadata *C.Metadata, onError func(C.Proxy, error)) (C.Conn, *C.Metadata, C.Proxy, error) {
 	if metadata != nil && metadata.RouteScopedExecution != nil {
-		return dialRouteScopedTCP(ctx, primary, metadata)
+		return dialRouteScopedTCP(ctx, primary, metadata, 0)
 	}
 	if _, scoped := primary.(*routeScopedProxy); scoped {
 		return nil, metadata, primary, C.ErrScopedExecutionRevoked
@@ -137,6 +140,7 @@ func dialTCPRoutePlanOnce(
 			observation.complete(ctx, conn, err)
 			if errors.Is(err, C.ErrTransferPathChanged) {
 				cancelAttempt()
+				tcpRouteDialResult{conn: conn, observation: observation}.closeCancelled("catalog_revoked", "loser_cancelled")
 				return nil, err
 			}
 			if ctxErr := rejectCancelledTCPRouteDialResult(ctx, tcpRouteDialResult{conn: conn, observation: observation}); ctxErr != nil {
@@ -211,7 +215,7 @@ func dialTCPRoutePlanOnce(
 	errorsSeen := make([]error, 0, 2)
 	failedAdapters := make([]string, 0, 2)
 	startSecondary := func() {
-		if secondaryStarted {
+		if secondaryStarted || ctx.Err() != nil {
 			return
 		}
 		secondaryStarted = true
@@ -229,10 +233,6 @@ func dialTCPRoutePlanOnce(
 			}
 			cancelPrimary()
 			cancelSecondary()
-			failedAdapters = appendRouteDialFailure(failedAdapters, primary.Name())
-			if secondaryStarted {
-				failedAdapters = appendRouteDialFailure(failedAdapters, secondary.Name())
-			}
 			metadata.RoutePlanFailedAdapters = append([]string(nil), failedAdapters...)
 			drainLosingTCPRouteDials(results, pending, "caller_cancelled")
 			return nil, metadata, primary, ctx.Err()
@@ -245,6 +245,7 @@ func dialTCPRoutePlanOnce(
 				secondaryAttempt.cancel("catalog_revoked")
 				cancelPrimary()
 				cancelSecondary()
+				result.closeCancelled("catalog_revoked", "loser_cancelled")
 				metadata.RoutePlanFailedAdapters = append([]string(nil), failedAdapters...)
 				drainLosingTCPRouteDials(results, pending, "catalog_revoked")
 				return nil, metadata, primary, result.err
@@ -256,10 +257,6 @@ func dialTCPRoutePlanOnce(
 				}
 				cancelPrimary()
 				cancelSecondary()
-				failedAdapters = appendRouteDialFailure(failedAdapters, primary.Name())
-				if secondaryStarted {
-					failedAdapters = appendRouteDialFailure(failedAdapters, secondary.Name())
-				}
 				metadata.RoutePlanFailedAdapters = append([]string(nil), failedAdapters...)
 				drainLosingTCPRouteDials(results, pending, "caller_cancelled")
 				return nil, metadata, primary, ctxErr
@@ -312,12 +309,14 @@ func dialTCPRoutePlanOnce(
 	cancelPrimary()
 	cancelSecondary()
 	for _, fallback := range routePlanFallbackProxies(metadata, primary, secondary) {
+		// Preserve confirmed failures if cancellation or retirement interrupts
+		// this fallback. Neither event is a failure of its pending adapter.
+		metadata.RoutePlanFailedAdapters = append([]string(nil), failedAdapters...)
 		if err := ctx.Err(); err != nil {
 			return nil, metadata, primary, err
 		}
 		fallbackMetadata := metadata.Clone()
 		if err := admitRouteCatalogDial(ctx, fallbackMetadata, fallback); err != nil {
-			metadata.RoutePlanFailedAdapters = append([]string(nil), failedAdapters...)
 			return nil, metadata, primary, err
 		}
 		observation := beginRouteAttempt(fallbackMetadata, fallback)
@@ -325,6 +324,7 @@ func dialTCPRoutePlanOnce(
 		conn, err := fallback.DialContext(ctx, fallbackMetadata)
 		observation.complete(ctx, conn, err)
 		if errors.Is(err, C.ErrTransferPathChanged) {
+			tcpRouteDialResult{conn: conn, observation: observation}.closeCancelled("catalog_revoked", "loser_cancelled")
 			return nil, metadata, primary, err
 		}
 		if ctxErr := rejectCancelledTCPRouteDialResult(ctx, tcpRouteDialResult{conn: conn, observation: observation}); ctxErr != nil {
@@ -334,7 +334,6 @@ func dialTCPRoutePlanOnce(
 			metadata.RoutePlanWinnerAdapter = fallback.Name()
 			metadata.RoutePlanHedged = true
 			metadata.RoutePlanApplied = fallback.Name() != metadata.RouteOriginalAdapter
-			metadata.RoutePlanFailedAdapters = append([]string(nil), failedAdapters...)
 			copyTCPRouteDialOutcome(fallbackMetadata, metadata)
 			observation.settleSelectedConnection(fallbackMetadata, "winner")
 			return conn, fallbackMetadata, fallback, nil

@@ -720,9 +720,14 @@ class NetPilotBridge {
       );
     }
     var pendingHandle = _pendingStartTunnelHandle;
-    if (pendingHandle != null && _pendingStartTunnelProfileId == null) {
+    if (pendingHandle != null &&
+        (_pendingStartTunnelProfileId != intent.profileId ||
+            _pendingStartTunnelSmartRouting != intent.smartRouting ||
+            _pendingStartTunnelRoutingPolicySha256 !=
+                intent.expectedRoutingPolicySha256)) {
       try {
-        await _reconcileRecoveredStartForFreshIntent();
+        await _reconcileRecoveredStartForFreshIntent(
+            pendingHandle, intent.epoch);
       } catch (_) {
         if (_lifecycleIntentEpoch != intent.epoch) {
           throw const NetPilotControlV1Exception(
@@ -740,21 +745,6 @@ class NetPilotBridge {
       throw const NetPilotControlV1Exception(
         'StartTunnel recovery was superseded by a newer lifecycle intent',
         code: common.ErrorCode.ERROR_CODE_CANCELLED,
-        origin: common.ErrorOrigin.ERROR_ORIGIN_PLATFORM_HOST,
-        retryable: true,
-      );
-    }
-    if (pendingHandle != null &&
-        (_pendingStartTunnelProfileId != intent.profileId ||
-            _pendingStartTunnelSmartRouting != intent.smartRouting ||
-            _pendingStartTunnelRoutingPolicySha256 !=
-                intent.expectedRoutingPolicySha256)) {
-      throw NetPilotControlV1Exception(
-        _pendingStartTunnelProfileId == null
-            ? 'a recovered StartTunnel command has no replayable original '
-                'payload; stop its authoritative Host session before starting'
-            : 'a previous StartTunnel command still requires exact recovery',
-        code: common.ErrorCode.ERROR_CODE_FAILED_PRECONDITION,
         origin: common.ErrorOrigin.ERROR_ORIGIN_PLATFORM_HOST,
         retryable: true,
       );
@@ -1357,17 +1347,33 @@ class NetPilotBridge {
     }
   }
 
-  Future<void> _reconcileRecoveredStartForFreshIntent() async {
-    final handle = _pendingStartTunnelHandle;
-    if (handle == null || _pendingStartTunnelProfileId != null) {
-      return;
+  Future<void> _reconcileRecoveredStartForFreshIntent(
+    NetPilotMutationHandle handle,
+    int epoch,
+  ) async {
+    final hasOriginalIntent = _pendingStartTunnelProfileId != null;
+    void requireCurrent() {
+      final current = _pendingStartTunnelHandle;
+      if (epoch != _lifecycleIntentEpoch ||
+          current == null ||
+          !_sameMutationHandle(current, handle)) {
+        throw const NetPilotControlV1Exception(
+          'StartTunnel recovery was superseded by a newer lifecycle intent',
+          code: common.ErrorCode.ERROR_CODE_CANCELLED,
+          origin: common.ErrorOrigin.ERROR_ORIGIN_PLATFORM_HOST,
+          retryable: true,
+        );
+      }
     }
+
     final initial = _pendingStartTunnelReceipt;
     late final HostCommandReceiptView observed;
     try {
       observed = await _controlV1Client.queryHostCommand(handle);
-      if (initial != null) {
-        _requireRecoveredCommandProgress(observed, initial);
+      requireCurrent();
+      final current = _pendingStartTunnelReceipt;
+      if (current != null) {
+        _requireRecoveredCommandProgress(observed, current);
       } else if (!_sameMutationHandle(observed.handle, handle)) {
         throw const NetPilotControlV1Exception(
           'recovered StartTunnel query changed its exact handle',
@@ -1387,6 +1393,7 @@ class NetPilotBridge {
     }
 
     final authority = await _hostControl.readAuthority();
+    requireCurrent();
     if (!authority.hostStateVersion.covers(observed.hostStateVersion)) {
       throw HostControlCommandTimeoutException(
         handle: handle,
@@ -1396,6 +1403,20 @@ class NetPilotBridge {
       );
     }
     if (observed.isTerminal) {
+      if (hasOriginalIntent &&
+          (observed.state !=
+                  common.MutationState.MUTATION_STATE_REJECTED_TERMINAL ||
+              authority.tunnel.lifecycle.state !=
+                  TunnelLifecycleStateView.stopped)) {
+        // A committed Start may still be waiting for its session witness.
+        // Preserve its exact local intent when another profile asks to start.
+        throw const NetPilotControlV1Exception(
+          'a previous StartTunnel still requires its original lifecycle reconciliation',
+          code: common.ErrorCode.ERROR_CODE_FAILED_PRECONDITION,
+          origin: common.ErrorOrigin.ERROR_ORIGIN_PLATFORM_HOST,
+          retryable: true,
+        );
+      }
       _clearPendingStartTunnel();
       // A coherent stopped cursor is a durable successor tombstone, not a live
       // lifecycle owner. The fresh Start below re-reads Host authority and uses

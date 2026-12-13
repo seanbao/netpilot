@@ -174,7 +174,14 @@ void main() {
           '${build.path}/netpilot-desktopd${Platform.isWindows ? '.exe' : ''}';
       if (override == null) {
         final output = await Process.run(
-            'go', ['build', '-o', daemon, './cmd/netpilot-desktopd'],
+            'go',
+            [
+              'build',
+              '-buildvcs=false',
+              '-o',
+              daemon,
+              './cmd/netpilot-desktopd'
+            ],
             workingDirectory: '../..');
         expect(output.exitCode, 0, reason: output.stderr.toString());
       }

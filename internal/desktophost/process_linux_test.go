@@ -232,7 +232,7 @@ func TestDaemonSignalAndCrashRecovery(t *testing.T) {
 	c := connect(t, ready, 'C')
 	id := saveProfile(t, c)
 	status := startProfile(t, c, id)
-	if _, _, _, err := observeNetwork(); err == nil {
+	if _, err := observeNetwork(); err == nil {
 		verifyQUIC(t, c, id, uint32(endpoint.Addr().(*net.UDPAddr).Port), true)
 	}
 	events := connect(t, ready, 'E')
@@ -361,7 +361,7 @@ func TestLinuxDefaultRoutesAndResolvedUpstreams(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		return networkSignature(nil, routes, servers)
+		return observedDesktopSample(t, []underlayAddress{{2, "eth0", netip.MustParsePrefix("192.0.2.10/24")}}, routes, servers).signature
 	}
 	initial := []resolvedUpstream{
 		{Index: 2, Family: unix.AF_INET, Address: []byte{192, 0, 2, 53}},

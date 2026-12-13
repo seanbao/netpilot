@@ -2134,6 +2134,9 @@ class AndroidScopedPublicLearningInstrumentedTest {
             checkpoint(file, report, "confirmed_real_scoped_collection_current_before_cold")
             var cancelledRequestID: String? = null
             var cancelledPassiveSuccess = false
+            var cancelledIDs = emptySet<String>()
+            var cancelledFailure: RuntimeEnhancementTargetTransferAdoption? = null
+            var cancelledAttempts = emptyList<JSONObject>()
             var cancelledCommittedTerminal: RuntimeEnhancementTargetTransferAdoption? = null
             if (cancellationSlice) {
                 val result = AtomicReference<AndroidScopedPublicResponseProbe.Report?>()
@@ -2242,7 +2245,10 @@ class AndroidScopedPublicLearningInstrumentedTest {
                                 }
                             }
                         }
-                        if (nativeSettled) break
+                        if (nativeSettled) {
+                            cancelledAttempts = correlated.filter { it.getString("event_kind") == "scoped_attempt_return" }
+                            break
+                        }
                         SystemClock.sleep(100)
                     } while (SystemClock.elapsedRealtime() < nativeDeadline)
                     report.put("cancellation_native_terminal_settlement_known", nativeSettled)
@@ -2269,6 +2275,13 @@ class AndroidScopedPublicLearningInstrumentedTest {
                                     path.candidateIdentity == terminal.candidateIdentity && entry.transfer.adoptionsList.any { it == terminal }
                             } }) { "passive success belongs to another source or candidate, not the cancelled terminal" }
                     }
+                    // Freeze the expectation before recovery. The 250 ms clock tolerance can
+                    // overlap the previous socket even though its terminal has already settled.
+                    cancelledIDs = entries.flatMap { it.transfer.adoptionsList }.map { it.attemptId }.toSet()
+                    if (cancelledPassiveSuccess && entries.any { e -> e.pathsList.any { it.summary.failureCount > 0 } }) {
+                        cancelledFailure = confirmedOriginalTimeout(entries.single(), checkNotNull(cancelledCommittedTerminal), cancelledAttempts)
+                    }
+                    report.put("cancellation_original_failure_confirmed", cancelledFailure != null)
                     report.put("cancelled_passive_bidirectional_fact_retained", cancelledPassiveSuccess)
                         .put("cancelled_TLS_HTTP_business_success_proved", false)
                         .put("cancelled_download_trial_or_comparison_credit", false)
@@ -2313,11 +2326,26 @@ class AndroidScopedPublicLearningInstrumentedTest {
             }
             val cold = request("cold", capture = true)
             if (cancellationSlice) check(cold.requestID != cancelledRequestID)
-            full(cold); proxyWindow(cold, 502, exact = 1)
+            val priorFailure = cancelledFailure
+            full(cold); proxyWindow(cold, 502, exact = if (priorFailure == null) 1 else 0)
             val coldEntry = awaitCache(file, report, "cold", ::cache, domain, cold) { entry ->
                 if (!sourceMatches(entry, slot, review, freshChoices, domainRule, source, config, dns, grantedStatus)) return@awaitCache false
-                val failed = entry.transfer.adoptionsList.filter { inWindow(it, cold) && it.stage == "adapter_error" }
-                val returned = entry.transfer.adoptionsList.filter { inWindow(it, cold) && it.stage == "transport_closed" && it.adapterChainList.contains("DIRECT") }
+                val fresh = entry.transfer.adoptionsList.filter { inWindow(it, cold) && it.attemptId !in cancelledIDs }
+                val failed = fresh.filter { it.stage == "adapter_error" }
+                val returned = fresh.filter { it.stage == "transport_closed" && it.adapterChainList.contains("DIRECT") }
+                if (priorFailure != null) {
+                    val next = fresh.singleOrNull() ?: return@awaitCache false
+                    return@awaitCache next.stage == "transport_closed" && next.adapterChainList == listOf("DIRECT") &&
+                        next.candidateIdentity == cancelledCommittedTerminal?.candidateIdentity && next.attemptId.isNotBlank() &&
+                        next.uploadBytes > 0 && next.downloadBytes > 0 && next.selection.actualAttemptLane == "rank_selected" &&
+                        next.selection.selectedCandidateIdentity == next.candidateIdentity && next.selection.rankBasis.isNotBlank() &&
+                        next.selection.rankBasis != "original_rule_preferred" && next.selection.trialIdentitySha256.isEmpty() &&
+                        next.selection.comparisonIdentitySha256.isEmpty() && priorFailure in entry.transfer.adoptionsList &&
+                        entry.pathsList.any { it.candidateIdentity == priorFailure.candidateIdentity && it.level == "dial" &&
+                            it.summary.failureCount == 1 && it.summary.lastObservedUnixMs == priorFailure.observedAtUnixMs } &&
+                        entry.pathsList.any { it.candidateIdentity == next.candidateIdentity && it.level == "bidirectional" &&
+                            it.summary.successCount > 0 && it.summary.lastObservedUnixMs == next.observedAtUnixMs }
+                }
                 failed.size == 1 && failed.single().selection.rankBasis == "original_rule_preferred" &&
                     failed.single().selection.actualAttemptLane == "rank_selected" && failed.single().uploadBytes == 0L && failed.single().downloadBytes == 0L &&
                     returned.size == 1 && returned.single().selection.actualAttemptLane == "ordered_prebusiness_fallback" &&
@@ -2339,6 +2367,7 @@ class AndroidScopedPublicLearningInstrumentedTest {
                 report.put("actual_grants_after_lease_renewal_base64", encoded(grants.readGrants(fixture).toByteArray()))
             }
             val warm = request("warm", capture = true)
+            if (cancellationSlice) check(warm.requestID != cold.requestID && warm.requestID != cancelledRequestID)
             full(warm); proxyWindow(warm, 502, exact = 0)
             val warmEntry = awaitCache(file, report, "warm", ::cache, domain, warm) { entry ->
                 if (!sourceMatches(entry, slot, review, freshChoices, domainRule, source, config, dns, grantedStatus)) return@awaitCache false
@@ -2636,9 +2665,11 @@ class AndroidScopedPublicLearningInstrumentedTest {
             val retained = cache("revoked_retained_history_inert", domain).entries
             check(retained.none { it.transfer.adoptionsList.any { adoption -> inWindow(adoption, revoked) } })
             retained.forEach { entry -> check(entry.transfer.hasCurrent() && entry.transfer.current.hasPermissionCurrent() && !entry.transfer.current.permissionCurrent) }
-            report.put("experiment_passed", true).put("cold_warm_proof", if (cancelledPassiveSuccess)
-                "cancelled_passive_bytes_not_original_failure_then_distinct_full_cold1_warm0_no_replay"
-                else "one_actual_original_rejection_and_successful_DIRECT_fallback_then_new_DIRECT_rank_selected")
+            report.put("experiment_passed", true).put("cold_warm_proof", when {
+                priorFailure != null -> "confirmed_original_timeout_then_two_distinct_DIRECT_rank_selected_no_replay"
+                cancelledPassiveSuccess -> "cancelled_passive_bytes_not_original_failure_then_distinct_full_cold1_warm0_no_replay"
+                else -> "one_actual_original_rejection_and_successful_DIRECT_fallback_then_new_DIRECT_rank_selected"
+            })
                 .put("failure_cooldown_proof", false).put("value_20_samples_proof", false).put("useful_download_speed_proof", false)
                 .put("two_learned_target_clear_isolation_proved", twoTargetIsolationSlice).put("P08_accepted", false)
             checkpoint(file, report, "functional_experiment_complete_before_owned_cleanup")
@@ -3003,6 +3034,33 @@ class AndroidScopedPublicLearningInstrumentedTest {
             SystemClock.sleep(20)
         } while (SystemClock.elapsedRealtime() < deadline)
         error("public socket did not join one actual DIRECT system VPN flow")
+    }
+
+    // Only an independently observed proxy deadline with the matching committed
+    // failure changes the expected next hop. Neither cancellation nor TLS bytes qualify.
+    private fun confirmedOriginalTimeout(
+        entry: RuntimeEnhancementTargetCacheEntry,
+        terminal: RuntimeEnhancementTargetTransferAdoption,
+        attempts: List<JSONObject>,
+    ): RuntimeEnhancementTargetTransferAdoption {
+        val failure = entry.transfer.adoptionsList.single { it.stage == "adapter_error" }
+        val original = failure.candidateIdentity
+        check(original.isNotBlank() && original != terminal.candidateIdentity && failure.attemptId.isNotBlank() &&
+            failure.attemptId != terminal.attemptId && failure.uploadBytes == 0L && failure.downloadBytes == 0L &&
+            failure.selection.rankBasis == "original_rule_preferred" && failure.selection.actualAttemptLane == "rank_selected" &&
+            failure.selection.selectedCandidateIdentity == original && terminal.selection.selectedCandidateIdentity == original &&
+            terminal.selection.actualAttemptLane == "ordered_prebusiness_fallback")
+        val path = entry.pathsList.single { it.summary.failureCount > 0 }
+        check(path.level == "dial" && path.candidateIdentity == original && path.summary.failureCount == 1 &&
+            path.summary.lastObservedUnixMs == failure.observedAtUnixMs && path.summary.validUntilUnixMs > System.currentTimeMillis())
+        val proxy = attempts.single { !it.getBoolean("candidate_direct") }
+        val digest = if (original.matches(Regex("sha256:[0-9a-f]{64}"))) original else
+            "sha256:" + sha256(("route-selection-diagnostic-candidate-v1\u0000" + original).toByteArray())
+        check(proxy.getString("candidate_sha256") == digest && proxy.getBoolean("adapter_invoked") &&
+            !proxy.getBoolean("returned_connection") && proxy.getString("outcome_stage") == "actor_internal_attempt_budget" &&
+            proxy.getString("error_code") == "attempt_budget" && proxy.getString("adapter_error_code") == "deadline" &&
+            failure.observedAtUnixMs in proxy.getLong("started_unix_ns") / 1_000_000..proxy.getLong("finished_unix_ns") / 1_000_000)
+        return failure
     }
 
     internal fun inWindow(a: RuntimeEnhancementTargetTransferAdoption, r: AndroidScopedPublicResponseProbe.Report) =

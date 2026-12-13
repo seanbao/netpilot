@@ -25,7 +25,7 @@ var errScopedTLSHelloTransport = errors.New("scoped TLS hello stream failed")
 
 type scopedTLSAttempt struct {
 	peer        *scopedTLSAttempt // the earlier candidate in the other slot, or the last failed candidate
-	replacement bool              // one of the first two transport failures already released a slot
+	replacement bool              // an earlier failed exchange already released a slot
 	actor       *routeScopedProxy
 	metadata    *C.Metadata
 	current     func(context.Context) bool
@@ -37,10 +37,12 @@ type scopedTLSAttempt struct {
 	mu                sync.Mutex
 	stopped, finished bool
 	transportFailed   bool
+	fatalAlert        bool
 	conn              C.Conn
 	closeErr          error
 
 	dialStarted, dialFinished, helloWritten time.Time
+	firstDown                               time.Time
 	overlappedPeer                          bool
 	response                                scopedServerHello
 }
@@ -57,12 +59,12 @@ func (a *scopedTLSAttempt) authorized(ctx context.Context) bool {
 // A scheduled worker may reach the dial after its peer has finished.
 // A completed hello (including HRR) wins before another dial starts. A
 // replacement may still proceed past an invalid reply from its surviving
-// peer because a different, confirmed transport failure released its slot.
+// peer because another failed exchange released its slot.
 func (a *scopedTLSAttempt) beginDial(ctx context.Context) bool {
 	if a.peer != nil {
 		a.peer.mu.Lock()
 		defer a.peer.mu.Unlock()
-		if a.peer.finished && !a.peer.transportFailed && (!a.replacement || len(a.peer.response.wire) != 0) {
+		if a.peer.finished && !a.peer.canFallback() && (!a.replacement || len(a.peer.response.wire) != 0) {
 			return false
 		}
 	}
@@ -74,6 +76,9 @@ func (a *scopedTLSAttempt) beginDial(ctx context.Context) bool {
 	close(a.dialing)
 	return true
 }
+
+// A peer's fatal alert permits the next attempt without claiming a transport failure.
+func (a *scopedTLSAttempt) canFallback() bool { return a.transportFailed || a.fatalAlert }
 
 func (a *scopedTLSAttempt) retain(c C.Conn) {
 	a.mu.Lock()
@@ -133,6 +138,16 @@ func writeSealedClientHello(ctx context.Context, a *scopedTLSAttempt, socket C.C
 	return nil
 }
 
+// Called only by this attempt's worker after it wrote the complete ClientHello.
+// Preserve the first positive read even when the ServerHello is fragmented.
+func (a *scopedTLSAttempt) Read(b []byte) (int, error) {
+	n, err := a.conn.Read(b)
+	if n > 0 && a.firstDown.IsZero() {
+		a.firstDown = time.Now()
+	}
+	return n, err
+}
+
 func (a *scopedTLSAttempt) exchange(ctx context.Context, hello *sealedClientHello) error {
 	if !a.authorized(ctx) {
 		return C.ErrScopedExecutionRevoked
@@ -159,7 +174,7 @@ func (a *scopedTLSAttempt) exchange(ctx context.Context, hello *sealedClientHell
 	if err = writeSealedClientHello(ctx, a, socket, hello); err != nil {
 		return err
 	}
-	a.response, err = readScopedServerHello(socket, &hello.offer)
+	a.response, err = readScopedServerHello(a, &hello.offer)
 	if err != nil {
 		return err
 	}
@@ -200,8 +215,10 @@ func (r *scopedTLSRace) start(parent context.Context, index int, peer *scopedTLS
 			err = a.exchange(ctx, hello)
 		}
 		a.mu.Lock()
-		a.transportFailed = !a.stopped && parent.Err() == nil && err != nil && !a.dialStarted.IsZero() && !errors.Is(err, C.ErrTransferPathChanged) &&
-			!errors.Is(err, errScopedTLSHello) && !errors.Is(err, context.Canceled)
+		failedExchange := !a.stopped && parent.Err() == nil && err != nil && !a.dialStarted.IsZero() &&
+			!errors.Is(err, C.ErrTransferPathChanged) && !errors.Is(err, C.ErrScopedExecutionRevoked) && !errors.Is(err, context.Canceled)
+		a.fatalAlert = failedExchange && errors.Is(err, errScopedTLSFatalAlert)
+		a.transportFailed = failedExchange && !a.fatalAlert && !errors.Is(err, errScopedTLSHello)
 		failed := a.transportFailed
 		hadStream := a.conn != nil
 		a.finished = true
@@ -232,14 +249,14 @@ type scopedTLSHandoff struct {
 	upload, download int
 }
 
-// The stagger admits the second actor while the primary is pending. A
-// transport failure releases its slot only after its worker and socket close.
-func (r *scopedTLSRace) run(parent context.Context, m *C.Metadata, inbound *N.BufferedConn, hello *sealedClientHello) *scopedTLSHandoff {
-	ctx, cancel := context.WithTimeout(parent, RouteScopedTCPOverallBudget)
+// The count returned without a winner advances the serial sequence only after
+// the entire raced prefix failed and closed before any client-facing write.
+func (r *scopedTLSRace) run(parent context.Context, m *C.Metadata, inbound *N.BufferedConn, hello *sealedClientHello) (*scopedTLSHandoff, int) {
+	ctx, cancel := context.WithCancel(parent)
 	defer cancel()
 	results := make(chan scopedTLSResult, len(r.actors))
 	var attempts []*scopedTLSAttempt
-	pending := 0
+	pending, failed := 0, 0
 	startNext := func(peer *scopedTLSAttempt) {
 		if len(attempts) < len(r.actors) && ctx.Err() == nil {
 			a := r.start(ctx, len(attempts), peer, m, hello, results)
@@ -248,7 +265,7 @@ func (r *scopedTLSRace) run(parent context.Context, m *C.Metadata, inbound *N.Bu
 		}
 	}
 	startNext(nil)
-	var winner, retry *scopedTLSAttempt
+	var winner *scopedTLSAttempt
 	timer := time.NewTimer(r.stagger)
 	defer timer.Stop()
 	for pending > 0 && winner == nil && ctx.Err() == nil {
@@ -263,7 +280,8 @@ func (r *scopedTLSRace) run(parent context.Context, m *C.Metadata, inbound *N.Bu
 			if result.err != nil {
 				if result.attempt.stopAndJoin() != nil {
 					cancel()
-				} else if result.attempt.transportFailed && retry == nil {
+				} else if result.attempt.canFallback() {
+					failed++
 					// An early primary refusal admits the second immediately.
 					// The freed slot can then race the third against it.
 					if len(attempts) == 1 {
@@ -279,17 +297,10 @@ func (r *scopedTLSRace) run(parent context.Context, m *C.Metadata, inbound *N.Bu
 				}
 				continue
 			}
-			if result.attempt.response.retry {
-				if retry == nil {
-					retry = result.attempt
-				}
-			} else {
-				winner = result.attempt
-			}
+			// A validated HelloRetryRequest also selects a usable connection.
+			// Its origin cannot progress until the client sends its next hello.
+			winner = result.attempt
 		}
-	}
-	if winner == nil {
-		winner = retry
 	}
 	for _, a := range attempts {
 		if a != winner && a.stopAndJoin() != nil {
@@ -298,24 +309,29 @@ func (r *scopedTLSRace) run(parent context.Context, m *C.Metadata, inbound *N.Bu
 	}
 	if winner == nil || ctx.Err() != nil {
 		winner.stopAndJoin()
-		return nil
+		// The untouched serial tail gets the same deadline, after every
+		// raced peer has failed and its worker and socket have been joined.
+		if ctx.Err() == nil && failed == len(r.actors) && r.current(ctx) {
+			return nil, failed
+		}
+		return nil, 0
 	}
 	ack := time.Now()
 	<-winner.done
 	if !winner.authorized(ctx) || winner.conn.SetDeadline(time.Time{}) != nil {
 		winner.stopAndJoin()
-		return nil
+		return nil, 0
 	}
 	receipt := newScopedTLSHelloReceipt(r, attempts, winner, ack)
 	discarded, err := inbound.Discard(len(hello.wire))
 	if err != nil || discarded != len(hello.wire) {
 		winner.stopAndJoin()
-		return nil
+		return nil, 0
 	}
 	deadline, _ := ctx.Deadline()
 	if inbound.SetWriteDeadline(deadline) != nil || !winner.authorized(ctx) {
 		winner.stopAndJoin()
-		return nil
+		return nil, 0
 	}
 	// Commit the sole remaining socket before publishing even an HRR.
 	// Transfer windows begin after this first client-facing write returns.
@@ -326,13 +342,27 @@ func (r *scopedTLSRace) run(parent context.Context, m *C.Metadata, inbound *N.Bu
 	n, err := inbound.Write(winner.response.wire)
 	if err != nil || n != len(winner.response.wire) || inbound.SetWriteDeadline(time.Time{}) != nil || !winner.authorized(ctx) {
 		winner.stopAndJoin()
-		return nil
+		return nil, 0
 	}
 	conn := winner.actor.promoteTCPLeaf(winner.metadata, winner.conn, winner.dialStarted)
+	// Only the committed stream can publish timing. Losers, alerts and
+	// failed client handoffs have no promoted flow or response-start sample.
+	if conn.flow != nil && !winner.firstDown.Before(winner.helloWritten) {
+		conn.recordResponseWaiting(winner.firstDown)
+		if singleStreamTLSOffer(hello.offer) {
+			x := new(scopedShortExchange)
+			if winner.response.retry {
+				offer := hello.offer
+				x.offer = &offer
+				x.expectRetry = true
+			}
+			conn.shortExchange.Store(x)
+		}
+	}
 	if observer, ok := winner.actor.execution.permit.(interface {
 		ObserveRouteScopedTLSHello(*RouteScopedTLSHelloReceipt)
 	}); ok {
 		observer.ObserveRouteScopedTLSHello(receipt)
 	}
-	return &scopedTLSHandoff{conn, winner.metadata, winner.actor, discarded, n}
+	return &scopedTLSHandoff{conn, winner.metadata, winner.actor, discarded, n}, 0
 }

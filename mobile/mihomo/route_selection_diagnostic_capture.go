@@ -443,7 +443,7 @@ func routeSelectionCaptureReviewStage(value string, omitted *bool) string {
 func routeSelectionCaptureRankBasis(value string, omitted *bool) string {
 	switch value {
 	case "", "unspecified", "fixed_path", "only_eligible_path", "highest_weighted_score", "preference_tie_break", "previous_plan_hysteresis", "original_rule_preferred",
-		"target_transfer_preferred", "transfer_baseline_retained", "transfer_trial_collecting", "transfer_baseline_collecting", "transfer_trial_ended":
+		"short_connection_exploration", "target_transfer_preferred", "transfer_consistency_preferred", "transfer_baseline_retained", "transfer_trial_collecting", "transfer_baseline_collecting", "transfer_trial_ended":
 		return value
 	}
 	*omitted = true

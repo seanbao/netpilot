@@ -189,11 +189,12 @@ func (h *Coordinator) probe(ctx context.Context, q *pb.ProbePathsRequest) (*pb.P
 		out.SamplesRecorded, out.CacheUpdated = proto.Bool(true), proto.Bool(true)
 		e.monitor.status.MetricReports++
 		e.monitor.status.MetricSamplesReported += uint64(report.AcceptedCount)
-		if report.ExecutableRouteChanged {
+		// Accepted metrics feed the lightweight plan. Core deliberately leaves
+		// ExecutableRouteChanged false when the compiled YAML is unchanged.
+		if report.AcceptedCount > 0 {
 			e.network.verification = nil
 			e.network.nextAttempt = time.Time{}
 			e.refreshPlan(ctx)
-			out.ReloadRequested = proto.Bool(e.network.verification != nil)
 		}
 	}
 	return out, nil

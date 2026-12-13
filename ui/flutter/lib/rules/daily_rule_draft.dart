@@ -84,6 +84,13 @@ class DailyRuleDraft {
                 backup) {
           conflicts++;
         }
+      } else if (ordinal == directDefault &&
+          edit.selected &&
+          backup != null &&
+          !groups.contains(backup)) {
+        // A newly sole proxy is not a substitute for the specific group
+        // picked before refresh. Require a fresh choice for this scope.
+        conflicts++;
       } else if (currentSlot == edit.previousSlot) {
         retained[ordinal] = edit;
       } else {

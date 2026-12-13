@@ -16,6 +16,6 @@ export NETPILOT_SCOPED_DIRECT_DATAGRAM_FIXTURE_DIR="$datagram_evidence_dir/scope
 # Each child has only loopback and documentation addresses. Their ingress
 # fixtures exercise actual sockets and Core, without Android TUN involvement.
 CGO_ENABLED=1 go test -race -tags netpilot_datagram_lab ./mobile/mihomo \
-    -run '^Test(OrdinaryDirectDatagramSixSceneWholeExporter|ScopedDirectDatagramWholeExporter)$' \
+    -run '^Test(OrdinaryDirectDatagramSixSceneWholeExporter|ScopedDirectDatagramWholeExporter|ScopedUDPActualSetupFailureAndCallerCancellation)$' \
     -count=1 -timeout=200s -v
 printf 'datagram_lab_evidence=%s\n' "$datagram_evidence_dir"

@@ -13,7 +13,7 @@ func validTransferContinuationSample(item runtimeTransferDecision, v runtimeTran
 	floor, ok := transferReviewTimeFloor(item.RetiredAtUnixMS)
 	if !ok || v.AdmissionUnixNS <= floor || s.StartedUnixNS < v.AdmissionUnixNS || s.ObservedUnixNS <= s.StartedUnixNS ||
 		s.ObservedUnixNS/1_000_000 >= item.ValidUntilUnixMS || !validRuntimeTransferSampleDuration(s) ||
-		s.ElapsedNS < defaultTransferMinElapsedNS || s.DownloadBytes < defaultTransferMinBytes || s.Windows < defaultTransferMinWindows || s.Windows > 8 ||
+		s.DownloadBytes < defaultTransferMinBytes || s.Windows < defaultTransferMinWindows || s.Windows > 8 ||
 		!validConfigurationRevision(s.StreamSHA256) || s.TrialIdentitySHA256 != "" || transferSampleRate(s) == 0 {
 		return false
 	}

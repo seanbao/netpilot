@@ -63,16 +63,14 @@ func (gb *GroupBase) tryCachedRouteMembers(ctx context.Context) ([]C.Proxy, erro
 	if !slices.Equal(versions, gb.providerVersions) || len(gb.providerProxies) == 0 || len(gb.providerProxies) > 64 {
 		return nil, ErrRouteNativeGroupInspection
 	}
-	return append([]C.Proxy{}, gb.providerProxies...), nil
+	// GetProxies replaces this snapshot on publication. Choice readers never
+	// mutate it and URLTest uses its identity to fence the latency cache.
+	return gb.providerProxies, nil
 }
 
-func nativeAutoHealthSnapshot(ctx context.Context, members []C.Proxy, previous C.Proxy, url string) (map[C.Proxy]nativeAutoHealth, error) {
-	values := make(map[C.Proxy]nativeAutoHealth, len(members)+1)
-	all := members
-	if previous != nil {
-		all = append(append([]C.Proxy{}, members...), previous)
-	}
-	for _, p := range all {
+func nativeAutoHealthSnapshot(ctx context.Context, members []C.Proxy, url string) (map[C.Proxy]nativeAutoHealth, error) {
+	values := make(map[C.Proxy]nativeAutoHealth, len(members))
+	for _, p := range members {
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
@@ -89,46 +87,59 @@ func nativeAutoHealthSnapshot(ctx context.Context, members []C.Proxy, previous C
 	return values, nil
 }
 
-// The exact original URLTest helper is shared by ordinary and bounded native
-// selection, including its first-member/selected/tolerance semantics.
+// Ordinary and bounded URLTest selection use the same health and tolerance
+// rules. A subscription refresh can replace a proxy while retaining its name.
 func nativeSelectFast(proxies []C.Proxy, selected string, previous C.Proxy, tolerance uint16, alive func(C.Proxy) bool, delay func(C.Proxy) uint16) C.Proxy {
-	if selected != "" {
-		for _, p := range proxies {
-			if alive(p) && p.Name() == selected {
-				return p
-			}
-		}
-	}
-	fast, minDelay, fastNotExist := proxies[0], delay(proxies[0]), true
-	for _, p := range proxies[1:] {
-		if previous != nil && p.Name() == previous.Name() {
-			fastNotExist = false
-		}
+	var fastest C.Proxy
+	var bestDelay, previousDelay uint16
+	previousAlive := false
+	for _, p := range proxies {
 		if !alive(p) {
 			continue
 		}
-		if d := delay(p); d < minDelay {
-			fast, minDelay = p, d
+		if selected != "" && p.Name() == selected {
+			return p
+		}
+		d := delay(p)
+		if fastest == nil || d < bestDelay {
+			fastest, bestDelay = p, d
+		}
+		if p == previous {
+			previousDelay, previousAlive = d, true
 		}
 	}
-	if previous == nil || fastNotExist || !alive(previous) || delay(previous) > delay(fast)+tolerance {
-		return fast
+	if previousAlive && uint32(previousDelay) <= uint32(bestDelay)+uint32(tolerance) {
+		return previous
 	}
-	return previous
+	if fastest != nil {
+		return fastest
+	}
+	return proxies[0]
 }
 
 func nativeSelectFirstAlive(proxies []C.Proxy, selected string, alive func(C.Proxy) bool, clear func(string) string) C.Proxy {
+	var first C.Proxy
+	var failedPin bool
 	for _, p := range proxies {
-		if selected == "" {
-			if alive(p) {
+		if alive(p) {
+			if selected == "" || p.Name() == selected {
 				return p
 			}
-		} else if p.Name() == selected {
-			if alive(p) {
-				return p
+			if first == nil {
+				first = p
 			}
-			selected = clear(selected)
+		} else if selected != "" && p.Name() == selected {
+			failedPin = true
 		}
+	}
+	if failedPin && clear != nil {
+		// A concurrent manual selection may have replaced the failed pin.
+		if current := clear(selected); current != "" && current != selected {
+			return nativeSelectFirstAlive(proxies, current, alive, nil)
+		}
+	}
+	if first != nil {
+		return first
 	}
 	return proxies[0]
 }
@@ -141,12 +152,12 @@ func (u *URLTest) TryNativeAutoChoice(ctx context.Context) (C.Proxy, uint64, err
 	if err != nil {
 		return nil, 0, err
 	}
-	choice, err, _, known := u.fastSingle.TryDoContext(ctx, func() (C.Proxy, error) {
+	choice, err, _, known := u.cacheFor(members).TryDoContext(ctx, func() (C.Proxy, error) {
 		if !u.selectionMutex.TryLock() {
 			return nil, ErrRouteNativeGroupInspection
 		}
 		defer u.selectionMutex.Unlock()
-		values, err := nativeAutoHealthSnapshot(ctx, members, u.fastNode, u.testUrl)
+		values, err := nativeAutoHealthSnapshot(ctx, members, u.testUrl)
 		if err != nil {
 			return nil, err
 		}
@@ -178,11 +189,11 @@ func (f *Fallback) TryNativeAutoChoice(ctx context.Context) (C.Proxy, uint64, er
 	if err != nil {
 		return nil, 0, err
 	}
-	values, err := nativeAutoHealthSnapshot(ctx, members, nil, f.testUrl)
+	values, err := nativeAutoHealthSnapshot(ctx, members, f.testUrl)
 	if err != nil {
 		return nil, 0, err
 	}
-	choice := nativeSelectFirstAlive(members, "", func(p C.Proxy) bool { return values[p].alive }, func(string) string { return "" })
+	choice := nativeSelectFirstAlive(members, "", func(p C.Proxy) bool { return values[p].alive }, nil)
 	state, ok := f.choiceTracker.record(choice, true)
 	if !ok {
 		return nil, 0, ErrRouteNativeGroupInspection
@@ -282,10 +293,10 @@ func (f *Fallback) ReadNativeAutoChoice(ctx context.Context) (C.Proxy, uint64, b
 	if state == nil || err != nil {
 		return nil, 0, false
 	}
-	values, err := nativeAutoHealthSnapshot(ctx, members, nil, f.testUrl)
+	values, err := nativeAutoHealthSnapshot(ctx, members, f.testUrl)
 	if err != nil {
 		return nil, 0, false
 	}
-	choice := nativeSelectFirstAlive(members, "", func(p C.Proxy) bool { return values[p].alive }, func(string) string { return "" })
+	choice := nativeSelectFirstAlive(members, "", func(p C.Proxy) bool { return values[p].alive }, nil)
 	return choice, state.generation, true
 }

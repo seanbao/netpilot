@@ -1449,15 +1449,16 @@ class FullPhysicalFlutterUiJourneyInstrumentedTest {
         )
         val root = auditedPicker.root
         val systemPickerPackage = auditedPicker.packageName
+        var browsingDownloads = false
         if (systemPickerPackage == COLOROS_SYSTEM_PICKER_PACKAGE) {
-            require(displayName.length <= COLOROS_SEARCH_MAX_TEXT_LENGTH) {
-                "ColorOS exact picker search cannot retain a filename longer than " +
-                    "$COLOROS_SEARCH_MAX_TEXT_LENGTH characters: length=${displayName.length}"
+            browsingDownloads = openColorOsDownloadsIfAvailable(uiAutomation, displayName)
+            if (!browsingDownloads) {
+                require(displayName.length <= COLOROS_SEARCH_MAX_TEXT_LENGTH) {
+                    "ColorOS exact picker search cannot retain a filename longer than " +
+                        "$COLOROS_SEARCH_MAX_TEXT_LENGTH characters: length=${displayName.length}"
+                }
+                enterExactColorOsPickerSearch(uiAutomation, displayName)
             }
-            enterExactColorOsPickerSearch(
-                uiAutomation = uiAutomation,
-                displayName = displayName,
-            )
         } else if (Build.VERSION.SDK_INT == Build.VERSION_CODES.Q) {
             openExactDocumentsUiDownloadsRoot(
                 uiAutomation = uiAutomation,
@@ -1473,7 +1474,6 @@ class FullPhysicalFlutterUiJourneyInstrumentedTest {
         val deadline = SystemClock.elapsedRealtime() + DOCUMENT_UI_TIMEOUT_MS
         var lastSummary = describeRoot(root)
         var lastColorOsTitleCandidateCount = 0
-        var lastColorOsTitleCandidates = emptyList<String>()
         var exactRowBounds: Rect? = null
         var exactRowStableSince = 0L
         while (SystemClock.elapsedRealtime() < deadline) {
@@ -1482,30 +1482,22 @@ class FullPhysicalFlutterUiJourneyInstrumentedTest {
                 lastSummary = describeRoot(current)
                 if (
                     systemPickerPackage == COLOROS_SYSTEM_PICKER_PACKAGE &&
-                    !isExactColorOsAllFilesSearchTabState(current)
+                    !browsingDownloads && !isColorOsSearchResultPageReady(current, displayName)
                 ) {
-                    selectAndVerifyColorOsAllFilesSearchTab(uiAutomation)
+                    awaitColorOsSearchResultPage(uiAutomation, displayName)
                     SystemClock.sleep(POLL_INTERVAL_MS)
                     continue
                 }
                 val currentNodes = allNodes(current)
                 if (systemPickerPackage == COLOROS_SYSTEM_PICKER_PACKAGE) {
-                    val colorOsTitleNodes = currentNodes.filter { node ->
-                        node.viewIdResourceName == COLOROS_SEARCH_RESULT_TITLE_RESOURCE_ID
+                    lastColorOsTitleCandidateCount = currentNodes.count { node ->
+                        node.isVisibleToUser && node.viewIdResourceName == COLOROS_SEARCH_RESULT_TITLE_RESOURCE_ID
                     }
-                    lastColorOsTitleCandidateCount = colorOsTitleNodes.size
-                    lastColorOsTitleCandidates = colorOsTitleNodes
-                        .take(MAX_COLOROS_DIAGNOSTIC_TITLE_CANDIDATES)
-                        .mapNotNull { node ->
-                            node.text
-                                ?.toString()
-                                ?.replace("\r", "\\r")
-                                ?.replace("\n", "\\n")
-                        }
                 }
                 val exact = currentNodes.filter { node ->
                     if (systemPickerPackage == COLOROS_SYSTEM_PICKER_PACKAGE) {
-                        isExactColorOsResultTitle(node, displayName)
+                        node.packageName?.toString() == COLOROS_SYSTEM_PICKER_PACKAGE &&
+                            node.isVisibleToUser && isExactColorOsResultTitle(node, displayName)
                     } else {
                         node.viewIdResourceName == "android:id/title" &&
                             node.text?.toString() == displayName &&
@@ -1556,14 +1548,14 @@ class FullPhysicalFlutterUiJourneyInstrumentedTest {
                             continue
                         }
                     }
-                    val activated = if (systemPickerPackage == COLOROS_SYSTEM_PICKER_PACKAGE) {
+                    val activated = if (systemPickerPackage == COLOROS_SYSTEM_PICKER_PACKAGE && !browsingDownloads) {
                         selectable.performAction(AccessibilityNodeInfo.ACTION_CLICK)
                     } else {
                         tapExactAccessibilityNode(
                             uiAutomation = uiAutomation,
                             root = current,
                             node = selectable,
-                            label = "DocumentsUI exact private YAML row",
+                            label = "System picker exact private YAML row",
                         )
                     }
                     if (activated) {
@@ -1575,7 +1567,11 @@ class FullPhysicalFlutterUiJourneyInstrumentedTest {
                         return systemPickerPackage
                     }
                 }
-                scrollOne(current, AccessibilityNodeInfo.ACTION_SCROLL_FORWARD)
+                if (browsingDownloads) {
+                    scrollColorOsFileList(uiAutomation, current)
+                } else {
+                    scrollOne(current, AccessibilityNodeInfo.ACTION_SCROLL_FORWARD)
+                }
             }
             SystemClock.sleep(POLL_INTERVAL_MS)
         }
@@ -1583,9 +1579,141 @@ class FullPhysicalFlutterUiJourneyInstrumentedTest {
             "audited system document picker did not expose the exact newly published YAML " +
                 "'$displayName'; " +
                 "last=$lastSummary " +
-                "colorOsTitleCandidateCount=$lastColorOsTitleCandidateCount " +
-                "colorOsTitleCandidates=$lastColorOsTitleCandidates",
+                "colorOsTitleCandidateCount=$lastColorOsTitleCandidateCount",
         )
+    }
+
+    private fun openColorOsDownloadsIfAvailable(uiAutomation: UiAutomation, displayName: String): Boolean {
+        val pkg = COLOROS_SYSTEM_PICKER_PACKAGE
+        val downloadNames = setOf("Download", "下载")
+        var openedMenu = false
+        var choseFiles = false
+        var storageTaps = 0
+        var folderTappedAt = 0L
+        var lastTap = 0L
+        var scans = 0
+        var rewind = true
+        val started = SystemClock.elapsedRealtime()
+        while (SystemClock.elapsedRealtime() - started < DOCUMENT_UI_TIMEOUT_MS) {
+            val root = uiAutomation.rootInActiveWindow
+            val now = SystemClock.elapsedRealtime()
+            if (root != null && root.packageName?.toString() == pkg && now - lastTap >= 550L) {
+                val visible = allNodes(root).filter { it.isVisibleToUser && it.packageName?.toString() == pkg }
+                val header = visible.singleOrNull { it.viewIdResourceName == "$pkg:id/title_view" }
+                val menu = visible.filter { it.viewIdResourceName == "$pkg:id/popup_list_window_item_title" }
+                val headerName = header?.text?.toString()
+                val exactStorage = visible.filter {
+                    it.viewIdResourceName == "$pkg:id/item_container" &&
+                        it.contentDescription?.toString()?.substringBefore(',')?.trim() == "全部文件"
+                }
+                fun click(node: AccessibilityNodeInfo, label: String) {
+                    check(node.isEnabled && node.isVisibleToUser && node.packageName?.toString() == pkg)
+                    check(tapExactAccessibilityNode(uiAutomation, root, node, label))
+                    lastTap = SystemClock.elapsedRealtime()
+                }
+                when {
+                    headerName in downloadNames -> return true
+                    storageTaps > 0 -> {
+                        // A successful tap alone does not prove that the picker changed directories.
+                        if (visible.any { isExactColorOsResultTitle(it, displayName) }) return true
+                        val folder = exactColorOsDownloadsRow(visible, downloadNames)
+                        if (folderTappedAt == 0L && folder != null) {
+                            click(folder, "ColorOS Downloads folder")
+                            folderTappedAt = lastTap
+                        } else if (
+                            folderTappedAt == 0L && storageTaps == 1 && now - lastTap >= 1_500L &&
+                            headerName == "文件" && exactStorage.isNotEmpty() &&
+                            visible.none { it.viewIdResourceName == COLOROS_SEARCH_RESULT_TITLE_RESOURCE_ID }
+                        ) {
+                            click(exactStorage.single(), "ColorOS retry all-files storage")
+                            storageTaps++
+                        } else {
+                            val scanLimit = scans >= 42 || folderTappedAt > 0L && now - folderTappedAt >= 4_000L
+                            if (scanLimit && hasUniqueColorOsSearchControl(visible)) return false
+                            // The second selection can reopen a list scrolled past Downloads.
+                            val list = visible.filter { it.isEnabled && it.isScrollable }
+                                .maxByOrNull(::accessibilityNodeArea)
+                            if (rewind && scans < 12 && list != null) {
+                                rewind = list.performAction(AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD)
+                            } else {
+                                scrollColorOsFileList(uiAutomation, root)
+                            }
+                            scans++
+                            SystemClock.sleep(260L)
+                        }
+                    }
+                    headerName == "文件" && exactStorage.isNotEmpty() -> {
+                        click(exactStorage.single(), "ColorOS all-files storage")
+                        storageTaps++
+                    }
+                    openedMenu && !choseFiles && menu.isNotEmpty() -> {
+                        check(menu.size == 2 && menu.map { it.text?.toString() }.toSet() == setOf("最近", "文件")) {
+                            "ColorOS location menu did not expose the two expected choices"
+                        }
+                        click(menu.single { it.text?.toString() == "文件" }, "ColorOS Files location")
+                        choseFiles = true
+                    }
+                    !openedMenu && header != null && headerName == "最近" -> {
+                        val chooser = ancestorWithResourceID(header.parent, "$pkg:id/title_layout")
+                            ?: return false
+                        click(chooser, "ColorOS location menu")
+                        openedMenu = true
+                    }
+                    !openedMenu && now - started >= 2_000L -> return false
+                }
+            }
+            SystemClock.sleep(POLL_INTERVAL_MS)
+        }
+        throw AssertionError(
+            "ColorOS did not reach Downloads: menu=$openedMenu files=$choseFiles storageTaps=$storageTaps scans=$scans",
+        )
+    }
+
+    private fun exactColorOsDownloadsRow(
+        visible: List<AccessibilityNodeInfo>,
+        downloadNames: Set<String>,
+    ): AccessibilityNodeInfo? {
+        val pkg = COLOROS_SYSTEM_PICKER_PACKAGE
+        val container = "$pkg:id/item_container"
+        val folderIds = setOf(container, "$pkg:id/item_title", COLOROS_SEARCH_RESULT_TITLE_RESOURCE_ID)
+        val folders = visible.filter { node ->
+            node.viewIdResourceName in folderIds &&
+                (node.text?.toString() in downloadNames ||
+                    node.viewIdResourceName == container &&
+                    node.contentDescription?.toString()?.substringBefore(',')?.trim() in downloadNames)
+        }.map { node ->
+            // The title and its content description often represent the same selectable row.
+            ancestorWithResourceID(node, container) ?: clickableSelfOrAncestor(node) ?: node
+        }.distinct()
+        check(folders.size <= 1) { "ColorOS exposed ambiguous Downloads folders" }
+        return folders.singleOrNull()
+    }
+
+    private fun hasUniqueColorOsSearchControl(visible: List<AccessibilityNodeInfo>): Boolean =
+        visible.count { node ->
+            node.isEnabled && node.isClickable && when (node.viewIdResourceName) {
+                COLOROS_SEARCH_BUTTON_RESOURCE_ID ->
+                    node.contentDescription?.toString() == COLOROS_SEARCH_BUTTON_CONTENT_DESCRIPTION
+                COLOROS_SEARCH_FIELD_RESOURCE_ID ->
+                    node.className?.toString() == COLOROS_SEARCH_FIELD_CLASS_NAME && node.isFocusable &&
+                        (node.hintText?.toString() == COLOROS_SEARCH_FIELD_HINT ||
+                            node.text?.toString() == COLOROS_SEARCH_FIELD_HINT)
+                else -> false
+            }
+        } == 1
+
+    private fun scrollColorOsFileList(uiAutomation: UiAutomation, root: AccessibilityNodeInfo) {
+        if (root.packageName?.toString() != COLOROS_SYSTEM_PICKER_PACKAGE) return
+        val list = allNodes(root)
+            .filter { it.isVisibleToUser && it.isEnabled && it.isScrollable }
+            .maxByOrNull(::accessibilityNodeArea) ?: return
+        val bounds = Rect().also(list::getBoundsInScreen)
+        if (!bounds.intersect(Rect().also(root::getBoundsInScreen)) || bounds.height() < 8) return
+        val x = bounds.centerX()
+        val start = bounds.bottom - bounds.height() / 5
+        val end = bounds.top + bounds.height() / 4
+        val output = executeUiAutomationShellCommand(uiAutomation, "input swipe $x $start $x $end 350")
+        check(!output.contains("Error:")) { "ColorOS file list swipe failed" }
     }
 
     private fun isExactColorOsResultTitle(
@@ -1598,9 +1726,11 @@ class FullPhysicalFlutterUiJourneyInstrumentedTest {
                 ?.replace("\r", "")
                 ?.replace("\n", "") == displayName
 
-    private fun isExactColorOsAllFilesSearchTabState(
+    private fun isColorOsSearchResultPageReady(
         root: AccessibilityNodeInfo,
+        displayName: String,
     ): Boolean {
+        if (root.packageName?.toString() != COLOROS_SYSTEM_PICKER_PACKAGE) return false
         val allFilesTabs = allNodes(root).filter { node ->
             node.contentDescription?.toString() ==
                 COLOROS_SEARCH_ALL_FILES_TAB_CONTENT_DESCRIPTION
@@ -1615,9 +1745,22 @@ class FullPhysicalFlutterUiJourneyInstrumentedTest {
                     "all=${allFilesTabs.size} archive=${archiveTabs.size}",
             )
         }
-        val allFilesTab = allFilesTabs.singleOrNull() ?: return false
-        val archiveTab = archiveTabs.singleOrNull() ?: return false
+        val allFilesTab = allFilesTabs.singleOrNull()
+        val archiveTab = archiveTabs.singleOrNull()
+        if (allFilesTab == null || archiveTab == null) {
+            return archiveTab?.isSelected != true && hasUniqueColorOsSearchResult(root, displayName)
+        }
         return allFilesTab.isSelected && !archiveTab.isSelected
+    }
+
+    private fun hasUniqueColorOsSearchResult(root: AccessibilityNodeInfo, displayName: String): Boolean {
+        val nodes = allNodes(root)
+        val field = nodes.singleOrNull { it.viewIdResourceName == COLOROS_SEARCH_FIELD_RESOURCE_ID }
+        if (field?.text?.toString() != displayName) return false
+        val titles = nodes.filter { isExactColorOsResultTitle(it, displayName) && it.isVisibleToUser }
+        check(titles.size <= 1) { "ColorOS search returned multiple visible exact YAML titles" }
+        val title = titles.singleOrNull() ?: return false
+        return clickableSelfOrAncestor(title) != null
     }
 
     private fun enterExactColorOsPickerSearch(
@@ -1636,7 +1779,8 @@ class FullPhysicalFlutterUiJourneyInstrumentedTest {
                     COLOROS_SYSTEM_PICKER_PACKAGE,
                     root.packageName?.toString(),
                 )
-                val searchButtons = allNodes(root).filter { node ->
+                val nodes = allNodes(root)
+                val searchButtons = nodes.filter { node ->
                     node.viewIdResourceName == COLOROS_SEARCH_BUTTON_RESOURCE_ID
                 }
                 if (searchButtons.size > 1) {
@@ -1665,6 +1809,18 @@ class FullPhysicalFlutterUiJourneyInstrumentedTest {
                         "ColorOS picker exact search button rejected ACTION_CLICK",
                         searchClicked,
                     )
+                } else if (searchButtons.isEmpty()) {
+                    // On the Find N6 the picker exposes the search field directly in its toolbar.
+                    val fields = nodes.filter { it.viewIdResourceName == COLOROS_SEARCH_FIELD_RESOURCE_ID }
+                    require(fields.size <= 1) { "ColorOS picker exposed multiple search fields" }
+                    val field = fields.singleOrNull()
+                    if (field != null && field.className?.toString() == COLOROS_SEARCH_FIELD_CLASS_NAME &&
+                        field.isEnabled && field.isFocusable && field.isClickable &&
+                        (field.hintText?.toString() == COLOROS_SEARCH_FIELD_HINT ||
+                            field.text?.toString() == COLOROS_SEARCH_FIELD_HINT)
+                    ) {
+                        searchClicked = field.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+                    }
                 }
             }
             if (!searchClicked) {
@@ -1737,7 +1893,7 @@ class FullPhysicalFlutterUiJourneyInstrumentedTest {
                             uiAutomation = uiAutomation,
                             displayName = displayName,
                         )
-                        selectAndVerifyColorOsAllFilesSearchTab(uiAutomation)
+                        awaitColorOsSearchResultPage(uiAutomation, displayName)
                         return
                     }
                 }
@@ -1750,11 +1906,13 @@ class FullPhysicalFlutterUiJourneyInstrumentedTest {
         )
     }
 
-    private fun selectAndVerifyColorOsAllFilesSearchTab(
+    private fun awaitColorOsSearchResultPage(
         uiAutomation: UiAutomation,
+        displayName: String,
     ) {
         val deadline = SystemClock.elapsedRealtime() + DOCUMENT_UI_TIMEOUT_MS
         var selectionRequested = false
+        var recentSearchSubmitted = false
         var lastSummary = "none"
         while (SystemClock.elapsedRealtime() < deadline) {
             val root = uiAutomation.rootInActiveWindow
@@ -1781,7 +1939,12 @@ class FullPhysicalFlutterUiJourneyInstrumentedTest {
                 }
                 val allFilesTab = allFilesTabs.singleOrNull()
                 val archiveTab = archiveTabs.singleOrNull()
-                if (allFilesTab != null && archiveTab != null) {
+                if (allFilesTab == null || archiveTab == null) {
+                    if (archiveTab?.isSelected != true && hasUniqueColorOsSearchResult(root, displayName)) return
+                    if (!recentSearchSubmitted && allFilesTab == null && archiveTab == null) {
+                        recentSearchSubmitted = submitExactColorOsRecentSearch(uiAutomation, root, displayName)
+                    }
+                } else {
                     if (allFilesTab.isSelected) {
                         assertTrue(
                             "selected ColorOS 全部 search tab must remain enabled",
@@ -1813,10 +1976,44 @@ class FullPhysicalFlutterUiJourneyInstrumentedTest {
             SystemClock.sleep(POLL_INTERVAL_MS)
         }
         throw AssertionError(
-            "ColorOS picker did not settle to unique 全部 selected=true and " +
-                "压缩包 selected=false search tabs; requested=$selectionRequested " +
+            "ColorOS picker did not expose the all-files category or a unique exact search result; " +
+                "requested=$selectionRequested recentSearchSubmitted=$recentSearchSubmitted " +
                 "last=$lastSummary",
         )
+    }
+
+
+    private fun submitExactColorOsRecentSearch(
+        uiAutomation: UiAutomation,
+        root: AccessibilityNodeInfo,
+        displayName: String,
+    ): Boolean {
+        if (root.packageName?.toString() != COLOROS_SYSTEM_PICKER_PACKAGE) return false
+        val nodes = allNodes(root)
+        val recentList = "$COLOROS_SYSTEM_PICKER_PACKAGE:id/pick_recent_recycle_view"
+        val emptyView = "$COLOROS_SYSTEM_PICKER_PACKAGE:id/empty_view_layout"
+        if (nodes.none { it.viewIdResourceName == recentList && it.isVisibleToUser } ||
+            nodes.none { it.viewIdResourceName == emptyView && it.isVisibleToUser }) return false
+        val field = nodes.singleOrNull { it.viewIdResourceName == COLOROS_SEARCH_FIELD_RESOURCE_ID } ?: return false
+        if (field.className?.toString() != COLOROS_SEARCH_FIELD_CLASS_NAME ||
+            field.text?.toString() != displayName || !field.isEditable ||
+            !field.isVisibleToUser || !field.isEnabled) return false
+        if (!field.isFocused) {
+            field.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
+            return false
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val submit = AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id
+            if (field.actionList.any { it.id == submit }) {
+                assertTrue("ColorOS rejected the exact recent search editor action", field.performAction(submit))
+                return true
+            }
+        }
+        val down = KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_ENTER)
+        assertTrue("ColorOS rejected the exact recent search key down", uiAutomation.injectInputEvent(down, true))
+        val up = KeyEvent.changeAction(down, KeyEvent.ACTION_UP)
+        assertTrue("ColorOS rejected the exact recent search key up", uiAutomation.injectInputEvent(up, true))
+        return true
     }
 
     private fun awaitExactColorOsSearchText(
@@ -5967,7 +6164,6 @@ class FullPhysicalFlutterUiJourneyInstrumentedTest {
         const val COLOROS_SEARCH_FIELD_CLASS_NAME = "android.widget.EditText"
         const val COLOROS_SEARCH_FIELD_HINT = "搜索文件"
         const val COLOROS_SEARCH_MAX_TEXT_LENGTH = 50
-        const val MAX_COLOROS_DIAGNOSTIC_TITLE_CANDIDATES = 8
         const val COLOROS_SAVE_LOCATION_TITLE = "选择保存位置"
         const val COLOROS_ALL_FILES_LABEL = "全部文件"
         const val COLOROS_CANCEL_LABEL = "取消"

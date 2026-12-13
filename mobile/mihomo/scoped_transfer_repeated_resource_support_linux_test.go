@@ -525,16 +525,22 @@ func (l *scopedRepeatedResourceLab) health(t *testing.T) appservice.RuntimeEnhan
 
 func (l *scopedRepeatedResourceLab) export(t *testing.T, label string) *pb.RuntimeEnhancementTargetTransferEvidence {
 	t.Helper()
-	response := l.execute(t, l.envelope(&pb.ExecuteRequest{Operation: &pb.ExecuteRequest_ReadRuntimeEnhancementTargetCache{ReadRuntimeEnhancementTargetCache: &pb.ReadRuntimeEnhancementTargetCacheRequest{
-		Selector: &pb.ReadRuntimeEnhancementTargetCacheRequest_First{First: &pb.RuntimeEnhancementTargetCachePageFirst{ProfileId: l.f.profile.ID, PageSize: 2,
-			Target: &pb.RuntimeTargetIdentity{Kind: "domain", Value: "download.example", Port: 443, Protocol: "tcp", Family: "any"}}}}}}, label), label)
-	page := response.GetExecute().GetReadRuntimeEnhancementTargetCache()
+	page := l.transferPage(t, label)
 	if page == nil || len(page.Entries) != 1 || page.Entries[0].Transfer == nil {
 		t.Fatal("actual whole OP162 transfer missing", label, page)
 	}
 	v := page.Entries[0].Transfer
 	l.readings[label] = v
 	return v
+}
+
+func (l *scopedRepeatedResourceLab) transferPage(t *testing.T, label string) *pb.ReadRuntimeEnhancementTargetCacheResponse {
+	t.Helper()
+	response := l.execute(t, l.envelope(&pb.ExecuteRequest{Operation: &pb.ExecuteRequest_ReadRuntimeEnhancementTargetCache{ReadRuntimeEnhancementTargetCache: &pb.ReadRuntimeEnhancementTargetCacheRequest{
+		Selector: &pb.ReadRuntimeEnhancementTargetCacheRequest_First{First: &pb.RuntimeEnhancementTargetCachePageFirst{ProfileId: l.f.profile.ID, PageSize: 2,
+			Target: &pb.RuntimeTargetIdentity{Kind: "domain", Value: "download.example", Port: 443, Protocol: "tcp", Family: "any"}}}}}}, label), label)
+	page := response.GetExecute().GetReadRuntimeEnhancementTargetCache()
+	return page
 }
 
 func (l *scopedRepeatedResourceLab) checkOriginal(t *testing.T, v *pb.RuntimeEnhancementTargetTransferEvidence, label string) {

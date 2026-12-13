@@ -167,7 +167,7 @@ func (s *Service) prepareRuntimeScopedTemporaryTargetExecution(ctx context.Conte
 		Scoped: &RuntimeTemporaryTargetScopedContextReference{ExpectedStateVersion: req.ExpectedStateVersion, CatalogIdentitySHA256: req.CatalogIdentitySHA256,
 			ObservationReference: req.ObservationReference, Target: owned.Scoped.Source.Source.Target.Identity,
 			GrantRecordID: grant.RecordID, GrantRecordRevision: grant.RecordRevision, GrantRecordSHA256: grant.RecordSHA256, GrantSlotRevision: grant.SlotRevision}}
-	resolved, custody, err := s.resolveRuntimeScopedTemporaryTargetRouteContext(ctx, reference, reader, clock)
+	resolved, custody, err := s.resolveRuntimeScopedTemporaryTargetRouteContext(ctx, reference, reader, clock, owned.Scoped.Source.SelectedCandidate.CandidateReference)
 	if err != nil {
 		return nil, err
 	}

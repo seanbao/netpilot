@@ -309,7 +309,7 @@ func PrepareRuntimeTemporaryTargetScoped(ctx context.Context, request appservice
 	}
 	now := time.Now().UnixMilli()
 	actual := attempt.Facts()
-	p := &nativeTemporaryScopedPreparation{grant: request.Grant, observed: observed, attempt: attempt, native: parent, branches: make(map[string]*tunnel.RouteScopedExecution)}
+	p := &nativeTemporaryScopedPreparation{grant: request.Grant, observed: observed, attempt: attempt, native: parent}
 	p.facts = appservice.RuntimeTemporaryTargetScopedPreparedFacts{SchemaVersion: 1,
 		CaptureReference:     temporaryScopedNativeReference("capture", []string{request.ObservationReference, b.RecordID, b.CaptureID}),
 		ObservationReference: request.ObservationReference, Target: observed.target, Rule: capture.Rule, Publication: b.Publication,
@@ -317,10 +317,10 @@ func PrepareRuntimeTemporaryTargetScoped(ctx context.Context, request appservice
 		IssuedAtUnixMS: now, ValidUntilUnixMS: min(capture.ValidUntilUnixMS, b.ValidUntilUnixMS), OriginalObservedAtUnixMS: observed.seen.UnixMilli(), ObservationValidUntilUnixMS: observed.deadline.UnixMilli(),
 		Observation: appservice.RuntimeTemporaryTargetScopedObservation{AttemptReference: actual.AttemptReference, StartedAtUnixMS: actual.StartedAtUnixMS, SettledAtUnixMS: actual.SettledAtUnixMS, DialOutcome: actual.DialOutcome,
 			OriginalDestinationIP: actual.OriginalDestinationIP, DestinationIP: actual.DestinationIP, DestinationIsFakeIP: actual.DestinationIsFakeIP}}
-	return prepareNativeTemporaryScopedBranches(ctx, p, request.Target)
+	return prepareNativeTemporaryScopedBranches(ctx, p, request.Target, request.CommittedCandidateReference)
 }
 
-func prepareNativeTemporaryScopedBranches(ctx context.Context, p *nativeTemporaryScopedPreparation, target routing.TargetIdentity) (appservice.RuntimeTemporaryTargetScopedPreparedWitness, error) {
+func prepareNativeTemporaryScopedBranches(ctx context.Context, p *nativeTemporaryScopedPreparation, target routing.TargetIdentity, committedCandidate string) (appservice.RuntimeTemporaryTargetScopedPreparedWitness, error) {
 	b, observed, parent, attempt := p.grant.Binding(), p.observed, p.native, p.attempt
 	now := time.Now().UnixMilli()
 	var original appservice.RuntimeEnhancementRootBinding
@@ -377,6 +377,9 @@ func prepareNativeTemporaryScopedBranches(ctx context.Context, p *nativeTemporar
 			}
 		}
 	}
+	// Build privately so each candidate checks its own source and permit. Publish
+	// the complete set once, then validate every retained branch together.
+	prepared := make(map[string]*tunnel.RouteScopedExecution, len(branches))
 	for _, branch := range branches {
 		request := tunnel.RouteScopedExecutionRequest{RootObjectID: root.ObjectID, CandidateRootObjectID: branch.root.ObjectID, RootMemberObjectID: branch.member, Network: C.TCP, AddressFamily: string(target.Family)}
 		var e *tunnel.RouteScopedExecution
@@ -397,6 +400,9 @@ func prepareNativeTemporaryScopedBranches(ctx context.Context, p *nativeTemporar
 		}
 		candidate := appservice.RuntimeTemporaryTargetScopedCandidate{Direction: e.Direction(), RootName: branch.root.Name, RootRuntimeIdentity: branch.root.RuntimeIdentity, LeafName: chain.AdapterChain[0], NativeChain: chain}
 		candidate.CandidateReference = temporaryScopedNativeReference("branch", candidate)
+		if committedCandidate != "" && !e.Original() && candidate.CandidateReference != committedCandidate {
+			continue
+		}
 		if p.comparison != nil {
 			matched := false
 			for _, original := range p.comparison.manual.prepared.facts.Candidates {
@@ -408,18 +414,19 @@ func prepareNativeTemporaryScopedBranches(ctx context.Context, p *nativeTemporar
 				continue
 			}
 		}
-		if p.branches[candidate.CandidateReference] != nil {
+		if prepared[candidate.CandidateReference] != nil {
 			continue
 		}
-		if len(p.branches) >= routing.MaxRoutePlanCandidates {
+		if len(prepared) >= appservice.MaxTemporaryTargetReviewCandidates {
 			return nil, appservice.ErrRuntimeTemporaryTargetRouteSource
 		}
-		p.branches[candidate.CandidateReference] = e
+		prepared[candidate.CandidateReference] = e
 		p.facts.Candidates = append(p.facts.Candidates, candidate)
 		if e.Original() {
 			p.facts.OriginalCandidateReference, p.facts.OriginalDirection = candidate.CandidateReference, candidate.Direction
 		}
 	}
+	p.branches = prepared
 	if p.facts.OriginalCandidateReference == "" || !p.NativeCurrent() || !p.grant.Current() || ctx.Err() != nil {
 		return nil, appservice.ErrRuntimeTemporaryTargetRouteSource
 	}
@@ -428,6 +435,11 @@ func prepareNativeTemporaryScopedBranches(ctx context.Context, p *nativeTemporar
 		if candidate.CandidateReference == p.facts.OriginalCandidateReference && !reflect.DeepEqual(candidate.NativeChain, nativeTemporaryScopedChain(attempt.NativeChainMetadata())) {
 			return nil, appservice.ErrRuntimeTemporaryTargetRouteSource
 		}
+	}
+	// Execution keeps these exact actors in the Core lease. The interactive
+	// diagnostic registry must keep the full preparation shown in the review.
+	if committedCandidate != "" {
+		return p, nil
 	}
 	if !operations.TryLock() {
 		return nil, appservice.ErrRuntimeTemporaryTargetRouteSource

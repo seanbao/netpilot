@@ -6,6 +6,7 @@ import android.content.res.Configuration
 import android.os.Build
 import android.os.Bundle
 import android.view.MotionEvent
+import androidx.annotation.ChecksSdkIntAtLeast
 import androidx.core.view.WindowCompat
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
@@ -16,6 +17,7 @@ private const val LAUNCH_HANDOFF_KEY = "netpilot.launchHandoffInbox"
 
 private class RetainedHandoffs(val inbox: AndroidLaunchHandoffInbox, val qr: AndroidQrScanHandoff)
 
+@ChecksSdkIntAtLeast(api = Build.VERSION_CODES.Q, lambda = 1)
 internal inline fun configureAndroidLightBars(
     sdk: Int, disableNavigationContrast: () -> Unit, setStatusLight: () -> Unit, setNavigationLight: () -> Unit,
 ) {

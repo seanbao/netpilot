@@ -137,7 +137,8 @@ func TestRouteNativeGroupInspectionPureModesAndCaches(t *testing.T) {
 	f.selected.Store("unresolved-pin")
 	u.selected.Store("unresolved-pin")
 	u.fastNode = second
-	u.fastSingle.Do(func() (C.Proxy, error) { return first, nil })
+	cacheMembers := []C.Proxy{first, second}
+	u.cacheFor(cacheMembers).Do(func() (C.Proxy, error) { return first, nil })
 	type testGroup struct {
 		inspector                C.RouteNativeGroupInspector
 		base                     *GroupBase
@@ -183,7 +184,7 @@ func TestRouteNativeGroupInspectionPureModesAndCaches(t *testing.T) {
 	if f.selected.Load() != "unresolved-pin" || u.selected.Load() != "unresolved-pin" || u.fastNode != second {
 		t.Fatal("manual/fast state changed")
 	}
-	cached, _, shared := u.fastSingle.Do(func() (C.Proxy, error) { t.Fatal("url-test cache reset"); return nil, nil })
+	cached, _, shared := u.cacheFor(cacheMembers).Do(func() (C.Proxy, error) { t.Fatal("url-test cache reset"); return nil, nil })
 	if cached != first || !shared {
 		t.Fatal("cached result changed")
 	}

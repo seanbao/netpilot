@@ -245,6 +245,28 @@ class AndroidTargetLearningInstrumentedTest {
             if (downloadControls) {
                 val complete = downloads.single { it.target.name == "download-control" }
                 val partial = downloads.single { it.target.name == "download" }
+                // This profile has no switch grant. Bind the owner to the installed
+                // plan and the actual original-rule flow to its native match source.
+                val monitorSource = AndroidRuntimeRouteCatalogOwner.read()
+                check(monitorSource.ownerEpoch == ownerEpoch && monitorSource.artifactSHA256 == "sha256:${artifact.configSha256}")
+                fun currentSource(): AndroidNativeRouteAuthoritySource {
+                    val plan = waitNative(1, ownerEpoch)
+                    check(plan.getString("catalog_identity_sha256") == initialNative.getString("catalog_identity_sha256"))
+                    val header = AndroidNativeRouteAuthorityCodec.header(AndroidMihomoRouteAuthorityCatalogNative.begin())
+                    check(header.nativeRuntimeToken == monitorSource.nativeRuntimeToken)
+                    check(header.loadedArtifactSHA256 == monitorSource.artifactSHA256)
+                    check(AndroidRuntimeRouteCatalogOwner.read() == monitorSource)
+                    return header.source
+                }
+                val source = currentSource()
+                report.put("download_route_source", JSONObject().put("native_epoch", source.nativeEpoch)
+                    .put("rule_revision", source.ruleRevision).put("proxy_revision", source.proxyRevision)
+                    .put("loaded_artifact_sha256", monitorSource.artifactSHA256))
+                val executionFields = listOf(
+                    "routeOwnerEpoch", "routeCatalogIdentitySha256", "routePlanIdentity", "routePlanGeneration",
+                    "routePlanEnforced", "routePlanApplied", "routePlanHedged", "routePlanSourceBound",
+                    "routeTargetScopeIdentity", "routeTargetScopeEpoch", "routeTargetEpoch",
+                )
                 fun download(fixture: AndroidTargetLabDownloadTarget, label: String) {
                     checkRoute(route)
                     val row = lab.download(context, fixture, label) { evidence ->
@@ -253,8 +275,10 @@ class AndroidTargetLearningInstrumentedTest {
                         val metadata = flow.getJSONObject("metadata")
                         check(flow.getJSONArray("chains").getString(0) == lab.proxyName)
                         check(flow.getString("rule").equals("Domain", true) && flow.getString("rulePayload") == fixture.target.url.host)
-                        check(metadata.getString("routeOwnerEpoch") == ownerEpoch)
-                        check(metadata.getString("routeCatalogIdentitySha256") == initialNative.getString("catalog_identity_sha256"))
+                        check(metadata.getLong("routeAuthorityEpoch") == source.nativeEpoch)
+                        check(metadata.getString("routeAuthorityRuleRevision") == source.ruleRevision)
+                        check(metadata.getString("routeAuthorityProxyRevision") == source.proxyRevision)
+                        check(executionFields.none(metadata::has)) { "original download acquired execution authority" }
                         check(metadata.getString("routeOriginalAdapter") == lab.proxyName)
                     }
                     rows.put(row)
@@ -283,6 +307,7 @@ class AndroidTargetLearningInstrumentedTest {
                     download(partial, "partial-${index + 1}")
                     download(complete, "after-partial-${index + 1}")
                 }
+                check(currentSource() == source)
                 report.put("complete_download_and_partial_controls", "passed_client_native_scope_only")
             }
             // Each repair helper confirms its explicit RULE setup grant before its first

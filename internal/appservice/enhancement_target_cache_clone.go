@@ -31,6 +31,10 @@ func cloneScopedCacheState(v *runtimeEnhancementTargetCacheState) *runtimeEnhanc
 
 func cloneScopedCacheEntry(x runtimeEnhancementTargetCacheStoredEntry) runtimeEnhancementTargetCacheStoredEntry {
 	return runtimeEnhancementTargetCacheStoredEntry{
+		ShortBudget: scopedCachePointer(x.ShortBudget, func(b runtimeShortExplorationBudget) runtimeShortExplorationBudget {
+			b.Reserved = scopedCacheSlice(b.Reserved, false, func(v uint16) uint16 { return v })
+			return b
+		}),
 		PassiveQualification: scopedCachePointer(x.PassiveQualification, func(q runtimeScopedPassiveQualification) runtimeScopedPassiveQualification {
 			q.EventSHA256 = scopedCacheSlice(q.EventSHA256, false, cloneScopedCacheText)
 			return scopedCacheJSONLeaf(q, q.BindingSHA256)
@@ -60,7 +64,7 @@ func cloneScopedCacheKey(x runtimeEnhancementLearningKey) runtimeEnhancementLear
 	s := x.Scope
 	x.Scope = scopedCacheJSONLeaf(s, s.ProfileID, s.ContentSHA256, s.ConfigurationRevision, s.Lineage, s.RecordID, s.RecordSHA256, s.ScopeSHA256, s.CatalogIdentitySHA256)
 	x.Target = cloneScopedCacheTarget(x.Target)
-	return scopedCacheJSONLeaf(x, x.RuleProviderSemanticSHA256, x.DNSContextID, x.RuleSpace, x.RuleFingerprint, x.OriginalAdapter)
+	return scopedCacheJSONLeaf(x, x.AutomaticGroupSHA256, x.RuleProviderSemanticSHA256, x.DNSContextID, x.RuleSpace, x.RuleFingerprint, x.OriginalAdapter)
 }
 
 func cloneScopedCacheTarget(x routing.TargetIdentity) routing.TargetIdentity {

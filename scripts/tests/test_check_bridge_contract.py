@@ -265,6 +265,15 @@ class BridgeContractCheckTest(unittest.TestCase):
                  "historicalOnly": True, "trial": trial, "adoptions": [adoption],
                  "current": {"observedAtUnixMs": "102", "permissionCurrent": False}}
         _validate_scoped_f8_transfer(value, path)
+        for basis in ("transfer_consistency_preferred", "transfer_baseline_retained"):
+            with self.subTest(basis=basis):
+                copy = json.loads(json.dumps(value))
+                selection = copy["adoptions"][0]["selection"]
+                selection.update(rankBasis=basis, comparisonIdentitySha256=FINGERPRINT)
+                with self.assertRaises(BridgeContractVerificationError):
+                    _validate_scoped_f8_transfer(copy, path)
+                selection.update(actualAttemptLane="rank_selected", selectedCandidateIdentity="baseline")
+                _validate_scoped_f8_transfer(copy, path)
         zero = json.loads(json.dumps(value))
         zero["current"]["trial"] = {"identitySha256": FINGERPRINT, "observedAtUnixMs": "102",
                                     "usedConnections": 3, "activeConnections": 0, "remainingConnections": 0, "retired": False}

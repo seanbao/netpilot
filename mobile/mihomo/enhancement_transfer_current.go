@@ -253,7 +253,14 @@ func ReadRuntimeEnhancementTargetTransferCurrent(parent context.Context, req app
 	}
 	branchIndex := 0
 	for network, lane := range session.networks {
-		for _, branch := range lane.branches {
+		branches := lane.branches
+		if req.CandidateWindow != 0 && network == string(req.Target.Protocol) {
+			if int(req.CandidateWindow) > len(lane.windows) {
+				return obs, nil
+			}
+			branches = lane.windows[req.CandidateWindow-1]
+		}
+		for _, branch := range branches {
 			if err := branch.execution.ReadObservationSource(ctx); err != nil {
 				if diagnostic != nil {
 					diagnostic.Stage, diagnostic.BranchIndex, diagnostic.BranchNetwork, diagnostic.BranchErrorKind = "branch_source_error", branchIndex, network, transferCurrentDiagnosticErrorKind(err)

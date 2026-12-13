@@ -60,20 +60,40 @@ func routeScopedTrialReserve(ctx context.Context, permit RouteScopedTCPTrialPerm
 	return permit.Reserve()
 }
 
+type RouteScopedTCPSuccessorTrialPermit interface {
+	RouteScopedTCPTrialPermit
+	FallbackIdentity() string
+}
+
+// The measured baseline remains the original actor on the real occurrence.
+// The separately bound ordinary winner handles a declined budget or failure.
+func PrepareRouteScopedTCPSuccessorTrial(ctx context.Context, fallback, baseline, candidate *RouteScopedSelection, permit RouteScopedTCPSuccessorTrialPermit) *RouteScopedSelection {
+	if ctx == nil || ctx.Err() != nil || fallback == nil || baseline == nil || candidate == nil || permit == nil || fallback == baseline || fallback == candidate ||
+		fallback.actor == nil || baseline.actor == nil || fallback.actor.execution == nil || baseline.actor.execution == nil || fallback.consumed.Load() || fallback.trial != nil ||
+		fallback.occurrence == nil || fallback.occurrence != baseline.occurrence || fallback.actor.resolution != baseline.actor.resolution ||
+		!sameScopedPermit(fallback.actor.execution.permit, baseline.actor.execution.permit) || permit.FallbackIdentity() != fallback.actor.execution.candidateIdentity {
+		return nil
+	}
+	return observeRouteScopedTCPTrial(ctx, fallback, baseline, candidate, permit)
+}
+
 func PrepareRouteScopedTCPTrial(ctx context.Context, baseline, candidate *RouteScopedSelection, permit RouteScopedTCPTrialPermit) *RouteScopedSelection {
+	return observeRouteScopedTCPTrial(ctx, baseline, baseline, candidate, permit)
+}
+func observeRouteScopedTCPTrial(ctx context.Context, fallback, baseline, candidate *RouteScopedSelection, permit RouteScopedTCPTrialPermit) *RouteScopedSelection {
 	observer := installedSelectionDiagnosticObserver.Load()
 	if observer == nil || observer.observe == nil || observer.retired.Load() {
-		return prepareRouteScopedTCPTrial(ctx, baseline, candidate, permit, nil)
+		return prepareRouteScopedTCPTrialForFallback(ctx, fallback, baseline, candidate, permit, nil)
 	}
 	var diagnostic routeScopedTrialDiagnostic
-	prepared := prepareRouteScopedTCPTrial(ctx, baseline, candidate, permit, &diagnostic)
-	observer.publishScopedTrialPrepare(baseline, candidate, diagnostic)
+	prepared := prepareRouteScopedTCPTrialForFallback(ctx, fallback, baseline, candidate, permit, &diagnostic)
+	observer.publishScopedTrialPrepare(fallback, candidate, diagnostic)
 	return prepared
 }
 
 // The ordered cases below are the original short-circuit predicate. Recording
 // a result never rechecks a permit, candidate, context or timeout getter.
-func prepareRouteScopedTCPTrial(ctx context.Context, baseline, candidate *RouteScopedSelection, permit RouteScopedTCPTrialPermit, diagnostic *routeScopedTrialDiagnostic) *RouteScopedSelection {
+func prepareRouteScopedTCPTrialForFallback(ctx context.Context, fallback, baseline, candidate *RouteScopedSelection, permit RouteScopedTCPTrialPermit, diagnostic *routeScopedTrialDiagnostic) *RouteScopedSelection {
 	declined := func(stage string) *RouteScopedSelection {
 		if diagnostic != nil {
 			diagnostic.stage = stage
@@ -126,18 +146,18 @@ func prepareRouteScopedTCPTrial(ctx context.Context, baseline, candidate *RouteS
 	case permit.DialTimeoutMS() > 5000:
 		return declined("trial_prepare_timeout_above_max")
 	}
-	remaining := make([]*RouteScopedSelection, 0, len(baseline.sequence))
-	for _, next := range baseline.sequence {
+	remaining := make([]*RouteScopedSelection, 0, len(fallback.sequence))
+	for _, next := range fallback.sequence {
 		if next != candidate {
 			remaining = append(remaining, next)
 		}
 	}
-	baseline.sequence, baseline.trial = remaining, candidate
+	fallback.sequence, fallback.trial = remaining, candidate
 	candidate.actor.trial = permit
 	if diagnostic != nil {
 		diagnostic.stage, diagnostic.accepted = "trial_prepare_accepted", true
 	}
-	return baseline
+	return fallback
 }
 
 // Only an active synchronous native occurrence can combine already admitted

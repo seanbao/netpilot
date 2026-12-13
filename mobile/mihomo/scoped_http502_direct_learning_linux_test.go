@@ -38,7 +38,22 @@ func TestScopedHTTP502DirectActualColdFailureACKAndWarmLearning(t *testing.T) {
 	inScopedDirectNamespace(t, runScopedHTTP502DirectActual)
 }
 
+func TestScopedTCPUnreachableAndResetLearnDirect(t *testing.T) {
+	for _, kind := range []string{"network_unreachable", "connection_reset"} {
+		t.Run(kind, func(t *testing.T) {
+			inScopedDirectNamespace(t, func(t *testing.T) {
+				runScopedTCPFailureDirectActual(t, kind, nil, nil)
+			})
+		})
+	}
+}
+
 func inScopedDirectNamespace(t *testing.T, run func(*testing.T)) {
+	t.Helper()
+	inScopedDirectNamespaceFor(t, time.Minute, run)
+}
+
+func inScopedDirectNamespaceFor(t *testing.T, limit time.Duration, run func(*testing.T)) {
 	t.Helper()
 	const parentKey = "NETPILOT_SCOPED_DIRECT_PARENT_NS"
 	if parent := os.Getenv(parentKey); parent != "" {
@@ -57,11 +72,11 @@ func inScopedDirectNamespace(t *testing.T, run func(*testing.T)) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ctx, cancel := context.WithTimeout(t.Context(), 90*time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), limit+30*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "unshare", "-Urn", "sh", "-eu", "-c", `ip link set lo up
 ip addr add 8.8.8.8/32 dev lo
-exec "$@"`, "scoped-direct", executable, "-test.run=^"+t.Name()+"$", "-test.v", "-test.timeout=60s")
+exec "$@"`, "scoped-direct", executable, "-test.run=^"+t.Name()+"$", "-test.v", "-test.timeout="+limit.String())
 	cmd.Env = append(os.Environ(), parentKey+"="+parent)
 	output, err := cmd.CombinedOutput()
 	if err != nil {
@@ -77,6 +92,10 @@ func runScopedHTTP502DirectActual(t *testing.T) {
 // Test-only hook after genuine consent/native installation, before any actual
 // request. The baseline nil hook preserves every original transport assertion.
 func runScopedHTTP502DirectActualWithHook(t *testing.T, beforeRequest func(*testing.T, *ScopedEnhancementExecution), afterColdRequest func(*testing.T)) {
+	runScopedTCPFailureDirectActual(t, "proxy_connect_rejected", beforeRequest, afterColdRequest)
+}
+
+func runScopedTCPFailureDirectActual(t *testing.T, failureKind string, beforeRequest func(*testing.T, *ScopedEnhancementExecution), afterColdRequest func(*testing.T)) {
 	interfaces, err := net.Interfaces()
 	if err != nil || len(interfaces) != 1 || interfaces[0].Name != "lo" {
 		t.Fatal("isolated child must expose only loopback", err)
@@ -128,12 +147,26 @@ func runScopedHTTP502DirectActualWithHook(t *testing.T, beforeRequest func(*test
 			return
 		}
 		proxyCount.Add(1)
+		if failureKind == "connection_reset" {
+			conn, _, err := w.(http.Hijacker).Hijack()
+			if err == nil {
+				_ = conn.(*net.TCPConn).SetLinger(0)
+				_ = conn.Close()
+			}
+			return
+		}
 		w.Header().Set("Content-Length", "0")
 		w.Header().Set("Connection", "close")
 		w.WriteHeader(http.StatusBadGateway)
 	}))
 	t.Cleanup(proxy.Close)
 	proxyAddress := netip.MustParseAddrPort(proxy.Listener.Addr().String())
+	wantProxyRequests := int64(1)
+	if failureKind == "network_unreachable" {
+		// This namespace has only loopback and no route to this proxy.
+		proxyAddress = netip.AddrPortFrom(netip.MustParseAddr("198.51.100.70"), proxyAddress.Port())
+		wantProxyRequests = 0
+	}
 	yaml := fmt.Sprintf(`mode: rule
 dns:
   enable: true
@@ -196,8 +229,8 @@ rules:
 	source := ruleauthority.Read()
 	dropped := scopedTCPOutcomeQueue.dropped.Load()
 	got, metadata, err := scopedHTTP502DirectExchange(host, port)
-	if err != nil || metadata.RouteScopedExecution == nil || sha256.Sum256(got) != sha256.Sum256(body) || proxyCount.Load() != 1 || originCount.Load() != 1 {
-		t.Fatal("one actual typed proxy502 then DIRECT cold full body", err, len(got), proxyCount.Load(), originCount.Load())
+	if err != nil || metadata.RouteScopedExecution == nil || sha256.Sum256(got) != sha256.Sum256(body) || proxyCount.Load() != wantProxyRequests || originCount.Load() != 1 {
+		t.Fatal("expected failed proxy then full DIRECT response", failureKind, err, len(got), proxyCount.Load(), originCount.Load())
 	}
 	if metadata.RouteSource != "netpilot" || metadata.RouteChangeReason != "fallback" ||
 		metadata.RouteOriginalAdapter != "local-proxy" || metadata.RouteGrantSHA256 != grant.Binding().RecordSHA256 {
@@ -231,9 +264,9 @@ rules:
 		t.Fatal("original typed failure or real DIRECT terminal missing", len(rows), rejected != nil, closed != nil)
 	}
 	bad, good := rejected.Facts(), closed.Facts()
-	if bad.ErrorKind != "proxy_connect_rejected" || bad.Flow != nil || bad.UploadBytes != 0 || bad.DownloadBytes != 0 || bad.Selection == nil || bad.Selection.RankBasis != "original_rule_preferred" || bad.Selection.ActualAttemptLane != "rank_selected" || bad.Selection.SelectedCandidateIdentity != bad.CandidateIdentity ||
+	if bad.ErrorKind != failureKind || bad.Flow != nil || bad.UploadBytes != 0 || bad.DownloadBytes != 0 || bad.Selection == nil || bad.Selection.RankBasis != "original_rule_preferred" || bad.Selection.ActualAttemptLane != "rank_selected" || bad.Selection.SelectedCandidateIdentity != bad.CandidateIdentity ||
 		good.Flow == nil || good.AttemptID == bad.AttemptID || good.CandidateIdentity == bad.CandidateIdentity || good.UploadBytes == 0 || good.DownloadBytes < uint64(len(body)) || good.Selection == nil || good.Selection.ActualAttemptLane != "ordered_prebusiness_fallback" || good.Selection.SelectedCandidateIdentity != bad.CandidateIdentity || !containsHTTP502DirectChain(good.AdapterChain, "DIRECT") || !rejected.TargetObservationPending() {
-		t.Fatal("actual cold receipt/rank/transport custody mismatch")
+		t.Fatal("actual cold receipt/rank/transport custody mismatch", bad.ErrorKind, failureKind)
 	}
 	result, err := learner.Ingest(t.Context(), rows)
 	if err != nil || result.Accepted != len(rows) || result.Ignored != 0 || rejected.TargetObservationPending() || !good.Flow.TerminalSettled() {
@@ -266,7 +299,7 @@ rules:
 		t.Fatal("original failure event/adoption and DIRECT closed must both persist", failureCount, errorAdoptions, closedAdoptions)
 	}
 	got, metadata, err = scopedHTTP502DirectExchange(host, port)
-	if err != nil || metadata.RouteScopedExecution == nil || sha256.Sum256(got) != sha256.Sum256(body) || proxyCount.Load() != 1 || originCount.Load() != 2 {
+	if err != nil || metadata.RouteScopedExecution == nil || sha256.Sum256(got) != sha256.Sum256(body) || proxyCount.Load() != wantProxyRequests || originCount.Load() != 2 {
 		t.Fatal("independent hot DIRECT full body touched original proxy", err, len(got), proxyCount.Load(), originCount.Load())
 	}
 	if metadata.RouteSource != "netpilot" || metadata.RouteGrantSHA256 != grant.Binding().RecordSHA256 {
@@ -295,7 +328,7 @@ rules:
 	if ruleauthority.Read() != source || f.outer.Now() != "Inner" || f.inner.Now() != "local-proxy" || scopedTCPOutcomeQueue.dropped.Load() != dropped {
 		t.Fatal("actual test changed native original/source or dropped observations")
 	}
-	t.Log("real HTTP CONNECT502 original -> actual DIRECT complete cold body + durable exact failure ACK/terminal -> zero-proxy warm complete body/new terminal; isolated Linux only, not TLS/Android/public-network/value proof")
+	t.Logf("original proxy failure %s; cold fallback and independent warm DIRECT request both returned the full body", bad.ErrorKind)
 }
 
 func containsHTTP502DirectChain(chain []string, want string) bool {

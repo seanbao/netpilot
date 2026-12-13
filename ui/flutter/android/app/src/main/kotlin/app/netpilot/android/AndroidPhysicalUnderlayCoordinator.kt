@@ -279,6 +279,9 @@ internal class AndroidPhysicalUnderlayCoordinator<Owner : Any, NetworkValue : An
 
     private var phase = AndroidPhysicalUnderlayCoordinatorPhase.CREATED
     private var lastSourceRevision = -1L
+    // Used on the serial lane only. Retries retain the full observed network metadata
+    // but publish it to routing only when the matching socket route has committed.
+    private var latestRoutingSource: AndroidPhysicalUnderlaySourceUpdate<NetworkValue>? = null
     private var latestCandidate: AndroidUnderlayCandidate<NetworkValue>? = null
     private var bootstrapLease: AndroidPhysicalUnderlayBootstrapLease<NetworkValue>? = null
     private var missingBootstrapReason = AndroidPhysicalNetworkInvalidationReason.AWAITING_NETWORK
@@ -496,8 +499,8 @@ internal class AndroidPhysicalUnderlayCoordinator<Owner : Any, NetworkValue : An
      *
      * Android can invalidate the bootstrap network after TUN establishment but before native
      * startup returns. That transient loss must not be confused with a terminal coordinator
-     * failure. Callback publications signal this condition; the bounded recheck interval also
-     * observes retry-scheduler commits which do not own the coordinator condition directly.
+     * failure. Both callbacks and retries signal this condition. A bounded recheck covers
+     * commits between the snapshot and the start of the wait.
      */
     @Throws(TimeoutException::class)
     fun awaitAttachedRoute(
@@ -685,7 +688,7 @@ internal class AndroidPhysicalUnderlayCoordinator<Owner : Any, NetworkValue : An
                 stateChanged.signalAll()
                 transaction
             }
-            routingContextSink?.retire(physicalEpoch, monitorGeneration)
+            retireRoutingContextOnLane()
             activeTransaction?.stop()
             val routeFailure = activeTransaction
                 ?.snapshot()
@@ -856,10 +859,30 @@ internal class AndroidPhysicalUnderlayCoordinator<Owner : Any, NetworkValue : An
             serialExecutor = AndroidUnderlaySerialExecutor { action ->
                 serialLane.executeAndWait(action)
             },
-            retryScheduler = retryScheduler,
+            retryScheduler = AndroidUnderlayRetryScheduler { delayMs, retry ->
+                retryScheduler.schedule(delayMs) {
+                    // A retry can itself lose both the new route and its rollback. There may
+                    // never be a later framework callback to observe that terminal failure.
+                    processNetworkEvent("source-retry") {
+                        val active = stateLock.withLock {
+                            transaction.takeIf { phase == AndroidPhysicalUnderlayCoordinatorPhase.ATTACHED }
+                        } ?: return@processNetworkEvent
+                        retry()
+                        finishTransactionUpdateOnLane(active, "source-retry-cleanup")
+                    }
+                }
+            },
             retryPolicy = retryPolicy,
             nowMs = nowMs,
             selfHeal = selfHeal,
+            routeBindingChanged = { key ->
+                val source = latestRoutingSource
+                if (key != null && source != null && key.networkRevision == source.update.revision) {
+                    routingContextSink?.publish(source)
+                } else {
+                    routingContextSink?.setCommittedRevision(physicalEpoch, monitorGeneration, key?.networkRevision)
+                }
+            },
         )
         stateLock.withLock {
             attachedOwner = owner
@@ -905,13 +928,18 @@ internal class AndroidPhysicalUnderlayCoordinator<Owner : Any, NetworkValue : An
     private fun acceptSourceUpdate(
         source: AndroidPhysicalUnderlaySourceUpdate<NetworkValue>,
     ) {
+        processNetworkEvent("source-update") { acceptSourceUpdateOnLane(source) }
+    }
+
+    // Framework teardown may wait for the callback thread. Always release the lane first.
+    private fun processNetworkEvent(stage: String, action: () -> Unit) {
         var callbackFailure: Throwable? = null
         try {
             serialized {
                 try {
-                    acceptSourceUpdateOnLane(source)
+                    action()
                 } catch (failure: Throwable) {
-                    transitionToFailedOnLane("source-update", failure)
+                    transitionToFailedOnLane(stage, failure)
                     throw failure
                 }
             }
@@ -964,10 +992,10 @@ internal class AndroidPhysicalUnderlayCoordinator<Owner : Any, NetworkValue : An
             }
         }
         if (!accepted) return
-        routingContextSink?.publish(source)
 
         when (update) {
             is AndroidPhysicalNetworkReady<NetworkValue> -> {
+                latestRoutingSource = source
                 val candidate = AndroidUnderlayCandidate(
                     key = AndroidUnderlayKey(
                         physicalEpoch = physicalEpoch,
@@ -1006,11 +1034,7 @@ internal class AndroidPhysicalUnderlayCoordinator<Owner : Any, NetworkValue : An
                     checkNotNull(transaction)
                 }
                 activeTransaction.observe(candidate)
-                reflectTransactionCleanupPendingOnLane(
-                    activeTransaction,
-                    stage = "source-ready-cleanup",
-                )
-                stateLock.withLock { stateChanged.signalAll() }
+                finishTransactionUpdateOnLane(activeTransaction, "source-ready-cleanup")
             }
             AndroidPhysicalUnderlayCoordinatorPhase.CREATED,
             AndroidPhysicalUnderlayCoordinatorPhase.CLEANUP_PENDING,
@@ -1045,7 +1069,6 @@ internal class AndroidPhysicalUnderlayCoordinator<Owner : Any, NetworkValue : An
         }
         if (currentPhase != AndroidPhysicalUnderlayCoordinatorPhase.ATTACHED) return
 
-        selfHeal?.onRouteInvalidated(update.reason)
         val activeOwner = stateLock.withLock { attachedOwner } ?: return
         val activeTransaction = stateLock.withLock { transaction } ?: return
         val unavailableHandle =
@@ -1053,16 +1076,13 @@ internal class AndroidPhysicalUnderlayCoordinator<Owner : Any, NetworkValue : An
                 ?: update.candidateNetworkHandle
                 ?: routeLeaseGate.currentLease(activeOwner)?.key?.networkHandle
                 ?: return
+        selfHeal?.onRouteInvalidated(unavailableHandle, update.reason)
         if (update.reason == AndroidPhysicalNetworkInvalidationReason.LOST) {
             activeTransaction.lost(unavailableHandle)
         } else {
             activeTransaction.invalid(unavailableHandle)
         }
-        reflectTransactionCleanupPendingOnLane(
-            activeTransaction,
-            stage = "source-invalidated-cleanup",
-        )
-        stateLock.withLock { stateChanged.signalAll() }
+        finishTransactionUpdateOnLane(activeTransaction, "source-invalidated-cleanup")
     }
 
     private fun failCoordinator(
@@ -1086,7 +1106,7 @@ internal class AndroidPhysicalUnderlayCoordinator<Owner : Any, NetworkValue : An
         if (alreadyTerminal) return
 
         retireSelfHeal()
-        routingContextSink?.retire(physicalEpoch, monitorGeneration)
+        retireRoutingContextOnLane()
         bootstrapGate.closePermanently()
         val activeTransaction = stateLock.withLock { transaction }
         activeTransaction?.stop()
@@ -1146,14 +1166,22 @@ internal class AndroidPhysicalUnderlayCoordinator<Owner : Any, NetworkValue : An
         closeFailure
     }
 
-    private fun reflectTransactionCleanupPendingOnLane(
+    private fun retireRoutingContextOnLane() {
+        latestRoutingSource = null
+        routingContextSink?.retire(physicalEpoch, monitorGeneration)
+    }
+
+    private fun finishTransactionUpdateOnLane(
         activeTransaction: AndroidUnderlayTransaction<Owner, NetworkValue>,
         stage: String,
     ) {
-        val transactionEvidence = activeTransaction.snapshot()
-        val cleanup = transactionEvidence.phase as? AndroidUnderlayPhase.CleanupPending ?: return
+        val cleanup = activeTransaction.snapshot().phase as? AndroidUnderlayPhase.CleanupPending
+        if (cleanup == null) {
+            stateLock.withLock { stateChanged.signalAll() }
+            return
+        }
         retireSelfHeal()
-        routingContextSink?.retire(physicalEpoch, monitorGeneration)
+        retireRoutingContextOnLane()
         val cleanupFailure = AndroidPhysicalUnderlayCoordinatorException(
             "physical route cleanup remains pending: ${cleanup.failure.detail}",
         )

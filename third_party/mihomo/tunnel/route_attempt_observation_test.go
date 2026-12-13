@@ -193,9 +193,13 @@ func TestRouteAttemptCallerCancellationRemainsSeparateFromFailedDial(t *testing.
 	t.Cleanup(installRouteDialTestProxies(primary, secondary))
 	ctx, cancel := context.WithCancel(context.Background())
 	go func() { <-entered; cancel() }()
-	conn, _, _, err := dialTCPRoutePlan(ctx, primary, routeDialTestMetadata(2000), func(C.Proxy, error) {})
+	metadata := routeDialTestMetadata(2000)
+	conn, _, _, err := dialTCPRoutePlan(ctx, primary, metadata, func(C.Proxy, error) {})
 	if conn != nil || !errors.Is(err, context.Canceled) {
 		t.Fatalf("result conn=%v err=%v", conn, err)
+	}
+	if len(metadata.RoutePlanFailedAdapters) != 0 {
+		t.Fatal("caller cancellation created path failure samples", metadata.RoutePlanFailedAdapters)
 	}
 	events := routeAttemptTestCollect(t, observed, 1)
 	for _, event := range events {
@@ -239,6 +243,9 @@ func TestRouteAttemptConnectionReturnedAfterCallerCancellationIsClosed(t *testin
 			conn, _, _, err := dialTCPRoutePlan(ctx, primary, metadata, func(C.Proxy, error) {})
 			if conn != nil || !errors.Is(err, context.Canceled) || !late.closed.Load() || metadata.RoutePlanWinnerAdapter != "" {
 				t.Fatalf("cancelled connection accepted: returned=%t error=%v closed=%t winner=%q", conn != nil, err, late.closed.Load(), metadata.RoutePlanWinnerAdapter)
+			}
+			if len(metadata.RoutePlanFailedAdapters) != settled-1 {
+				t.Fatal("cancellation lost confirmed failures or penalized a cancelled dial", metadata.RoutePlanFailedAdapters)
 			}
 			events := routeAttemptTestCollect(t, observed, settled)
 			lateSettled := false

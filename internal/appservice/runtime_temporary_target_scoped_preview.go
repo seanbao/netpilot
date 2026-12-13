@@ -27,7 +27,7 @@ func (s *Service) previewRuntimeScopedTemporaryTargetRoute(ctx context.Context, 
 	if req.ComparisonReference != "" {
 		resolved, custody, err = s.resolveRuntimeScopedTemporaryTargetComparison(ctx, req.Context, req.ComparisonReference, req.SelectedCandidateReference, reader, clock)
 	} else {
-		resolved, custody, err = s.resolveRuntimeScopedTemporaryTargetRouteContext(ctx, req.Context, reader, clock)
+		resolved, custody, err = s.resolveRuntimeScopedTemporaryTargetRouteContext(ctx, req.Context, reader, clock, "")
 	}
 	if err != nil {
 		return zero, err

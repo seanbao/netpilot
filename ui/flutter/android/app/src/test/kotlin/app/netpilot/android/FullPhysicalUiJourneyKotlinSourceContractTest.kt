@@ -531,7 +531,7 @@ class FullPhysicalUiJourneyKotlinSourceContractTest {
     }
 
     @Test
-    fun `ColorOS picker searches exact filename then selects all files before result`() {
+    fun `ColorOS picker guards exact search results with or without category tabs`() {
         val source = journeySource()
         val fixtureStore = androidTestSource("FullPhysicalUiFixtureDocuments.kt")
         listOf(
@@ -539,7 +539,7 @@ class FullPhysicalUiJourneyKotlinSourceContractTest {
             "require(displayName.length <= COLOROS_SEARCH_MAX_TEXT_LENGTH)",
             "COLOROS_SEARCH_MAX_TEXT_LENGTH = 50",
             "enterExactColorOsPickerSearch(",
-            "selectAndVerifyColorOsAllFilesSearchTab(uiAutomation)",
+            "awaitColorOsSearchResultPage(uiAutomation, displayName)",
             "COLOROS_SEARCH_ALL_FILES_TAB_CONTENT_DESCRIPTION = \"全部\"",
             "COLOROS_SEARCH_ARCHIVE_TAB_CONTENT_DESCRIPTION = \"压缩包\"",
             "allFilesTabs.size > 1 || archiveTabs.size > 1",
@@ -549,7 +549,13 @@ class FullPhysicalUiJourneyKotlinSourceContractTest {
             "allFilesTab.isClickable",
             "allFilesTab.performAction(AccessibilityNodeInfo.ACTION_CLICK)",
             "selectionRequested = true",
-            "isExactColorOsAllFilesSearchTabState(current)",
+            "isColorOsSearchResultPageReady(current, displayName)",
+            "return allFilesTab.isSelected && !archiveTab.isSelected",
+            "archiveTab?.isSelected != true && hasUniqueColorOsSearchResult(root, displayName)",
+            "if (field?.text?.toString() != displayName) return false",
+            "isExactColorOsResultTitle(it, displayName) && it.isVisibleToUser",
+            "val title = titles.singleOrNull() ?: return false",
+            "return clickableSelfOrAncestor(title) != null",
             "awaitExactColorOsSearchText(",
             "\"com.coloros.filemanager:id/action_search\"",
             "COLOROS_SEARCH_BUTTON_CONTENT_DESCRIPTION = \"搜索\"",
@@ -587,46 +593,87 @@ class FullPhysicalUiJourneyKotlinSourceContractTest {
                 "private fun enterExactColorOsPickerSearch(",
                 missingDelimiterValue = "",
             )
-            .substringBefore("private fun selectAndVerifyColorOsAllFilesSearchTab(")
+            .substringBefore("private fun awaitColorOsSearchResultPage(")
         assertTrue("could not isolate ColorOS exact-search method", searchMethod.isNotEmpty())
         val setTextAt = searchMethod.indexOf("searchField.performAction(")
         val awaitExactTextAt = searchMethod.indexOf("awaitExactColorOsSearchText(")
-        val selectAllAt =
-            searchMethod.indexOf("selectAndVerifyColorOsAllFilesSearchTab(uiAutomation)")
-        val returnAt = searchMethod.indexOf("return", startIndex = selectAllAt)
+        val resultReadyAt = searchMethod.indexOf("awaitColorOsSearchResultPage(uiAutomation, displayName)")
+        val returnAt = searchMethod.indexOf("return", startIndex = resultReadyAt)
         assertTrue(
             "ColorOS search ordering must be ACTION_SET_TEXT < exact text readback < " +
-                "select 全部 < return",
+                "wait for guarded result page < return",
             setTextAt >= 0 &&
                 setTextAt < awaitExactTextAt &&
-                awaitExactTextAt < selectAllAt &&
-                selectAllAt < returnAt,
+                awaitExactTextAt < resultReadyAt &&
+                resultReadyAt < returnAt,
         )
         val resultSelectionMethod = source
             .substringAfter(
                 "private fun selectExactSystemPickerFile(",
                 missingDelimiterValue = "",
             )
-            .substringBefore("private fun isExactColorOsAllFilesSearchTabState(")
+            .substringBefore("private fun isExactColorOsResultTitle(")
         assertTrue(
             "could not isolate ColorOS guarded result-selection method",
             resultSelectionMethod.isNotEmpty(),
         )
-        val resultTabGuardAt =
-            resultSelectionMethod.indexOf("!isExactColorOsAllFilesSearchTabState(current)")
-        val guardedReselectAt =
-            resultSelectionMethod.indexOf("selectAndVerifyColorOsAllFilesSearchTab(uiAutomation)")
-        val skipWrongCategoryAt =
-            resultSelectionMethod.indexOf("continue", startIndex = guardedReselectAt)
+        val resultGuardAt = resultSelectionMethod.indexOf("!isColorOsSearchResultPageReady(current, displayName)")
+        val waitForReadyAt = resultSelectionMethod.indexOf("awaitColorOsSearchResultPage(uiAutomation, displayName)")
+        val skipUnreadyPageAt = resultSelectionMethod.indexOf("continue", startIndex = waitForReadyAt)
         val exactCandidateScanAt =
             resultSelectionMethod.indexOf("val exact = currentNodes.filter")
         assertTrue(
-            "ColorOS result loop must reselect 全部 and skip the iteration before exact scan",
-            resultTabGuardAt >= 0 &&
-                resultTabGuardAt < guardedReselectAt &&
-                guardedReselectAt < skipWrongCategoryAt &&
-                skipWrongCategoryAt < exactCandidateScanAt,
+            "ColorOS result loop must wait for the guarded result page before scanning the next snapshot",
+            resultGuardAt >= 0 &&
+                resultGuardAt < waitForReadyAt &&
+                waitForReadyAt < skipUnreadyPageAt &&
+                skipUnreadyPageAt < exactCandidateScanAt,
         )
+    }
+
+    @Test
+    fun `ColorOS browses Downloads and selects the exact published filename`() {
+        val source = journeySource()
+        val browse = source.substringAfter("private fun openColorOsDownloadsIfAvailable(")
+            .substringBefore("private fun isExactColorOsResultTitle(")
+        listOf(
+            "root.packageName?.toString() == pkg",
+            "it.isVisibleToUser",
+            "popup_list_window_item_title",
+            "menu.size == 2",
+            "setOf(\"最近\", \"文件\")",
+            "substringBefore(',')?.trim() == \"全部文件\"",
+            "exactStorage.single()",
+            "item_title",
+            "setOf(\"Download\", \"下载\")",
+            "folders.size <= 1",
+            "node.viewIdResourceName in folderIds",
+            "ancestorWithResourceID(node, container)",
+            "isExactColorOsResultTitle(it, displayName)",
+            "scanLimit && hasUniqueColorOsSearchControl(visible)",
+            "scrollColorOsFileList(uiAutomation, root)",
+            "if (root.packageName?.toString() != COLOROS_SYSTEM_PICKER_PACKAGE) return",
+            "it.isVisibleToUser && it.isEnabled && it.isScrollable",
+            "bounds.intersect(Rect().also(root::getBoundsInScreen))",
+            "val x = bounds.centerX()",
+        ).forEach { assertTrue("missing exact ColorOS browse guard: $it", browse.contains(it)) }
+        assertTrue(source.contains("!browsingDownloads && !isColorOsSearchResultPageReady"))
+        assertTrue(source.contains("scrollColorOsFileList(uiAutomation, current)"))
+        assertFalse("Do not log other file titles", source.contains("lastColorOsTitleCandidates"))
+        val publication = androidTestSource("FullPhysicalUiFixtureDocuments.kt")
+            .substringAfter("fun publish(").substringBefore("fun deleteExactAndConfirm(")
+        listOf(
+            "query(uri, columns, null, null, null)", "row.count == 1 && row.moveToFirst()",
+            "row.getString(2) == relativePath", "row.getInt(3) == 0",
+            "check(it == displayName)", "displayName = actualName",
+        ).forEach { assertTrue("missing exact fixture publication check: $it", publication.contains(it)) }
+        listOf(
+            "expectedSourceName = fixtureDisplayName",
+            "expectedContentSHA256 = expectedFixtureSHA256",
+            "expectedContentBytes = expectedFixtureBytes",
+        ).forEach { guard ->
+            assertEquals("Verify both picker callbacks: $guard", 2, source.split(guard).size - 1)
+        }
     }
 
     @Test

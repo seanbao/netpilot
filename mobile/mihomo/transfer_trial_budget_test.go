@@ -100,6 +100,44 @@ func TestTransferTrialBudgetCapacityCannotEvictUnexpiredCredit(t *testing.T) {
 	}
 }
 
+func TestTransferTrialBudgetSharedAcrossCatalogAndScopedSelection(t *testing.T) {
+	r := &nativeTransferTrialRegistry{scopedEntries: make(map[string]*scopedEnhancementTransferTrialBudget)}
+	// A scoped trial owns the last slot, including while the old catalog's
+	// entries wait for their original expiry.
+	scoped := &scopedEnhancementTransferTrialBudget{}
+	scoped.metadata.ValidUntilUnixMS = 20_000
+	r.scopedEntries["scoped"] = scoped
+	trial := trialBudgetFixture()
+	for i := 1; i < maxNativeTransferTrialBudgets; i++ {
+		trial.IdentitySHA256 = fmt.Sprint(i)
+		if b, err := r.register(trial, 1000); err != nil || b == nil {
+			t.Fatal("missing catalog slot", i, err)
+		}
+	}
+	catalog := r.entries[trial.IdentitySHA256]
+	if b, err := r.register(trial, 1000); err != nil || b != catalog {
+		t.Fatal("republish must retain the existing account at capacity")
+	}
+	trial.IdentitySHA256 = "extra"
+	if b, err := r.register(trial, 1000); err != nil || b != nil {
+		t.Error("catalog registration exceeded the shared owner budget", err)
+	}
+	release, ok := catalog.reserve(1001)
+	if !ok {
+		t.Fatal("catalog reservation denied")
+	}
+	// No new catalog publication follows. A scoped selection alone must be
+	// able to reclaim expired catalog slots, without interrupting the stream.
+	r.mu.Lock()
+	room := r.makeTrialRoomLocked(trial.ValidUntilUnixMS)
+	r.mu.Unlock()
+	if !room || len(r.entries) != 1 || r.entries[catalog.trial.IdentitySHA256] != catalog ||
+		r.scopedEntries["scoped"] != scoped || catalog.active != 1 {
+		t.Errorf("expired idle catalog slots not reclaimed independently, room=%t catalog=%d", room, len(r.entries))
+	}
+	release()
+}
+
 func TestTransferTrialFailureRetirementSurvivesRepublishWithoutClosingStreams(t *testing.T) {
 	r := &nativeTransferTrialRegistry{}
 	trial := trialBudgetFixture()

@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"fmt"
 	"reflect"
 	"slices"
 	"strings"
@@ -18,11 +19,15 @@ import (
 // These use the normal public Core Confirm/collection constructor and trusted
 // native-port witnesses. Actual native actor/socket proof is a separate gate.
 type scopedTransferTestAdmission struct {
-	lease *RuntimeEnhancementExecutionLease
-	facts RuntimeEnhancementTargetOutcome
-	live  bool
+	groupChanged bool
+	lease        *RuntimeEnhancementExecutionLease
+	facts        RuntimeEnhancementTargetOutcome
+	live         bool
 }
 
+func (w *scopedTransferTestAdmission) AutomaticGroupCurrent() func(context.Context) bool {
+	return func(ctx context.Context) bool { return ctx.Err() == nil && !w.groupChanged }
+}
 func (w *scopedTransferTestAdmission) NativeCurrent() bool                      { return w != nil && w.live }
 func (w *scopedTransferTestAdmission) Lease() *RuntimeEnhancementExecutionLease { return w.lease }
 func (w *scopedTransferTestAdmission) Facts() RuntimeEnhancementTargetOutcome {
@@ -138,6 +143,73 @@ func scopedTransferThree(t *testing.T, l *RuntimeEnhancementTargetLearner, lease
 	return flows
 }
 
+func TestScopedTransferAutomaticGroupGenerationsIsolateOldFlowsAndABA(t *testing.T) {
+	_, learner, lease, a, _, clock := enhancementLearningFixture(t)
+	legacy := a
+	enhancementLearningIngest(t, learner, lease, legacy, clock, "unversioned", legacy.Candidates[0].Identity, "two_way", "")
+	legacyKey, _ := learner.private.key(lease, legacy, clock.Load())
+	legacyJSON, err := json.Marshal(legacyKey)
+	if err != nil || strings.Contains(string(legacyJSON), "AutomaticGroupSHA256") {
+		t.Fatal("optional group version changed historical keys")
+	}
+	a.AutomaticGroupSHA256 = "sha256:" + strings.Repeat("a", 64)
+	shared := a.Candidates[0].Identity
+	flows := scopedTransferThree(t, learner, lease, a, clock, "a-baseline-", shared, nil, 64<<10)
+	oldTrial := learner.private.cache.view.Load().entries[flows[0].private.key].trial
+	if oldTrial == nil || !oldTrial.Current() {
+		t.Fatal("first generation never acquired its own trial")
+	}
+	held := scopedTransferOpened(t, learner, lease, a, clock, "late-from-a", shared, nil)
+	for _, f := range append(flows, held) {
+		f.private.native.(*scopedTransferTestAdmission).groupChanged = true
+	}
+	if oldTrial.Current() {
+		t.Fatal("old allowance remained current after the native root changed")
+	}
+	b := a
+	b.AutomaticGroupSHA256 = "sha256:" + strings.Repeat("b", 64)
+	b.Candidates = slices.Clone(a.Candidates)
+	b.Candidates[1].Identity = "actual-root/actual-new-member"
+	if h, ok := learner.Read(lease, b, clock.Load()); ok {
+		t.Fatal("changed candidate set borrowed old evidence", h)
+	}
+	enhancementLearningIngest(t, learner, lease, b, clock, "from-b", shared, "two_way", "")
+	bKey, _ := learner.private.key(lease, b, clock.Load())
+	before := learner.private.cache.view.Load().entries[bKey].snapshot
+	terminal := scopedTerminalFacts(held, time.Duration(clock.Load()-held.private.facts.ObservedAtUnixMS+2)*time.Millisecond)
+	clock.Store(terminal.ObservedAtUnixMS)
+	w := &enhancementLearningTestWitness{lease: lease, current: true, facts: terminal}
+	r, err := learner.Ingest(t.Context(), []RuntimeEnhancementTargetOutcomeWitness{w})
+	if err != nil || r.Accepted != 1 || !held.TerminalSettled() {
+		t.Fatal("late original terminal failed to settle", r, err)
+	}
+	if !reflect.DeepEqual(learner.private.cache.view.Load().entries[bKey].snapshot, before) {
+		t.Fatal("late completion on the shared path contaminated new group evidence")
+	}
+	if h, ok := learner.Read(lease, b, clock.Load()); !ok || len(h.Health) != 1 || h.Trial != nil || h.TransferComparison != nil {
+		t.Fatal("new group lost independent health", h, ok)
+	}
+	returned := a
+	returned.AutomaticGroupSHA256 = "sha256:" + strings.Repeat("c", 64)
+	if h, ok := learner.Read(lease, returned, clock.Load()); ok {
+		t.Fatal("A -> B -> A revived original authority", h)
+	}
+	enhancementLearningIngest(t, learner, lease, returned, clock, "a-returned", shared, "two_way", "")
+	if h, ok := learner.Read(lease, returned, clock.Load()); !ok || len(h.Health) != 1 || h.Trial != nil || h.TransferComparison != nil || oldTrial.Current() {
+		t.Fatal("returned member did not learn independently", h, ok)
+	}
+	stored := runtimeEnhancementTargetCacheStateFromView(learner.private.cache.view.Load())
+	reloaded := newRuntimeEnhancementTargetLearningStore(stored).view.Load()
+	if len(stored.Entries) != 4 || len(reloaded.entries) != 4 || reloaded.entries[legacyKey].snapshot.Scope != learner.private.cache.view.Load().entries[legacyKey].snapshot.Scope {
+		t.Fatal("generational history lost during reload")
+	}
+	for _, entry := range reloaded.entries {
+		if entry.trial != nil || entry.nativeAuthenticated || entry.automaticGroupCurrent != nil {
+			t.Fatal("raw group history restored live authority")
+		}
+	}
+}
+
 func TestScopedTransferPublicConfirmIssuesOpaqueThreeCreditTrialAndSingleRankComparison(t *testing.T) {
 	_, l, lease, q, _, clock := enhancementLearningFixture(t)
 	baseline := q.Candidates[0].Identity
@@ -222,6 +294,53 @@ func TestScopedTransferEstablishedObservationSurvivesCaptureOnlyWithoutNewExecut
 	}
 }
 
+func TestScopedTransferForwardPublicationKeepsFlowAndTrialUntilRevoked(t *testing.T) {
+	_, learner, lease, q, _, clock := enhancementLearningFixture(t)
+	flows := scopedTransferThree(t, learner, lease, q, clock, "concurrent-baseline", q.Candidates[0].Identity, nil, 64<<10)
+	health, ok := learner.Read(lease, q, clock.Load())
+	if !ok || health.Trial == nil || !health.Trial.Current() {
+		t.Fatal("missing genuine trial")
+	}
+	flow, trial := flows[0], health.Trial
+	originalTrial := trial.Metadata()
+	originalDeadline := flow.private.positiveUntil
+	// Publish after the checked reader has sampled its time, before it can
+	// use that value. Revocations in that same interval must still win.
+	check := func(clockFn *func() time.Time, trigger int, current func() bool, clear bool) {
+		t.Helper()
+		previous := *clockFn
+		defer func() { *clockFn = previous }()
+		calls := 0
+		*clockFn = func() time.Time {
+			sampled := previous()
+			calls++
+			if calls == trigger {
+				next := *learner.private.cache.view.Load()
+				next.observedAt = clock.Add(1)
+				if clear {
+					next.discardThrough = next.observedAt
+					next.entries = nil
+				}
+				learner.private.cache.view.Store(&next)
+			}
+			return sampled
+		}
+		if live := current(); calls != trigger || live == clear {
+			t.Fatal("incorrect transfer custody after publication", calls, live, clear)
+		}
+	}
+	check(&learner.private.clock, 1, flow.Current, false)
+	// The observation lease samples twice before the trial's own clock.
+	check(&lease.private.clock, 3, trial.Current, false)
+	if trial.Metadata() != originalTrial || flow.private.positiveUntil != originalDeadline {
+		t.Fatal("publication renewed a trial or passive flow")
+	}
+	check(&lease.private.clock, 3, trial.Current, true)
+	if flow.Current() {
+		t.Fatal("cleared transfer evidence survived")
+	}
+}
+
 func TestScopedTransferDNSExpiredTrialStopsOnlyAndDoesNotRenewBaselineOrHealthyFacts(t *testing.T) {
 	_, l, lease, q, _, clock := enhancementLearningFixture(t)
 	scopedTransferThree(t, l, lease, q, clock, "slow-baseline", q.Candidates[0].Identity, nil, 64<<10)
@@ -261,6 +380,109 @@ func TestScopedTransferWindowReplayAndNormalIdleDoNotCreateSampleOrStop(t *testi
 	}
 	if _, e := json.Marshal(f); e == nil || (&RuntimeEnhancementTargetFlow{}).Current() {
 		t.Fatal("flow reconstructed/serialized")
+	}
+}
+
+func TestScopedActiveDownloadPreservesNewDialFailuresForOtherTabs(t *testing.T) {
+	f := newSelectionFixture(t)
+	primary := f.query.Candidates[0].Identity
+	download := scopedTransferOpened(t, f.learner, f.lease, f.query, f.clock, "ongoing-video", primary, nil)
+	for seq := int64(1); seq <= 3; seq++ {
+		scopedTransferWindow(t, f.learner, download, f.clock, seq, time.Second, 64<<10)
+	}
+	health, ok := f.learner.Read(f.lease, f.query, f.clock.Load())
+	if !ok || len(health.Health) != 1 || health.Health[0].Health.EvidenceCount != 1 {
+		t.Fatal("one active socket counted as multiple successful connections", health)
+	}
+	f.sample(t, 0, "tab-one-refused", "adapter_error", 1)
+	f.sample(t, 0, "tab-two-refused", "adapter_error", 1)
+	before, ok := f.learner.Read(f.lease, f.query, f.clock.Load())
+	if !ok || len(before.Health) != 1 || before.Health[0].Health.State != routing.PathHealthUnhealthy {
+		t.Fatal("two refused dials did not open the circuit", before)
+	}
+
+	const windows = routing.MaxTargetEvidencePerEntry + 4
+	for seq := int64(4); seq <= windows; seq++ {
+		scopedTransferWindow(t, f.learner, download, f.clock, seq, time.Second, 64<<10)
+	}
+	plan, _ := f.prepare(t)
+	if plan.OrderedCandidateIdentities[0] != f.query.Candidates[1].Identity {
+		t.Fatal("progress on one old socket reopened the refused route for a new tab", plan)
+	}
+	after, ok := f.learner.Read(f.lease, f.query, f.clock.Load())
+	if !ok || len(after.Health) != 1 || after.Health[0].Health.CircuitOpenUntilUnixMS != before.Health[0].Health.CircuitOpenUntilUnixMS {
+		t.Fatal("progress moved the original failure deadline", before, after)
+	}
+	if p := download.private.stream.Progress; p.Windows != windows || p.DownloadBytes != windows*(64<<10) {
+		t.Fatal("flow progress lost independent transfer windows", p)
+	}
+}
+
+func TestScopedManyOldTabsCannotEvictNewDialCooldown(t *testing.T) {
+	for _, count := range []int{1, routing.MaxTargetEvidencePerEntry + 3} {
+		t.Run(fmt.Sprintf("%d-tabs", count), func(t *testing.T) { checkOldTabsAndDelayedNewDial(t, count) })
+	}
+}
+
+func checkOldTabsAndDelayedNewDial(t *testing.T, count int) {
+	t.Helper()
+	f := newSelectionFixture(t)
+	f.query.Candidates[0].Direction = "direct"
+	primary := f.query.Candidates[0].Identity
+	var tabs []*RuntimeEnhancementTargetFlow
+	f.sample(t, 0, "new-tab-refused-one", "adapter_error", 1)
+	for i := 0; i < count; i++ {
+		tabs = append(tabs, scopedTransferOpened(t, f.learner, f.lease, f.query, f.clock, fmt.Sprintf("old-tab-%d", i), primary, nil))
+	}
+	f.sample(t, 0, "new-tab-refused-two", "adapter_error", 1)
+	before, ok := f.learner.Read(f.lease, f.query, f.clock.Load())
+	if !ok || len(before.Health) != 1 || before.Health[0].Health.State != routing.PathHealthUnhealthy {
+		t.Fatal("fresh refusal streak missing", before)
+	}
+	recoveredAt := f.clock.Load() + 10
+	closedAt := recoveredAt + 2000
+	f.clock.Store(closedAt)
+	var lastTerminal RuntimeEnhancementTargetOutcome
+	for _, tab := range tabs {
+		end := scopedTransferRetainedTailForTest(tab, 2)
+		last := &end.Windows[len(end.Windows)-1]
+		last.ObservedUnixNS = closedAt * 1_000_000
+		last.ElapsedNS = last.ObservedUnixNS - last.StartedUnixNS
+		end.ObservedUnixNS, end.ObservedAtUnixMS = last.ObservedUnixNS, closedAt
+		result, err := f.learner.Ingest(t.Context(), []RuntimeEnhancementTargetOutcomeWitness{
+			&enhancementLearningTestWitness{lease: f.lease, current: true, facts: end},
+		})
+		if err != nil || result.Accepted != 1 || !tab.TerminalSettled() {
+			t.Fatal("old socket's terminal accounting did not settle", end.AttemptID, result, err)
+		}
+		lastTerminal = end
+	}
+	plan, _ := f.prepare(t)
+	if plan.OrderedCandidateIdentities[0] != f.query.Candidates[1].Identity {
+		t.Fatal("old tabs closing evicted fresh refusals and reopened the failed route")
+	}
+	after, ok := f.learner.Read(f.lease, f.query, f.clock.Load())
+	if !ok || len(after.Health) != 1 || before.Health[0].Health.CircuitOpenUntilUnixMS != after.Health[0].Health.CircuitOpenUntilUnixMS {
+		t.Fatal("old tabs shortened the cooldown", after)
+	}
+	replay := &enhancementLearningTestWitness{lease: f.lease, current: true, facts: lastTerminal}
+	if got, err := f.learner.Ingest(t.Context(), []RuntimeEnhancementTargetOutcomeWitness{replay}); err != nil || got.Ignored != 1 || got.Accepted != 0 {
+		t.Fatal("settled terminal was accepted twice", got, err)
+	}
+	// A real, independently timed new DIRECT dial can settle late. The
+	// older sockets' same-ms closes must not advance the pair replay floor.
+	recovery := &connectTimingTestWitness{valid: true, elapsed: time.Millisecond, enhancementLearningTestWitness: &enhancementLearningTestWitness{
+		lease: f.lease, current: true, facts: RuntimeEnhancementTargetOutcome{Query: f.query, CandidateIdentity: primary, AttemptID: "new-dial-connected",
+			Kind: "target_tcp_connected", StartedAtUnixMS: recoveredAt - 1, ObservedAtUnixMS: recoveredAt},
+	}}
+	if got, err := f.learner.Ingest(t.Context(), []RuntimeEnhancementTargetOutcomeWitness{recovery}); err != nil || got.Accepted != 1 {
+		t.Fatal("independent new connection lost to the old sockets' replay watermark", got, err)
+	}
+	recovered, ok := f.learner.Read(f.lease, f.query, f.clock.Load())
+	plan, _ = f.prepare(t)
+	if !ok || len(recovered.Health) != 1 || recovered.Health[0].Health.State != routing.PathHealthHealthy ||
+		recovered.Health[0].Health.CircuitOpenUntilUnixMS != 0 || plan.OrderedCandidateIdentities[0] != primary {
+		t.Fatal("confirmed new dial did not restore the original line", recovered, plan)
 	}
 }
 
@@ -1061,6 +1283,32 @@ func scopedTransferRetainedTailForTest(flow *RuntimeEnhancementTargetFlow, count
 	}
 	facts.ObservedUnixNS, facts.ObservedAtUnixMS = start, start/1_000_000
 	return facts
+}
+
+func TestScopedTransferDownloadFinishingBeforeIdleCloseRetainsMeasuredRate(t *testing.T) {
+	_, learner, lease, query, _, clock := enhancementLearningFixture(t)
+	flow := scopedTransferOpened(t, learner, lease, query, clock, "idle-keepalive", query.Candidates[0].Identity, nil)
+	terminal := scopedTransferRetainedTailForTest(flow, 4)
+	last := &terminal.Windows[3]
+	last.ElapsedNS = int64(10 * time.Second)
+	last.ObservedUnixNS = last.StartedUnixNS + last.ElapsedNS
+	terminal.ObservedUnixNS, terminal.ObservedAtUnixMS = last.ObservedUnixNS, last.ObservedUnixNS/1_000_000
+	clock.Store(terminal.ObservedAtUnixMS)
+	got, err := learner.Ingest(t.Context(), []RuntimeEnhancementTargetOutcomeWitness{
+		&enhancementLearningTestWitness{lease: lease, current: true, facts: terminal},
+	})
+	if err != nil || got.Accepted != 1 || !flow.TerminalSettled() {
+		t.Fatal("terminal tail not settled", got, err)
+	}
+	entry := learner.private.cache.view.Load().entries[flow.private.key]
+	if entry.transfer == nil || len(entry.transfer.Decision.Samples) != 1 {
+		t.Fatal("a zero-byte keepalive interval discarded the preceding measured download")
+	}
+	sample := entry.transfer.Decision.Samples[0]
+	if sample.Windows != 3 || sample.DownloadBytes != 3*(64<<10) || sample.ElapsedNS != int64(3*time.Second) ||
+		sample.ObservedUnixNS != last.StartedUnixNS || flow.private.stream.Progress.IdleElapsedNS != last.ElapsedNS {
+		t.Fatal("idle time entered the rate or changed its observation timestamp", sample, flow.private.stream.Progress)
+	}
 }
 
 func TestScopedTransferTrustedTerminalTailRecoversOnlyRealLostWindowsOnce(t *testing.T) {

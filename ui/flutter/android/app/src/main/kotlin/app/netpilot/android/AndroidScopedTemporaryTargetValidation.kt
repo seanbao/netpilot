@@ -4,6 +4,8 @@ import app.netpilot.contract.v1.*
 
 /** Detached scoped provenance, never permission to reconstruct a native actor. */
 internal object AndroidScopedTemporaryTargetValidation {
+    // Manual review may include the original group's members, named backup groups and DIRECT.
+    private const val MAX_REVIEW_CANDIDATES = 64 + 16 + 1
     private val hash = Regex("sha256:[0-9a-f]{64}")
     private val grantID = Regex("egr1:[0-9a-f]{32}")
     private val recordID = Regex("ttr1:[0-9a-f]{32}")
@@ -61,7 +63,7 @@ internal object AndroidScopedTemporaryTargetValidation {
             v.observationValidUntilUnixMs > v.originalObservedAtUnixMs &&
             v.observationValidUntilUnixMs - v.originalObservedAtUnixMs <= 30_000 &&
             (comparisonProof || v.validUntilUnixMs <= v.observationValidUntilUnixMs) &&
-            v.candidatesCount in 1..8 && v.candidatesList.map { it.candidateReference }.distinct().size == v.candidatesCount &&
+            v.candidatesCount in 1..MAX_REVIEW_CANDIDATES && v.candidatesList.map { it.candidateReference }.distinct().size == v.candidatesCount &&
             text(v.originalCandidateReference) && v.originalDirection in setOf("direct", "proxy"), "context")
         target(v.target)
         publication(v.publication)

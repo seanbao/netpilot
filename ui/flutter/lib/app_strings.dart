@@ -2459,6 +2459,10 @@ class AppStrings {
             : 'Only one candidate path is currently eligible';
       case 'fixed_path':
         return isZh ? '由固定路径规则指定' : 'Selected by a fixed-path rule';
+      case 'short_connection_exploration':
+        return isZh
+            ? '使用本次短连接比较授权线路'
+            : 'Comparing an authorized route on this connection';
       case 'highest_weighted_score':
         return isZh ? '当前综合评分最高' : 'Highest current weighted score';
       case 'preference_tie_break':
@@ -2479,6 +2483,10 @@ class AppStrings {
         return isZh
             ? '试用已结束，继续使用原有路径'
             : 'Trial ended; keeping the established transfer path';
+      case 'transfer_consistency_preferred':
+        return isZh
+            ? '多次采样的下载中位速率更高'
+            : 'Higher median download rate across repeated samples';
       case 'transfer_baseline_retained':
         return isZh
             ? '未证实下载更快，保持现有路径'

@@ -44,11 +44,11 @@ internal class AndroidUnderlaySelfHealCoordinator(
     private var inFlight = false
     private var lastStartedMs: Long? = null
 
-    fun onRouteInvalidated(reason: AndroidPhysicalNetworkInvalidationReason): Unit = synchronized(lock) {
-        if (retired) return
+    fun onRouteInvalidated(networkHandle: Long, reason: AndroidPhysicalNetworkInvalidationReason): Unit = synchronized(lock) {
+        // A candidate can disappear before any socket ever used it.
+        if (retired || established?.handle != networkHandle) return
         routeReady = false
         cancelScheduledLocked()
-        if (established == null) return
         if (reason == AndroidPhysicalNetworkInvalidationReason.BLOCKED ||
             reason == AndroidPhysicalNetworkInvalidationReason.SUSPENDED
         ) {

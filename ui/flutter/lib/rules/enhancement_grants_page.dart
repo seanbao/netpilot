@@ -444,9 +444,7 @@ class _EnhancementGrantsPageState extends State<EnhancementGrantsPage> {
         groups.sourceStateVersion != _choices?.sourceStateVersion) {
       return const [];
     }
-    return groups.groups.where((g) =>
-        _eligibleGroup(g) &&
-        !_nonProxyExits.contains(g.rawSelected.toUpperCase()));
+    return groups.groups.where(_eligibleProxyBackup);
   }
 
   pb.EnhancementGrantGroupChoice? get _quickBackup {
@@ -951,6 +949,35 @@ class _EnhancementGrantsPageState extends State<EnhancementGrantsPage> {
     return first;
   }
 
+  Future<pb.ReadEnhancementGrantChoicesResponse?> _loadGrantGroups(
+      pb.ReadEnhancementGrantChoicesRequest source,
+      pb.ReadEnhancementGrantChoicesResponse choices,
+      List<pb.EnhancementGrantRuleChoice> dailyRules,
+      bool Function() isCurrent) async {
+    if (!_targets && !_rules) return choices;
+    if (widget.ordinaryTraffic) {
+      final fallback = _ordinaryChoice(choices);
+      if (fallback == null ||
+          !fallback.adapterIsGroup &&
+              fallback.originalAdapter != 'DIRECT' &&
+              !dailyRules.any((r) => selectableDailyRule(r, fallback))) {
+        return null;
+      }
+    }
+    final request = pb.ReadEnhancementGrantChoicesRequest(
+        profileId: source.profileId,
+        expectedStateVersion: choices.sourceStateVersion,
+        expectedConfigurationRevision: choices.configurationRevision,
+        expectedArtifactSha256: source.expectedArtifactSha256,
+        expectedOwnerEpoch: source.expectedOwnerEpoch,
+        kind: pb.EnhancementGrantChoiceKind.ENHANCEMENT_GRANT_CHOICE_KIND_GROUP,
+        limit: 128);
+    return widget.ordinaryTraffic
+        ? ordinaryTrafficGroups(
+            widget.client, request, choices.catalogIdentitySha256, isCurrent)
+        : widget.client.choices(request);
+  }
+
   Future<void> _load({int? offset, bool previewAfterRefresh = false}) async {
     if (_busy || !_current) return;
     _observeAuthority();
@@ -1007,6 +1034,7 @@ class _EnhancementGrantsPageState extends State<EnhancementGrantsPage> {
       var source = await widget.loadSource();
       var sourceReadUnixMs = _nowMs;
       pb.ReadEnhancementGrantChoicesResponse? choices;
+      pb.ReadEnhancementGrantChoicesResponse? groups;
       List<pb.EnhancementGrantRuleChoice> dailyRules = const [];
       // One read-only retry can absorb a telemetry generation advancing between
       // reads. Each attempt re-reads the actual Core/Host source; it never
@@ -1069,6 +1097,17 @@ class _EnhancementGrantsPageState extends State<EnhancementGrantsPage> {
                     () => _current && epoch == _readEpoch && sourceUnchanged(),
                     () => remainingDraftPages-- > 0);
           }
+          if (!_current || epoch != _readEpoch) return;
+          if (!sourceUnchanged()) {
+            _invalidateSnapshot();
+            return;
+          }
+          // A group read can race a telemetry update just like a rule page.
+          // Restart the complete catalog under the same single retry budget.
+          if (choices != null) {
+            groups = await _loadGrantGroups(request, choices, dailyRules,
+                () => _current && epoch == _readEpoch && sourceUnchanged());
+          }
           break;
         } on NetPilotControlV1Exception catch (e) {
           if (!_current || epoch != _readEpoch) return;
@@ -1084,45 +1123,11 @@ class _EnhancementGrantsPageState extends State<EnhancementGrantsPage> {
             _invalidateSnapshot();
             return;
           }
+          choices = null;
+          groups = null;
+          dailyRules = const [];
           source = await widget.loadSource();
           sourceReadUnixMs = _nowMs;
-        }
-      }
-      if (!_current || epoch != _readEpoch) return;
-      if (!sourceUnchanged()) {
-        _invalidateSnapshot();
-        return;
-      }
-      pb.ReadEnhancementGrantChoicesResponse? groups;
-      if (choices != null) {
-        final fallback =
-            widget.ordinaryTraffic ? _ordinaryChoice(choices) : null;
-        if (!_targets && !_rules) {
-          groups = choices;
-        } else if (!widget.ordinaryTraffic ||
-            fallback != null &&
-                (fallback.adapterIsGroup ||
-                    fallback.originalAdapter == 'DIRECT' ||
-                    dailyRules.any((r) => selectableDailyRule(r, fallback)))) {
-          final authority = source.tunnel.runtime.monitor?.routeAuthoritySource;
-          if (authority != null) {
-            final groupRequest = pb.ReadEnhancementGrantChoicesRequest(
-                profileId: widget.profileId,
-                expectedStateVersion: choices.sourceStateVersion,
-                expectedConfigurationRevision: choices.configurationRevision,
-                expectedArtifactSha256: authority.artifactSha256,
-                expectedOwnerEpoch: authority.ownerEpoch,
-                kind: pb.EnhancementGrantChoiceKind
-                    .ENHANCEMENT_GRANT_CHOICE_KIND_GROUP,
-                limit: 128);
-            groups = widget.ordinaryTraffic
-                ? await ordinaryTrafficGroups(
-                    widget.client,
-                    groupRequest,
-                    choices.catalogIdentitySha256,
-                    () => _current && epoch == _readEpoch && sourceUnchanged())
-                : await widget.client.choices(groupRequest);
-          }
         }
       }
       if (!_current || epoch != _readEpoch) return;
@@ -2908,7 +2913,9 @@ class _EnhancementGrantsPageState extends State<EnhancementGrantsPage> {
               onChanged: enabled
                   ? (v) => _changePermission(() => _activeProbe = v ?? false)
                   : null,
-              title: Text(s('允许主动探测', 'Allow active probing'))),
+              title: Text(s('允许主动探测', 'Allow active probing')),
+              subtitle: Text(s('当前版本保存这项许可。自动选路通过实际连接学习。',
+                  'This version saves this permission. Automatic routing learns from actual connections.'))),
           ExperienceSelectionRow.divider,
           ExperienceSelectionRow.checkbox(
               key: const Key('grant-hedge'),

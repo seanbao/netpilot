@@ -57,6 +57,85 @@ func TestScopedNativeRankColdGroupFallbacks(t *testing.T) {
 	check("direct", "backup", "original")
 }
 
+func TestScopedMatchWithFiveProxiesIncludesUntriedDirectInAttemptBudget(t *testing.T) {
+	graph, policy := rankFixture(t, "balanced", 493)
+	group := []string{"original", "backup-a", "backup-b", "backup-c", "backup-d"}
+	paths := []ScopedNativeRankCandidate{{Identity: "direct", Direction: "direct"}}
+	for _, id := range group {
+		paths = append(paths, ScopedNativeRankCandidate{Identity: id, Direction: "proxy"})
+	}
+	parallel, err := PrepareScopedNativeTLSHelloRank(graph.ProfileIdentity, graph.Generation, policy, paths)
+	if err != nil {
+		t.Fatal(err)
+	}
+	serial, err := PrepareScopedNativeRank(graph.ProfileIdentity, graph.Generation, policy, paths)
+	if err != nil {
+		t.Fatal(err)
+	}
+	base := ScopedNativeRankInput{NowUnixMS: 1_000_000, ValidUntilUnixMS: 1_001_000, Network: rankNetwork(t, graph, policy),
+		MatchKey: RouteMatchKey{Kind: "DOMAIN", Value: "target.example"}, ColdOriginalIdentity: "original", OriginalGroup: group}
+	for _, tc := range []struct {
+		name      string
+		protocol  TargetProtocol
+		ranker    *ScopedNativeRanker
+		wantIndex int
+		wantDelay uint32
+	}{
+		{"explicit-rule", "", parallel, 5, policy.HedgeDelayMS},
+		{"tcp-match", TargetTCP, parallel, 1, minimumHedgeDelayMS},
+		{"tcp-match-without-hedge", TargetTCP, serial, 2, 0},
+		{"udp-match", TargetUDP, serial, 2, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			input := base
+			input.ProfileFallbackProtocol = tc.protocol
+			for _, warm := range []bool{false, true} {
+				if warm {
+					input.ColdOriginalIdentity = ""
+					h := healthyPath(9900, 80, 90, 1_000_000)
+					h.ContextID, h.LastObservedUnixMS = input.Network.OpaqueID, input.NowUnixMS-1
+					input.HealthObservedAtUnixMS = h.LastObservedUnixMS
+					input.Health = []ScopedNativeRankHealth{{"original", h}}
+				}
+				got, err := tc.ranker.Rank(input)
+				if err != nil || len(got.OrderedCandidateIdentities) != len(paths) || got.OrderedCandidateIdentities[0] != "original" ||
+					got.OrderedCandidateIdentities[tc.wantIndex] != "direct" || got.Plan.HedgeDelayMS != tc.wantDelay {
+					t.Fatalf("warm=%t got %v, delay %d: %v", warm, got.OrderedCandidateIdentities, got.Plan.HedgeDelayMS, err)
+				}
+				if tc.wantDelay != 0 && (got.Plan.Secondary == nil || *got.Plan.Secondary != got.Plan.OrderedCandidates[1]) {
+					t.Fatal("ranked secondary differs from executable order", got.Plan)
+				}
+			}
+		})
+	}
+	base.ProfileFallbackProtocol = TargetTCP
+	base.SpeedPriors = []SpeedPriorPair{{Tier: SpeedPriorTarget,
+		Winner: SpeedPriorSide{parallel.paths["original"], 500, 600}, Other: SpeedPriorSide{parallel.paths["backup-a"], 100, 120},
+		ObservedMS: base.NowUnixMS - 1, ExpiresMS: base.ValidUntilUnixMS}}
+	got, err := parallel.Rank(base)
+	if err != nil || !got.StrongL1(base.NowUnixMS) || got.Plan.HedgeDelayMS != policy.HedgeDelayMS ||
+		got.OrderedCandidateIdentities[1] == "direct" {
+		t.Fatal("strong exact comparison was displaced by exploration", got, err)
+	}
+	base.SpeedPriors = nil
+	base.RequireIPv6, base.Network.IPv6Available = true, false
+	got, err = parallel.Rank(base)
+	if err != nil || slices.Contains(got.OrderedCandidateIdentities, "direct") {
+		t.Fatal("unavailable address family entered race", got, err)
+	}
+	base.RequireIPv6 = false
+	base.ColdOriginalIdentity = ""
+	failed := healthyPath(9000, 20, 30, 1000)
+	failed.State, failed.ConsecutiveFailures = PathHealthDegraded, 1
+	failed.ContextID, failed.LastObservedUnixMS = base.Network.OpaqueID, base.NowUnixMS-1
+	base.Health = []ScopedNativeRankHealth{{"direct", failed}}
+	base.HealthObservedAtUnixMS = failed.LastObservedUnixMS
+	got, err = parallel.Rank(base)
+	if err != nil || got.OrderedCandidateIdentities[len(paths)-1] != "direct" || got.Plan.HedgeDelayMS != policy.HedgeDelayMS {
+		t.Fatal("direct failure lost its serial fallback position", got, err)
+	}
+}
+
 func scopedNativeRankFixture(t *testing.T) (*ScopedNativeRanker, ScopedNativeRankInput) {
 	t.Helper()
 	graph, behavior := rankFixture(t, "latency_first", 491)

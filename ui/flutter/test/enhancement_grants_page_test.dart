@@ -2988,6 +2988,11 @@ void main() {
         w.title is Text &&
         (w.title! as Text).data == '单独允许代理 → 直连');
     final activeProbe = find.byKey(const Key('grant-active-probe'));
+    await t.ensureVisible(activeProbe);
+    expect(
+        find.descendant(
+            of: activeProbe, matching: find.text('当前版本保存这项许可。自动选路通过实际连接学习。')),
+        findsOneWidget);
     for (final choice in [within, proxyToDirect, activeProbe]) {
       await t.ensureVisible(choice);
       await t.tap(choice);

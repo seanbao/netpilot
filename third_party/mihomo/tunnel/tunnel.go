@@ -897,10 +897,14 @@ func handleTCPConnWithContext(parent context.Context, connCtx C.ConnContext) {
 	if pureDialMetadata {
 		dialMetadata = metadata.Pure()
 	}
+	nextScopedAttempt := 0
 	if scoped, ok := proxy.(*routeScopedProxy); ok && dialMetadata.RouteScopedExecution == scoped {
 		if race := claimScopedTLSHelloRace(ctx, scoped); race != nil {
 			if hello := inspectScopedClientHello(conn, &peekMutex, inspectionDeadline); hello != nil {
-				winner := race.run(ctx, dialMetadata, conn, hello)
+				var finishAttempts context.CancelFunc
+				ctx, finishAttempts = context.WithTimeout(ctx, RouteScopedTCPOverallBudget)
+				defer finishAttempts()
+				winner, exhausted := race.run(ctx, dialMetadata, conn, hello)
 				if winner != nil {
 					if parent.Done() != nil {
 						stopClose := context.AfterFunc(parent, func() { _ = winner.conn.Close() })
@@ -913,8 +917,12 @@ func handleTCPConnWithContext(parent context.Context, connCtx C.ConnContext) {
 						metadata.DstIP = winner.metadata.DstIP
 					}
 					relayTrackedTCP(conn, winner.conn, metadata, rule, winner.actor, &peekMutex, winner.upload, winner.download)
+					return
 				}
-				return
+				if exhausted == 0 || exhausted > len(scoped.fallbacks) {
+					return
+				}
+				nextScopedAttempt = exhausted
 			}
 		}
 	}
@@ -922,14 +930,16 @@ func handleTCPConnWithContext(parent context.Context, connCtx C.ConnContext) {
 	// A cancelled hedge may report its error after the winner is published.
 	// Its logger must not read the flow while the winning address is copied.
 	errorMetadata := metadata.Clone()
-	remoteConn, winningMetadata, winningProxy, err := dialTCPRoutePlan(
-		ctx,
-		proxy,
-		dialMetadata,
-		func(candidate C.Proxy, err error) {
+	var remoteConn C.Conn
+	var winningMetadata *C.Metadata
+	var winningProxy C.Proxy
+	if nextScopedAttempt > 0 {
+		remoteConn, winningMetadata, winningProxy, err = dialRouteScopedTCP(ctx, proxy, dialMetadata, nextScopedAttempt)
+	} else {
+		remoteConn, winningMetadata, winningProxy, err = dialTCPRoutePlan(ctx, proxy, dialMetadata, func(candidate C.Proxy, err error) {
 			logMetadataErr(errorMetadata, rule, candidate, err)
-		},
-	)
+		})
+	}
 	finishRouteObservedTCPAttempt(observedMatch, winningMetadata, winningProxy, remoteConn, err)
 	copyTCPRouteDialOutcome(metadata, winningMetadata)
 	if err != nil {

@@ -134,7 +134,18 @@ internal object FullPhysicalUiFixtureDocuments {
             check(
                 context.contentResolver.update(uri, completed, null, null) == 1,
             ) { "MediaStore did not publish the private YAML document" }
-            return FullPhysicalUiPublishedDocument(uri = uri, displayName = displayName)
+            val columns = arrayOf(
+                MediaStore.MediaColumns.DISPLAY_NAME, MediaStore.MediaColumns.SIZE,
+                MediaStore.MediaColumns.RELATIVE_PATH, MediaStore.MediaColumns.IS_PENDING,
+            )
+            val actualName = requireNotNull(context.contentResolver.query(uri, columns, null, null, null)).use { row ->
+                check(row.count == 1 && row.moveToFirst())
+                check(row.getLong(1) > 0 && row.getString(2) == relativePath && row.getInt(3) == 0)
+                row.getString(0).also {
+                    check(it == displayName) { "published fixture display name differs from its unique YAML filename" }
+                }
+            }
+            return FullPhysicalUiPublishedDocument(uri = uri, displayName = actualName)
         } catch (failure: Throwable) {
             runCatching {
                 deleteExactAndConfirm(context, uri)

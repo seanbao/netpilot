@@ -1,6 +1,5 @@
 package app.netpilot.android
 
-import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.content.Context
@@ -59,7 +58,7 @@ internal class AndroidStallHints(private val context: Context) {
             .setContentTitle("NetPilot").setContentText(message)
             .setStyle(NotificationCompat.BigTextStyle().bigText(message))
             .setSilent(true).setOnlyAlertOnce(true).setPriority(NotificationCompat.PRIORITY_LOW)
-            .setVisibility(Notification.VISIBILITY_PRIVATE).setTimeoutAfter(DURATION_MS).build()
+            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE).setTimeoutAfter(DURATION_MS).build()
         manager.notify(CHANNEL, ID, notification)
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
             Handler(Looper.getMainLooper()).postDelayed({ manager.cancel(CHANNEL, ID) }, DURATION_MS)

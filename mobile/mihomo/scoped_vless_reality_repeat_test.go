@@ -232,6 +232,28 @@ func testScopedVLESSRealityFallback(t *testing.T, crossGroup bool) {
 		} else if receipt.CandidateIdentities()[0] != healthyIdentity || receipt.WinnerIdentity() != healthyIdentity {
 			t.Fatalf("attempt %d selected %v, winner %s", attempt, receipt.CandidateIdentities(), receipt.WinnerIdentity())
 		}
+		var measured, closed bool
+		for _, row := range rows {
+			facts := row.Facts()
+			native, ok := row.(*ScopedEnhancementTCPOutcome)
+			if !ok {
+				continue
+			}
+			timing, valid := native.ResponseStartTiming()
+			if facts.AttemptID != receipt.AttemptID() || facts.CandidateIdentity != healthyIdentity {
+				if valid || facts.Kind == "transport_closed" {
+					t.Fatal("a losing branch received the business outcome", facts.AttemptID)
+				}
+				continue
+			}
+			if facts.Kind == "transport_closed" {
+				closed = facts.Selection != nil && facts.Selection.SelectedCandidateIdentity == healthyIdentity
+				measured = valid && timing.AttemptID == receipt.AttemptID() && timing.CandidateIdentity == healthyIdentity && timing.Elapsed > 0
+			}
+		}
+		if !closed || !measured {
+			t.Fatalf("HTTPS winner %d (overlap %v): terminal winner=%v, dial-to-first-down=%v", attempt, receipt.Hedged(), closed, measured)
+		}
 		result, err := learner.Ingest(t.Context(), rows)
 		if err != nil || result.Accepted == 0 {
 			t.Fatal("persist actual transport outcomes", result, err)
@@ -249,7 +271,7 @@ func testScopedVLESSRealityFallback(t *testing.T, crossGroup bool) {
 				entry.LastTLSHelloRace.WinnerCandidateIdentity != healthyIdentity || entry.Source.OriginalAdapter != "Review" ||
 				entry.Source.RuleFingerprint != meta.RouteRuleFingerprint || entry.Transfer == nil ||
 				!slices.ContainsFunc(entry.Transfer.Adoptions, func(a appservice.RuntimeEnhancementTargetTransferAdoption) bool {
-					return a.AttemptID == receipt.AttemptID() && a.CandidateIdentity == healthyIdentity && a.Selection.ActualAttemptLane == "tls_hello_race" &&
+					return a.AttemptID == receipt.AttemptID() && a.CandidateIdentity == healthyIdentity && a.Stage == "transport_closed" && a.Selection.ActualAttemptLane == "tls_hello_race" &&
 						len(a.AdapterChain) > 0 && a.AdapterChain[0] == "healthy"
 				}) {
 				t.Fatalf("TLS winner, actual exit or original rule missing from target details: %+v", entry)

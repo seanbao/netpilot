@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"os"
 	"syscall"
 	"testing"
@@ -59,6 +60,25 @@ func TestScopedTCPSocksReplyRequiresAnActualRefusal(t *testing.T) {
 	} {
 		if got := routeScopedTCPErrorKind(err); got != "dial_error" {
 			t.Errorf("%v reported %q", err, got)
+		}
+	}
+}
+
+func TestScopedTCPDialFailurePreservesTypedUnreachableAndReset(t *testing.T) {
+	for cause, want := range map[error]string{
+		syscall.ENETUNREACH: "network_unreachable", syscall.EHOSTUNREACH: "network_unreachable",
+		syscall.ECONNRESET: "connection_reset", socks5.ErrHostUnreachable: "network_unreachable",
+		socks5.ErrNetworkUnreachable: "network_unreachable",
+	} {
+		err := &net.OpError{Op: "dial", Net: "tcp", Err: cause}
+		if got := routeScopedTCPErrorKind(err); got != want {
+			t.Errorf("%v: got %q, want %q", err, got, want)
+		}
+		if got := routeScopedTCPErrorKind(errors.Join(context.Canceled, err)); got != "cancelled" {
+			t.Errorf("cancelled %v classified as %q", err, got)
+		}
+		if got := routeScopedTCPErrorKind(errors.New(err.Error())); got != "dial_error" {
+			t.Errorf("untyped %v classified as %q", err, got)
 		}
 	}
 }

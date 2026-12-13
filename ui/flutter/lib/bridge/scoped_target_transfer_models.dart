@@ -78,6 +78,16 @@ void validateScopedCacheSource(pb.RuntimeEnhancementTargetCacheSource value) {
       _text(p.proxyRevision, 256));
 }
 
+// A short, clean TCP close requires at least 8 MiB in Core. The summary
+// truncates milliseconds, so use the next millisecond for the rate floor.
+bool _validDuration(pb.RuntimeEnhancementTargetTransferPathSummary value) {
+  final ms = value.minSampleDurationMs;
+  return ms >= Int64(3000) ||
+      ms >= Int64(2000) &&
+          value.upperBytesPerSecond >=
+              Int64((8 << 20) * 1000 ~/ (ms.toInt() + 1));
+}
+
 void _path(pb.RuntimeEnhancementTargetTransferPathSummary value) {
   _require(value.identityKind == 'scoped_branch' &&
       _text(value.candidateIdentity, 512) &&
@@ -91,7 +101,7 @@ void _path(pb.RuntimeEnhancementTargetTransferPathSummary value) {
       _time(value.firstObservedUnixMs) &&
       _time(value.lastObservedUnixMs) &&
       value.firstObservedUnixMs <= value.lastObservedUnixMs &&
-      value.minSampleDurationMs >= Int64(3000) &&
+      _validDuration(value) &&
       value.maxSampleDurationMs >= value.minSampleDurationMs &&
       value.lowerBytesPerSecond > Int64.ZERO &&
       value.upperBytesPerSecond >= value.lowerBytesPerSecond &&
@@ -146,12 +156,22 @@ void _validateTransferReviews(
           review.firstObservedUnixMs > original.single.lastObservedUnixMs &&
           review.lastObservedUnixMs <= value.withdrawal.observedAtUnixMs);
       if (value.withdrawal.reasonCode == 'rate_advantage_lost') {
-        final others = value.paths.where((p) =>
-            p.candidateIdentity != review.candidateIdentity &&
-            p.sampleCount >= 3);
-        _require(others.isNotEmpty &&
-            others.any(
-                (p) => review.lowerBytesPerSecond <= p.upperBytesPerSecond));
+        final before = original.single;
+        final trial = value.trial;
+        final otherId = review.candidateIdentity == trial.baselineIdentity
+            ? trial.candidateIdentity
+            : review.candidateIdentity == trial.candidateIdentity
+                ? trial.baselineIdentity
+                : null;
+        _require(before.sampleCount >= 3 &&
+            value.paths.any((p) =>
+                p.candidateIdentity == otherId &&
+                p.sampleCount >= 3 &&
+                p.consistentIdentity &&
+                (before.lowerBytesPerSecond > p.upperBytesPerSecond &&
+                        review.upperBytesPerSecond <= p.upperBytesPerSecond ||
+                    before.upperBytesPerSecond < p.lowerBytesPerSecond &&
+                        review.lowerBytesPerSecond >= p.lowerBytesPerSecond)));
       }
     }
   }
@@ -275,6 +295,7 @@ void validateScopedTransfer(pb.RuntimeEnhancementTargetTransferEvidence value,
             p.sampleCount >= 1 &&
             p.sampleCount <= 3 &&
             p.trialSampleCount == 0 &&
+            p.minSampleDurationMs >= Int64(3000) &&
             p.minSampleDurationMs.toInt() % 1000 == 0 &&
             p.maxSampleDurationMs.toInt() % 1000 == 0 &&
             p.maxSampleDurationMs <= Int64(8000)) &&

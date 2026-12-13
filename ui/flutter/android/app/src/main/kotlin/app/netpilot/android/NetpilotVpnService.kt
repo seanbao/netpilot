@@ -15,6 +15,7 @@ import android.os.Looper
 import android.os.PowerManager
 import android.os.SystemClock
 import android.widget.Toast
+import androidx.annotation.ChecksSdkIntAtLeast
 import app.netpilot.contract.v1.ReadLiveSelectorGroupsResponse
 import io.nekohasekai.mihomo.Mihomo
 import io.nekohasekai.netpilot.Netpilot
@@ -1417,6 +1418,7 @@ internal fun shouldRetryDurableStandbyExpirationRebase(completedRebases: Int): B
     return completedRebases <= DURABLE_STANDBY_EXPIRATION_REBASES
 }
 
+@ChecksSdkIntAtLeast(api = Build.VERSION_CODES.Q, lambda = 1)
 internal fun readAndroidVpnLockdown(sdkInt: Int, readEnabled: () -> Boolean): Boolean? =
     if (sdkInt >= Build.VERSION_CODES.Q) runCatching(readEnabled).getOrNull() else null
 
@@ -1470,7 +1472,8 @@ class NetpilotVpnService : VpnService() {
     private val alwaysOnBootWake = AndroidAlwaysOnBootWake()
     private val alwaysOnBootEnrollment = lazy {
         AndroidAlwaysOnBootEnrollmentObserver(this) {
-            if (activeService === this && durableLifecycle.canPublishSuccess() && !platformOwnershipFence.isRevoked() &&
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && activeService === this &&
+                durableLifecycle.canPublishSuccess() && !platformOwnershipFence.isRevoked() &&
                 durableNativeRuntimeOwner.isInitialized() && durableNativeRuntime.snapshotOwner() != null
             ) {
                 isAlwaysOn
@@ -1516,9 +1519,9 @@ class NetpilotVpnService : VpnService() {
                     platformOwnershipFence.isRevoked() || tunDevice.resourceSnapshot().confirmsClosed(epoch.tunGeneration)
                 },
             ),
-            retryScheduler = AndroidUnderlayHandlerRetryScheduler.forHandler(
-                Handler(Looper.getMainLooper()),
-            ),
+            // Retrying can block on DNS publication or a callback-thread teardown barrier.
+            // Share the bounded recovery worker rather than stalling the service main looper.
+            retryScheduler = AndroidUnderlaySelfHealWorker,
             routingContextSink = AndroidRoutingNetworkContextAuthority,
             createSocketProtector = { routeGate, routeOwner ->
                 val binder = AndroidExactSocketRouteBinder.forVpnService(routeGate, this)
@@ -3590,9 +3593,10 @@ class NetpilotVpnService : VpnService() {
             isAlwaysOn
 
     /** A boot binding only checks OS ownership. The validated Start still runs on the owner lane. */
-    private fun requestPostUnlockAlwaysOnRecovery(): AndroidAlwaysOnBootRequestResult =
-        requestAndroidAlwaysOnBootRecovery(
-            eligible = canUseAndroidAlwaysOnBoot(this) && !platformOwnershipFence.isRevoked(),
+    private fun requestPostUnlockAlwaysOnRecovery(): AndroidAlwaysOnBootRequestResult {
+        if (!canUseAndroidAlwaysOnBoot(this)) return AndroidAlwaysOnBootRequestResult.Skipped
+        return requestAndroidAlwaysOnBootRecovery(
+            eligible = !platformOwnershipFence.isRevoked(),
             currentAndroidGrant = ::hasCurrentAndroidAlwaysOnMode,
             alreadyRunning = { activeService === this && volatileProcessRuntimeStatus().service.tunActive },
             requestForeground = {
@@ -3604,6 +3608,7 @@ class NetpilotVpnService : VpnService() {
                 }
             },
         )
+    }
 
     private fun AndroidPlatformStateAuthority.durableNativeRecoveryObligations(
         frameworkStartLogicalID: String? = null,

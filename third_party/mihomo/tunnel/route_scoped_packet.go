@@ -16,6 +16,7 @@ import (
 	"github.com/metacubex/mihomo/component/sniffer"
 	C "github.com/metacubex/mihomo/constant"
 	"github.com/metacubex/mihomo/log"
+	"github.com/metacubex/mihomo/transport/socks5"
 	"github.com/metacubex/mihomo/tunnel/statistic"
 )
 
@@ -23,6 +24,7 @@ const MaxRouteScopedUDPAssociations = 1024
 const MaxRouteScopedUDPAttempts = 3
 
 var errRouteScopedUDPReturnedConnection = errors.New("scoped UDP adapter already returned an association; retry forbidden")
+var errRouteScopedUDPAttemptBudget = errors.New("scoped UDP association setup budget exhausted")
 
 type routeScopedUDPObserver interface {
 	AdmitRouteScopedUDPAssociation(*RouteScopedUDPAssociation) bool
@@ -715,7 +717,13 @@ func (p *routeScopedProxy) udpSetupError(m *C.Metadata, started time.Time, err e
 		return nil
 	}
 	kind := routeAttemptFailureKind(err)
-	if kind != "connection_refused" && kind != "proxy_connect_rejected" {
+	switch {
+	case errors.Is(err, errRouteScopedUDPAttemptBudget), kind == "timeout", kind == "dns_timeout":
+		kind = "dial_timeout"
+	case errors.Is(err, socks5.ErrNetworkUnreachable), errors.Is(err, socks5.ErrHostUnreachable):
+		kind = "network_unreachable"
+	case kind == "connection_refused", kind == "proxy_connect_rejected", kind == "network_unreachable", kind == "connection_reset":
+	default:
 		kind = "dial_error"
 	}
 	return &RouteScopedUDPOutcome{
@@ -725,7 +733,9 @@ func (p *routeScopedProxy) udpSetupError(m *C.Metadata, started time.Time, err e
 	}
 }
 
-func listenRouteScopedPacket(ctx context.Context, p *routeScopedProxy, m *C.Metadata) (*routeScopedUDPAttempt, *RouteScopedUDPOutcome, error) {
+func listenRouteScopedPacket(parent context.Context, p *routeScopedProxy, m *C.Metadata) (*routeScopedUDPAttempt, *RouteScopedUDPOutcome, error) {
+	ctx, cancel := context.WithTimeoutCause(parent, 2*time.Second, errRouteScopedUDPAttemptBudget)
+	defer cancel()
 	if p == nil || p.network != C.UDP || !p.allocationCurrent(ctx, m) || m.RouteScopedExecution != p ||
 		!p.attemptID.CompareAndSwap(0, routeScopedTCPAttemptSequence.Add(1)) {
 		return nil, nil, C.ErrScopedExecutionRevoked
@@ -744,6 +754,12 @@ func listenRouteScopedPacket(ctx context.Context, p *routeScopedProxy, m *C.Meta
 			return nil, nil, errors.Join(errRouteScopedUDPReturnedConnection, err, C.ErrScopedExecutionRevoked)
 		}
 		if err != nil {
+			// An expired candidate cannot authorize evidence itself. Check
+			// the original caller and scope before attributing a setup timeout.
+			if context.Cause(ctx) == errRouteScopedUDPAttemptBudget && !errors.Is(err, C.ErrTransferPathChanged) &&
+				p.leafInvoked.Load() && p.allocationCurrent(parent, m) {
+				return nil, p.udpSetupError(m, started, errRouteScopedUDPAttemptBudget), err
+			}
 			if current {
 				return nil, p.udpSetupError(m, started, err), err
 			}
@@ -844,16 +860,14 @@ func (s routeScopedUDPDialSequence) listen(ctx context.Context, m *C.Metadata, f
 		}
 		attemptMetadata := m.Clone()
 		attemptMetadata.RouteScopedExecution = actor
-		attemptCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
-		attempt, failure, err := listenRouteScopedPacket(attemptCtx, actor, attemptMetadata)
-		cancel()
+		attempt, failure, err := listenRouteScopedPacket(ctx, actor, attemptMetadata)
 		failures[index] = failure
 		if attempt != nil {
 			attempt.ordinal = uint32(index + 1)
 			return attempt, nil
 		}
 		logRouteScopedUDPSetupFailure("candidate_setup", index+1, err)
-		if errors.Is(err, C.ErrScopedExecutionRevoked) || errors.Is(err, errRouteScopedUDPReturnedConnection) || ctx.Err() != nil {
+		if errors.Is(err, C.ErrTransferPathChanged) || errors.Is(err, errRouteScopedUDPReturnedConnection) || ctx.Err() != nil {
 			return nil, err
 		}
 		last = err

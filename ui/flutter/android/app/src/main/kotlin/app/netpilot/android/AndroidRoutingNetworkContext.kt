@@ -57,6 +57,7 @@ internal fun interface AndroidRoutingNetworkContextChangePort {
 
 internal interface AndroidRoutingNetworkContextPublisher {
     fun publish(source: AndroidPhysicalUnderlaySourceUpdate<*>)
+    fun setCommittedRevision(epoch: AndroidVpnPhysicalEpoch, generation: Long, revision: Long?)
     fun retire(epoch: AndroidVpnPhysicalEpoch, generation: Long)
 }
 
@@ -68,6 +69,7 @@ internal object AndroidRoutingNetworkContextAuthority : AndroidRoutingNetworkCon
         val monitorGeneration: Long,
         val revision: Long,
         val retired: Boolean = false,
+        val suspended: Boolean = false,
     )
 
     private val lock = Any()
@@ -90,13 +92,29 @@ internal object AndroidRoutingNetworkContextAuthority : AndroidRoutingNetworkCon
         }
     }
 
+    // During a route transaction no context may be used for new observations.
+    // Compensation can restore only the last publication of this exact owner.
+    override fun setCommittedRevision(epoch: AndroidVpnPhysicalEpoch, generation: Long, revision: Long?) {
+        val listeners = synchronized(lock) {
+            val current = owner ?: return
+            if (current.physicalEpoch != epoch || current.monitorGeneration != generation ||
+                current.retired || context == null || (revision != null && current.revision != revision)) return
+            val suspended = revision == null
+            if (current.suspended == suspended) return
+            owner = current.copy(suspended = suspended)
+            subscriptions.toList()
+        }
+        notifyChanged(listeners)
+    }
+
     override fun retire(epoch: AndroidVpnPhysicalEpoch, generation: Long) {
         val listeners = synchronized(lock) {
             val current = owner ?: return
             if (current.physicalEpoch != epoch || current.monitorGeneration != generation || current.retired) return
             owner = current.copy(retired = true)
-            if (context == null) return
+            val wasAvailable = context != null && !current.suspended
             context = null
+            if (!wasAvailable) return
             subscriptions.toList()
         }
         notifyChanged(listeners)
@@ -111,7 +129,7 @@ internal object AndroidRoutingNetworkContextAuthority : AndroidRoutingNetworkCon
                 !previous.retired && update.ownerGeneration == previous.monitorGeneration &&
                 source.physicalEpoch == previous.physicalEpoch && update.revision > previous.revision
             if (!newerOwner) return
-            val previousContext = context
+            val previousContext = if (previous?.suspended == true) null else context
             owner = Owner(source.physicalEpoch, update.ownerGeneration, update.revision)
             context = when (update) {
                 is AndroidPhysicalNetworkReady<*> -> if (update.ipv4Available || update.ipv6Available) {
@@ -145,7 +163,7 @@ internal object AndroidRoutingNetworkContextAuthority : AndroidRoutingNetworkCon
         }
     }
 
-    fun snapshot(): AndroidRoutingNetworkContext? = synchronized(lock) { context }
+    fun snapshot(): AndroidRoutingNetworkContext? = synchronized(lock) { if (owner?.suspended == true) null else context }
 
     internal fun resetForTest() {
         synchronized(lock) {

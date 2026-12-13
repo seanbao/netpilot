@@ -2,6 +2,8 @@ package tunnel
 
 import (
 	"context"
+	"strconv"
+	"strings"
 	"sync/atomic"
 
 	"github.com/metacubex/mihomo/common/ruleauthority"
@@ -19,9 +21,11 @@ type RouteScopedNativeChainMetadata struct {
 }
 
 type RouteScopedCandidateFact struct {
-	Identity, Direction string
-	Original            bool
-	SemanticSHA256      string
+	AutomaticGroupVersion string
+	CandidateWindow       uint16
+	Identity, Direction   string
+	Original              bool
+	SemanticSHA256        string
 }
 
 // A companion observation handle confers no dial permission. It is attached
@@ -64,6 +68,12 @@ func (s *RouteScopedSelection) ObservationCustody() RouteScopedObservationCustod
 }
 
 func BindRouteScopedCandidateSet(ctx context.Context, selections []*RouteScopedSelection) bool {
+	return BindRouteScopedCandidateWindow(ctx, selections, 0)
+}
+
+// The window labels this bounded set of already qualified branches in outcome
+// receipts. It supplies no new membership or allocation authority.
+func BindRouteScopedCandidateWindow(ctx context.Context, selections []*RouteScopedSelection, window uint16) bool {
 	if ctx == nil || ctx.Err() != nil || len(selections) == 0 || len(selections) > 8 {
 		return false
 	}
@@ -76,7 +86,7 @@ func BindRouteScopedCandidateSet(ctx context.Context, selections []*RouteScopedS
 		if s == nil || s.actor == nil || s.occurrence != first.occurrence || s.consumed.Load() || !s.actor.allocationCurrent(ctx, s.occurrence.metadata) {
 			return false
 		}
-		facts = append(facts, RouteScopedCandidateFact{Identity: s.CandidateIdentity(), Direction: s.Direction(), Original: s.Original(), SemanticSHA256: s.CandidateSemanticSHA256()})
+		facts = append(facts, RouteScopedCandidateFact{AutomaticGroupVersion: s.AutomaticGroupVersion(), CandidateWindow: window, Identity: s.CandidateIdentity(), Direction: s.Direction(), Original: s.Original(), SemanticSHA256: s.CandidateSemanticSHA256()})
 	}
 	for _, s := range selections {
 		s.actor.candidateFacts = append([]RouteScopedCandidateFact(nil), facts...)
@@ -85,6 +95,8 @@ func BindRouteScopedCandidateSet(ctx context.Context, selections []*RouteScopedS
 }
 
 type routeScopedChainEdge struct {
+	originalIdentity       string
+	automatic              bool
 	group, original, child C.Proxy
 	generation             uint64
 	objectIdentity         string
@@ -259,11 +271,11 @@ func scopedNativeChainPath(ctx context.Context, c *RouteNativeInspection, root, 
 		if err != nil || original == nil || generation == 0 {
 			return nil, nil, ErrRouteAuthorityUnknown
 		}
-		next := ""
+		next, originalIdentity := "", ""
 		for _, memberID := range row.EffectiveMembers {
 			memberIndex, err := v.index(memberID)
 			if err == nil && c.retained[memberIndex] == original {
-				next = memberID
+				next, originalIdentity = memberID, c.objects[memberIndex].RuntimeIdentity
 				break
 			}
 		}
@@ -284,7 +296,7 @@ func scopedNativeChainPath(ctx context.Context, c *RouteNativeInspection, root, 
 		if !found {
 			return nil, nil, ErrRouteNativeBranchUnsupported
 		}
-		chain.edges = append(chain.edges, routeScopedChainEdge{group: proxy, original: original, child: c.retained[childIndex], generation: generation,
+		chain.edges = append(chain.edges, routeScopedChainEdge{originalIdentity: originalIdentity, automatic: row.Kind == C.URLTest.String() || row.Kind == C.Fallback.String(), group: proxy, original: original, child: c.retained[childIndex], generation: generation,
 			objectIdentity: row.RuntimeIdentity, childIdentity: c.objects[childIndex].RuntimeIdentity})
 		path = append(path, next)
 		id = next
@@ -297,6 +309,83 @@ func (s *RouteScopedSelection) NativeChain() *RouteScopedNativeChainCustody {
 		return nil
 	}
 	return s.actor.execution.chain
+}
+
+// Automatic choices can change the immediate candidate UUID or the nested
+// branch semantics. Their real monotonic generations distinguish A -> B -> A.
+func (s *RouteScopedSelection) AutomaticGroupVersion() string {
+	chain := s.NativeChain()
+	if chain == nil {
+		return ""
+	}
+	var versions []string
+	for _, edge := range chain.edges {
+		if edge.automatic {
+			versions = append(versions, edge.objectIdentity+"/"+strconv.FormatUint(edge.generation, 10)+"/"+edge.originalIdentity)
+		}
+	}
+	return strings.Join(versions, ",")
+}
+
+// Read the current choices along the captured branch template without
+// refreshing selection, touching providers or acquiring allocation authority.
+// Unknown cannot match a stamp produced by a qualified native selection.
+func (e *RouteScopedExecution) ReadAutomaticGroupVersion(ctx context.Context) string {
+	if e == nil || e.capture == nil || !e.capture.hasAutomaticGroups || !e.candidateRootIsGroup {
+		return ""
+	}
+	var versions []string
+	node := e.candidateRoot
+	for depth := 0; depth < MaxRouteScopedBranchNodes && node != nil; depth++ {
+		object, ok := scopedAutomaticGroupNode(node)
+		if !ok {
+			return "unknown"
+		}
+		if object.Kind != C.Selector && object.Kind != C.URLTest && object.Kind != C.Fallback {
+			return strings.Join(versions, ",")
+		}
+		reader, ok := node.Adapter().(interface {
+			ReadNativeAutoChoice(context.Context) (C.Proxy, uint64, bool)
+		})
+		if !ok {
+			return "unknown"
+		}
+		pinned := depth == 0 && e.candidate.rootOverrideMember != ""
+		if object.Kind == C.Selector && pinned {
+			node = e.chain.edges[0].child
+			continue
+		}
+		child, generation, known := reader.ReadNativeAutoChoice(ctx)
+		if !known || generation == 0 {
+			return "unknown"
+		}
+		if object.Kind != C.Selector {
+			// A cached Fallback health read may already return its next child
+			// before a fresh occurrence records the next monotonic generation.
+			selected, known := scopedAutomaticGroupNode(child)
+			if !known {
+				return "unknown"
+			}
+			versions = append(versions, object.RuntimeIdentity+"/"+strconv.FormatUint(generation, 10)+"/"+selected.RuntimeIdentity)
+		}
+		if pinned {
+			child = e.chain.edges[0].child
+		}
+		node = child
+	}
+	return "unknown"
+}
+
+func scopedAutomaticGroupNode(node C.Proxy) (C.RouteNativeNodeInspection, bool) {
+	if !routeNativeConcrete(node, "github.com/metacubex/mihomo/adapter", "Proxy") {
+		return C.RouteNativeNodeInspection{}, false
+	}
+	inspector, ok := node.(C.RouteNativeNodeInspector)
+	if !ok {
+		return C.RouteNativeNodeInspection{}, false
+	}
+	object, err := inspector.RouteNativeNodeInspection()
+	return object, err == nil && object.RuntimeIdentity != ""
 }
 
 func (s *RouteScopedSelection) CandidateIdentity() string {

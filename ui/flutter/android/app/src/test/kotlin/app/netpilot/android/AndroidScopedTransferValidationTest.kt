@@ -40,6 +40,21 @@ class AndroidScopedTransferValidationTest {
         }
     }
 
+    @Test fun `typical rate comparison belongs only to the actual selected candidate`() {
+        val selection = RuntimeEnhancementTargetSelectionFacts.newBuilder().setRankBasis("transfer_consistency_preferred")
+            .setActualAttemptLane("rank_selected").setSelectedCandidateIdentity("selected").setComparisonIdentitySha256(hash)
+        val adoption = RuntimeEnhancementTargetTransferAdoption.newBuilder().setAttemptId("observed")
+            .setStage("transport_closed").setCandidateIdentity("selected").setObservedAtUnixMs(now + 1)
+            .addAdapterChain("proxy").setUploadBytes(100).setDownloadBytes(65536).setSelection(selection)
+        AndroidScopedTransferValidation.transfer(history().addAdoptions(adoption).build())
+        for (bad in listOf(adoption.clone().setCandidateIdentity("unrelated"),
+            adoption.clone().setSelection(selection.clone().setActualAttemptLane("ordered_prebusiness_fallback")))) {
+            assertThrows(AndroidControlV1ProviderDataException::class.java) {
+                AndroidScopedTransferValidation.transfer(history().addAdoptions(bad).build())
+            }
+        }
+    }
+
     @Test fun `actual fallback is separate from rank winner and cannot claim comparison adoption`() {
         val selection = RuntimeEnhancementTargetSelectionFacts.newBuilder().setRankBasis("target_transfer_preferred")
             .setActualAttemptLane("ordered_prebusiness_fallback").setSelectedCandidateIdentity("rank-winner")

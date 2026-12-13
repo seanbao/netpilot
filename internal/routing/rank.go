@@ -45,10 +45,10 @@ func Rank(input RankInput) (RoutePlan, error) {
 			}
 		}
 	}
-	return rank(input, nil, members)
+	return rank(input, nil, members, "", nil)
 }
 
-func rank(input RankInput, receipt *speedPriorDecision, originalGroup []BoundPathRef) (RoutePlan, error) {
+func rank(input RankInput, receipt *speedPriorDecision, originalGroup []BoundPathRef, fallbackProtocol TargetProtocol, short *BoundPathRef) (RoutePlan, error) {
 	validated, err := validateRankInput(input)
 	if err != nil {
 		return RoutePlan{}, err
@@ -166,13 +166,17 @@ func rank(input RankInput, receipt *speedPriorDecision, originalGroup []BoundPat
 	if trialPreferred {
 		reason = RoutePlanReasonTransferTrial
 	}
-	transferPreferred := preferTargetTransfer(input, validated, candidates)
+	transferReason := transferPreference(input, validated, candidates)
 	transferBaselineRetained := false
-	if transferPreferred {
-		reason = RoutePlanReasonTargetTransfer
+	var retainedByConsistencyUntil int64
+	if transferReason != "" {
+		moveRankCandidateFirst(candidates, input.TransferComparison.Candidate)
+		reason = transferReason
 	} else {
-		transferBaselineRetained = retainUnimprovedTransferBaseline(input, validated, candidates)
-		if transferBaselineRetained {
+		transferBaselineRetained, retainedByConsistencyUntil = retainUnimprovedTransferBaseline(input, validated, candidates)
+		if retainedByConsistencyUntil > 0 {
+			reason = RoutePlanReasonTransferConsistency
+		} else if transferBaselineRetained {
 			reason = RoutePlanReasonTransferBaselineRetained
 			c := input.TransferComparison
 			if receipt != nil && c.RetentionBaseline == c.Baseline && c.BaselineLowerBPS <= c.BaselineUpperBPS &&
@@ -182,23 +186,56 @@ func rank(input RankInput, receipt *speedPriorDecision, originalGroup []BoundPat
 				reverse.BaselineUpperBPS, reverse.CandidateLowerBPS = c.CandidateUpperBPS, c.BaselineLowerBPS
 				reverseInput := input
 				reverseInput.TransferComparison = &reverse
-				speed.decisiveLiveBaseline = preferTargetTransfer(reverseInput, validated, candidates)
+				speed.decisiveLiveBaseline = transferChallengerEligible(reverseInput, validated, candidates)
 			}
 		}
 	}
-	ordered := make([]BoundPathRef, 0, len(candidates)+len(fallbackOnly))
-	for _, candidate := range candidates {
-		ordered = append(ordered, candidate.path)
+	// A spent one-shot offer may change only the first hop of a natural
+	// connection, after normal hard filters. Availability loss and established
+	// transfer evidence always take precedence over measuring a new branch.
+	if short != nil && input.ColdOriginalPath == nil && speed.tier == "" && speed.raceStrongExactUntil <= input.NowUnixMS && input.TransferComparison == nil &&
+		input.TransferTrialPreference == nil && input.TransferCollectionPreference == nil {
+		if _, eligible := findRankCandidate(candidates, *short); eligible &&
+			transferPathHasNoAvailabilityLoss(validated.healthByPath[pathIdentityOf(*short)], validated, input.NowUnixMS) &&
+			transferPathHasNoAvailabilityLoss(validated.healthByPath[pathIdentityOf(candidates[0].path)], validated, input.NowUnixMS) {
+			moveRankCandidateFirst(candidates, *short)
+			reason = RoutePlanReasonShortExploration
+		}
 	}
-	ordered = append(ordered, fallbackOnly...)
-	ordered = ordered[:min(len(ordered), MaxRoutePlanCandidates)]
+	// A parallel handshake measures latency and can undo the chosen bulk
+	// route. Preserve ordered pre-business fallback without racing the choice.
+	canHedge := reason != RoutePlanReasonShortExploration && reason != RoutePlanReasonTransferConsistency &&
+		policy.MaxParallelAttempts > 1 && policy.FallbackPermissions.AllowHedge
+	exploreDirect := false
+	if fallbackProtocol != "" && input.TransferComparison == nil && input.TransferTrialPreference == nil &&
+		speed.raceStrongExactUntil <= input.NowUnixMS {
+		switch {
+		case fallbackProtocol == TargetTCP && canHedge:
+			exploreDirect = includeUntriedDirect(candidates, 1)
+		case fallbackProtocol == TargetTCP || fallbackProtocol == TargetUDP:
+			// Serial TCP and UDP have three attempts. Keep the first backup
+			// and give the untried authorized direction the final slot.
+			includeUntriedDirect(candidates, 2)
+		}
+	}
+	limit := min(len(candidates)+len(fallbackOnly), MaxRoutePlanCandidates)
+	ordered := make([]BoundPathRef, 0, limit)
+	for i := range min(limit, len(candidates)) {
+		ordered = append(ordered, candidates[i].path)
+	}
+	ordered = append(ordered, fallbackOnly[:limit-len(ordered)]...)
 	primary := ordered[0]
 	var secondary *BoundPathRef
 	hedgeDelay := uint32(0)
-	if policy.MaxParallelAttempts > 1 && policy.FallbackPermissions.AllowHedge && len(candidates) > 1 {
+	if canHedge && len(candidates) > 1 {
 		value := ordered[1]
 		secondary = &value
 		hedgeDelay = calibratedHedgeDelay(policy.HedgeDelayMS, candidates[0].primaryP95MS)
+		if exploreDirect {
+			// A comparison of an unknown direction needs a chance to start before
+			// a healthy proxy returns. Normal hedging resumes once DIRECT is known.
+			hedgeDelay = minimumHedgeDelayMS
+		}
 	}
 	deltaMS := int64(policy.PlanTTLSeconds) * 1_000
 	if input.NowUnixMS > math.MaxInt64-deltaMS {
@@ -214,8 +251,20 @@ func rank(input RankInput, receipt *speedPriorDecision, originalGroup []BoundPat
 	if trialPreferred {
 		validUntil = min(validUntil, input.TransferTrialPreference.ValidUntilUnixMS)
 	}
-	if transferPreferred || transferBaselineRetained {
+	if retainedByConsistencyUntil > 0 {
+		validUntil = min(validUntil, retainedByConsistencyUntil)
+	} else if transferReason == RoutePlanReasonTransferConsistency {
+		validUntil = min(validUntil, input.TransferComparison.TypicalRatesUntilUnixMS)
+	}
+	if transferReason != "" || transferBaselineRetained {
 		validUntil = min(validUntil, input.TransferComparison.ValidUntilUnixMS)
+		if validated.prepared.scopedNative {
+			for _, previous := range input.TransferComparison.ArchivedBounds {
+				if previous.ValidUntilUnixMS > input.NowUnixMS {
+					validUntil = min(validUntil, previous.ValidUntilUnixMS)
+				}
+			}
+		}
 	}
 	if input.Health.ValidUntilUnixMS > 0 {
 		validUntil = min(validUntil, input.Health.ValidUntilUnixMS)

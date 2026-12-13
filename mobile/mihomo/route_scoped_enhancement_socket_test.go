@@ -726,7 +726,7 @@ func TestScopedEnhancementActualOverlappingGroupRuleDeclines(t *testing.T) {
 	}
 }
 
-func TestScopedEnhancementCandidateHardBoundDeclinesWithoutSockets(t *testing.T) {
+func TestScopedEnhancementLargeGroupProjectsAuthorizedCandidatesWithoutSockets(t *testing.T) {
 	socks := newScopedSOCKSFixture(t)
 	yaml := scopedSOCKSYAML(t, socks)
 	_, healthyPort, _ := net.SplitHostPort(socks.listener.Addr().String())
@@ -737,11 +737,21 @@ func TestScopedEnhancementCandidateHardBoundDeclinesWithoutSockets(t *testing.T)
 	}
 	yaml = strings.Replace(yaml, "proxy-groups:\n", extra+"proxy-groups:\n", 1)
 	yaml = strings.Replace(yaml, "[Inner, healthy-alt, DIRECT]", "[Inner, healthy-alt"+members+", DIRECT]", 1)
-	f := newEnhancementGrantNativeFixtureWithYAML(t, yaml)
+	f := newEnhancementGrantNativeFixtureWithYAML(t, yaml, map[string]string{"Review": "extra-6"})
 	planning := scopedEnhancementDNSPlanning(t, f)
 	lease := scopedEnhancementIssue(t, f, scopedSocketReview(t, f, false, true), 46107)
-	if s, err := PrepareScopedEnhancementExecution(context.Background(), lease, planning); err == nil || s != nil {
-		t.Fatal("over-eight native candidate projection accepted")
+	s, err := PrepareScopedEnhancementExecution(context.Background(), lease, planning)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lane := s.networks["tcp"]
+	if len(lane.branches) != tunnel.MaxRouteScopedTCPAttempts || len(lane.windows) < 2 || !lane.branches[0].info.Original || f.outer.Now() != "extra-6" {
+		t.Fatal("large group lost the native original or candidate bound", len(lane.branches), f.outer.Now())
+	}
+	for _, branch := range lane.branches {
+		if branch.info.Direction != "proxy" {
+			t.Fatal("unauthorized cross-direction branch projected")
+		}
 	}
 	if socks.tcpConnects.Load() != 0 || socks.udpAssociations.Load() != 0 || installedScopedEnhancements.Load() != nil {
 		t.Fatal("bounded qualification allocated a socket or published partial authority")

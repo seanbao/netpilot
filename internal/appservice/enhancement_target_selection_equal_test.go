@@ -47,6 +47,8 @@ func TestScopedSelectionTypedQueryEqualityEveryField(t *testing.T) {
 			q.RuleProviderSemanticSHA256 = "sha256:" + strings.Repeat("b", 64)
 		},
 		"original-adapter":   func(q *RuntimeEnhancementTargetQuery) { q.OriginalAdapter += "-other" },
+		"automatic-group":    func(q *RuntimeEnhancementTargetQuery) { q.AutomaticGroupSHA256 = "sha256:" + strings.Repeat("a", 64) },
+		"candidate-window":   func(q *RuntimeEnhancementTargetQuery) { q.CandidateWindow++ },
 		"binding-ordinal":    func(q *RuntimeEnhancementTargetQuery) { q.BindingOrdinal++ },
 		"original-candidate": func(q *RuntimeEnhancementTargetQuery) { q.OriginalCandidateIdentity += "-other" },
 		"candidate-identity": func(q *RuntimeEnhancementTargetQuery) { q.Candidates[0].Identity += "-other" },
@@ -222,6 +224,8 @@ func TestScopedSelectionTypedEqualitySchemaShape(t *testing.T) {
 			FakeIP                               bool
 		}{}},
 		{RuntimeEnhancementTargetQuery{}, struct {
+			AutomaticGroupSHA256                                      string
+			CandidateWindow                                           uint16
 			SpeedDestination                                          RuntimeSpeedPriorDestination `json:"-"`
 			RuleProviderSemanticSHA256                                string
 			Target                                                    routing.TargetDescriptor

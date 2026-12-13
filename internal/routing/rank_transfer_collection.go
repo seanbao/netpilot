@@ -55,13 +55,24 @@ func preferTransferCollectionBaseline(input RankInput, validated rankValidation,
 // Preserve unknown confidence instead of synthesizing healthy DNS/dial facts;
 // explicit failures, low availability, cooling and quarantine still win.
 func transferPathHasNoAvailabilityLoss(h PathHealth, validated rankValidation, now int64) bool {
+	return transferHealthEligible(h, validated.prepared.policy.MinimumHealthBPS, now)
+}
+
+// A successor may measure a path independently of ordinary latency ordering,
+// but cannot override inferior or failed availability on any involved path.
+func TransferSuccessorAvailabilityAllows(fallback, baseline, candidate PathHealth, minimumBPS uint16, now int64) bool {
+	return transferHealthEligible(fallback, minimumBPS, now) && transferHealthEligible(baseline, minimumBPS, now) && transferHealthEligible(candidate, minimumBPS, now) &&
+		!transferAvailabilityLower(baseline, fallback) && !transferAvailabilityLower(candidate, fallback) && !transferAvailabilityLower(candidate, baseline)
+}
+
+func transferHealthEligible(h PathHealth, minimumBPS uint16, now int64) bool {
 	if h.ConsecutiveFailures != 0 || h.CircuitOpenUntilUnixMS > now {
 		return false
 	}
 	if h.EvidenceCount == 0 && h.AvailabilityConfidenceBPS == 0 && (h.State == PathHealthUnknown || h.State == "") {
 		return true
 	}
-	return h.State == PathHealthHealthy && h.AvailabilityConfidenceBPS >= validated.prepared.policy.MinimumHealthBPS
+	return h.State == PathHealthHealthy && h.AvailabilityConfidenceBPS >= minimumBPS
 }
 
 func transferAvailabilityLower(a, b PathHealth) bool {

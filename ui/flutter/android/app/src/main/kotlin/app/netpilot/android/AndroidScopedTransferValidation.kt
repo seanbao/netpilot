@@ -9,7 +9,7 @@ internal object AndroidScopedTransferValidation {
         "trial_stopped", "incomparable", "comparison_ready", "preference_retired", "expired")
     private val bases = setOf("fixed_path", "only_eligible_path", "highest_weighted_score",
         "preference_tie_break", "previous_plan_hysteresis", "original_rule_preferred",
-        "target_transfer_preferred", "transfer_baseline_retained", "transfer_trial_collecting", "transfer_baseline_collecting", "transfer_trial_ended")
+        "short_connection_exploration", "target_transfer_preferred", "transfer_consistency_preferred", "transfer_baseline_retained", "transfer_trial_collecting", "transfer_baseline_collecting", "transfer_trial_ended")
     private val lanes = setOf("rank_selected", "ordered_prebusiness_fallback", "trial_candidate", "trial_restore_baseline", "tls_hello_race")
     private fun check(value: Boolean, field: String) {
         if (!value) throw AndroidControlV1ProviderDataException("enhancement_target_cache.transfer.$field",
@@ -31,13 +31,20 @@ internal object AndroidScopedTransferValidation {
             text(p.ruleRevision) && text(p.proxyRevision), "publication")
     }
 
+    // Core can seal a TCP transfer below three seconds only after a clean
+    // close and at least 8 MiB. The duration summary truncates milliseconds.
+    private fun validDuration(v: RuntimeEnhancementTargetTransferPathSummary): Boolean {
+        val ms = v.minSampleDurationMs
+        return ms >= 3000L || ms >= 2000L && v.upperBytesPerSecond >= (8L shl 20) * 1000 / (ms + 1)
+    }
+
     private fun path(v: RuntimeEnhancementTargetTransferPathSummary, capturedAt: Long?) {
         check(v.identityKind == "scoped_branch" && text(v.candidateIdentity) &&
             v.direction in setOf("direct", "proxy") && v.sampleCount in 1..24 &&
             v.trialSampleCount in 0..v.sampleCount && v.lowerBytesPerSecond > 0 &&
             v.upperBytesPerSecond >= v.lowerBytesPerSecond && v.upperBytesPerSecond <= (1L shl 50) && time(v.firstObservedUnixMs) &&
             v.firstObservedUnixMs > 0 && v.lastObservedUnixMs >= v.firstObservedUnixMs &&
-            time(v.lastObservedUnixMs) && (capturedAt == null || v.lastObservedUnixMs <= capturedAt) && v.minSampleDurationMs >= 3000 &&
+            time(v.lastObservedUnixMs) && (capturedAt == null || v.lastObservedUnixMs <= capturedAt) && validDuration(v) &&
             v.maxSampleDurationMs >= v.minSampleDurationMs && chain(v.adapterChainList) &&
             (v.requestedAddress.isEmpty() || text(v.requestedAddress, 64)) && (!v.consistentIdentity || v.adapterChainCount > 0), "path")
     }
@@ -80,9 +87,19 @@ internal object AndroidScopedTransferValidation {
                 check(r.sampleCount == 3 && r.trialSampleCount == 0 && original != null &&
                     sameIdentity(r, original) && r.firstObservedUnixMs > original.lastObservedUnixMs &&
                     r.lastObservedUnixMs <= v.withdrawal.observedAtUnixMs, "review.identity")
-                if (v.withdrawal.reasonCode == "rate_advantage_lost") check(v.pathsList.any {
-                    it.candidateIdentity != r.candidateIdentity && it.sampleCount >= 3 && r.lowerBytesPerSecond <= it.upperBytesPerSecond
-                }, "review.adverse")
+                if (v.withdrawal.reasonCode == "rate_advantage_lost") {
+                    val otherId = when (r.candidateIdentity) {
+                        v.trial.baselineIdentity -> v.trial.candidateIdentity
+                        v.trial.candidateIdentity -> v.trial.baselineIdentity
+                        else -> null
+                    }
+                    val other = v.pathsList.singleOrNull { it.candidateIdentity == otherId }
+                    check(original != null && original.sampleCount >= 3 && other != null && other.sampleCount >= 3 &&
+                        other.consistentIdentity &&
+                        (original.lowerBytesPerSecond > other.upperBytesPerSecond && r.upperBytesPerSecond <= other.upperBytesPerSecond ||
+                            original.upperBytesPerSecond < other.lowerBytesPerSecond && r.lowerBytesPerSecond >= other.lowerBytesPerSecond),
+                        "review.adverse")
+                }
             }
         }
         if (!v.hasReviewContinuation()) return
@@ -128,7 +145,8 @@ internal object AndroidScopedTransferValidation {
             check(v.state in setOf("collecting", "comparison_ready", "preference_retired") &&
                 !v.hasTrial() && !v.hasReviewContinuation() && v.reviewPathsCount == 0 && v.adoptionsCount == 0 &&
                 !v.current.hasTrial() && v.pathsList.all { it.sampleCount in 1..3 && it.trialSampleCount == 0 &&
-                    it.minSampleDurationMs % 1000 == 0L && it.maxSampleDurationMs % 1000 == 0L && it.maxSampleDurationMs <= 8000 } &&
+                    it.minSampleDurationMs >= 3000 && it.minSampleDurationMs % 1000 == 0L &&
+                    it.maxSampleDurationMs % 1000 == 0L && it.maxSampleDurationMs <= 8000 } &&
                 (v.state == "preference_retired") == v.hasWithdrawal() &&
                 (v.state == "comparison_ready") == v.comparisonIdentitySha256.isNotEmpty() &&
                 (v.state != "collecting" || v.pathsCount > 0) &&
@@ -198,7 +216,7 @@ internal object AndroidScopedTransferValidation {
                 optionalHash(s.comparisonIdentitySha256) && optionalHash(s.trialIdentitySha256), "selection")
             if (s.actualAttemptLane == "tls_hello_race") check(s.comparisonIdentitySha256.isEmpty() && s.trialIdentitySha256.isEmpty() && s.selectedCandidateIdentity == a.candidateIdentity, "race_actor")
             if (s.actualAttemptLane == "rank_selected") check(s.selectedCandidateIdentity == a.candidateIdentity, "actual_rank_actor")
-            if (s.comparisonIdentitySha256.isNotEmpty()) check(s.rankBasis in setOf("target_transfer_preferred", "transfer_baseline_retained") &&
+            if (s.comparisonIdentitySha256.isNotEmpty()) check(s.rankBasis in setOf("target_transfer_preferred", "transfer_consistency_preferred", "transfer_baseline_retained") &&
                 s.actualAttemptLane == "rank_selected" && s.selectedCandidateIdentity == a.candidateIdentity, "comparison_actor")
             if (s.actualAttemptLane in setOf("trial_candidate", "trial_restore_baseline"))
                 check(hash.matches(s.trialIdentitySha256), "trial_actor")

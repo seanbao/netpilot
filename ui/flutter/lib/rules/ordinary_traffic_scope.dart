@@ -1,3 +1,4 @@
+import '../bridge/control_v1_adapters.dart' show controlV1StateVersionView;
 import '../bridge/control_v1_enhancement_grants.dart';
 import '../bridge/gen/netpilot/v1/control.pb.dart' as pb;
 
@@ -12,6 +13,7 @@ Future<pb.ReadEnhancementGrantChoicesResponse?> ordinaryTrafficRulePage(
     bool Function() isCurrent,
     {void Function(List<pb.EnhancementGrantRuleChoice>)? onRules}) async {
   var offset = 0, lastMain = -1, matches = 0;
+  var version = source.expectedStateVersion;
   int? total;
   String? catalog;
   pb.ReadEnhancementGrantChoicesResponse? selected;
@@ -21,14 +23,22 @@ Future<pb.ReadEnhancementGrantChoicesResponse?> ordinaryTrafficRulePage(
     if (!isCurrent()) throw StateError('Configuration changed');
     final request = source.deepCopy()
       ..kind = _ruleKind
+      ..expectedStateVersion = version.deepCopy()
       ..offset = offset
       ..limit = 128;
     final page = await client.choices(request);
+    // First admission may advance Core's generation. Pin the returned version
+    // for the entire catalogue, including any pages after the main MATCH.
+    if (offset == 0 &&
+        controlV1StateVersionView(page.sourceStateVersion)
+            .covers(controlV1StateVersionView(version))) {
+      version = page.sourceStateVersion.deepCopy();
+    }
     if (!isCurrent() ||
         page.kind != _ruleKind ||
         page.profileId != source.profileId ||
         page.configurationRevision != source.expectedConfigurationRevision ||
-        page.sourceStateVersion != source.expectedStateVersion ||
+        page.sourceStateVersion != version ||
         page.catalogIdentitySha256.isEmpty ||
         (catalog != null && catalog != page.catalogIdentitySha256) ||
         (total != null && total != page.totalChoices) ||

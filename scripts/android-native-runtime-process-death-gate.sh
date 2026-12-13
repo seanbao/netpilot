@@ -785,50 +785,28 @@ capture_recovery_wait_checkpoint() {
 
 validate_quiesced_jobscheduler() {
     local snapshot="$1"
-    python3 - \
+    python3 -I -B - \
         "$snapshot" \
         "$PACKAGE_NAME" \
         "$WAKE_EVIDENCE_MODE" \
         "$device_api" \
-        "$OUT_DIR/quiesced.json" <<'PY'
+        "$OUT_DIR/quiesced.json" "$SCRIPT_DIR" "$APP_UID" <<'PY'
 import json
 from pathlib import Path
-import re
 import sys
 
-snapshot, package, wake_evidence_mode, device_api_raw, quiesced_path = sys.argv[1:]
+snapshot, package, wake_evidence_mode, device_api_raw, quiesced_path, scripts, app_uid = sys.argv[1:]
+sys.path.insert(0, scripts)
+import assert_android_native_runtime_process_death as verifier
 device_api = int(device_api_raw)
-lines = Path(snapshot).read_text(encoding="utf-8", errors="replace").splitlines()
+raw = Path(snapshot).read_text(encoding="utf-8", errors="replace")
+if package != verifier.PACKAGE_NAME or verifier._snapshot_uid(raw) != int(app_uid):
+    raise SystemExit("quiesced JobScheduler evidence has an unexpected owner")
+lines = raw.splitlines()
 quiesced = json.loads(
     Path(quiesced_path).read_text(encoding="utf-8", errors="replace")
 )
-work_component = f"{package}/androidx.work.impl.background.systemjob.SystemJobService"
-try:
-    top_level_end = lines.index("Pending queue:")
-except ValueError as error:
-    raise SystemExit("JobScheduler snapshot lacks the current 'Pending queue:' section") from error
-job_starts = [
-    index
-    for index, line in enumerate(lines[:top_level_end])
-    if line.startswith("  JOB ")
-]
-job_blocks = [
-    "\n".join(
-        lines[
-            start : (
-                job_starts[index + 1]
-                if index + 1 < len(job_starts)
-                else top_level_end
-            )
-        ]
-    )
-    for index, start in enumerate(job_starts)
-]
-work_blocks = [
-    block
-    for block in job_blocks
-    if work_component in block.splitlines()[0]
-]
+label = "quiesced JobScheduler snapshot"
 
 def section(start: str, end_prefix: str) -> list[str]:
     try:
@@ -850,14 +828,6 @@ current_lines = (
         "Active jobs:",
         "Concurrency:" if device_api == 29 else "Idle contexts (",
     )
-)
-current_work = [
-    line
-    for line in current_lines
-    if work_component in line
-]
-header = re.compile(
-    r"^  JOB (?:(?P<namespace>[^:\s]+):)?#?u\d+a\d+/(?P<job_id>-?\d+):"
 )
 if wake_evidence_mode == "workmanager_persistent":
     workmanager = quiesced.get("workmanager")
@@ -912,110 +882,26 @@ if wake_evidence_mode == "workmanager_persistent":
         expected_system_jobs[(namespace, mapping["job_id"])] = kind
     if len(expected_system_jobs) != 2:
         raise SystemExit("quiesced WorkManager system job IDs are not distinct")
-    expected_system_job_ids = {
-        job_id: kind for (_, job_id), kind in expected_system_jobs.items()
-    }
-    if len(work_blocks) != 2:
-        raise SystemExit(
-            "WorkManager fallback must preserve exactly two top-level recovery jobs: "
-            + repr(work_blocks)
-        )
-    matched = set()
-    for index, block in enumerate(work_blocks):
-        match = header.match(block.splitlines()[0])
-        if match is None:
-            raise SystemExit("WorkManager recovery job header is invalid")
-        observed_namespace = match.group("namespace")
-        observed_job_id = int(match.group("job_id"))
-        if device_api == 29:
-            if observed_namespace is not None:
-                raise SystemExit(
-                    "API 29 WorkManager job unexpectedly exposes a namespace: "
-                    + repr(observed_namespace)
-                )
-            kind = expected_system_job_ids.get(observed_job_id)
-            identity = (None, observed_job_id)
-        else:
-            identity = (observed_namespace, observed_job_id)
-            kind = expected_system_jobs.get(identity)
-        if kind is None:
-            raise SystemExit(
-                "WorkManager fallback preserved an unexpected system job: "
-                + repr(identity)
-            )
-        matched.add(kind)
-    if len(matched) != 2:
-        raise SystemExit(
-            "WorkManager fallback did not preserve both required system jobs"
-        )
+    verifier._require_workmanager_recovery_slots(
+        raw, label, namespace=namespace,
+        exact_job_id=required_system_jobs["exact"]["job_id"],
+        periodic_job_id=required_system_jobs["periodic"]["job_id"],
+        device_api=device_api,
+    )
 else:
-    if work_blocks:
-        raise SystemExit(
-            "quiesced snapshot still contains top-level WorkManager jobs: "
-            + repr(work_blocks)
-        )
-    if current_work:
-        raise SystemExit(
-            "quiesced snapshot still contains pending/active WorkManager jobs: "
-            + repr(current_work)
-        )
+    verifier._require_no_workmanager_quiescence_slots(raw, label)
+    if any(verifier._contains_component(line, verifier.WORKMANAGER_JOB_SERVICE)
+           for line in current_lines):
+        raise SystemExit("quiesced snapshot still contains pending/active WorkManager jobs")
 
-direct = {
-    1313865985: (
-        f"{package}/.AndroidPlatformDurableRecoveryDeadlineJobServiceA",
-        f"{package}/app.netpilot.android.AndroidPlatformDurableRecoveryDeadlineJobServiceA",
-    ),
-    1313865986: (
-        f"{package}/.AndroidPlatformDurableRecoveryDeadlineJobServiceB",
-        f"{package}/app.netpilot.android.AndroidPlatformDurableRecoveryDeadlineJobServiceB",
-    ),
-}
-found = {}
-for line in lines[:top_level_end]:
-    match = header.match(line)
-    if match is None:
-        continue
-    job_id = int(match.group("job_id"))
-    expected = direct.get(job_id)
-    if expected is None:
-        continue
-    if match.group("namespace") is not None or not any(
-        component in line for component in expected
-    ):
-        raise SystemExit("direct deadline job mapping is invalid: " + line)
-    if job_id in found:
-        raise SystemExit(f"direct deadline job {job_id} is duplicated")
-    found[job_id] = line
-current_direct = [
-    line
-    for line in current_lines
-    if any(component in line for expected in direct.values() for component in expected)
-]
-if wake_evidence_mode == "direct_deadline_isolated" and not found:
-    raise SystemExit(
-        "quiesced snapshot must preserve a direct rolling deadline baton; found="
-        + repr(sorted(found))
-    )
-if (
-    wake_evidence_mode in {
-        "sticky_authority_recovery",
-        "workmanager_persistent",
-    }
-    and (found or current_direct)
-):
-    raise SystemExit(
-        f"{wake_evidence_mode} isolation still contains direct deadline jobs: "
-        + repr({"top_level": sorted(found), "current": current_direct})
-    )
-if wake_evidence_mode not in {
-    "direct_deadline_isolated",
-    "sticky_authority_recovery",
-    "workmanager_persistent",
-}:
-    raise SystemExit(
-        "quiesced snapshot validator received unsupported wake evidence mode: "
-        + wake_evidence_mode
-    )
+# Reuse final verification here so a different UID's slot cannot block the
+# kill boundary or stand in for this package's rolling A/B deadline baton.
+if wake_evidence_mode == "direct_deadline_isolated":
+    verifier._require_deadline_job_mapping(verifier._jobscheduler_jobs(raw, label), label)
+elif wake_evidence_mode in {"sticky_authority_recovery", "workmanager_persistent"}:
+    verifier._require_no_deadline_jobs(raw, label, device_api=device_api)
+else:
+    raise SystemExit("unsupported wake evidence mode")
 PY
 }
 
@@ -2870,13 +2756,17 @@ cleanup_service() {
         "${device_api:-35}" \
         >"$OUT_DIR/cleanup-jobscheduler-contract.txt" <<'PY'
 from pathlib import Path
+import re
 import sys
 
 snapshot, package, device_api_raw = sys.argv[1:]
 device_api = int(device_api_raw)
 lines = Path(snapshot).read_text(encoding="utf-8", errors="replace").splitlines()
+# Another application ID can reuse NetPilot's fully qualified service classes.
+# Match the owning package in the component or a standalone package field.
+package_token = re.compile(r"(?<![\w./])" + re.escape(package) + r"(?![\w.])")
 top_level = [
-    line for line in lines if line.startswith("  JOB ") and package in line
+    line for line in lines if line.startswith("  JOB ") and package_token.search(line)
 ]
 
 def current_section(start, end):
@@ -2897,7 +2787,7 @@ current = (
         "Concurrency:" if device_api == 29 else "Idle contexts (",
     )
 )
-pending_or_active = [line for line in current if package in line]
+pending_or_active = [line for line in current if package_token.search(line)]
 if top_level or pending_or_active:
     print(
         "cleanup left NetPilot jobs: "

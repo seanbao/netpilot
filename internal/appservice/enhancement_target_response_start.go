@@ -16,7 +16,8 @@ import (
 type RuntimeEnhancementResponseStartTiming struct {
 	AttemptID, CandidateIdentity      string
 	StartedAtUnixMS, FinishedAtUnixMS int64
-	Elapsed                           time.Duration
+	Elapsed, ShortExchangeElapsed     time.Duration
+	shortObserved                     int64
 	chain                             runtimeScopedNativeChainCapture
 }
 
@@ -35,7 +36,8 @@ type RuntimeEnhancementResponseStartPrior struct {
 type runtimeScopedResponseStart struct {
 	AttemptID, CandidateIdentity       string
 	ObservedAtUnixMS, ValidUntilUnixMS int64
-	ElapsedMS                          uint32
+	ElapsedMS, ShortExchangeMS         uint32
+	shortObserved                      int64
 	chain                              runtimeScopedNativeChainCapture
 }
 
@@ -64,6 +66,12 @@ func scopedResponseStartTiming(w RuntimeEnhancementTargetOutcomeWitness, facts R
 		flow.facts.Query.Target.Identity != facts.Query.Target.Identity || !sameScopedNativeChainCustodyOrNil(flow.facts.NativeChain, facts.NativeChain) || !up || !down {
 		return RuntimeEnhancementResponseStartTiming{}, false
 	}
+	if value.ShortExchangeElapsed < value.Elapsed || value.ShortExchangeElapsed > 30*time.Second || value.ShortExchangeElapsed.Milliseconds() > facts.ObservedAtUnixMS-value.StartedAtUnixMS+1 || facts.CloseFailed ||
+		!qualifiesShortResponse(value.StartedAtUnixMS, value.FinishedAtUnixMS, facts) {
+		value.ShortExchangeElapsed = 0
+	} else {
+		value.shortObserved = facts.ObservedAtUnixMS
+	}
 	value.chain, ok = scopedNativeChainCapture(facts.NativeChain)
 	return value, ok
 }
@@ -74,8 +82,16 @@ func retainScopedResponseStart(e runtimeEnhancementTargetLearningEntry, value Ru
 		return e
 	}
 	var next []runtimeScopedResponseStart
-	for _, sample := range e.responseStarts {
+	exchangeMS := uint32(value.ShortExchangeElapsed.Milliseconds())
+	for i, sample := range e.responseStarts {
 		if sample.AttemptID == value.AttemptID && sample.CandidateIdentity == value.CandidateIdentity {
+			// A progress receipt can precede the terminal on this same flow.
+			// Only enrich the original measurement, never extend its horizon.
+			if exchangeMS > 0 && sample.ShortExchangeMS == 0 && sample.ValidUntilUnixMS > now && sample.ObservedAtUnixMS == value.FinishedAtUnixMS {
+				e.responseStarts = slices.Clone(e.responseStarts)
+				e.responseStarts[i].ShortExchangeMS = exchangeMS
+				e.responseStarts[i].shortObserved = value.shortObserved
+			}
 			return e
 		}
 		if sample.ValidUntilUnixMS > now {
@@ -83,7 +99,7 @@ func retainScopedResponseStart(e runtimeEnhancementTargetLearningEntry, value Ru
 		}
 	}
 	next = append(next, runtimeScopedResponseStart{AttemptID: value.AttemptID, CandidateIdentity: value.CandidateIdentity, ObservedAtUnixMS: value.FinishedAtUnixMS, ValidUntilUnixMS: until,
-		ElapsedMS: uint32(max(int64(1), value.Elapsed.Milliseconds())), chain: value.chain})
+		ElapsedMS: uint32(max(int64(1), value.Elapsed.Milliseconds())), ShortExchangeMS: exchangeMS, shortObserved: value.shortObserved, chain: value.chain})
 	count := 0
 	for i := len(next) - 1; i >= 0; i-- {
 		if next[i].CandidateIdentity == value.CandidateIdentity {
@@ -132,13 +148,20 @@ func projectScopedResponseStart(e runtimeEnhancementTargetLearningEntry, target 
 		if len(samples) < 3 {
 			continue
 		}
-		var values []uint32
+		var values, exchanges []uint32
 		for _, sample := range samples {
 			values = append(values, sample.ElapsedMS)
+			if sample.ShortExchangeMS > 0 {
+				exchanges = append(exchanges, sample.ShortExchangeMS)
+			}
 			health.ValidUntilUnixMS = min(health.ValidUntilUnixMS, sample.ValidUntilUnixMS)
 		}
 		sort.Slice(values, func(a, b int) bool { return values[a] < values[b] })
 		row.Health.ResponseStartWaitingP50MS, row.Health.ResponseStartSampleCount = values[(len(values)-1)/2], uint32(len(values))
+		if len(exchanges) >= 3 {
+			slices.Sort(exchanges)
+			row.Health.ShortExchangeWaitingP50MS, row.Health.ShortExchangeSampleCount = exchanges[(len(exchanges)-1)/2], uint32(len(exchanges))
+		}
 	}
 }
 
@@ -189,47 +212,62 @@ func readScopedResponseStartPriorsSnapshot(live runtimeEnhancementTargetLearning
 		if len(samples) == 0 || len(samples) > 16 {
 			continue
 		}
-		prior := RuntimeEnhancementResponseStartPrior{IdentityKind: "scoped_branch", CandidateIdentity: candidate.Identity, MeasurementKind: "dial_to_first_down", State: "observed_only", SampleCount: uint32(len(samples))}
-		var values []uint32
-		known := true
-		chainCurrent := &known
+		healthy := liveSamples && scopedProxySetupPathHealthy(evidence, stored.Key.Target, path, now)
+		makePrior := func(kind string, samples []runtimeScopedResponseStart) RuntimeEnhancementResponseStartPrior {
+			prior := RuntimeEnhancementResponseStartPrior{IdentityKind: "scoped_branch", CandidateIdentity: candidate.Identity, MeasurementKind: kind, State: "observed_only", SampleCount: uint32(len(samples))}
+			var values []uint32
+			known := true
+			chainCurrent := &known
+			for _, sample := range samples {
+				values = append(values, sample.ElapsedMS)
+				if prior.FirstObservedUnixMS == 0 || sample.ObservedAtUnixMS < prior.FirstObservedUnixMS {
+					prior.FirstObservedUnixMS = sample.ObservedAtUnixMS
+				}
+				prior.LastObservedUnixMS = max(prior.LastObservedUnixMS, sample.ObservedAtUnixMS)
+				if prior.ValidUntilUnixMS == 0 || sample.ValidUntilUnixMS < prior.ValidUntilUnixMS {
+					prior.ValidUntilUnixMS = sample.ValidUntilUnixMS
+				}
+				chainCurrent = scopedPageMergeCurrent(chainCurrent, scopedPageChainCurrent(current, sample.chain))
+				prior.pageSamples = append(prior.pageSamples, sample.chain)
+			}
+			sort.Slice(values, func(a, b int) bool { return values[a] < values[b] })
+			prior.WaitingP50MS = values[(len(values)-1)/2]
+			if current != nil {
+				prior.SourceCurrent, prior.PermissionCurrent = copyBool(current.SourceCurrent), copyBool(current.PermissionCurrent)
+			}
+			prior.SourceCurrent = scopedPageMergeCurrent(prior.SourceCurrent, chainCurrent)
+			if scopedTransferCandidateChainWithdrawn(live, candidate.Identity) {
+				value := false
+				prior.SourceCurrent = &value
+			}
+			retired := prior.ValidUntilUnixMS <= now || prior.SourceCurrent != nil && !*prior.SourceCurrent || prior.PermissionCurrent != nil && !*prior.PermissionCurrent
+			if retired {
+				prior.State = "historical"
+			}
+			if retired || !liveSamples || len(samples) < 3 || !healthy {
+				value := false
+				prior.EligibleForRank = &value
+			} else if prior.SourceCurrent != nil && prior.PermissionCurrent != nil {
+				value := *prior.SourceCurrent && *prior.PermissionCurrent
+				prior.EligibleForRank = &value
+				if value {
+					prior.State = "waiting_prior_current"
+				}
+			}
+			return prior
+		}
+		result = append(result, makePrior("dial_to_first_down", samples))
+		var exchanges []runtimeScopedResponseStart
 		for _, sample := range samples {
-			values = append(values, sample.ElapsedMS)
-			if prior.FirstObservedUnixMS == 0 || sample.ObservedAtUnixMS < prior.FirstObservedUnixMS {
-				prior.FirstObservedUnixMS = sample.ObservedAtUnixMS
+			if sample.ShortExchangeMS == 0 || sample.shortObserved <= 0 || sample.shortObserved >= sample.ValidUntilUnixMS {
+				continue
 			}
-			prior.LastObservedUnixMS = max(prior.LastObservedUnixMS, sample.ObservedAtUnixMS)
-			if prior.ValidUntilUnixMS == 0 || sample.ValidUntilUnixMS < prior.ValidUntilUnixMS {
-				prior.ValidUntilUnixMS = sample.ValidUntilUnixMS
-			}
-			chainCurrent = scopedPageMergeCurrent(chainCurrent, scopedPageChainCurrent(current, sample.chain))
-			prior.pageSamples = append(prior.pageSamples, sample.chain)
+			sample.ElapsedMS, sample.ObservedAtUnixMS = sample.ShortExchangeMS, sample.shortObserved
+			exchanges = append(exchanges, sample)
 		}
-		sort.Slice(values, func(a, b int) bool { return values[a] < values[b] })
-		prior.WaitingP50MS = values[(len(values)-1)/2]
-		if current != nil {
-			prior.SourceCurrent, prior.PermissionCurrent = copyBool(current.SourceCurrent), copyBool(current.PermissionCurrent)
+		if len(exchanges) > 0 {
+			result = append(result, makePrior("short_exchange_waiting", exchanges))
 		}
-		prior.SourceCurrent = scopedPageMergeCurrent(prior.SourceCurrent, chainCurrent)
-		if scopedTransferCandidateChainWithdrawn(live, candidate.Identity) {
-			value := false
-			prior.SourceCurrent = &value
-		}
-		retired := prior.ValidUntilUnixMS <= now || prior.SourceCurrent != nil && !*prior.SourceCurrent || prior.PermissionCurrent != nil && !*prior.PermissionCurrent
-		if retired {
-			prior.State = "historical"
-		}
-		if retired || !liveSamples || len(samples) < 3 || !scopedProxySetupPathHealthy(evidence, stored.Key.Target, path, now) {
-			value := false
-			prior.EligibleForRank = &value
-		} else if prior.SourceCurrent != nil && prior.PermissionCurrent != nil {
-			value := *prior.SourceCurrent && *prior.PermissionCurrent
-			prior.EligibleForRank = &value
-			if value {
-				prior.State = "waiting_prior_current"
-			}
-		}
-		result = append(result, prior)
 	}
 	return result
 }

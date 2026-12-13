@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"iter"
 	"slices"
 	"strings"
 	"sync"
@@ -20,6 +21,7 @@ const (
 	speedPriorUseFlushDelay       = 15 * time.Second
 	speedPriorLifetimeMS    int64 = 86_400_000
 	speedPriorPK                  = "profile_id, lineage, config_revision, network_scope, protocol, tier, key_hash, path_identity, source_grant, source_target, cohort_id"
+	speedPriorCohortColumns       = "profile_id, lineage, config_revision, network_scope, protocol, source_grant, source_target, cohort_id"
 	speedPriorColumns             = speedPriorPK + ", lower_bps, upper_bps, sample_count, won, observed_ms, expires_ms, last_used_ms"
 )
 
@@ -119,17 +121,16 @@ type speedPriorClockReset struct {
 
 // A read on the allocation path changes only the bounded memory view. The
 // SQLite writer applies the same cutoff before admitting any new cohort.
-func (db *sqliteCoreStateStore) speedPriorsAt(now int64) *speedPriorView {
-	view, _ := db.observeSpeedPriorClock(now)
-	return view
-}
-
-func (db *sqliteCoreStateStore) observeSpeedPriorClock(now int64) (*speedPriorView, *speedPriorClockReset) {
-	if now <= 0 {
-		return nil, nil
-	}
+func (db *sqliteCoreStateStore) observeSpeedPriorClock(clock func() time.Time) (*speedPriorView, *speedPriorClockReset, int64) {
 	s := &db.priors
 	s.clockMu.Lock()
+	// A rank or writer may have been waiting behind later requests. Only
+	// samples ordered by this lock can prove a wall-clock rollback.
+	now := clock().UnixMilli()
+	if now <= 0 {
+		s.clockMu.Unlock()
+		return nil, nil, now
+	}
 	rollback := now < s.clock
 	if rollback {
 		cutoff := now
@@ -154,7 +155,7 @@ func (db *sqliteCoreStateStore) observeSpeedPriorClock(now int64) (*speedPriorVi
 		db.scheduleSpeedPriorFlushLocked(0)
 		db.priors.mu.Unlock()
 	}
-	return view, reset
+	return view, reset, now
 }
 
 func speedPriorsThrough(v *speedPriorView, cutoff int64) *speedPriorView {
@@ -239,13 +240,16 @@ func loadSpeedPriors(tx *sql.Tx) (*speedPriorView, error) {
 
 // Called on the asynchronous learner lane under the Core state lock. All
 // contributions of this sealed comparison batch become visible together.
-func (s *sqliteCoreStateStore) writeSpeedPriors(rows []speedPriorRow, now int64, current func() bool) error {
+func (s *sqliteCoreStateStore) writeSpeedPriors(rows []speedPriorRow, clock func() time.Time, current func() bool) error {
 	if len(rows) == 0 {
 		return nil
 	}
 	s.priors.flushMu.Lock()
 	defer s.priors.flushMu.Unlock()
-	_, reset := s.observeSpeedPriorClock(now)
+	_, reset, now := s.observeSpeedPriorClock(clock)
+	if now <= 0 {
+		return ErrRuntimeEnhancementTargetLearning
+	}
 	tx, err := s.history.beginWrite()
 	if err != nil {
 		return err
@@ -318,7 +322,7 @@ func evictSpeedPriorCohorts(tx *sql.Tx, profile string, limit int) error {
 	if count <= limit {
 		return nil
 	}
-	const cohort = "profile_id, lineage, config_revision, network_scope, protocol, source_grant, source_target, cohort_id"
+	const cohort = speedPriorCohortColumns
 	const order = "profile_id DESC, lineage DESC, config_revision DESC, network_scope DESC, protocol DESC, source_grant DESC, source_target DESC, cohort_id DESC"
 	_, err := tx.Exec("WITH cohorts AS (SELECT "+cohort+", count(*) AS n, max(last_used_ms) AS last_use FROM core_speed_prior "+where+" GROUP BY "+cohort+"), "+
 		"ranked AS (SELECT "+cohort+", sum(n) OVER (ORDER BY last_use DESC, "+order+") AS cumulative FROM cohorts) "+
@@ -441,12 +445,91 @@ func (s *sqliteCoreStateStore) scheduleSpeedPriorFlushLocked(delay time.Duration
 	p.timer = timer
 }
 
+type contradictedSpeedRound struct {
+	key      runtimeEnhancementLearningKey
+	decision *runtimeTransferDecision
+}
+
+// The opaque trial ID includes its reviewed source and target, and survives
+// the transition from the current decision to the archived round.
+func contradictedSpeedRounds(cache *runtimeEnhancementTargetCacheState) iter.Seq2[string, contradictedSpeedRound] {
+	return func(yield func(string, contradictedSpeedRound) bool) {
+		if cache == nil {
+			return
+		}
+		for _, entry := range cache.Entries {
+			v := entry.Transfer
+			if v == nil {
+				continue
+			}
+			if v.Decision.CohortInvalidatedBy != nil && !yield(v.OpaqueIdentitySHA256, contradictedSpeedRound{entry.Key, &v.Decision}) {
+				return
+			}
+			for i := range v.CompletedRounds {
+				r := &v.CompletedRounds[i]
+				if r.Decision.CohortInvalidatedBy != nil && !yield(r.OpaqueIdentitySHA256, contradictedSpeedRound{entry.Key, &r.Decision}) {
+					return
+				}
+			}
+		}
+	}
+}
+
+// Delete both sides at every tier in the business transaction that withdrew
+// them. During upgrade the previous cache is nil, so durable withdrawals also
+// repair priors saved by older versions before publishing the initial view.
+func deleteContradictedSpeedPriors(tx *sql.Tx, before, after *runtimeEnhancementTargetCacheState) (bool, error) {
+	if before == after {
+		return false, nil
+	}
+	var prior map[string]bool
+	changed := false
+	for id, round := range contradictedSpeedRounds(after) {
+		if prior == nil {
+			prior = map[string]bool{}
+			for previous := range contradictedSpeedRounds(before) {
+				prior[previous] = true
+			}
+		}
+		if prior[id] {
+			continue
+		}
+		scope, ok := speedScope(round.key)
+		if !ok {
+			continue
+		}
+		var samples runtimeTransferComparedSamples
+		d := round.decision
+		if runtimeTransferOriginalComparison(*d, d.CohortInvalidatedBy.InvalidatedAtUnixMS, &samples) == nil {
+			continue
+		}
+		cohort := sealedSpeedPriorCohort(samples)
+		if cohort == "" {
+			continue
+		}
+		result, err := tx.Exec("DELETE FROM core_speed_prior WHERE ("+speedPriorCohortColumns+") = (?,?,?,?,?,?,?,?)",
+			scope.profile, scope.lineage, scope.revision, scope.network, scope.protocol, round.key.Scope.RecordSHA256, speedPriorTargetHash(round.key.Target), cohort)
+		if err != nil {
+			return false, err
+		}
+		n, err := result.RowsAffected()
+		if err != nil {
+			return false, err
+		}
+		changed = changed || n > 0
+	}
+	return changed, nil
+}
+
 func (s *sqliteCoreStateStore) reconcileSpeedPriors(tx *sql.Tx, before, after stateFile, lineage string) (*speedPriorView, error) {
 	view := s.priors.view.Load()
 	if view != nil && len(view.rows) == 0 {
 		return nil, nil
 	}
-	changed := false
+	changed, err := deleteContradictedSpeedPriors(tx, before.RuntimeScopedTargetCache, after.RuntimeScopedTargetCache)
+	if err != nil {
+		return nil, err
+	}
 	remove := func(where string, args ...any) error {
 		res, err := tx.Exec("DELETE FROM core_speed_prior WHERE "+where, args...)
 		if err != nil {

@@ -279,6 +279,7 @@ func summarizeTargetEvidence(events []TargetObservation, limits TargetEvidenceLi
 	result := TargetEvidenceSummary{State: TargetEvidenceUnconfirmed}
 	latencies := make([]uint32, 0, len(events))
 	lastDefiniteOutcome := TargetEvidenceUnknown
+	var lastSuccessAt int64
 	for _, event := range events {
 		if event.ValidUntilUnixMS <= nowUnixMS {
 			continue
@@ -292,11 +293,22 @@ func summarizeTargetEvidence(events []TargetObservation, limits TargetEvidenceLi
 			result.SuccessCount++
 			result.ConsecutiveFailures = 0
 			result.CooldownUntilUnixMS = 0
-			result.ConfidenceBPS = event.ConfidenceBPS
+			if lastSuccessAt == event.ObservedAtUnixMS {
+				result.ConfidenceBPS = max(result.ConfidenceBPS, event.ConfidenceBPS)
+			} else {
+				result.ConfidenceBPS = event.ConfidenceBPS
+			}
+			lastSuccessAt = event.ObservedAtUnixMS
 			lastDefiniteOutcome = event.Outcome
 			latencies = append(latencies, event.LatencyMS)
 		case TargetEvidenceFailure:
 			result.FailureCount++
+			// Concurrent receipts have millisecond timestamps. Keep every
+			// failure, but a success at the same instant breaks the streak
+			// regardless of where its opaque receipt ID sorts.
+			if event.ObservedAtUnixMS == lastSuccessAt {
+				continue
+			}
 			// A completed cooldown begins a new episode; querying old facts
 			// must not keep extending it without another real observation.
 			if result.CooldownUntilUnixMS > 0 && event.ObservedAtUnixMS >= result.CooldownUntilUnixMS {

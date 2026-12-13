@@ -168,7 +168,10 @@ void main() {
     ('Fallback', 'native_auto', 3, false, true),
     ('Selector', 'selector', 1, false, false),
     ('Fallback', 'manual_override', 3, false, false),
-    ('Selector', 'selector', 8, false, false),
+    ('Selector', 'selector', 8, false, true),
+    ('Fallback', 'native_auto', 64, false, true),
+    ('Selector', 'selector', 65, false, false),
+    ('LoadBalance', 'native_auto', 3, false, false),
     ('Selector', 'selector', 2, true, false),
   ]) {
     testWidgets(

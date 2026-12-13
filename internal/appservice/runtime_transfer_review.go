@@ -28,12 +28,22 @@ func transferReviewAfter(admitted int64, stream string, previous int64, previous
 	return admitted > previous || admitted == previous && stream > previousStream
 }
 
+// The initial path and the trial are named by admission order. Either one
+// can have won. Overlapping intervals do not establish a winner for review.
+func transferReviewHasWinner(c *routing.TargetTransferComparison) bool {
+	return c != nil && (c.CandidateLowerBPS > c.BaselineUpperBPS || c.BaselineLowerBPS > c.CandidateUpperBPS)
+}
+
 // Withdrawal requires three independent samples showing no remaining rate
 // advantage over the other path's original cohort. It is deliberately more
 // conservative than merely falling below Rank's promotion margin. Ambiguous
 // changes retain the original bounded TTL, never a fresh preference lifetime.
 func transferReviewAdverse(c *routing.TargetTransferComparison, sample runtimeTransferSample) bool {
 	rate := transferSampleRate(sample)
+	if c.BaselineLowerBPS > c.CandidateUpperBPS {
+		return sample.Path == c.Baseline && rate <= c.CandidateUpperBPS ||
+			sample.Path == c.Candidate && rate >= c.BaselineLowerBPS
+	}
 	return sample.Path == c.Candidate && rate <= c.BaselineUpperBPS ||
 		sample.Path == c.Baseline && rate >= c.CandidateLowerBPS
 }
@@ -43,7 +53,7 @@ func reviewRuntimeTransferDecision(item runtimeTransferDecision, sample runtimeT
 		return item, false
 	}
 	c := runtimeTransferOriginalComparison(item, now)
-	if c == nil || c.CandidateLowerBPS <= c.BaselineUpperBPS || sample.Path != c.Baseline && sample.Path != c.Candidate {
+	if !transferReviewHasWinner(c) || sample.Path != c.Baseline && sample.Path != c.Candidate {
 		return item, false
 	}
 	for _, original := range item.Samples {
@@ -96,7 +106,7 @@ func validateRuntimeTransferReviews(item runtimeTransferDecision) error {
 		originalNow = max(originalNow, sample.ObservedUnixNS/1_000_000)
 	}
 	c := runtimeTransferOriginalComparison(item, originalNow)
-	if c == nil || c.CandidateLowerBPS <= c.BaselineUpperBPS {
+	if !transferReviewHasWinner(c) {
 		return bad
 	}
 	seen := map[routing.BoundPathRef]bool{}
@@ -120,7 +130,7 @@ func validateRuntimeTransferReviews(item runtimeTransferDecision) error {
 			if s.Path != r.Path || !validConfigurationRevision(s.StreamSHA256) || streams[s.StreamSHA256] || s.TrialIdentitySHA256 != "" ||
 				v.AdmissionUnixNS <= 0 || v.AdmissionUnixNS > s.StartedUnixNS || s.ObservedUnixNS <= s.StartedUnixNS ||
 				!validRuntimeTransferSampleDuration(s) || s.ObservedUnixNS/1_000_000 >= item.ValidUntilUnixMS ||
-				s.ElapsedNS < defaultTransferMinElapsedNS || s.DownloadBytes < defaultTransferMinBytes || s.Windows < defaultTransferMinWindows || s.Windows > 8 ||
+				s.DownloadBytes < defaultTransferMinBytes || s.Windows < defaultTransferMinWindows || s.Windows > 8 ||
 				transferSampleRate(s) == 0 || !transferReviewAdverse(c, s) ||
 				i > 0 && !transferReviewAfter(v.AdmissionUnixNS, s.StreamSHA256, prior.AdmissionUnixNS, prior.Sample.StreamSHA256) {
 				return bad
@@ -213,14 +223,10 @@ func runtimeTransferReviewComparison(item runtimeTransferDecision, now int64, ca
 	if item.RetiredAtUnixMS == 0 || item.ReviewInvalidatedBy != nil || now < item.RetiredAtUnixMS || item.Trial == nil || item.Baseline == nil {
 		return nil
 	}
-	var baseline, candidate []runtimeTransferSample
-	for _, s := range item.Samples {
-		if s.Path == *item.Baseline && s.TrialIdentitySHA256 == item.BaselineTrialIdentitySHA256 {
-			candidate = append(candidate, s)
-		}
-		if s.Path == item.Trial.Candidate && s.TrialIdentitySHA256 == item.Trial.IdentitySHA256 {
-			baseline = append(baseline, s)
-		}
+	var pair runtimeTransferComparedSamples
+	original := runtimeTransferOriginalComparison(item, now, &pair)
+	if !transferReviewHasWinner(original) {
+		return nil
 	}
 	for _, r := range item.Reviews {
 		if len(r.Samples) != defaultTransferSamplesPerPath {
@@ -231,12 +237,18 @@ func runtimeTransferReviewComparison(item runtimeTransferDecision, now int64, ca
 			fresh = append(fresh, s.Sample)
 		}
 		if r.Path == item.Trial.Candidate {
-			baseline = fresh
+			pair.candidate = fresh
 		} else if r.Path == *item.Baseline {
-			candidate = fresh
+			pair.baseline = fresh
 		}
 	}
-	comparison := runtimeTransferSamplesComparison(item.Binding, item.Trial.Candidate, *item.Baseline, baseline, candidate, now, item.ValidUntilUnixMS, capture...)
+	// Put the previous winner first. Rank still requires the other path to
+	// clear the full switch margin against the updated samples.
+	if original.CandidateLowerBPS > original.BaselineUpperBPS {
+		pair.baseline, pair.candidate = pair.candidate, pair.baseline
+	}
+	comparison := runtimeTransferSamplesComparison(item.Binding, pair.baseline[0].Path, pair.candidate[0].Path,
+		pair.baseline, pair.candidate, now, item.ValidUntilUnixMS, capture...)
 	if comparison != nil {
 		comparison.RetentionBaseline = *item.Baseline
 	}

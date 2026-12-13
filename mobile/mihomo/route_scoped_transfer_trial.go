@@ -23,9 +23,11 @@ type scopedEnhancementTransferTrialBudget struct {
 }
 
 type scopedEnhancementTransferTrialAdmission struct {
-	session *ScopedEnhancementExecution
-	trial   *appservice.RuntimeEnhancementTransferTrial
-	budget  *scopedEnhancementTransferTrialBudget
+	successorTicket  *appservice.RuntimeEnhancementTargetSelectionTicket
+	fallbackIdentity string
+	session          *ScopedEnhancementExecution
+	trial            *appservice.RuntimeEnhancementTransferTrial
+	budget           *scopedEnhancementTransferTrialBudget
 }
 
 func prepareScopedEnhancementTransferTrial(s *ScopedEnhancementExecution, trial *appservice.RuntimeEnhancementTransferTrial, target routing.TargetIdentity) *scopedEnhancementTransferTrialAdmission {
@@ -61,21 +63,16 @@ func prepareScopedEnhancementTransferTrialWithContext(ctx context.Context, s *Sc
 		return nil
 	}
 	r.clock = now
-	for key, budget := range r.scopedEntries {
-		if budget.active == 0 && now >= budget.metadata.ValidUntilUnixMS {
-			delete(r.scopedEntries, key)
-		}
-	}
-	if r.scopedEntries == nil {
-		r.scopedEntries = make(map[string]*scopedEnhancementTransferTrialBudget)
-	}
 	budget := r.scopedEntries[m.IdentitySHA256]
 	if budget != nil && (budget.metadata != m || budget.trial != trial || budget.target != target || budget.session == nil || budget.session.owner != s.owner) {
 		return nil
 	}
 	if budget == nil {
-		if len(r.scopedEntries)+len(r.entries) >= maxNativeTransferTrialBudgets {
+		if !r.makeTrialRoomLocked(now) {
 			return nil
+		}
+		if r.scopedEntries == nil {
+			r.scopedEntries = make(map[string]*scopedEnhancementTransferTrialBudget)
 		}
 		budget = &scopedEnhancementTransferTrialBudget{registry: r, metadata: m, trial: trial, session: s, target: target}
 		r.scopedEntries[m.IdentitySHA256] = budget
@@ -84,10 +81,13 @@ func prepareScopedEnhancementTransferTrialWithContext(ctx context.Context, s *Sc
 }
 
 func (a *scopedEnhancementTransferTrialAdmission) Current() bool {
-	return a != nil && a.session != nil && a.trial != nil && a.budget != nil && a.trial.Current() && a.session.Current()
+	return a != nil && a.session != nil && a.trial != nil && a.budget != nil && a.trial.Current() && a.session.Current() && (a.successorTicket == nil || a.successorFallbackCurrent(context.Background(), a.fallbackIdentity))
 }
 func (a *scopedEnhancementTransferTrialAdmission) CurrentWithContext(ctx context.Context) bool {
 	if ctx == nil || ctx.Err() != nil || a == nil || a.session == nil || a.trial == nil || a.budget == nil || !a.trial.CurrentWithContext(ctx) {
+		return false
+	}
+	if a.successorTicket != nil && !a.successorFallbackCurrent(ctx, a.fallbackIdentity) {
 		return false
 	}
 	if _, bounded := ctx.Deadline(); !bounded {
@@ -105,6 +105,14 @@ func (a *scopedEnhancementTransferTrialAdmission) CurrentWithContextFor(ctx cont
 	}
 	return a.CurrentWithContext(ctx)
 }
+func (a *scopedEnhancementTransferTrialAdmission) FallbackIdentity() string {
+	return a.fallbackIdentity
+}
+
+func (a *scopedEnhancementTransferTrialAdmission) successorFallbackCurrent(ctx context.Context, id string) bool {
+	return a != nil && a.successorTicket != nil && id != "" && id == a.fallbackIdentity && a.successorTicket.SuccessorTransferFallbackCurrent(ctx, a.trial, id)
+}
+
 func (a *scopedEnhancementTransferTrialAdmission) CandidateIdentity() string {
 	if a == nil || a.budget == nil {
 		return ""

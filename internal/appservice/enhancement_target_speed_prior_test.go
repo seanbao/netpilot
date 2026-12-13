@@ -38,9 +38,10 @@ func speedTestCollection(t *testing.T, f *selectionFixture, proof string) {
 	}
 }
 
-func trainSpeedTestPair(t *testing.T, f *selectionFixture, baseRate, candidateRate int64) {
+func trainSpeedTestPair(t *testing.T, f *selectionFixture, baseRate, candidateRate int64) *RuntimeEnhancementTargetFlow {
 	t.Helper()
 	var trial *RuntimeEnhancementTransferTrial
+	var last *RuntimeEnhancementTargetFlow
 	for i, c := range f.query.Candidates {
 		if i == 1 {
 			h, ok := f.learner.Read(f.lease, f.query, f.clock.Load())
@@ -59,6 +60,7 @@ func trainSpeedTestPair(t *testing.T, f *selectionFixture, baseRate, candidateRa
 			if err != nil {
 				t.Fatal(err)
 			}
+			last = flow
 			rate := baseRate
 			if i == 1 {
 				rate = candidateRate
@@ -71,6 +73,7 @@ func trainSpeedTestPair(t *testing.T, f *selectionFixture, baseRate, candidateRa
 			}
 		}
 	}
+	return last
 }
 
 func newSpeedTestFixture(t *testing.T, dir string) selectionFixture {
@@ -207,6 +210,28 @@ func TestSpeedPriorAuthenticatedComparisonHierarchyRestartAndClear(t *testing.T)
 	r, ticket := f.prepare(t)
 	if ticket.StrongL1() || len(ticket.private.speedKeys) != 0 || r.Plan.ReasonCode != routing.RoutePlanReasonOriginalPreferred {
 		t.Fatal("restore resurrected cleared priors", r)
+	}
+}
+
+func TestSpeedPriorEarlierRankDoesNotDeleteLaterCompletedCohort(t *testing.T) {
+	f := newSpeedTestFixture(t, t.TempDir())
+	defer f.svc.Close()
+	earlierRank := f.clock.Load()
+	trainSpeedTestPair(t, &f, 64<<10, 512<<10)
+	_, ticket := f.prepare(t)
+	core := f.svc.stateStore().coreState
+	published := core.priors.view.Load()
+	if published == nil || len(published.rows) == 0 {
+		t.Fatal("missing qualified speed samples")
+	}
+	// This request started ranking before another request completed the
+	// comparison. It must not consume future evidence or erase it globally.
+	match := f.learner.private.lookupSpeedPriors(f.lease, ticket.private.key, f.query, ticket.private.captures, earlierRank)
+	if len(match.pairs) != 0 || core.priors.view.Load() != published || core.priors.pendingReset() != nil {
+		t.Fatal("old rank timestamp used or retired a newer completed comparison")
+	}
+	if got := f.learner.private.lookupSpeedPriors(f.lease, ticket.private.key, f.query, ticket.private.captures, f.clock.Load()); len(got.pairs) == 0 {
+		t.Fatal("later request lost the completed speed comparison")
 	}
 }
 
@@ -410,7 +435,7 @@ func TestSpeedPriorConsentConfigurationAndResetDeleteDurably(t *testing.T) {
 				if len(sibling) != 2 {
 					t.Fatal("missing registrable pair")
 				}
-				if err := store.coreState.writeSpeedPriors(sibling, now.UnixMilli(), nil); err != nil {
+				if err := store.coreState.writeSpeedPriors(sibling, speedPriorTestClock(now.UnixMilli()), nil); err != nil {
 					t.Fatal(err)
 				}
 				before = store.coreState.priors.view.Load()
@@ -450,4 +475,113 @@ func TestSpeedPriorConsentConfigurationAndResetDeleteDurably(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestSpeedPriorContradictedCohortRemovedAcrossAllTiersAndRestart(t *testing.T) {
+	dir := t.TempDir()
+	f := newSpeedTestFixture(t, dir)
+	defer f.svc.Close()
+	last := trainSpeedTestPair(t, &f, 64<<10, 512<<10)
+	core := f.svc.stateStore().coreState
+	var original []speedPriorRow
+	for _, batch := range core.priors.view.Load().rows {
+		original = append(original, batch...)
+	}
+	if len(original) != 10 {
+		t.Fatalf("expected verified positive pair in all five tiers before contradiction, got %d", len(original))
+	}
+	f.admission.facts.Query.Target.Identity.Value = "sibling.customer.com"
+	_, borrowed := f.prepare(t)
+	if len(borrowed.private.speedKeys) != 2 || borrowed.private.speedKeys[0].cohort != original[0].cohort {
+		t.Fatal("a new target must first be able to select using the subsequently contradicted prior")
+	}
+	sibling := slices.Clone(original)
+	otherTarget := slices.Clone(original)
+	for i := range sibling {
+		sibling[i].cohort = speedPriorHash("different six streams")
+		otherTarget[i].target = speedPriorHash("other source target")
+	}
+	if err := core.writeSpeedPriors(append(sibling, otherTarget...), speedPriorTestClock(f.clock.Load()), nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := core.history.db.Exec("CREATE TRIGGER reject_contradiction BEFORE DELETE ON core_speed_prior BEGIN SELECT RAISE(ABORT,'test injected rollback'); END"); err != nil {
+		t.Fatal(err)
+	}
+	retried := false
+	for seq := int64(4); seq <= 12; seq++ {
+		facts := scopedTransferNextFacts(last, f.clock, seq, time.Second, 16<<10)
+		w := []RuntimeEnhancementTargetOutcomeWitness{&enhancementLearningTestWitness{lease: f.lease, current: true, facts: facts}}
+		before := core.priors.view.Load()
+		result, err := f.learner.Ingest(t.Context(), w)
+		if err != nil {
+			store := f.svc.stateStore()
+			var count int
+			if retried || result.Accepted != 0 || core.priors.view.Load() != before || store.state.RuntimeScopedTargetCache.Entries[0].Transfer.Decision.CohortInvalidatedBy != nil ||
+				core.history.db.QueryRow("SELECT count(*) FROM core_speed_prior").Scan(&count) != nil || count != 30 {
+				t.Fatal("failed delete partially committed the ledger or its priors", result, err)
+			}
+			if _, err := core.history.db.Exec("DROP TRIGGER reject_contradiction"); err != nil {
+				t.Fatal(err)
+			}
+			retried = true
+			result, err = f.learner.Ingest(t.Context(), w)
+		}
+		if err != nil || result.Accepted != 1 {
+			t.Fatal("acknowledging the same admitted stream window", result, err)
+		}
+		if f.learner.private.cache.view.Load().entries[last.private.key].transfer.Decision.CohortInvalidatedBy != nil {
+			break
+		}
+	}
+	if !retried {
+		t.Fatal("SQL failure did not exercise the shared transaction")
+	}
+	entry := f.learner.private.cache.view.Load().entries[last.private.key]
+	if entry.transfer.Decision.CohortInvalidatedBy == nil {
+		t.Fatal("same live flow did not invalidate its optimistic first segment")
+	}
+	check := func(c *sqliteCoreStateStore) {
+		t.Helper()
+		var total int
+		if err := c.history.db.QueryRow("SELECT count(*) FROM core_speed_prior").Scan(&total); err != nil || total != 20 {
+			t.Fatalf("contradicted pair and both unrelated cohorts: got %d rows, want 20, err=%v", total, err)
+		}
+		var visible int
+		for _, batch := range c.priors.view.Load().rows {
+			for _, row := range batch {
+				if row.target == original[0].target && row.cohort == original[0].cohort {
+					t.Fatal("withdrawn speed prior still present in live lookup")
+				}
+				visible++
+			}
+		}
+		if visible != 20 {
+			t.Fatal("live lookup differs from committed database", visible)
+		}
+	}
+	check(core)
+	_, future := f.prepare(t)
+	if len(future.private.speedKeys) == 0 {
+		t.Fatal("an independently preserved cohort could no longer route a later connection")
+	}
+	for _, key := range future.private.speedKeys {
+		if key.target == original[0].target && key.cohort == original[0].cohort {
+			t.Fatal("a later connection borrowed the withdrawn speed evidence")
+		}
+	}
+	// Recreate an older release's durable rows alongside its valid persisted
+	// contradiction. Startup must repair those exact rows before publishing a view.
+	if err := core.writeSpeedPriors(original, speedPriorTestClock(f.clock.Load()), nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.svc.Close(); err != nil {
+		t.Fatal(err)
+	}
+	reopened, err := newFileStore(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc := newServiceWithStore(reopened)
+	defer svc.Close()
+	check(reopened.coreState)
 }

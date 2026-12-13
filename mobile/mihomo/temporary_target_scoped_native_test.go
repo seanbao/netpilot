@@ -185,12 +185,27 @@ func temporaryScopedObservedForHost(t *testing.T, f enhancementGrantNativeFixtur
 }
 func temporaryScopedRealFixture(t *testing.T, socks *scopedSOCKSFixture) (enhancementGrantNativeFixture, *nativeObservedTargetMatch, *appservice.RuntimeEnhancementExecutionLease) {
 	t.Helper()
+	return temporaryScopedRealFixtureWithExtras(t, socks, 0)
+}
+
+func temporaryScopedRealFixtureWithExtras(t *testing.T, socks *scopedSOCKSFixture, extra int) (enhancementGrantNativeFixture, *nativeObservedTargetMatch, *appservice.RuntimeEnhancementExecutionLease) {
+	t.Helper()
 	// The real proxy accepts this literal public wire destination and maps it
 	// only to its controlled loopback origin; no external address is contacted.
 	socks.mu.Lock()
 	socks.allowedTCP = map[string]bool{"8.8.8.8:80": true}
 	socks.mu.Unlock()
 	yaml := strings.Replace(scopedSOCKSYAML(t, socks), "proxies: [local-proxy, DIRECT]", "proxies: [healthy-alt, local-proxy]", 1)
+	if extra > 0 {
+		_, port, _ := net.SplitHostPort(socks.listener.Addr().String())
+		var nodes, names strings.Builder
+		for i := 1; i <= extra; i++ {
+			fmt.Fprintf(&nodes, "  - {name: backup-%d, type: socks5, server: 127.0.0.1, port: %s, udp: true}\n", i, port)
+			fmt.Fprintf(&names, ", backup-%d", i)
+		}
+		yaml = strings.Replace(yaml, "proxy-groups:", nodes.String()+"proxy-groups:", 1)
+		yaml = strings.Replace(yaml, "[Inner, healthy-alt, DIRECT]", "[Inner, healthy-alt"+names.String()+", DIRECT]", 1)
+	}
 	f := newEnhancementGrantNativeFixtureWithYAML(t, yaml, map[string]string{"Inner": "healthy-alt"})
 	_ = scopedEnhancementDNSPlanning(t, f)
 	scopedMigrationIngress(t)
@@ -313,6 +328,58 @@ func temporaryScopedRealCollection(t *testing.T, f enhancementGrantNativeFixture
 		t.Fatal("native collection preparation", err)
 	}
 	return next, read
+}
+
+func TestTemporaryScopedLargeGroupCanSelectLastPreparedCandidate(t *testing.T) {
+	socks := newScopedSOCKSFixture(t)
+	const extra = 61 // Inner, healthy-alt, 61 more proxies, and a forbidden DIRECT.
+	f, observed, grant := temporaryScopedRealFixtureWithExtras(t, socks, extra)
+	request := temporaryScopedContextRequest(t, f, observed, grant)
+	read, err := f.service.ReadRuntimeTemporaryTargetRoute(t.Context(), appservice.RuntimeTemporaryTargetRouteReadRequest{ProfileID: f.profile.ID, Target: &observed.target.Identity})
+	if err != nil {
+		t.Fatal(err)
+	}
+	preview := appservice.RuntimeTemporaryTargetRoutePreviewRequest{Context: request, ExpectedSlotRevision: read.SlotRevision, DurationSeconds: 300}
+	choices, err := f.service.PreviewRuntimeScopedTemporaryTargetRoute(t.Context(), preview, actualTemporaryScopedReader())
+	if err != nil || choices.Scoped == nil || len(choices.Scoped.Candidates) != extra+2 {
+		t.Fatal("expected all 63 granted candidates in manual review", err)
+	}
+	for _, candidate := range choices.Scoped.Candidates {
+		if candidate.Direction == "direct" {
+			t.Fatal("forbidden direct exit offered in manual review")
+		}
+		if candidate.LeafName == "backup-61" {
+			preview.SelectedCandidateReference = candidate.CandidateReference
+		}
+	}
+	selected, err := f.service.PreviewRuntimeScopedTemporaryTargetRoute(t.Context(), preview, actualTemporaryScopedReader())
+	if err != nil || selected.Scoped == nil || selected.Scoped.SelectedCandidate == nil || selected.Scoped.SelectedCandidate.LeafName != "backup-61" {
+		t.Fatal("last authorized branch could not be selected", err)
+	}
+	if f.outer.Now() != "Inner" || socks.httpRequests.Load() != 1 {
+		t.Fatal("review switched the selector or sent an extra application request")
+	}
+	payload := []byte(fmt.Sprintf(`{"expected_slot_revision":%q,"preview_id":%q,"preview_sha256":%q,"profile_id":%q}`, selected.SlotRevision, selected.PreviewID, selected.PreviewSHA256, f.profile.ID))
+	out, err := f.service.ExecuteCoreMutation(t.Context(), enhancementGrantNativeMutation(t, appservice.CoreMutationApplyRuntimeTemporaryTargetRoute, payload, 49891))
+	if err != nil || out == nil || out.State != appservice.MutationStateCommitted {
+		t.Fatal("could not apply the reviewed last branch", err)
+	}
+	holder, _ := temporaryScopedRealCollection(t, f, observed)
+	if len(holder.private.prepared) != 1 || len(holder.private.prepared[0].branches) != 2 {
+		t.Fatal("manual execution should retain the original and confirmed branches")
+	}
+	if err := InstallTemporaryTargetScopedExecutionCollection(t.Context(), holder, nil); err != nil {
+		t.Fatal(err)
+	}
+	body, m, err := temporaryScopedExchange(t)
+	if err != nil || sha256.Sum256(body) != sha256.Sum256(socks.body) || m.RouteScopedExecution == nil ||
+		f.outer.Now() != "Inner" || socks.httpRequests.Load() != 2 {
+		t.Fatal("last reviewed branch did not carry one new request", err)
+	}
+	uses := DrainRuntimeTemporaryTargetScopedUses(128)
+	if len(uses) != 1 || !uses[0].NativeCurrent() || strings.Join(uses[0].Facts().AdapterChain, "/") != "backup-61/Review" {
+		t.Fatal("new request did not use the reviewed branch", uses)
+	}
 }
 
 func TestTemporaryScopedActualPreparationOriginalCustodyAndForgeryRejection(t *testing.T) {

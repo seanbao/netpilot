@@ -319,7 +319,7 @@ void validateScopedTemporaryTargetContext(
           (verified ||
               value.validUntilUnixMs <= value.observationValidUntilUnixMs) &&
           value.candidates.isNotEmpty &&
-          value.candidates.length <= 8 &&
+          value.candidates.length <= 81 &&
           value.candidates.map((v) => v.candidateReference).toSet().length ==
               value.candidates.length &&
           {'direct', 'proxy'}.contains(value.originalDirection),

@@ -57,7 +57,7 @@ type helloTestPermit struct {
 }
 
 func (p *helloTestPermit) ClaimRouteScopedTLSHelloRace(ctx context.Context, t RouteScopedTCPSelectionTicket, candidates []RouteScopedTLSHelloCandidate) (time.Duration, func(context.Context) bool) {
-	if p.warm || t != p.ticket || !p.ticket.Current() || len(candidates) != len(p.ids) {
+	if p.warm || t != p.ticket || !p.ticket.Current() || len(candidates) < 2 || len(candidates) > len(p.ids) {
 		return 0, nil
 	}
 	for i, c := range candidates {
@@ -83,6 +83,7 @@ func (p *helloTestPermit) ObserveRouteScopedTCPFlowOutcome(o *RouteScopedTCPOutc
 type helloTestProxy struct {
 	port     int
 	protocol string
+	tfo      bool
 	accepts  atomic.Int32
 }
 type helloProxyHandler func(net.Conn, *bufio.Reader)
@@ -161,7 +162,7 @@ func installHelloPair(t *testing.T, peers []*helloTestProxy, hedge, automatic bo
 	var members []C.Proxy
 	for i, peer := range peers {
 		name := fmt.Sprintf("path-%d", i)
-		options := map[string]any{"type": peer.protocol, "name": name, "server": "127.0.0.1", "port": peer.port}
+		options := map[string]any{"type": peer.protocol, "name": name, "server": "127.0.0.1", "port": peer.port, "tfo": peer.tfo}
 		if peer.protocol == "vless" {
 			options["uuid"] = "00000000-0000-0000-0000-000000000001"
 		}
@@ -468,7 +469,16 @@ func TestScopedTLSHelloRaceVerifiedDownload(t *testing.T) {
 				config.CurvePreferences = []tls.CurveID{tls.X25519, tls.CurveP256}
 			}
 			client := tls.Client(ingress.client, config)
-			if err := client.Handshake(); err != nil {
+			handshakeContext := t.Context()
+			if v.hrr {
+				// The healthy origin needs a second ClientHello before it can
+				// answer. The browser's timeout is shorter than the silent
+				// peer's four-second attempt budget.
+				var cancel context.CancelFunc
+				handshakeContext, cancel = context.WithTimeout(handshakeContext, 2*time.Second)
+				defer cancel()
+			}
+			if err := client.HandshakeContext(handshakeContext); err != nil {
 				t.Fatal(err)
 			}
 			if state := client.ConnectionState(); len(state.VerifiedChains) == 0 || state.Version != v.version {
@@ -534,10 +544,10 @@ func TestScopedTLSHelloRaceVerifiedDownload(t *testing.T) {
 			if len(p.flows) != 1 {
 				t.Fatal("expected one promoted flow", len(p.flows))
 			}
-			if lazyTimeout || writeFailure || v.hrr {
+			if lazyTimeout || writeFailure {
 				failure := awaitHelloTest(t, failures)
 				want := "hello_transport_error"
-				if lazyTimeout || v.hrr {
+				if lazyTimeout {
 					want = "dial_timeout"
 				}
 				if failure.ErrorKind != want || failure.CandidateIdentity != p.ids[0] || failure.AttemptID == r.AttemptID() ||
@@ -554,13 +564,197 @@ func TestScopedTLSHelloRaceVerifiedDownload(t *testing.T) {
 			if (report != nil) != (!v.fastPrimary && !writeFailure && !v.hrr) || report != nil && report != r {
 				t.Fatal("unexpected reportable TLS race", report)
 			}
-			if f.CandidateIdentity != r.WinnerIdentity() || f.AttemptID != r.AttemptID() || f.Selection.ActualAttemptLane != "" {
-				t.Fatal("race leaked into serial selection", f)
+			lane := "rank_selected"
+			if r.Hedged() {
+				lane = "tls_hello_race"
+			} else if r.WinnerIdentity() != p.ids[0] {
+				lane = "ordered_prebusiness_fallback"
+			}
+			if f.CandidateIdentity != r.WinnerIdentity() || f.AttemptID != r.AttemptID() || f.Selection.ActualAttemptLane != lane ||
+				f.Selection.SelectedCandidateIdentity != r.WinnerIdentity() || f.Selection.RankSelectedCandidateIdentity != p.ids[0] ||
+				f.Selection.TrialIdentitySHA256 != "" || f.Selection.ComparisonIdentitySHA256 != "" {
+				t.Fatal("promoted stream lost its actual lane or inherited another path's evidence", f)
 			}
 			if _, err := json.Marshal(r); err == nil {
 				t.Fatal("private receipt serialized")
 			}
 		})
+	}
+}
+
+func TestScopedTLSHelloFallbackCompletesHTTPS(t *testing.T) {
+	for _, tc := range []struct {
+		name                        string
+		serialTail, dropAfterUpload bool
+	}{
+		{name: "fatal_alert_before_hedge"},
+		{name: "unavailable_proxies_then_serial_TFO", serialTail: true},
+		{name: "winner_closes_after_POST_with_serial_backup", dropAfterUpload: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var requests atomic.Int32
+			origin := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+				requests.Add(1)
+				if tc.dropAfterUpload {
+					body, err := io.ReadAll(req.Body)
+					if err != nil || req.Method != "POST" || string(body) != "ONCE" {
+						t.Error("origin did not receive the original upload", string(body), err)
+					}
+					conn, _, err := w.(http.Hijacker).Hijack()
+					if err != nil {
+						t.Error(err)
+						return
+					}
+					conn.Close()
+					return
+				}
+				io.WriteString(w, "healthy backup")
+			}))
+			t.Cleanup(origin.Close)
+			healthy := testHelloProxy(t, func(c net.Conn, b *bufio.Reader) {
+				up, err := net.Dial("tcp", origin.Listener.Addr().String())
+				if err != nil {
+					t.Error(err)
+					return
+				}
+				defer up.Close()
+				done := make(chan struct{})
+				go func() { defer close(done); io.Copy(up, b) }()
+				io.Copy(c, up)
+				c.Close()
+				<-done
+			})
+			var peers []*helloTestProxy
+			if tc.serialTail {
+				// These listeners receive actual CONNECT requests and refuse
+				// them before either path can carry a ClientHello.
+				for i := 0; i < 2; i++ {
+					peer := &helloTestProxy{protocol: "http"}
+					reject := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+						if r.Method != http.MethodConnect {
+							t.Error("unexpected proxy request", r.Method)
+						}
+						peer.accepts.Add(1)
+						w.WriteHeader(http.StatusBadGateway)
+					}))
+					t.Cleanup(reject.Close)
+					peer.port = reject.Listener.Addr().(*net.TCPAddr).Port
+					peers = append(peers, peer)
+				}
+				healthy.tfo = true
+			} else {
+				peers = append(peers, testHelloProxy(t, func(c net.Conn, b *bufio.Reader) {
+					record, err := readHelloTestRecord(b)
+					if err != nil || record[0] != 22 || record[5] != 1 {
+						t.Error("expected ClientHello", err)
+						return
+					}
+					c.Write([]byte{21, 3, 3, 0, 2, 2, 40}) // fatal handshake_failure
+				}))
+			}
+			peers = append(peers, healthy)
+			winner := len(peers) - 1
+			if tc.dropAfterUpload {
+				tail := testHelloProxy(t, func(net.Conn, *bufio.Reader) { t.Error("established stream retried on a third path") })
+				tail.tfo = true
+				peers = append(peers, tail)
+			}
+			p := installHelloPair(t, peers, true, false)
+			p.delay = time.Second
+			f := openHelloIngress(t, nil)
+			roots := x509.NewCertPool()
+			roots.AddCert(origin.Certificate())
+			client := tls.Client(f.client, &tls.Config{RootCAs: roots, ServerName: "example.com", MinVersion: tls.VersionTLS13})
+			if err := client.Handshake(); err != nil {
+				t.Fatal(err)
+			}
+			request := "GET / HTTP/1.1\r\nHost: example.com\r\nConnection: close\r\n\r\n"
+			if tc.dropAfterUpload {
+				request = "POST / HTTP/1.1\r\nHost: example.com\r\nContent-Length: 4\r\n\r\nONCE"
+			}
+			if _, err := io.WriteString(client, request); err != nil {
+				t.Fatal(err)
+			}
+			resp, err := http.ReadResponse(bufio.NewReader(client), nil)
+			if tc.dropAfterUpload {
+				if !errors.Is(err, io.EOF) && !errors.Is(err, io.ErrUnexpectedEOF) {
+					t.Fatal("expected an interrupted response after POST", err)
+				}
+			} else if err != nil {
+				t.Fatal(err)
+			} else {
+				body, err := io.ReadAll(resp.Body)
+				resp.Body.Close()
+				if err != nil || resp.StatusCode != http.StatusOK || string(body) != "healthy backup" {
+					t.Fatal("incomplete TLS response", resp.StatusCode, string(body), err)
+				}
+			}
+			f.client.Close()
+			awaitHelloTest(t, f.done)
+			if requests.Load() != 1 || !p.ticket.claimed.Load() {
+				t.Fatal("TLS fallback failed to deliver one request", requests.Load())
+			}
+			for i, peer := range peers {
+				want := int32(1)
+				if i > winner {
+					want = 0
+				}
+				if peer.accepts.Load() != want {
+					t.Fatalf("path %d received %d connections", i, peer.accepts.Load())
+				}
+			}
+			flow := awaitHelloTest(t, p.flows).Facts()
+			if flow.CandidateIdentity != p.ids[winner] {
+				t.Fatal("wrong winner", flow.CandidateIdentity)
+			}
+			if tc.serialTail {
+				if flow.Selection.ActualAttemptLane != "ordered_prebusiness_fallback" || len(p.receipts) != 0 {
+					t.Fatal("serial tail was attributed to the TLS race", flow.Selection)
+				}
+			} else if receipt := awaitHelloTest(t, p.receipts); receipt.Hedged() || receipt.WinnerIdentity() != flow.CandidateIdentity {
+				t.Fatal("early alert led to unexpected race attribution", receipt)
+			}
+		})
+	}
+}
+
+func TestScopedTLSHelloMixedFallbackSharesOriginalDeadline(t *testing.T) {
+	waitForClose := func(_ net.Conn, b *bufio.Reader) {
+		_, _ = io.Copy(io.Discard, b)
+	}
+	first, second := testHelloProxy(t, waitForClose), testHelloProxy(t, waitForClose)
+	tail := &helloTestProxy{protocol: "http", tfo: true}
+	serialStarted := make(chan time.Time, 1)
+	finish := make(chan struct{})
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		tail.accepts.Add(1)
+		serialStarted <- time.Now()
+		select {
+		case <-r.Context().Done():
+		case <-finish:
+		}
+	}))
+	t.Cleanup(func() { close(finish); server.Close() })
+	tail.port = server.Listener.Addr().(*net.TCPAddr).Port
+	p := installHelloPair(t, []*helloTestProxy{first, second, tail}, true, false)
+	// The second peer consumes its four-second hello budget after the hedge
+	// delay. The original ingress timeout is tighter than the scoped budget
+	// and leaves roughly half a second for the last serial CONNECT.
+	p.delay = 500 * time.Millisecond
+	f := openHelloIngress(t, nil)
+	f.client.SetDeadline(time.Now().Add(9 * time.Second))
+	if _, err := f.client.Write(helloClientRecord(t)); err != nil {
+		t.Fatal(err)
+	}
+	var buf [1]byte
+	if n, err := f.client.Read(buf[:]); n != 0 || err == nil {
+		t.Fatal("unexpected publication after three failed paths", n, err)
+	}
+	awaitHelloTest(t, f.done)
+	tailElapsed := time.Since(awaitHelloTest(t, serialStarted))
+	if tailElapsed >= 1500*time.Millisecond || first.accepts.Load() != 1 || second.accepts.Load() != 1 ||
+		tail.accepts.Load() != 1 || len(p.flows) != 0 || len(p.receipts) != 0 {
+		t.Fatal("serial tail renewed the shared budget or published a failed connection", tailElapsed)
 	}
 }
 

@@ -658,3 +658,11 @@ func TestRouteSelectionDiagnosticCaptureTrialEnumsAreExactAndIndependentOfClock(
 		}
 	}
 }
+
+func TestShortExplorationMobileDiagnosticKeepsSeparateRankBasis(t *testing.T) {
+	const basis = "short_connection_exploration"
+	var omitted bool
+	if routeSelectionCaptureRankBasis(basis, &omitted) != basis || omitted {
+		t.Fatal("mobile capture dropped the actual short-connection rank basis")
+	}
+}

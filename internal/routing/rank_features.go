@@ -1,6 +1,20 @@
 package routing
 
-import "sort"
+import (
+	"slices"
+	"sort"
+)
+
+// Keep the scoring scale independent of the configured hedge delay.
+const minimumResponseScaleMS = 50
+
+func (h *PathHealth) hasResponseStartTiming() bool {
+	return h.State == PathHealthHealthy && h.EvidenceCount >= 3 && h.ResponseStartSampleCount >= 3
+}
+
+func (h *PathHealth) hasShortExchangeTiming() bool {
+	return h.State == PathHealthHealthy && h.EvidenceCount >= 3 && h.ShortExchangeSampleCount >= 3
+}
 
 // Separate proxy command waiting can supply a latency prior ONLY after real
 // target availability and three independent ACKs. It is never copied into the
@@ -8,7 +22,7 @@ import "sort"
 func observedConnectionWaitingMS(h PathHealth) uint32 {
 	// When both paths have the same independently observed full waiting phase,
 	// compare that phase instead of mixing relay/target connect measurements.
-	if h.State == PathHealthHealthy && h.EvidenceCount >= 3 && h.ResponseStartSampleCount >= 3 {
+	if h.hasResponseStartTiming() {
 		return h.ResponseStartWaitingP50MS
 	}
 	if h.ConnectLatencyP50MS > 0 {
@@ -20,21 +34,37 @@ func observedConnectionWaitingMS(h PathHealth) uint32 {
 	return 0
 }
 
-// normalizeRankFeatures is split from Rank so every strategy shares the same
+// normalizeRankFeaturesWithHealth gives every strategy the same
 // feature vocabulary and normalization bounds.
 func normalizeRankFeaturesWithHealth(
 	paths []BoundPathRef,
 	healthByPath map[pathIdentity]PathHealth,
 	metered bool,
 ) []normalizedFeatures {
-	responsePhase := false
+	exchangeCandidates := 0
+	responseCandidates := 0
 	for _, path := range paths {
 		h := healthByPath[pathIdentityOf(path)]
-		responsePhase = responsePhase || h.State == PathHealthHealthy && h.EvidenceCount >= 3 && h.ResponseStartSampleCount >= 3
+		if h.hasResponseStartTiming() {
+			responseCandidates++
+		}
+		if h.hasShortExchangeTiming() {
+			exchangeCandidates++
+		}
 	}
+	completePhase := exchangeCandidates >= 2 && exchangeCandidates == responseCandidates
 	waiting := func(h PathHealth) uint32 {
-		if responsePhase {
-			if h.State == PathHealthHealthy && h.EvidenceCount >= 3 && h.ResponseStartSampleCount >= 3 {
+		// The later phase is comparable only after independent measurements
+		// on at least two eligible paths. Do not mix phases or assign a zero
+		// delay to unsampled paths.
+		if completePhase {
+			if h.hasShortExchangeTiming() {
+				return h.ShortExchangeWaitingP50MS
+			}
+			return 0
+		}
+		if responseCandidates > 0 {
+			if h.hasResponseStartTiming() {
 				return h.ResponseStartWaitingP50MS
 			}
 			return 0 // Other phases are not a comparable full response-start time.
@@ -45,29 +75,104 @@ func normalizeRankFeaturesWithHealth(
 	throughputs := make([]uint64, 0, len(paths))
 	for _, path := range paths {
 		health := healthByPath[pathIdentityOf(path)]
-		if health.EvidenceCount > 0 && waiting(health) > 0 {
-			latencies = append(latencies, uint64(waiting(health)))
+		if health.EvidenceCount == 0 {
+			continue
 		}
-		if health.EvidenceCount > 0 && health.ThroughputEWMABPS > 0 {
+		if wait := waiting(health); wait > 0 {
+			latencies = append(latencies, uint64(wait))
+		}
+		if health.ThroughputEWMABPS > 0 {
 			throughputs = append(throughputs, health.ThroughputEWMABPS)
 		}
 	}
 	latencyMin, latencyMax := minMax(latencies)
 	throughputMin, throughputMax := minMax(throughputs)
+	latencyFeature := inverseNormalizedFeature
+	if responseCandidates >= 2 {
+		latencyFeature = normalizedResponseSpeed
+	}
 	result := make([]normalizedFeatures, len(paths))
 	for index, path := range paths {
 		identity := pathIdentityOf(path)
 		health, observed := healthByPath[identity]
+		wait := uint64(waiting(health))
 		result[index] = normalizedFeatures{
 			availability:   availabilityFeature(health, observed),
-			connectLatency: inverseNormalizedFeature(uint64(waiting(health)), latencyMin, latencyMax, health.EvidenceCount > 0 && waiting(health) > 0),
+			connectLatency: latencyFeature(wait, latencyMin, latencyMax, health.EvidenceCount > 0),
 			jitterLoss:     jitterLossFeature(health, observed),
 			meteredCost:    meteredCostFeature(path, health, observed, metered),
 			stability:      stabilityFeature(health, observed),
 			throughput:     normalizedFeature(health.ThroughputEWMABPS, throughputMin, throughputMax, health.EvidenceCount > 0),
 		}
 	}
+	if exchangeCandidates >= 2 && !completePhase {
+		reorderCompletedLatencyFeatures(paths, healthByPath, result, exchangeCandidates)
+	}
 	return result
+}
+
+// Each mature path keeps one of the positions its subset earned on first
+// downstream I/O. Only that subset can use the later exchange to change its
+// ordering. Missing terminal evidence therefore changes no other path's score.
+func reorderCompletedLatencyFeatures(paths []BoundPathRef, healthByPath map[pathIdentity]PathHealth, features []normalizedFeatures, count int) {
+	type measured struct {
+		index   int
+		waiting uint32
+	}
+	mature := make([]measured, 0, count)
+	scores := make([]uint16, 0, count)
+	firstOnly := make([]uint16, 0, len(paths)-count)
+	for i, path := range paths {
+		h := healthByPath[pathIdentityOf(path)]
+		if h.hasShortExchangeTiming() {
+			mature = append(mature, measured{i, h.ShortExchangeWaitingP50MS})
+			scores = append(scores, features[i].connectLatency)
+		} else if h.hasResponseStartTiming() {
+			firstOnly = append(firstOnly, features[i].connectLatency)
+		}
+	}
+	sort.Slice(scores, func(i, j int) bool { return scores[i] > scores[j] })
+	sort.Slice(mature, func(i, j int) bool {
+		a, b := mature[i], mature[j]
+		if a.waiting == b.waiting {
+			return features[a.index].connectLatency > features[b.index].connectLatency
+		}
+		return a.waiting < b.waiting
+	})
+	// Equal first-byte times can hide a large exchange gap. Cap each
+	// slower score by the relative exchange rate without crossing or
+	// breaking a tie with a path that only has first-byte measurements.
+	slices.Sort(firstOnly)
+	best := mature[0].waiting
+	base := uint64(max(best, minimumResponseScaleMS))
+	for i, path := range mature {
+		score := scores[i]
+		ceiling := uint16(uint64(scores[0]) * base / (base + uint64(path.waiting-best)))
+		if ceiling < score {
+			if j, tied := slices.BinarySearch(firstOnly, score); !tied {
+				score = ceiling
+				if j > 0 {
+					score = max(score, firstOnly[j-1]+1)
+				}
+			}
+		}
+		features[path.index].connectLatency = score
+	}
+}
+
+// Normalize reciprocal response time so one stalled path cannot flatten
+// the differences between faster paths. A 50 ms resolution floor and a
+// span of at least one base interval keep millisecond jitter from using
+// the full score range. The actual timings and policy weights stay intact.
+// validatePathHealth bounds the waits at 120 s (30 s for short exchanges).
+func normalizedResponseSpeed(wait, best, worst uint64, observed bool) uint16 {
+	if !observed || wait == 0 {
+		return 5_000
+	}
+	base := max(best, minimumResponseScaleMS)
+	span := max(worst-best, base)
+	delta := wait - best
+	return uint16(PolicyWeightScale * base * (span - delta) / ((base + delta) * span))
 }
 
 func availabilityFeature(health PathHealth, observed bool) uint16 {

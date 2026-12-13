@@ -1,3 +1,4 @@
+import os
 from pathlib import Path
 import subprocess
 import tempfile
@@ -171,6 +172,34 @@ class AndroidVpnTakeoverEvidenceTest(unittest.TestCase):
 
 
 class AndroidVpnTakeoverSourceBoundaryTest(unittest.TestCase):
+    def test_log_capture_requires_one_current_run_boundary(self) -> None:
+        gate = (REPO_ROOT / "scripts/android-vpn-takeover-e2e-gate.sh").read_text()
+        capture = "capture_logcat() {" + gate.split("capture_logcat() {", 1)[1].split("\n}", 1)[0] + "\n}"
+        marker = "04-01 00:00:00.001  123  123 I NetpilotTakeover: start-test"
+        current = "04-01 00:00:01.000  123  123 I Netpilot: current-event"
+        old = current.replace("current-event", "old-event")
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            adb = folder / "adb"
+            adb.write_text('#!/bin/sh\ncat "$CAPTURE_INPUT"\n')
+            adb.chmod(0o700)
+            fixture, output = folder / "fixture", folder / "out.txt"
+            for markers, expected in (([], False), ([marker], True), ([marker, marker], False)):
+                with self.subTest(boundaries=len(markers)):
+                    fixture.write_text("\n".join([old, *markers, current]) + "\n")
+                    result = subprocess.run(
+                        ["bash", "-c", 'set -o pipefail\n' + capture + '\ncapture_logcat "$1"', "bash", str(output)],
+                        env=dict(
+                            os.environ, ADB_BIN=str(adb), ADB_SERIAL="fixture", CAPTURE_INPUT=str(fixture),
+                            DIAGNOSTIC_ADB_TIMEOUT_SECONDS="5", LOGCAT_START_MARKER="start-test",
+                            RUNTIME_LOG_REDACTOR=str(REPO_ROOT / "scripts/redact_android_runtime_log.py"),
+                        ),
+                        capture_output=True,
+                    )
+                    self.assertEqual(result.returncode == 0, expected, result.stderr)
+                    self.assertNotIn("old-event", output.read_text())
+                    self.assertEqual("current-event" in output.read_text(), expected)
+
     def test_gate_reads_exact_current_user_package_uid_with_legacy_fallback(self) -> None:
         gate = (REPO_ROOT / "scripts/android-vpn-takeover-e2e-gate.sh").read_text()
         function = "package_uid() {" + gate.split("package_uid() {", 1)[1].split("\n}", 1)[0] + "\n}"
@@ -211,7 +240,8 @@ adb_shell() {
             'adb_shell appops set "$TEST_PACKAGE_NAME" ACTIVATE_VPN default',
             gate,
         )
-        self.assertIn("adb_shell logcat -c", gate)
+        self.assertNotIn("logcat -c", gate)
+        self.assertIn('adb_shell log -p i -t NetpilotTakeover "$LOGCAT_START_MARKER"', gate)
         self.assertIn('-e "$TEST_ARGUMENT" true', run)
         self.assertIn('-e class "$TEST_CLASS#$TEST_NAME"', run)
         self.assertIn('python3 "$INSTRUMENTATION_CONTRACT"', run)
@@ -275,6 +305,7 @@ adb_shell() {
         ).read_text(encoding="utf-8")
         before_launch, after_launch = source.split("val launchOutput =", 1)
 
+        self.assertNotIn("logcat -c", source)
         self.assertEqual(1, before_launch.count("VpnService.prepare(context)"))
         self.assertNotIn("VpnService.prepare", after_launch)
         self.assertIn("competing_vpn_established_distinct_uid", source)

@@ -11,6 +11,11 @@ import (
 	"github.com/seanbao/netpilot/internal/routing"
 )
 
+// A manual review can list the whole supported native group, one branch per
+// named backup group, and the separately authorized DIRECT exit. A subsequent
+// confirmation selects one exact branch for future connections.
+const MaxTemporaryTargetReviewCandidates = 64 + maxEnhancementGrantGroups + 1
+
 func validateRuntimeTemporaryTargetScopedReference(req RuntimeTemporaryTargetRouteContextRequest) error {
 	r := req.Scoped
 	if r == nil || req.Observation != (RuntimeTemporaryTargetRouteObservationRef{}) ||
@@ -47,12 +52,12 @@ func cloneRuntimeTemporaryTargetScopedContext(v RuntimeTemporaryTargetScopedCont
 // source DTO nor the legacy target-learning snapshot enters this join.
 func (s *Service) ResolveRuntimeScopedTemporaryTargetRouteContext(ctx context.Context, req RuntimeTemporaryTargetRouteContextRequest,
 	reader RuntimeTemporaryTargetScopedPrepareReader) (RuntimeTemporaryTargetRouteContextResult, error) {
-	result, _, err := s.resolveRuntimeScopedTemporaryTargetRouteContext(ctx, req, reader, time.Now)
+	result, _, err := s.resolveRuntimeScopedTemporaryTargetRouteContext(ctx, req, reader, time.Now, "")
 	return result, err
 }
 
 func (s *Service) resolveRuntimeScopedTemporaryTargetRouteContext(ctx context.Context, req RuntimeTemporaryTargetRouteContextRequest,
-	reader RuntimeTemporaryTargetScopedPrepareReader, clock func() time.Time) (RuntimeTemporaryTargetRouteContextResult, *runtimeTemporaryTargetScopedPreviewLease, error) {
+	reader RuntimeTemporaryTargetScopedPrepareReader, clock func() time.Time, committedCandidate string) (RuntimeTemporaryTargetRouteContextResult, *runtimeTemporaryTargetScopedPreviewLease, error) {
 	var zero RuntimeTemporaryTargetRouteContextResult
 	if reader == nil || validateRuntimeTemporaryTargetScopedReference(req) != nil || ctx.Err() != nil {
 		return zero, nil, ErrRuntimeTemporaryTargetRouteObservation
@@ -69,7 +74,8 @@ func (s *Service) resolveRuntimeScopedTemporaryTargetRouteContext(ctx context.Co
 	if binding.RecordID != r.GrantRecordID || binding.RecordRevision != r.GrantRecordRevision || binding.RecordSHA256 != r.GrantRecordSHA256 || binding.SlotRevision != r.GrantSlotRevision {
 		return zero, nil, ErrRuntimeTemporaryTargetRouteSource
 	}
-	witness, err := reader.PrepareRuntimeTemporaryTargetScoped(ctx, RuntimeTemporaryTargetScopedPrepareRequest{ObservationReference: r.ObservationReference, Target: r.Target, Grant: grant})
+	witness, err := reader.PrepareRuntimeTemporaryTargetScoped(ctx, RuntimeTemporaryTargetScopedPrepareRequest{
+		ObservationReference: r.ObservationReference, Target: r.Target, Grant: grant, CommittedCandidateReference: committedCandidate})
 	if err != nil || witness == nil || witness.Grant() != grant || !temporaryScopedNativeCurrent(witness) || ctx.Err() != nil {
 		return zero, nil, ErrRuntimeTemporaryTargetRouteSource
 	}
@@ -134,7 +140,7 @@ func temporaryScopedFactsCurrentWithHistoryLocked(store *stateStore, b RuntimeEn
 		f.ObservationValidUntilUnixMS <= f.OriginalObservedAtUnixMS || f.ObservationValidUntilUnixMS-f.OriginalObservedAtUnixMS > 30_000 ||
 		!historical && (f.ValidUntilUnixMS > f.ObservationValidUntilUnixMS || now >= f.ObservationValidUntilUnixMS) ||
 		!runtimeCatalogBoundedText(f.NetworkContextID, 256) || !runtimeCatalogBoundedText(f.DNSContextID, 256) ||
-		len(f.Candidates) == 0 || len(f.Candidates) > routing.MaxRoutePlanCandidates ||
+		len(f.Candidates) == 0 || len(f.Candidates) > MaxTemporaryTargetReviewCandidates ||
 		!runtimeCatalogBoundedText(f.OriginalCandidateReference, 256) || f.OriginalDirection != "direct" && f.OriginalDirection != "proxy" {
 		return false
 	}

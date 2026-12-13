@@ -751,8 +751,6 @@ func (c *streamSplitConn) pullLoop() {
 			_ = c.closeWithError(fmt.Errorf("stream pull request failed: %w", err))
 			return
 		}
-		dialRetry = 0
-		backoff = minBackoff
 
 		if resp.StatusCode != http.StatusOK {
 			if isRetryableStatusCode(resp.StatusCode) && dialRetry < maxDialRetry {
@@ -777,6 +775,9 @@ func (c *streamSplitConn) pullLoop() {
 			_ = c.closeWithError(fmt.Errorf("stream pull bad status: %s", resp.Status))
 			return
 		}
+
+		dialRetry = 0
+		backoff = minBackoff
 
 		readAny := false
 		for {
@@ -1181,8 +1182,6 @@ func (c *pollConn) pullLoop() {
 			_ = c.closeWithError(fmt.Errorf("poll pull request failed: %w", err))
 			return
 		}
-		dialRetry = 0
-		backoff = minBackoff
 
 		if resp.StatusCode != http.StatusOK {
 			if isRetryableStatusCode(resp.StatusCode) && dialRetry < maxDialRetry {
@@ -1208,6 +1207,9 @@ func (c *pollConn) pullLoop() {
 			return
 		}
 
+		dialRetry = 0
+		backoff = minBackoff
+
 		scanner := bufio.NewScanner(resp.Body)
 		for scanner.Scan() {
 			line := scanner.Text()
@@ -1217,6 +1219,7 @@ func (c *pollConn) pullLoop() {
 			payload, err := base64.StdEncoding.DecodeString(line)
 			if err != nil {
 				_ = resp.Body.Close()
+				cancel()
 				_ = c.closeWithError(fmt.Errorf("poll pull decode failed: %w", err))
 				return
 			}
@@ -1224,6 +1227,7 @@ func (c *pollConn) pullLoop() {
 			case c.rxc <- payload:
 			case <-c.closed:
 				_ = resp.Body.Close()
+				cancel()
 				return
 			}
 		}

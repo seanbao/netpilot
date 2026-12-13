@@ -204,7 +204,13 @@ func TestScopedDatagramConcreteSetupFailureFeedsOnlyScopedDialCooldown(t *testin
 	if result, err := f.learner.Ingest(t.Context(), []RuntimeEnhancementTargetOutcomeWitness{inert}); err != nil || result.Accepted != 0 || result.Ignored != 1 {
 		t.Fatal("plain failure DTO recorded UDP health", result, err)
 	}
-	for i, kind := range []string{"connection_refused", "dial_error"} {
+	tlsOnly := &scopedDatagramSetupFailureTestWitness{enhancementLearningTestWitness: inert}
+	tlsOnly.facts.ErrorKind = "hello_transport_error"
+	if result, err := f.learner.Ingest(t.Context(), []RuntimeEnhancementTargetOutcomeWitness{tlsOnly}); err != nil || result.Accepted != 0 || result.Ignored != 1 || tlsOnly.settled {
+		t.Fatal("TLS stream failure recorded as UDP setup health", result, err)
+	}
+	kinds := []string{"connection_refused", "dial_error", "dial_timeout", "network_unreachable", "connection_reset"}
+	for i, kind := range kinds {
 		facts.ObservedAtUnixMS = f.clock.Add(10)
 		facts.StartedAtUnixMS = facts.ObservedAtUnixMS - 2
 		facts.AttemptID, facts.ErrorKind = fmt.Sprintf("actual-udp-setup:%d", i), kind
@@ -222,7 +228,7 @@ func TestScopedDatagramConcreteSetupFailureFeedsOnlyScopedDialCooldown(t *testin
 		}
 	}
 	row := datagramReceiptRead(t, f)
-	if len(row.DatagramAttempts) != 2 || len(row.Evidence.Records) != 1 {
+	if len(row.DatagramAttempts) != len(kinds) || len(row.Evidence.Records) != 1 {
 		t.Fatal("setup attempts were not retained with a single dial record", row)
 	}
 	for _, attempt := range row.DatagramAttempts {
@@ -231,7 +237,7 @@ func TestScopedDatagramConcreteSetupFailureFeedsOnlyScopedDialCooldown(t *testin
 		}
 	}
 	dial := row.Evidence.Records[0]
-	if dial.Key.Level != routing.TargetEvidenceDial || dial.Summary.FailureCount != 2 || dial.Summary.CooldownUntilUnixMS <= f.clock.Load() || dial.Summary.LatencyP50MS != 0 {
+	if dial.Key.Level != routing.TargetEvidenceDial || int(dial.Summary.FailureCount) != len(kinds) || dial.Summary.CooldownUntilUnixMS <= f.clock.Load() || dial.Summary.LatencyP50MS != 0 {
 		t.Fatal("setup failures did not yield scoped, zero-latency dial cooldown", dial)
 	}
 	health := f.health(t)

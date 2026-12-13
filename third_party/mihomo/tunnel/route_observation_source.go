@@ -64,7 +64,7 @@ func recordObservedRouteSource(metadata *C.Metadata, chain C.Chain, scoped *rout
 				metadata.RouteChangeReason = "fallback"
 			case scoped.attemptLane == "trial_candidate":
 				metadata.RouteChangeReason = "trial"
-			case scoped.attemptLane == "rank_selected" && scoped.selectionFacts.RankBasis == "target_transfer_preferred":
+			case scoped.attemptLane == "rank_selected" && (scoped.selectionFacts.RankBasis == "target_transfer_preferred" || scoped.selectionFacts.RankBasis == "transfer_consistency_preferred"):
 				metadata.RouteChangeReason = "transfer_comparison"
 			}
 		}

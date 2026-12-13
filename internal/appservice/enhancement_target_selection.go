@@ -25,6 +25,25 @@ type RuntimeEnhancementTargetSelectionAdmissionFacts struct {
 	CandidateChains []RuntimeEnhancementTargetSelectionCandidate
 }
 
+// An admitted native catalog indexes actual rule outputs by ordinal. A grant
+// on a group may cover both explicit rules and the final MATCH using it.
+func (c *runtimeCatalogAccepted) matchedProfileFallback(q RuntimeEnhancementTargetQuery) bool {
+	r := c.matchedRouteOccurrence(q)
+	return r != nil && r.ResolutionKind == routing.RuleResolutionProfileFallback
+}
+
+func (c *runtimeCatalogAccepted) matchedRouteOccurrence(q RuntimeEnhancementTargetQuery) *RuntimeCatalogNativeRule {
+	if c == nil || uint64(q.BindingOrdinal) >= uint64(len(c.NativeRules)) {
+		return nil
+	}
+	r := &c.NativeRules[q.BindingOrdinal]
+	if r.Disabled || r.Disposition != routing.RouteCatalogRoute || r.BindingOrdinal != q.BindingOrdinal || r.RuleFingerprint != q.RuleFingerprint ||
+		r.RuleSpace != q.RuleSpace || r.OriginalAdapter != q.OriginalAdapter {
+		return nil
+	}
+	return r
+}
+
 // The trusted Native owner retains the exact synchronous occurrence and full
 // qualified actor set. No JSON/UI command can implement this private join.
 type RuntimeEnhancementTargetSelectionAdmissionWitness interface {
@@ -48,6 +67,7 @@ type RuntimeEnhancementTargetSelectionTicket struct {
 }
 
 type runtimeScopedSelectionTicket struct {
+	shortOffer      *runtimeShortExplorationOffer
 	raceLearning    scopedTLSRaceLearning
 	raceCandidates  atomic.Uint32 // Length of the immutable ranked prefix claimed by Native, zero until claimed.
 	speedView       *speedPriorView
@@ -338,6 +358,15 @@ func (t *RuntimeEnhancementTargetSelectionTicket) currentWithContextReasonAndObs
 	// back, and must not permanently retire the original valid ticket.
 	view := p.learner.cache.view.Load()
 	now := p.learner.clock().UnixMilli()
+	if p.shortOffer != nil {
+		if view == nil || !scopedTransferControlEnabled(p.learner.collection.private.store, p.key.Scope.ProfileID, p.key.Target) {
+			return declined("ticket_short_exploration_current")
+		}
+		entry := view.entries[p.key]
+		if !entry.nativeAuthenticated || entry.shortOffer != p.shortOffer || entry.transfer != nil && now < entry.transfer.Decision.ValidUntilUnixMS {
+			return declined("ticket_short_exploration_current")
+		}
+	}
 	if !selectionComparisonCurrentWithContext(ctx, p, now) {
 		return declined("ticket_comparison_current")
 	}
@@ -413,6 +442,56 @@ func selectionComparisonCurrentWithContext(ctx context.Context, p *runtimeScoped
 	return e.transfer != nil && e.nativeAuthenticated && e.transferAuthenticated && e.transfer.IdentityChangedBy == nil &&
 		!scopedTransferChainWithdrawn(e) && scopedTransferNativeChainCustodyCurrentWithContext(ctx, e) && scopedComparisonWriteCurrent(e) &&
 		reflect.DeepEqual(comparison, p.health.TransferComparison)
+}
+
+// SuccessorTransferFallbackCurrent joins the measured baseline and challenger
+// to this occurrence's independently ranked fallback. It neither issues a
+// trial nor changes where an ordinary connection would go without credit.
+func (t *RuntimeEnhancementTargetSelectionTicket) SuccessorTransferFallbackCurrent(ctx context.Context, trial *RuntimeEnhancementTransferTrial, fallback string) bool {
+	if t == nil || t.private == nil || trial == nil || trial.private == nil || ctx == nil || ctx.Err() != nil {
+		return false
+	}
+	p := t.private
+	if p.health.Trial != trial || len(p.ranked.OrderedCandidateIdentities) < 3 || p.ranked.OrderedCandidateIdentities[0] != fallback || p.key != trial.private.key || p.learner.cache != trial.private.cache || p.retired.Load() {
+		return false
+	}
+	m := trial.Metadata()
+	if fallback == m.BaselineIdentity || fallback == m.CandidateIdentity || !slices.Contains(p.ranked.OrderedCandidateIdentities, m.BaselineIdentity) || !slices.Contains(p.ranked.OrderedCandidateIdentities, m.CandidateIdentity) {
+		return false
+	}
+	view := p.learner.cache.view.Load()
+	if view == nil {
+		return false
+	}
+	e := view.entries[p.key]
+	if e.trial != trial || !e.nativeAuthenticated || !e.transferAuthenticated || !scopedTransferTrialUnstopped(e.transfer) || e.transfer.ExplorationSchemaVersion != 2 || !slices.ContainsFunc(e.transfer.CompletedRounds, func(r runtimeScopedTransferCompletedRound) bool {
+		return !r.ExpiredIncomplete && r.Decision.CohortInvalidatedBy == nil
+	}) || !scopedComparisonWriteCurrent(e) ||
+		len(e.candidates) != len(e.paths) || !sameEnhancementLearningCandidates(p.facts.Query.Candidates, e.candidates) {
+		return false
+	}
+	now := p.learner.clock().UnixMilli()
+	// BindRouteScopedTCPSelectionTicket installs and validates this same ticket
+	// on the ordinary and trial actors. Native rechecks it at allocation before
+	// each leaf call, including the original source and every captured chain.
+	if now < p.issued || now >= p.until || !selectionViewCurrentAt(view, p.key, p.issued, now) || now < m.IssuedAtUnixMS || now >= min(m.ValidUntilUnixMS, e.transfer.ExplorationUntilUnixMS) {
+		return false
+	}
+	projected := runtimeEnhancementTargetRankHealth(routing.PathHealthSnapshot{ContextID: p.learner.network.OpaqueID}, e.snapshot, p.key.Target, now)
+	status := func(id string) routing.PathHealth {
+		for i, c := range e.candidates {
+			if c.Identity == id {
+				for _, row := range projected.Paths {
+					if row.Path == e.paths[i] {
+						return row
+					}
+				}
+				break
+			}
+		}
+		return routing.PathHealth{}
+	}
+	return routing.TransferSuccessorAvailabilityAllows(status(fallback), status(m.BaselineIdentity), status(m.CandidateIdentity), p.learner.collection.private.planning.Behavior.MinimumHealthBPS, now)
 }
 
 // Health is a detached view of precisely the snapshot used by PrepareSelection.
@@ -540,6 +619,14 @@ func (l *RuntimeEnhancementTargetLearner) prepareSelection(ctx context.Context, 
 	}
 	healthReadStage := ""
 	health, hot := l.readWithContextReason(checkCtx, lease, facts.Query, now, &healthReadStage)
+	// A concurrent flow can settle between admission and the health read.
+	// The read authenticated its observation against a later Core clock.
+	// Rank that evidence at or after its timestamp, keeping the original
+	// admission time for ticket revocation and the original expiry fences.
+	issued := now
+	if hot {
+		now = max(now, health.ObservedAtUnixMS)
+	}
 	var comparisonFence *runtimeScopedComparisonWriteFence
 	var comparisonEpoch uint64
 	if health.TransferComparison != nil {
@@ -570,7 +657,14 @@ func (l *RuntimeEnhancementTargetLearner) prepareSelection(ctx context.Context, 
 		}
 		comparisonFence, comparisonEpoch = entry.comparisonFence, entry.comparisonEpoch
 	}
-	input := routing.ScopedNativeRankInput{NowUnixMS: now, ValidUntilUnixMS: lease.private.binding.ValidUntilUnixMS, Network: p.network, MatchKey: match}
+	input := routing.ScopedNativeRankInput{NowUnixMS: now, ValidUntilUnixMS: lease.private.binding.ValidUntilUnixMS, Network: p.network, MatchKey: match,
+		RequireIPv4: key.Target.Family == routing.TargetFamilyIPv4, RequireIPv6: key.Target.Family == routing.TargetFamilyIPv6}
+	if allow := lease.private.binding.Permissions.ProxyToDirect; allow != nil && *allow && health.Trial == nil &&
+		(raceLearning.trial == nil || now >= raceLearning.trial.Metadata().ValidUntilUnixMS) &&
+		p.collection.private.catalog.matchedProfileFallback(facts.Query) &&
+		scopedTransferControlEnabled(p.collection.private.store, key.Scope.ProfileID, key.Target) {
+		input.ProfileFallbackProtocol = key.Target.Protocol
+	}
 	if original := captures[facts.Query.OriginalCandidateIdentity].metadata.Generations; len(original) > 0 {
 		for _, candidate := range facts.Query.Candidates {
 			chain := captures[candidate.Identity].metadata.Generations
@@ -593,7 +687,9 @@ func (l *RuntimeEnhancementTargetLearner) prepareSelection(ctx context.Context, 
 		setReason("store_busy")
 		return routing.ScopedNativeRankResult{}, nil, context.DeadlineExceeded
 	}
-	if !store.prune(now) {
+	// Pruning orders all requests against one shared clock. Sample it under
+	// the lock; this request's rank timestamp may predate another publisher.
+	if !store.prune(p.clock().UnixMilli()) {
 		store.mu.Unlock()
 		setReason("store_prune")
 		return routing.ScopedNativeRankResult{}, nil, ErrRuntimeEnhancementTargetLearning
@@ -615,6 +711,13 @@ func (l *RuntimeEnhancementTargetLearner) prepareSelection(ctx context.Context, 
 		speed = p.lookupSpeedPriors(lease, key, facts.Query, captures, now)
 		input.SpeedPriors = speed.pairs
 	}
+	var short *runtimeShortExplorationOffer
+	if hot && key.Target.Protocol == routing.TargetTCP && input.ColdOriginalIdentity == "" && input.TransferComparison == nil && input.TransferTrialPreference == nil && input.TransferCollectionPreference == nil && len(input.SpeedPriors) == 0 {
+		short = p.claimShortExploration(checkCtx, lease, key, facts.Query, input.OriginalGroup, health, now)
+		if short != nil {
+			input.ShortExplorationIdentity = short.candidate
+		}
+	}
 	ranked, err := ranker.Rank(input)
 	if err != nil {
 		setReason("rank")
@@ -632,7 +735,13 @@ func (l *RuntimeEnhancementTargetLearner) prepareSelection(ctx context.Context, 
 		setReason("post_rank_lease_current")
 		return routing.ScopedNativeRankResult{}, nil, ErrRuntimeEnhancementTargetLearning
 	}
+	if ranked.Plan.ReasonCode != routing.RoutePlanReasonShortExploration {
+		short = nil
+	}
 	until := min(ranked.Plan.ValidUntilUnixMS, input.ValidUntilUnixMS)
+	if short != nil {
+		until = min(until, short.until)
+	}
 	if hot && health.ValidUntilUnixMS > 0 {
 		until = min(until, health.ValidUntilUnixMS)
 	}
@@ -651,9 +760,9 @@ func (l *RuntimeEnhancementTargetLearner) prepareSelection(ctx context.Context, 
 	sealed.Plan = cloneSelectionPlan(ranked.Plan)
 	sealed.OrderedCandidateIdentities = slices.Clone(ranked.OrderedCandidateIdentities)
 	sealed.SpeedPriorPairs = nil
-	ticket := &RuntimeEnhancementTargetSelectionTicket{private: &runtimeScopedSelectionTicket{learner: p, store: store, admission: w, lease: lease, key: key,
+	ticket := &RuntimeEnhancementTargetSelectionTicket{private: &runtimeScopedSelectionTicket{shortOffer: short, learner: p, store: store, admission: w, lease: lease, key: key,
 		facts: facts, captures: captures, ranked: sealed, raceLearning: raceLearning, speedKeys: speedKeys, speedView: speedView,
-		health: cloneSelectionHealth(health), healthReadStage: healthReadStage, issued: now, until: until, comparisonFence: comparisonFence, comparisonEpoch: comparisonEpoch}}
+		health: cloneSelectionHealth(health), healthReadStage: healthReadStage, issued: issued, until: until, comparisonFence: comparisonFence, comparisonEpoch: comparisonEpoch}}
 	if !ticket.CurrentWithContext(checkCtx) {
 		setReason("ticket_current")
 		return routing.ScopedNativeRankResult{}, nil, context.DeadlineExceeded
@@ -700,6 +809,13 @@ func (t *RuntimeEnhancementTargetSelectionTicket) ClaimTLSHelloRace(ctx context.
 			}
 		}
 	}
+	// This only withholds the extra racing sockets. The ordered standby and
+	// its original permission remain available if the primary actually fails.
+	now := p.learner.clock().UnixMilli()
+	if p.health.ObservedAtUnixMS <= now && now < p.health.ValidUntilUnixMS &&
+		p.ranked.InitialTLSRaceHasShortExchangeLead(p.health.Health) {
+		return 0, nil
+	}
 	current := func(ctx context.Context) bool {
 		if !t.CurrentWithContext(ctx) || p.consumed.Load() {
 			return false
@@ -729,9 +845,8 @@ func (l *RuntimeEnhancementTargetLearner) AdoptSelection(ctx context.Context, w 
 	}
 	t, f, p := ticket.private, flow.private, l.private
 	view := p.cache.view.Load()
-	now := p.clock().UnixMilli()
 	facts := f.facts
-	if t.learner.cache != p.cache || f.learner.cache != p.cache || f.key != t.key || f.lease != t.lease || !ticket.Current() || !flow.Current() ||
+	if t.shortOffer != nil || t.learner.cache != p.cache || f.learner.cache != p.cache || f.key != t.key || f.lease != t.lease || !ticket.Current() || !flow.Current() ||
 		!sameScopedSelectionQuery(t.facts.Query, facts.Query) || facts.Selection == nil || !validScopedSelection(*facts.Selection) || facts.Trial != nil ||
 		facts.Kind != "transport_opened" || facts.Selection.RankBasis != string(t.ranked.Plan.ReasonCode) ||
 		facts.Selection.ActualAttemptLane != "rank_selected" && facts.Selection.ActualAttemptLane != "ordered_prebusiness_fallback" ||
@@ -777,6 +892,7 @@ func (l *RuntimeEnhancementTargetLearner) AdoptSelection(ctx context.Context, w 
 		return false, context.DeadlineExceeded
 	}
 	defer store.mu.Unlock()
+	now := p.clock().UnixMilli()
 	if !store.prune(now) || !store.tickets[ticket] || t.consumed.Load() || !selectionViewCurrentAt(view, t.key, t.issued, now) ||
 		!selectionViewAllowsIssued(p.cache.view.Load(), t.key, t.issued) {
 		return false, ErrRuntimeEnhancementTargetLearning
@@ -830,11 +946,14 @@ func selectionPriorCurrent(prior *runtimeScopedSelectionPrior, p *runtimeEnhance
 	// against its own later clock sample without renewing the prior window.
 	view := p.cache.view.Load()
 	currentNow := p.clock().UnixMilli()
-	if !prior.ticket.speedPriorCurrent() || prior.retired.Load() || prior.ticket.key != key || prior.ticket.learner.cache != p.cache || now < prior.issued || now >= prior.until ||
+	if !prior.ticket.speedPriorCurrent() || prior.retired.Load() || prior.ticket.key != key || prior.ticket.learner.cache != p.cache || currentNow < prior.issued ||
 		currentNow < now || currentNow >= prior.until || !selectionViewCurrentAt(view, key, prior.issued, currentNow) {
-		if prior != nil {
-			prior.retired.Store(true)
-		}
+		prior.retired.Store(true)
+		return false
+	}
+	if now < prior.issued {
+		// A later request adopted this path after this caller sampled its
+		// rank time. Leave that valid history for subsequent requests.
 		return false
 	}
 	for id, old := range prior.ticket.captures {

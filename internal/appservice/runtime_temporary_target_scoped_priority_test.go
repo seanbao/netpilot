@@ -169,7 +169,7 @@ func TestScopedTemporaryNativeValidationClockCrossingCannotExtendCapture(t *test
 				}
 			}
 			if phase == "context" {
-				if _, _, err := svc.resolveRuntimeScopedTemporaryTargetRouteContext(context.Background(), req, port, clock); err == nil {
+				if _, _, err := svc.resolveRuntimeScopedTemporaryTargetRouteContext(context.Background(), req, port, clock, ""); err == nil {
 					t.Fatal("late actual-source validation returned expired context")
 				}
 			} else {

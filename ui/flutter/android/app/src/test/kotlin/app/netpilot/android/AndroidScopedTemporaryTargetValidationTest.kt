@@ -135,6 +135,22 @@ class AndroidScopedTemporaryTargetValidationTest {
             .addCandidates(stSource(false).candidatesList.last().toBuilder().clearGenerations()).build()
         preview(stRequest(false), stPreview(false).toBuilder().setScoped(s).build())
     }
+    @Test fun `manual review accepts all authorized candidates and allows selecting the last`() {
+        val source = stSource(false).toBuilder()
+        for (index in source.candidatesCount until 81) {
+            source.addCandidates(stCandidate("backup:$index", "node-$index"))
+        }
+        preview(stRequest(false), stPreview(false).toBuilder().setScoped(source).build())
+
+        val last = source.candidatesList.last()
+        source.setSelectedCandidate(last)
+        val request = stRequest().toBuilder().setSelectedCandidateReference(last.candidateReference).build()
+        preview(request, stPreview().toBuilder().setScoped(source).build())
+        source.addCandidates(stCandidate("overflow", "overflow"))
+        assertThrows(AndroidControlV1ProviderDataException::class.java) {
+            preview(request, stPreview().toBuilder().setScoped(source).build())
+        }
+    }
     @Test fun `mixed legacy fields omitted actual index unrelated actor and renewed original deadline reject`() {
         for (q in listOf(stRequest().toBuilder().setObservation(RuntimeTemporaryTargetObservationRef.getDefaultInstance()).build(),
             stRequest().toBuilder().setSelectedPath(PathRef.newBuilder().setType(PathType.PATH_TYPE_DIRECT)).build(),

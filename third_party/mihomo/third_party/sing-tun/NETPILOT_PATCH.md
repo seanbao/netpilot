@@ -15,6 +15,10 @@ gitignore, and independent project Makefile are excluded, matching the enclosing
 embedded fork's repository boundary. All Go sources, existing tests, assembly,
 runtime assets, module files, README and notices are retained.
 
+The embedded `internal/gtcpip.Address` formats IPv4 and IPv6 values with
+`net/netip`. Prefix, subnet and IPv6 recursive DNS server diagnostics use
+this text representation. The zero address value formats as an empty string.
+
 On 2026-11-25 NetPilot changed `System.acceptLoop`. An accepted
 connection whose source port has no TCP NAT session is closed before the loop
 continues. The accept loop owns this rejected connection and has not handed it to

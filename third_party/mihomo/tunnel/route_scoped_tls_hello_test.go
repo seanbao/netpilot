@@ -71,8 +71,44 @@ func TestScopedTLSHelloInspectionSharedDeadlineAndImmutableCopy(t *testing.T) {
 	}
 }
 
+// A proxy rule may spend the entire peek budget resolving its destination or
+// validating the scoped candidates while the client hello is already buffered.
+func TestScopedTLSHelloAfterRouteResolution(t *testing.T) {
+	body := append([]byte{3, 3}, make([]byte, 32)...)
+	body = append(body, 0, 0, 2, 0xc0, 0x2f, 1, 0)
+	record := scopedTestTLSRecord(scopedTestTLSMessage(1, body))
+	for _, tc := range []struct {
+		name     string
+		buffered []byte
+		accept   bool
+	}{
+		{"complete", record, true},
+		{"partial_header", record[:2], false},
+		{"partial_body", record[:len(record)-1], false},
+		{"trailing_data", append(bytes.Clone(record), 23), false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			client, peer := net.Pipe()
+			defer client.Close()
+			defer peer.Close()
+			buf := N.NewBufferedConn(client)
+			go func() { _, _ = peer.Write(tc.buffered) }()
+			if _, err := buf.Peek(len(tc.buffered)); err != nil {
+				t.Fatal(err)
+			}
+			hello := inspectScopedClientHello(buf, &sync.Mutex{}, time.Now().Add(-time.Second))
+			if (hello != nil) != tc.accept || hello != nil && hello.wire != string(record) {
+				t.Fatalf("cached hello accepted = %t, want %t", hello != nil, tc.accept)
+			}
+			if buf.Buffered() != len(tc.buffered) {
+				t.Fatal("inspection consumed inbound bytes")
+			}
+		})
+	}
+}
+
 func TestScopedTLSHelloServerCompatibilityAndBounds(t *testing.T) {
-	offer := tlsHelloOffer{session: "x", ciphers: map[uint16]bool{0xc02f: true, 0x1301: true},
+	offer := tlsHelloOffer{session: "x", ciphers: map[uint16]bool{0xc02f: true, 0x009e: true, 0x009f: true, 0x1301: true},
 		versions: map[uint16]bool{tls.VersionTLS12: true, tls.VersionTLS13: true},
 		groups:   map[uint16]bool{23: true, 29: true}, shares: map[uint16]bool{29: true},
 		extensions: map[uint16]bool{18: true, 28: true, 34: true, 43: true, 51: true, 17513: true, 17613: true}}
@@ -117,6 +153,8 @@ func TestScopedTLSHelloServerCompatibilityAndBounds(t *testing.T) {
 		wire         []byte
 		valid, retry bool
 	}{
+		{"TLS12_DHE_RSA_AES128_GCM", scopedTestTLSRecord(build(random, "", 0x009e)), true, false},
+		{"TLS12_DHE_RSA_AES256_GCM", scopedTestTLSRecord(build(random, "", 0x009f)), true, false},
 		{"TLS12_fresh_session", scopedTestTLSRecord(build(random, "new", 0xc02f)), true, false},
 		{"TLS12_multiple_SCTs", scopedTestTLSRecord(build(random, "", 0xc02f, scts)), true, false},
 		{"TLS12_empty_SCT_list", scopedTestTLSRecord(build(random, "", 0xc02f, sctExtension(0, 0))), false, false},
@@ -153,6 +191,22 @@ func TestScopedTLSHelloServerCompatibilityAndBounds(t *testing.T) {
 				t.Fatal("ServerHello validation or retained wire", err, got.retry)
 			}
 		})
+	}
+}
+
+func TestScopedTLSHelloOfferedCipherCompatibility(t *testing.T) {
+	for _, tc := range []struct {
+		suite uint16
+		race  bool
+	}{
+		{0x009e, true}, {0x009f, true}, {0x00ff, true}, {0x5600, true},
+		{0x2a2a, true}, {0xffab, false}, // GREASE vs selectable private-use suite.
+	} {
+		body := append([]byte{3, 3}, make([]byte, 32)...)
+		body = append(body, 0, 0, 4, 0xc0, 0x2f, byte(tc.suite>>8), byte(tc.suite), 1, 0)
+		if _, ok := parseScopedClientHello(scopedTestTLSMessage(1, body)); ok != tc.race {
+			t.Errorf("offer containing suite %#04x: race=%v", tc.suite, ok)
+		}
 	}
 }
 

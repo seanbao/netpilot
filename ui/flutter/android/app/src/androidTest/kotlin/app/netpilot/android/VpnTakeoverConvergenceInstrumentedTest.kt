@@ -60,7 +60,6 @@ class VpnTakeoverConvergenceInstrumentedTest {
                 "dedicated takeover gate must exercise real competing-package consent: $appOp",
                 !Regex("ACTIVATE_VPN:\\s*allow(?:[;\\s]|$)").containsMatchIn(appOp),
             )
-            executeShell(instrumentation.uiAutomation, "logcat -c")
             val nonce = takeoverNonce()
             val takeoverStartedElapsedMs = SystemClock.elapsedRealtime()
             val launchOutput = executeShell(

@@ -73,8 +73,8 @@ func TestScopedCacheCloneReviewedJSONTypeGraph(t *testing.T) {
 	sort.Strings(graph)
 	digest := sha256.Sum256([]byte(strings.Join(graph, "\n")))
 	actual := hex.EncodeToString(digest[:])
-	// UDP ledgers detach each branch, association sample, chain and packet window.
-	const expected = "fa6d8ca4760d331cb1dd28707b27d8737f79231af2a77c7ba3011a44a8405eba"
+	// Completed rounds and their optional closed-bulk sample markers copy by value.
+	const expected = "806e63750cc1c4c7e2933ea78591e1f15803d3fff762eb79924c2a58d39185a6"
 	if actual != expected {
 		t.Fatalf("stored cache JSON type graph changed: got %s (%d types, %d graph rows); review every new field before updating", actual, len(seen), len(graph))
 	}

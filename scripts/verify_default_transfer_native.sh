@@ -12,6 +12,8 @@ export NETPILOT_TRANSFER_LAB_DIR="${NETPILOT_TRANSFER_LAB_DIR:-$(mktemp -d "$tra
 mkdir -p "$NETPILOT_TRANSFER_LAB_DIR"
 # Test children own isolated user/network namespaces. No host route, system DNS,
 # real subscription, Android device, external proxy or public download is touched.
-CGO_ENABLED=1 go test -race -tags netpilot_transfer_lab ./mobile/mihomo \
-    -run '^Test(DefaultTransferNative(MeasuredDownload|AutomaticGroupChange)|ScopedTLSColdRefusedPrimary)$' -count=1 -timeout=6m -v
+# Eight independent shaped downloads wait on wall-clock deadlines. Let them
+# overlap even when the build limits GOMAXPROCS to a few compiler workers.
+CGO_ENABLED=1 go test -race -parallel=8 -tags netpilot_transfer_lab ./mobile/mihomo \
+    -run '^Test(DefaultTransferNative(MeasuredDownload|AutomaticGroupChange)|ScopedNestedAutomaticGroupLearnsEachMember|ScopedTLSColdRefusedPrimary|ScopedTCPUnreachableAndResetLearnDirect|TemporaryScopedLargeGroupCanSelectLastPreparedCandidate|ScopedMatchLargeGroup(SerialFallbackToDirect|FindsLaterProxyAcrossConnections|QUICInitialFallsBackToDirect)|ScopedMatchFiveProxyGroup(LearnsDirect|QUICInitialFallsBackToDirect))$' -count=1 -timeout=6m -v
 printf 'transfer_lab_evidence=%s\n' "$NETPILOT_TRANSFER_LAB_DIR"

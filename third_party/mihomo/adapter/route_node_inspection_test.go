@@ -196,10 +196,37 @@ func TestRouteNativeNodeInspectionBuiltinBaseReplacementCannotBorrowFrozenFacts(
 	direct := outbound.NewDirect()
 	proxy := NewProxy(direct)
 	original := mustRouteNodeInspection(t, proxy)
-	direct.Base = outbound.NewBase(outbound.BaseOption{Name: "DIRECT", Type: C.Direct, UDP: true, Prefer: C.DualStack})
+	if name, kind, valid := proxy.RouteNativeMemberIdentity(); !valid || name != original.Name || kind != original.Kind {
+		t.Fatal("group member and full node inspection disagree")
+	}
+	// Recreate every scalar exactly. Only the constructor UUID changes.
+	options, ok := direct.RouteNativeBaseInspection()
+	if !ok {
+		t.Fatal("missing builtin base")
+	}
+	direct.Base = outbound.NewBase(options)
+	if _, _, valid := proxy.RouteNativeMemberIdentity(); valid {
+		t.Fatal("group member retained the replaced base's authority")
+	}
 	changed, err := proxy.RouteNativeNodeInspection()
 	if err == nil || changed.Complete || changed.RuntimeIdentity != original.RuntimeIdentity {
 		t.Fatal("replaced underlying builtin Base borrowed old immutable receipt")
+	}
+}
+
+func TestRouteNativeMemberIdentityRejectsInvalidNamesAndLiveAdapterChanges(t *testing.T) {
+	for _, name := range []string{"", "bad\nname", "\xff", strings.Repeat("a", 257)} {
+		if ValidRouteInspectionName(name) {
+			t.Fatalf("accepted invalid group member name %q", name)
+		}
+	}
+	if !ValidRouteInspectionName("香港 AnyTLS") || !ValidRouteInspectionName(strings.Repeat("a", 256)) {
+		t.Fatal("valid name rejected")
+	}
+	proxy := NewProxy(outbound.NewDirect())
+	proxy.ProxyAdapter = outbound.NewDirect()
+	if _, _, valid := proxy.RouteNativeMemberIdentity(); valid {
+		t.Fatal("replacement adapter retained a previously valid group member")
 	}
 }
 

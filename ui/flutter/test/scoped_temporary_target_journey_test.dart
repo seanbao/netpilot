@@ -15,6 +15,7 @@ import 'package:netpilot/bridge/control_v1_temporary_target_mutations.dart';
 import 'package:netpilot/bridge/gen/netpilot/v1/common.pb.dart' as common;
 import 'package:netpilot/bridge/gen/netpilot/v1/control.pb.dart' as pb;
 import 'package:netpilot/bridge/scoped_temporary_target_authorization.dart';
+import 'package:netpilot/bridge/scoped_temporary_target_validation.dart';
 import 'package:netpilot/bridge/target_operation_intent_models.dart';
 
 import 'scoped_temporary_target_core_fixture_test.dart';
@@ -231,6 +232,44 @@ void expectSelectedDisplay(pb.RuntimeTemporaryTargetScopedContext actual,
 
 void main() {
   setUpAll(loadProductTestFonts);
+  testWidgets('manual route review can select its last authorized member',
+      (tester) async {
+    final h = ScopedJourney();
+    addTearDown(h.dispose);
+    final context = h.routes.template.scoped;
+    while (context.candidates.length < 81) {
+      final name = 'backup-${context.candidates.length}';
+      final candidate = context.candidates.last.deepCopy()
+        ..candidateReference = name
+        ..leafName = name;
+      candidate.adapterChain[0] = name;
+      context.candidates.add(candidate);
+    }
+    context.selectedCandidate = context.candidates.last;
+    expect(
+        () =>
+            validateScopedTemporaryTargetContext(context, h.routes.profile.id),
+        returnsNormally);
+    await h.operations.refresh();
+    await tester.pumpWidget(h.app());
+    await tester.pumpAndSettle();
+    final last = find.byKey(ValueKey(
+        'temporary-candidate-${context.selectedCandidate.candidateReference}'));
+    await tester.scrollUntilVisible(last, 1000,
+        scrollable: find.byType(Scrollable).last);
+    await Scrollable.ensureVisible(tester.element(last), alignment: 0.5);
+    await tester.pumpAndSettle();
+    await tester.tap(last);
+    await tester.pumpAndSettle();
+    expect(tester.widget<VerificationRouteLane>(last).selected, isTrue);
+    expect(h.mutations.sends, isEmpty);
+    context.candidates.add(
+        context.candidates.last.deepCopy()..candidateReference = 'overflow');
+    expect(
+        () =>
+            validateScopedTemporaryTargetContext(context, h.routes.profile.id),
+        throwsFormatException);
+  });
   test(
       'bounded pending display keeps selected branch from eight long UI candidate chains without sending',
       () {

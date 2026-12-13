@@ -96,6 +96,10 @@ type RuntimeEnhancementTargetTransferCurrent struct {
 	ObservedAtUnixMS                                        int64
 	Trial                                                   *RuntimeEnhancementTrialBudgetObservation
 	pageChains                                              []RuntimeEnhancementTargetChainPageObservation
+	// An expired account can prove its last socket closed without granting a new dial.
+	contradictedInactiveTrial string
+	expiredInactiveTrial      string
+	expiredTrialUsed          uint32
 }
 
 type RuntimeEnhancementTrialBudgetObservation struct {
@@ -121,6 +125,7 @@ type RuntimeEnhancementTargetTransferEvidence struct {
 // native reader. They are not an external control surface. The opaque Trial
 // pointer cannot be constructed by DTO/JSON and is required for budget custody.
 type RuntimeEnhancementTargetTransferCurrentRequest struct {
+	CandidateWindow                                                             uint16
 	ProfileID, RecordID, RecordSHA256, ScopeSHA256, CatalogIdentitySHA256       string
 	Target                                                                      routing.TargetIdentity
 	RuleSpace, RuleFingerprint, OriginalAdapter, NetworkContextID, DNSContextID string
@@ -386,6 +391,9 @@ func scopedTransferReadEvidence(entry runtimeEnhancementTargetCacheStoredEntry, 
 		var samples []runtimeTransferSample
 		for _, round := range entry.Transfer.CompletedRounds {
 			for _, sample := range round.Decision.Samples {
+				if round.Decision.CohortInvalidatedBy != nil && round.Decision.Trial != nil && sample.Path == round.Decision.Trial.Candidate {
+					continue
+				}
 				if !seen[sample.StreamSHA256] {
 					seen[sample.StreamSHA256] = true
 					samples = append(samples, sample)
@@ -596,13 +604,13 @@ func validScopedSelection(v RuntimeEnhancementTargetSelectionFacts) bool {
 		v.TrialIdentitySHA256 != "" && !validConfigurationRevision(v.TrialIdentitySHA256) {
 		return false
 	}
-	if v.ComparisonIdentitySHA256 != "" && v.RankBasis != string(routing.RoutePlanReasonTargetTransfer) && v.RankBasis != string(routing.RoutePlanReasonTransferBaselineRetained) {
+	if v.ComparisonIdentitySHA256 != "" && v.RankBasis != string(routing.RoutePlanReasonTargetTransfer) && v.RankBasis != string(routing.RoutePlanReasonTransferConsistency) && v.RankBasis != string(routing.RoutePlanReasonTransferBaselineRetained) {
 		return false
 	}
 	switch routing.RoutePlanReasonCode(v.RankBasis) {
-	case routing.RoutePlanReasonFixedPath, routing.RoutePlanReasonOnlyEligible, routing.RoutePlanReasonWeightedScore,
+	case routing.RoutePlanReasonShortExploration, routing.RoutePlanReasonFixedPath, routing.RoutePlanReasonOnlyEligible, routing.RoutePlanReasonWeightedScore,
 		routing.RoutePlanReasonPreferenceTieBreak, routing.RoutePlanReasonPreviousHysteresis, routing.RoutePlanReasonOriginalPreferred,
-		routing.RoutePlanReasonTargetTransfer, routing.RoutePlanReasonTransferBaselineRetained, routing.RoutePlanReasonTransferTrial, routing.RoutePlanReasonTransferCollection, routing.RoutePlanReasonTransferTrialEnded:
+		routing.RoutePlanReasonTargetTransfer, routing.RoutePlanReasonTransferConsistency, routing.RoutePlanReasonTransferBaselineRetained, routing.RoutePlanReasonTransferTrial, routing.RoutePlanReasonTransferCollection, routing.RoutePlanReasonTransferTrialEnded:
 	default:
 		return false
 	}
@@ -728,7 +736,7 @@ func readScopedTransferCurrentMode(ctx context.Context, snapshot runtimeScopedTr
 	if !ok || ctx.Err() != nil {
 		return v
 	}
-	req := RuntimeEnhancementTargetTransferCurrentRequest{ProfileID: key.Scope.ProfileID, RecordID: key.Scope.RecordID, RecordSHA256: key.Scope.RecordSHA256, ScopeSHA256: key.Scope.ScopeSHA256,
+	req := RuntimeEnhancementTargetTransferCurrentRequest{CandidateWindow: key.CandidateWindow, ProfileID: key.Scope.ProfileID, RecordID: key.Scope.RecordID, RecordSHA256: key.Scope.RecordSHA256, ScopeSHA256: key.Scope.ScopeSHA256,
 		CatalogIdentitySHA256: key.Scope.CatalogIdentitySHA256, Target: key.Target, RuleSpace: key.RuleSpace, RuleFingerprint: key.RuleFingerprint, BindingOrdinal: key.BindingOrdinal,
 		OriginalAdapter: key.OriginalAdapter, NetworkContextID: key.Scope.Network.OpaqueID, DNSContextID: key.DNSContextID, Publication: key.Scope.Publication, Trial: live.trial}
 	if pageOnly {
@@ -756,7 +764,8 @@ func readScopedTransferCurrentMode(ctx context.Context, snapshot runtimeScopedTr
 		suspended := live.trial != nil && live.trial.private != nil && live.trial.private.suspended.Load()
 		known := true
 		chainsCurrent := &known
-		invalidated := scopedTransferChainWithdrawn(live)
+		chainWithdrawn := scopedTransferChainWithdrawn(live)
+		invalidated := chainWithdrawn
 		if !invalidated {
 			if pageOnly {
 				for _, capture := range live.chainCaptures {
@@ -771,6 +780,12 @@ func readScopedTransferCurrentMode(ctx context.Context, snapshot runtimeScopedTr
 		if !invalidated && live.transfer != nil {
 			invalidated = live.transfer.IdentityChangedBy != nil || live.transfer.Decision.PathInvalidatedBy != nil || live.transfer.Decision.CohortInvalidatedBy != nil || live.transfer.Decision.ReviewInvalidatedBy != nil
 		}
+		// A pending trial can have only DIRECT baseline samples when its
+		// authorized automatic backup changes. Withhold live credit if the
+		// original generation cannot be reconfirmed; retain raw history.
+		if !invalidated && key.AutomaticGroupSHA256 != "" && live.automaticGroupCurrent != nil && !live.automaticGroupCurrent(ctx) {
+			chainsCurrent = nil
+		}
 		comparisonBlocked := !scopedComparisonWriteCurrent(live)
 		retired := live.transfer != nil && live.transfer.Decision.RetiredAtUnixMS != 0
 		authenticated := live.transferAuthenticated
@@ -781,15 +796,30 @@ func readScopedTransferCurrentMode(ctx context.Context, snapshot runtimeScopedTr
 		if !custody || chainsCurrent != nil {
 			v.ReceiptCustodyCurrent = &custody
 		}
-		// The registry may truthfully retain an old unused allowance while
-		// Core's decisive-write fail-safe or durable withdrawal forbids its use.
-		// Preserve historical ceiling/source/permission, but do not expose that
-		// old registry count as a currently executable budget. Unknown is nil,
-		// never invented remaining=0 or a fabricated native retired receipt.
-		registryRetired := observed.Trial != nil && observed.Trial.Retired != nil && *observed.Trial.Retired
-		if ((!suspended && !invalidated && chainsCurrent != nil && *chainsCurrent && scopedTransferTrialUnstopped(live.transfer)) || registryRetired) && req.Trial != nil && observed.Trial != nil && req.Trial.Metadata().IdentitySHA256 == req.TrialIdentitySHA256 && observed.Trial.IdentitySHA256 == req.TrialIdentitySHA256 {
-			m, budget := req.Trial.Metadata(), *observed.Trial
-			valid := budget.ObservedAtUnixMS > 0 && budget.ObservedAtUnixMS <= now+1000 && now-budget.ObservedAtUnixMS <= 1000 && now >= m.IssuedAtUnixMS && now < m.ValidUntilUnixMS
+		// An observed, spent native account can retire a contradictory challenger
+		// without restoring its revoked speed evidence or exposing usable credit.
+		if req.Trial == nil || observed.Trial == nil {
+			return v
+		}
+		m, budget := req.Trial.Metadata(), *observed.Trial
+		if m.IdentitySHA256 != req.TrialIdentitySHA256 || budget.IdentitySHA256 != m.IdentitySHA256 {
+			return v
+		}
+		fresh := budget.ObservedAtUnixMS > 0 && budget.ObservedAtUnixMS <= now+1000 && now-budget.ObservedAtUnixMS <= 1000
+		expired := now >= m.ValidUntilUnixMS && budget.ObservedAtUnixMS >= m.ValidUntilUnixMS
+		spent := scopedTrialAccountSpent(budget, m.MaxNewConnections)
+		if !pageOnly && fresh && spent && budget.ObservedAtUnixMS >= m.IssuedAtUnixMS &&
+			(*budget.UsedConnections == m.MaxNewConnections || expired) && scopedCandidateContradicted(live.transfer) &&
+			live.transfer.OpaqueIdentitySHA256 == m.IdentitySHA256 && now < live.transfer.ExplorationUntilUnixMS {
+			chainsLive := !chainWithdrawn && chainsCurrent != nil && *chainsCurrent
+			if chainsLive && live.nativeAuthenticated && live.transferAuthenticated && !comparisonBlocked &&
+				(key.AutomaticGroupSHA256 == "" || live.automaticGroupCurrent != nil && live.automaticGroupCurrent(ctx)) {
+				v.contradictedInactiveTrial = m.IdentitySHA256
+			}
+		}
+		registryRetired := budget.Retired != nil && *budget.Retired
+		if (!suspended && !invalidated && chainsCurrent != nil && *chainsCurrent && scopedTransferTrialUnstopped(live.transfer)) || registryRetired {
+			valid := fresh && now >= m.IssuedAtUnixMS
 			if budget.UsedConnections != nil {
 				valid = valid && *budget.UsedConnections <= m.MaxNewConnections
 			}
@@ -802,7 +832,11 @@ func readScopedTransferCurrentMode(ctx context.Context, snapshot runtimeScopedTr
 			if budget.UsedConnections != nil && budget.RemainingConnections != nil {
 				valid = valid && *budget.RemainingConnections <= m.MaxNewConnections-*budget.UsedConnections
 			}
-			if valid {
+			if valid && custody && expired && spent && !*budget.Retired {
+				v.expiredInactiveTrial = budget.IdentitySHA256
+				v.expiredTrialUsed = *budget.UsedConnections
+			}
+			if valid && now < m.ValidUntilUnixMS {
 				copyCount := func(p *uint32) *uint32 {
 					if p == nil {
 						return nil
@@ -820,6 +854,12 @@ func readScopedTransferCurrentMode(ctx context.Context, snapshot runtimeScopedTr
 		}
 	}
 	return v
+}
+
+// Unknown counts and never-used accounts cannot release another allowance.
+func scopedTrialAccountSpent(b RuntimeEnhancementTrialBudgetObservation, max uint32) bool {
+	return b.Retired != nil && b.UsedConnections != nil && *b.UsedConnections > 0 && *b.UsedConnections <= max &&
+		b.ActiveConnections != nil && *b.ActiveConnections == 0 && b.RemainingConnections != nil && *b.RemainingConnections == 0
 }
 
 type RuntimeEnhancementTLSHelloRace struct {

@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"reflect"
-	"strconv"
 	"sync/atomic"
 	"time"
 
@@ -303,12 +302,20 @@ func (v *routeNativeBranchValidator) check() error {
 }
 
 func (v *routeNativeBranchValidator) index(id string) (int, error) {
-	if len(id) < 2 || len(id) > 6 || id[0] != 'n' {
+	// Node IDs are n followed by one to five canonical decimal digits.
+	// This check runs once per member on each live authority validation.
+	if len(id) < 2 || len(id) > 6 || id[0] != 'n' || len(id) > 2 && id[1] == '0' {
 		return 0, ErrRouteNativeBranchUnsupported
 	}
-	i, err := strconv.Atoi(id[1:])
-	if err != nil || i < 0 || i >= len(v.capture.objects) || i >= len(v.capture.retained) ||
-		id != "n"+strconv.Itoa(i) || v.capture.objects[i].ObjectID != id {
+	i := 0
+	for j := 1; j < len(id); j++ {
+		digit := id[j] - '0'
+		if digit > 9 {
+			return 0, ErrRouteNativeBranchUnsupported
+		}
+		i = i*10 + int(digit)
+	}
+	if i >= len(v.capture.objects) || i >= len(v.capture.retained) || v.capture.objects[i].ObjectID != id {
 		return 0, ErrRouteNativeBranchUnsupported
 	}
 	return i, nil

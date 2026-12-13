@@ -16,11 +16,11 @@ class AndroidUnderlaySelfHealCoordinatorTest {
             for (duration in listOf(2_999L, 3_000L)) {
                 val fixture = Fixture()
                 fixture.commit(101, Transport.CELLULAR)
-                fixture.coordinator.onRouteInvalidated(reason)
+                fixture.coordinator.onRouteInvalidated(101, reason)
                 fixture.scheduler.advanceBy(2_000)
-                fixture.coordinator.onRouteInvalidated(reason)
+                fixture.coordinator.onRouteInvalidated(101, reason)
                 fixture.scheduler.advanceBy(duration - 2_000)
-                fixture.coordinator.onRouteInvalidated(Invalidation.UNVALIDATED)
+                fixture.coordinator.onRouteInvalidated(101, Invalidation.UNVALIDATED)
                 fixture.scheduler.advanceBy(5_000)
                 fixture.commit(101, Transport.CELLULAR)
                 fixture.scheduler.advanceBy(300)
@@ -89,14 +89,14 @@ class AndroidUnderlaySelfHealCoordinatorTest {
     @Test
     fun initialUnderlayAndSameHandleCapabilityChangesNeverScheduleAFlush() {
         val fixture = Fixture()
-        fixture.coordinator.onRouteInvalidated(Invalidation.CALLBACK_UNAVAILABLE)
+        fixture.coordinator.onRouteInvalidated(101, Invalidation.CALLBACK_UNAVAILABLE)
         fixture.commit(101, Transport.WIFI)
         fixture.commit(101, Transport.WIFI)
-        fixture.coordinator.onRouteInvalidated(Invalidation.UNVALIDATED)
+        fixture.coordinator.onRouteInvalidated(101, Invalidation.UNVALIDATED)
         fixture.commit(101, Transport.WIFI)
-        fixture.coordinator.onRouteInvalidated(Invalidation.SUSPENDED)
+        fixture.coordinator.onRouteInvalidated(101, Invalidation.SUSPENDED)
         fixture.commit(101, Transport.WIFI)
-        fixture.coordinator.onRouteInvalidated(Invalidation.REPLACED_AWAITING_METADATA)
+        fixture.coordinator.onRouteInvalidated(101, Invalidation.REPLACED_AWAITING_METADATA)
         fixture.commit(101, Transport.WIFI)
         fixture.scheduler.advanceBy(5_000)
 
@@ -131,7 +131,7 @@ class AndroidUnderlaySelfHealCoordinatorTest {
         for (reason in listOf(Invalidation.LOST, Invalidation.CALLBACK_UNAVAILABLE, Invalidation.LINK_ADDRESSES_MISSING)) {
             val fixture = Fixture()
             fixture.commit(101, Transport.WIFI)
-            fixture.coordinator.onRouteInvalidated(reason)
+            fixture.coordinator.onRouteInvalidated(101, reason)
             fixture.scheduler.advanceBy(5_000)
             assertTrue(fixture.scheduler.tickets.isEmpty())
 
@@ -147,10 +147,10 @@ class AndroidUnderlaySelfHealCoordinatorTest {
     fun rapidFlapUsesOneCutoffFromTheFinalRoute() {
         val fixture = Fixture()
         fixture.commit(101, Transport.WIFI)
-        fixture.coordinator.onRouteInvalidated(Invalidation.REPLACED_AWAITING_METADATA)
+        fixture.coordinator.onRouteInvalidated(101, Invalidation.REPLACED_AWAITING_METADATA)
         fixture.commit(202, Transport.CELLULAR)
         fixture.scheduler.advanceBy(275)
-        fixture.coordinator.onRouteInvalidated(Invalidation.REPLACED_AWAITING_METADATA)
+        fixture.coordinator.onRouteInvalidated(202, Invalidation.REPLACED_AWAITING_METADATA)
         fixture.commit(303, Transport.WIFI)
 
         fixture.scheduler.advanceBy(299)

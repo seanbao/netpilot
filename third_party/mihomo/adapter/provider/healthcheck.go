@@ -13,6 +13,7 @@ import (
 	"github.com/metacubex/mihomo/log"
 
 	"github.com/dlclark/regexp2"
+	"golang.org/x/exp/maps"
 	"golang.org/x/sync/errgroup"
 )
 
@@ -50,14 +51,15 @@ func (hc *HealthCheck) process() {
 	}
 	defer hc.inFlight.Done()
 
-	ticker := time.NewTicker(hc.interval)
+	interval := hc.checkInterval()
+	ticker := time.NewTicker(interval)
 	go hc.check()
 	for {
 		select {
 		case <-ticker.C:
 			lastTouch := hc.lastTouch.Load()
 			since := time.Since(lastTouch)
-			if !hc.lazy || since < hc.interval {
+			if !hc.lazy || since < interval {
 				hc.check()
 			} else {
 				log.Debugln("Skip once health check because we are lazy")
@@ -70,7 +72,12 @@ func (hc *HealthCheck) process() {
 }
 
 func (hc *HealthCheck) setProxies(proxies []C.Proxy) {
+	hc.mu.Lock()
+	defer hc.mu.Unlock()
 	hc.proxies = proxies
+	// A completed or in-flight probe describes the old provider membership.
+	// New requests share a check only with this publication's other callers.
+	hc.singleDo = singledo.NewSingle[struct{}](time.Second)
 }
 
 func (hc *HealthCheck) registerHealthCheckTask(url string, expectedStatus utils.IntRanges[uint16], filter string, interval uint) {
@@ -88,24 +95,23 @@ func (hc *HealthCheck) registerHealthCheckTask(url string, expectedStatus utils.
 		hc.interval = time.Duration(interval) * time.Second
 	}
 
-	if hc.extra == nil {
-		hc.extra = make(map[string]*extraOption)
-	}
-
-	// prioritize the use of previously registered configurations, especially those from provider
-	if _, ok := hc.extra[url]; ok {
-		// provider default health check does not set filter
-		if url != hc.url && len(filter) != 0 {
-			splitAndAddFiltersToExtra(filter, hc.extra[url])
-		}
-
-		log.Debugln("health check url: %s exists", url)
-		return
-	}
-
 	option := &extraOption{filters: map[string]struct{}{}, expectedStatus: expectedStatus}
 	splitAndAddFiltersToExtra(filter, option)
-	hc.extra[url] = option
+	if existing := hc.extra[url]; existing != nil {
+		// An unrestricted group already covers every member of this provider.
+		if len(existing.filters) == 0 {
+			return
+		}
+		option.expectedStatus = existing.expectedStatus
+		if len(option.filters) != 0 {
+			maps.Copy(option.filters, existing.filters)
+		}
+	}
+	extra := make(map[string]*extraOption, len(hc.extra)+1)
+	maps.Copy(extra, hc.extra)
+	extra[url] = option
+	hc.extra = extra
+	hc.singleDo = singledo.NewSingle[struct{}](time.Second)
 }
 
 func splitAndAddFiltersToExtra(filter string, option *extraOption) {
@@ -121,7 +127,13 @@ func splitAndAddFiltersToExtra(filter string, option *extraOption) {
 }
 
 func (hc *HealthCheck) auto() bool {
-	return hc.interval != 0
+	return hc.checkInterval() != 0
+}
+
+func (hc *HealthCheck) checkInterval() time.Duration {
+	hc.mu.Lock()
+	defer hc.mu.Unlock()
+	return hc.interval
 }
 
 func (hc *HealthCheck) touch() {
@@ -134,11 +146,14 @@ func (hc *HealthCheck) check() {
 	}
 	defer hc.inFlight.Done()
 
-	if len(hc.proxies) == 0 {
+	hc.mu.Lock()
+	proxies, extra, single := hc.proxies, hc.extra, hc.singleDo
+	hc.mu.Unlock()
+	if len(proxies) == 0 {
 		return
 	}
 
-	_, _, _ = hc.singleDo.Do(func() (struct{}, error) {
+	_, _, _ = single.Do(func() (struct{}, error) {
 		id := utils.NewUUIDV4().String()
 		log.Debugln("Start New Health Checking {%s}", id)
 		b := new(errgroup.Group)
@@ -146,13 +161,11 @@ func (hc *HealthCheck) check() {
 
 		// execute default health check
 		option := &extraOption{filters: nil, expectedStatus: hc.expectedStatus}
-		hc.execute(b, hc.url, id, option)
+		hc.execute(b, proxies, hc.url, id, option)
 
 		// execute extra health check
-		if len(hc.extra) != 0 {
-			for url, option := range hc.extra {
-				hc.execute(b, url, id, option)
-			}
+		for url, option := range extra {
+			hc.execute(b, proxies, url, id, option)
 		}
 		_ = b.Wait()
 		log.Debugln("Finish A Health Checking {%s}", id)
@@ -174,7 +187,7 @@ func (hc *HealthCheck) admitOperation() bool {
 	return true
 }
 
-func (hc *HealthCheck) execute(b *errgroup.Group, url, uid string, option *extraOption) {
+func (hc *HealthCheck) execute(b *errgroup.Group, proxies []C.Proxy, url, uid string, option *extraOption) {
 	url = strings.TrimSpace(url)
 	if len(url) == 0 {
 		log.Debugln("Health Check has been skipped due to testUrl is empty, {%s}", uid)
@@ -195,7 +208,7 @@ func (hc *HealthCheck) execute(b *errgroup.Group, url, uid string, option *extra
 		}
 	}
 
-	for _, proxy := range hc.proxies {
+	for _, proxy := range proxies {
 		// skip proxies that do not require health check
 		if filterReg != nil {
 			if match, _ := filterReg.MatchString(proxy.Name()); !match {

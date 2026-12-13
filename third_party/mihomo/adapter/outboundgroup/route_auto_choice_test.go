@@ -2,11 +2,16 @@ package outboundgroup
 
 import (
 	"context"
+	"io"
+	"net"
+	"path/filepath"
 	"reflect"
 	"testing"
 	"time"
 
+	AP "github.com/metacubex/mihomo/adapter/provider"
 	"github.com/metacubex/mihomo/common/ruleauthority"
+	"github.com/metacubex/mihomo/component/resource"
 	C "github.com/metacubex/mihomo/constant"
 	P "github.com/metacubex/mihomo/constant/provider"
 )
@@ -52,7 +57,7 @@ func TestNativeAutoChoiceOriginalCacheOrderPinAndBusy(t *testing.T) {
 	}
 	u.getProxiesMutex.Unlock()
 	u.selectionMutex.Lock()
-	u.fastSingle.Reset()
+	u.fastCache.Store(nil)
 	if _, _, err := u.TryNativeAutoChoice(ctx); err == nil {
 		t.Fatal("busy native algorithm guessed choice")
 	}
@@ -67,6 +72,123 @@ func TestNativeAutoChoiceOriginalCacheOrderPinAndBusy(t *testing.T) {
 	}{u, f} {
 		if _, _, err := group.TryNativeAutoChoice(ctx); err == nil {
 			t.Fatal("manual automatic pin bypassed")
+		}
+	}
+}
+
+func TestURLTestRefreshReplacesCachedSameNameAdapterImmediately(t *testing.T) {
+	old := routeInspectionProxy(t, "stable-name", "reject")
+	current := routeInspectionProxy(t, "stable-name", "direct")
+	member := old
+	pd, err := AP.NewProxySetProvider("refresh", 0, []map[string]any{{"type": "direct"}},
+		func([]byte) ([]C.Proxy, error) { return []C.Proxy{member}, nil },
+		resource.NewFileVehicle(filepath.Join(t.TempDir(), "provider.yaml")), AP.NewHealthCheck(nil, "", 0, 0, true, nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pd.Close()
+	group, err := NewURLTest(GroupCommonOption{Name: "url-test"}, URLTestOption{}, old, []P.ProxyProvider{pd})
+	if err != nil || group.Unwrap(nil, false) != old {
+		t.Fatal("could not prime original URL-test choice", err)
+	}
+	member = current
+	if _, same, err := pd.SideUpdate([]byte("updated")); err != nil || same {
+		t.Fatal("could not publish replacement", err, same)
+	}
+	if got := group.Unwrap(nil, true); got != current {
+		t.Fatal("cached URL-test choice still routes to the retired adapter type", got.Type())
+	}
+	if got, _, err := group.TryNativeAutoChoice(t.Context()); err != nil || got != current {
+		t.Fatal("bounded selection did not retain the new native choice", got, err)
+	}
+	ln, err := net.ListenTCP("tcp4", &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	deadline := time.Now().Add(time.Second)
+	_ = ln.SetDeadline(deadline)
+	target := ln.Addr().(*net.TCPAddr).AddrPort()
+	conn, err := group.DialContext(t.Context(), &C.Metadata{NetWork: C.TCP, DstIP: target.Addr(), DstPort: target.Port()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	if _, err := conn.Write([]byte("replacement")); err != nil {
+		t.Fatal(err)
+	}
+	peer, err := ln.AcceptTCP()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer peer.Close()
+	_ = peer.SetReadDeadline(deadline)
+	data := make([]byte, len("replacement"))
+	if _, err := io.ReadFull(peer, data); err != nil || string(data) != "replacement" {
+		t.Fatal("subsequent connection did not use the replacement", err)
+	}
+}
+
+func TestURLTestKeepsOnlyHealthyCurrentMembersWithinTolerance(t *testing.T) {
+	first := routeInspectionProxy(t, "first", "direct")
+	second := routeInspectionProxy(t, "second", "direct")
+	retired := routeInspectionProxy(t, "second", "direct")
+	members := []C.Proxy{first, second}
+	for _, tc := range []struct {
+		name              string
+		previous, want    C.Proxy
+		firstAlive        bool
+		firstMS, secondMS uint16
+		tolerance         uint16
+	}{
+		{"first member within tolerance", first, first, true, 115, 100, 15},
+		{"improvement exceeds tolerance", first, second, true, 116, 100, 15},
+		{"same name after provider replacement", retired, second, true, 200, 100, 15},
+		{"latency plus tolerance above uint16", second, second, true, 65520, 65530, 30},
+		{"unmeasured healthy member beats dead first", first, second, false, 65535, 65535, 10},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			alive := func(p C.Proxy) bool { return p != first || tc.firstAlive }
+			delay := func(p C.Proxy) uint16 {
+				if p == first {
+					return tc.firstMS
+				}
+				return tc.secondMS
+			}
+			if got := nativeSelectFast(members, "", tc.previous, tc.tolerance, alive, delay); got != tc.want {
+				t.Fatalf("selected %p %s, want current member %p %s", got, got.Name(), tc.want, tc.want.Name())
+			}
+		})
+	}
+}
+
+func TestFallbackFailedPinRestoresConfiguredPriority(t *testing.T) {
+	down := routeInspectionProxy(t, "down", "direct")
+	preferred := routeInspectionProxy(t, "preferred", "direct")
+	pinned := routeInspectionProxy(t, "pinned", "direct")
+	backup := routeInspectionProxy(t, "backup", "direct")
+	members := []C.Proxy{down, preferred, pinned, backup}
+	alive := func(p C.Proxy) bool { return p == preferred || p == backup }
+	for _, tc := range []struct {
+		pin, replacement string
+		want             C.Proxy
+		shouldClear      bool
+	}{
+		{"pinned", "", preferred, true},
+		{"missing", "", preferred, false},
+		{"backup", "", backup, false},
+		{"pinned", "backup", backup, true},
+	} {
+		cleared := false
+		got := nativeSelectFirstAlive(members, tc.pin, alive, func(pin string) string {
+			cleared = true
+			if pin != tc.pin {
+				t.Fatal("cleared a different pin", pin)
+			}
+			return tc.replacement
+		})
+		if got != tc.want || cleared != tc.shouldClear {
+			t.Errorf("pin %q, replacement %q: got %q, cleared %v; want %q, cleared %v", tc.pin, tc.replacement, got.Name(), cleared, tc.want.Name(), tc.shouldClear)
 		}
 	}
 }

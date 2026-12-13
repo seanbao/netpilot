@@ -18,17 +18,21 @@ bool _eligibleGroup(pb.EnhancementGrantGroupChoice group) =>
     group.effectiveMemberCount > 0 &&
     !_nonProxyExits.contains(group.name.toUpperCase());
 
-// The native ranker accepts eight candidates. The daily preset also offers
-// DIRECT, and the catalog does not enumerate leaves that might deduplicate.
+bool _eligibleProxyBackup(pb.EnhancementGrantGroupChoice group) =>
+    _eligibleGroup(group) &&
+    !_nonProxyExits.contains(group.rawSelected.toUpperCase());
+
+// A reviewed group can exceed the per-flow candidate budget. Native keeps the
+// actual original and authorized alternatives within that budget. Its scoped
+// group inspection supports up to 64 published members.
 bool _dailyFailoverGroup(pb.EnhancementGrantGroupChoice group) =>
     _eligibleGroup(group) &&
     group.effectiveMemberCount >= 2 &&
-    group.effectiveMemberCount < 8 &&
+    group.effectiveMemberCount <= 64 &&
     switch (group.kind) {
       'Selector' => group.selectionMode == 'selector',
       'URLTest' ||
-      'Fallback' ||
-      'LoadBalance' =>
+      'Fallback' =>
         group.selectionMode == 'native_auto' && group.rawSelected.isEmpty,
       _ => false,
     };

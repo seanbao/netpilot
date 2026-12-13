@@ -13,6 +13,147 @@ import org.junit.Test
 
 class AndroidPhysicalUnderlayCoordinatorTest {
     @Test
+    fun anUnusableCellularCandidateDoesNotRetireDownloadsWhenTheSameWifiReturns() {
+        val scheduler = RecordingRetryScheduler()
+        var captures = 0
+        var closed = 0
+        val recovery = AndroidUnderlaySelfHealCoordinator(
+            scheduler = scheduler,
+            nowMs = { 1_000L },
+            captureConnectionClose = {
+                captures++
+                { ++closed }
+            },
+            isSessionLive = { true },
+            recordEvent = {},
+        )
+        val fixture = Fixture(selfHeal = recovery)
+        val reducer = AndroidPhysicalNetworkReducer<String>(
+            MONITOR_GENERATION, AndroidPhysicalNetworkEvidence.BEST_MATCHING_CALLBACK,
+        )
+        val callbacks = AndroidPhysicalNetworkCallbackDispatcher(reducer) { fixture.publish(it) }
+        val capabilities = AndroidPhysicalNetworkCapabilities(
+            hasInternet = true, isVpn = false, validated = true, notSuspended = true,
+            notMetered = true, notCongested = true, transport = AndroidRoutingNetworkTransport.WIFI,
+        )
+        val wifiLink = AndroidPhysicalNetworkLinkProperties("wlan0", 1, listOf("192.0.2.53"))
+        fun wifiAvailable() {
+            callbacks.accept(AndroidPhysicalNetworkAvailable("wifi", 101))
+            callbacks.accept(AndroidPhysicalNetworkCapabilitiesChanged(101, capabilities))
+            callbacks.accept(AndroidPhysicalNetworkLinkPropertiesChanged(101, wifiLink))
+        }
+        try {
+            fixture.coordinator.start()
+            wifiAvailable()
+            val bootstrap = fixture.coordinator.awaitBootstrapCandidate(0)
+            fixture.coordinator.attachEstablishedVpn(fixture.owner, bootstrap)
+
+            callbacks.accept(AndroidPhysicalNetworkAvailable("cellular", 202))
+            callbacks.accept(AndroidPhysicalNetworkCapabilitiesChanged(202, capabilities.copy(
+                transport = AndroidRoutingNetworkTransport.CELLULAR, validated = false,
+            )))
+            callbacks.accept(AndroidPhysicalNetworkLinkPropertiesChanged(202,
+                AndroidPhysicalNetworkLinkProperties("rmnet0", 2, emptyList(), ipv4Available = false)))
+            callbacks.accept(AndroidPhysicalNetworkLost(202))
+            assertNull(fixture.coordinator.currentRouteLease(fixture.owner))
+            wifiAvailable()
+            assertEquals(101L, fixture.coordinator.currentRouteLease(fixture.owner)?.key?.networkHandle)
+            assertEquals(0, captures)
+
+            // Losing the committed Wi-Fi itself still retires its old flows once it recovers.
+            callbacks.accept(AndroidPhysicalNetworkLost(101))
+            wifiAvailable()
+            assertEquals(1, captures)
+            scheduler.runNext()
+            assertEquals(1, closed)
+        } finally {
+            fixture.coordinator.stopAndAwait()
+        }
+    }
+
+    @Test
+    fun routingContextFollowsCommittedDnsThroughRollbackAndRetry() {
+        val authority = AndroidRoutingNetworkContextAuthority
+        for (recover in listOf(true, false)) {
+            authority.resetForTest()
+            val fixture = Fixture(routingContextSink = authority)
+            try {
+                fixture.coordinator.start()
+                fixture.ready(1L, 101L, "wifi")
+                assertNull(authority.snapshot())
+                val bootstrap = fixture.coordinator.awaitBootstrapCandidate(0L)
+                fixture.coordinator.attachEstablishedVpn(fixture.owner, bootstrap)
+                assertEquals(1L, authority.snapshot()?.revision)
+
+                val observations = mutableListOf<Long?>()
+                var rejectNewDns = true
+                fixture.effects.onDns = { key ->
+                    observations += authority.snapshot()?.revision
+                    if (rejectNewDns && key.networkRevision == 2L) {
+                        Result.failure(IllegalStateException("DNS update rejected"))
+                    } else Result.success(Unit)
+                }
+                fixture.ready(2L, 101L, "wifi", listOf("192.0.2.54"))
+                assertEquals(1L, authority.snapshot()?.revision)
+                assertEquals(1L, fixture.coordinator.currentRouteLease(fixture.owner)?.key?.networkRevision)
+                rejectNewDns = !recover
+                fixture.scheduler.runNext()
+                if (!recover) fixture.scheduler.runNext()
+                val expectedRevision = if (recover) 2L else 1L
+                assertEquals(expectedRevision, authority.snapshot()?.revision)
+                assertEquals(expectedRevision, fixture.coordinator.currentRouteLease(fixture.owner)?.key?.networkRevision)
+                assertNull(fixture.coordinator.snapshot().transaction?.retry)
+                assertTrue(observations.isNotEmpty() && observations.all { it == null })
+
+                fixture.effects.onDns = { key ->
+                    if (key.networkHandle == 202L) Result.failure(IllegalStateException("Cellular DNS unavailable"))
+                    else Result.success(Unit)
+                }
+                fixture.ready(3L, 202L, "cellular")
+                fixture.invalidated(4L, 202L, AndroidPhysicalNetworkInvalidationReason.LOST)
+                assertEquals(expectedRevision, authority.snapshot()?.revision)
+                assertEquals(101L, fixture.coordinator.currentRouteLease(fixture.owner)?.key?.networkHandle)
+                fixture.invalidated(5L, 101L, AndroidPhysicalNetworkInvalidationReason.LOST)
+                assertNull(authority.snapshot())
+            } finally {
+                fixture.coordinator.stopAndAwait()
+                authority.resetForTest()
+            }
+        }
+    }
+
+    @Test
+    fun failedDnsRollbackOnScheduledRetryRetiresTheRegistrationWithoutAnotherCallback() {
+        val fixture = Fixture()
+        fixture.attachWifi()
+        // Keep the old route on the first failure. On retry even the old DNS is unavailable.
+        fixture.effects.onDns = { key ->
+            if (key.networkRevision == 1L) Result.success(Unit)
+            else Result.failure(IllegalStateException("new DNS rejected"))
+        }
+        fixture.ready(2L, 101L, "wifi", listOf("192.0.2.54"))
+        assertEquals(1L, fixture.coordinator.currentRouteLease(fixture.owner)?.key?.networkRevision)
+        fixture.effects.onDns = { Result.failure(IllegalStateException("DNS unavailable")) }
+        fixture.scheduler.runNext()
+
+        val pending = fixture.coordinator.snapshot()
+        assertEquals(AndroidUnderlayFailureKind.ROLLBACK_FAILED, pending.transaction?.lastFailure?.kind)
+        assertEquals(AndroidPhysicalUnderlayCoordinatorPhase.CLEANUP_PENDING, pending.phase)
+        assertFalse(pending.registrationActive)
+        assertTrue(pending.registrationClosed)
+        assertNull(fixture.coordinator.currentRouteLease(fixture.owner))
+        assertThrows(AndroidPhysicalUnderlayCoordinatorException::class.java) {
+            fixture.coordinator.awaitAttachedRoute(fixture.owner, timeoutMs = 0L)
+        }
+
+        fixture.ready(3L, 202L, "cellular")
+        assertEquals(pending.acceptedSourceUpdateCount, fixture.coordinator.snapshot().acceptedSourceUpdateCount)
+        assertTrue(fixture.coordinator.stopAndAwait())
+        assertEquals(1, fixture.registration.unregisterCount)
+        assertEquals(1, fixture.effects.events.count { it == "clear" })
+    }
+
+    @Test
     fun exactBootstrapCommitsUnderlayDnsAndRouteBeforeAttachReturns() {
         val fixture = Fixture()
         assertTrue(fixture.coordinator.start())
@@ -582,13 +723,15 @@ class AndroidPhysicalUnderlayCoordinatorTest {
 
     private class Fixture(
         private val maxBootstrapWaitMs: Long = 10L,
+        routingContextSink: AndroidRoutingNetworkContextPublisher? = null,
+        selfHeal: AndroidUnderlaySelfHealCoordinator? = null,
     ) {
         val epoch = AndroidVpnPhysicalEpoch(serviceGeneration = 3L, tunGeneration = 5L)
         val owner = Any()
         val registration = FakeRegistration()
         val effects = RecordingEffects()
         val routeGate = AndroidAppliedRouteLeaseGate<Any, String>()
-        private val scheduler = RecordingRetryScheduler()
+        val scheduler = RecordingRetryScheduler()
         val coordinator = AndroidPhysicalUnderlayCoordinator(
             physicalEpoch = epoch,
             monitorGeneration = MONITOR_GENERATION,
@@ -602,6 +745,8 @@ class AndroidPhysicalUnderlayCoordinatorTest {
             effects = effects,
             routeLeaseGate = routeGate,
             retryScheduler = scheduler,
+            routingContextSink = routingContextSink,
+            selfHeal = selfHeal,
             nowMs = { 1_000L },
             monotonicNanos = { 1_000L },
             maxBootstrapWaitMs = maxBootstrapWaitMs,
@@ -695,6 +840,7 @@ class AndroidPhysicalUnderlayCoordinatorTest {
         val events = mutableListOf<String>()
         var underlayFailure: Throwable? = null
         var dnsFailure: Throwable? = null
+        var onDns: ((AndroidUnderlayKey) -> Result<Unit>)? = null
         var clearFailure: Throwable? = null
         val clearResults = mutableListOf<Result<Unit>>()
         var beforeClear: (() -> Unit)? = null
@@ -712,6 +858,7 @@ class AndroidPhysicalUnderlayCoordinatorTest {
             dnsServers: List<String>,
         ): Result<Unit> {
             events += "dns:${key.networkHandle}:${dnsServers.joinToString(",")}"
+            onDns?.let { return it(key) }
             return dnsFailure?.let(Result.Companion::failure) ?: Result.success(Unit)
         }
 
@@ -728,10 +875,21 @@ class AndroidPhysicalUnderlayCoordinatorTest {
     }
 
     private class RecordingRetryScheduler : AndroidUnderlayRetryScheduler {
+        private var pending: (() -> Unit)? = null
+
+        fun runNext() {
+            val action = checkNotNull(pending)
+            pending = null
+            action()
+        }
+
         override fun schedule(
             delayMs: Long,
             action: () -> Unit,
-        ): AndroidUnderlayRetryCancellation = AndroidUnderlayRetryCancellation {}
+        ): AndroidUnderlayRetryCancellation {
+            pending = action
+            return AndroidUnderlayRetryCancellation { if (pending === action) pending = null }
+        }
     }
 
     private companion object {

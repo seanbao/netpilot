@@ -32,7 +32,7 @@ func TestScopedUDPBoundaryReviewActualOriginalPolicyAndRawMapping(t *testing.T) 
 		}
 		defer local.Close()
 		body := []byte("native B remains, cleared scope cannot mask a new original root")
-		scopedUDPActualSend(t, local.LocalAddr(), "other.example", destination, body, "B:")
+		scopedUDPActualSend(t, local.LocalAddr(), "other.example", destination, body, "B:", b)
 		ordinal := uint32(0)
 		collection, _ := scopedMigrationInstall(t, f, planning, &ordinal, 50301)
 		// A was never used, so there is no held scoped A security/transport
@@ -47,7 +47,7 @@ func TestScopedUDPBoundaryReviewActualOriginalPolicyAndRawMapping(t *testing.T) 
 		}
 		// Native YAML explicitly routes this new target to healthy-alt, not B.
 		// A successful B reply would prove a different original root was borrowed.
-		got := scopedUDPBoundaryReviewReply(t, local.LocalAddr(), "ungranted-alt.example", destination, body)
+		_, got := scopedUDPActualExchange(t, local.LocalAddr(), "ungranted-alt.example", destination, netip.AddrPortFrom(destination, 80), body, a)
 		if !bytes.Equal(got, append([]byte("A:"), body...)) || a.associations.Load() != 1 || b.associations.Load() != 1 ||
 			originA.requests.Load() != 1 || originB.requests.Load() != 1 {
 			t.Errorf("new original root borrowed old native source pc after exact scope clear: actual=%q Aassociations=%d Bassociations=%d originA=%d originB=%d", got, a.associations.Load(), b.associations.Load(), originA.requests.Load(), originB.requests.Load())
@@ -62,10 +62,10 @@ func TestScopedUDPBoundaryReviewActualOriginalPolicyAndRawMapping(t *testing.T) 
 		}
 		defer local.Close()
 		body := []byte("actual protected source with new blocked target")
-		scopedUDPActualSend(t, local.LocalAddr(), "other.example", destination, body, "B:")
+		scopedUDPActualSend(t, local.LocalAddr(), "other.example", destination, body, "B:", b)
 		ordinal := uint32(0)
 		_, _ = scopedMigrationInstall(t, f, planning, &ordinal, 50302)
-		scopedUDPActualSend(t, local.LocalAddr(), "scope.example", destination, body, "A:")
+		scopedUDPActualSend(t, local.LocalAddr(), "scope.example", destination, body, "A:", a)
 		// Enable a genuine native QUIC sniffer after both sockets are admitted.
 		// The new packet has a known explicit REJECT hostname; no successful
 		// sniff or a new security session is fabricated by this setup.
@@ -137,7 +137,8 @@ func TestScopedUDPBoundaryReviewActualOriginalPolicyAndRawMapping(t *testing.T) 
 		}
 		defer local.Close()
 		body := []byte("plain datagram for an independently verified current domain")
-		got := scopedUDPBoundaryReviewReply(t, local.LocalAddr(), "", fake, body)
+		wire := netip.AddrPortFrom(destination, 80)
+		_, got := scopedUDPActualExchange(t, local.LocalAddr(), "", fake, wire, body, a)
 		if !bytes.Equal(got, append([]byte("A:"), body...)) || a.associations.Load() != 1 {
 			t.Fatal("original fakeIP scope was not genuinely admitted", string(got))
 		}
@@ -154,11 +155,11 @@ func TestScopedUDPBoundaryReviewActualOriginalPolicyAndRawMapping(t *testing.T) 
 		}
 		// The same actual source now uses a different independently verified B
 		// mapping. Active A must stay on its original pc/exit, not be revoked.
-		got = scopedUDPBoundaryReviewReply(t, local.LocalAddr(), "", other, body)
+		_, got = scopedUDPActualExchange(t, local.LocalAddr(), "", other, wire, body, b)
 		if !bytes.Equal(got, append([]byte("B:"), body...)) || a.forwarded.Load() != 1 || b.forwarded.Load() != 1 || originA.requests.Load() != 1 || originB.requests.Load() != 1 {
 			t.Errorf("current verified B mapping borrowed old domain A private pc: actual=%q Aforwarded=%d Bforwarded=%d originA=%d originB=%d", got, a.forwarded.Load(), b.forwarded.Load(), originA.requests.Load(), originB.requests.Load())
 		}
-		got = scopedUDPBoundaryReviewReply(t, local.LocalAddr(), "", fake, body)
+		_, got = scopedUDPActualExchange(t, local.LocalAddr(), "", fake, wire, body, a)
 		if !bytes.Equal(got, append([]byte("A:"), body...)) || a.associations.Load() != 1 || b.associations.Load() != 1 || a.forwarded.Load() != 2 || originA.requests.Load() != 2 {
 			t.Fatal("held pinned A session changed pc/exit or replayed", string(got))
 		}
@@ -185,7 +186,7 @@ func TestScopedUDPBoundaryReviewActualOriginalPolicyAndRawMapping(t *testing.T) 
 		if proof.Host != "other.example" || proof.Confidence != "current_mapping" {
 			t.Fatal("released address was not genuinely remapped to B", proof)
 		}
-		got = scopedUDPBoundaryReviewReply(t, local.LocalAddr(), "", recycled, body)
+		_, got = scopedUDPActualExchange(t, local.LocalAddr(), "", recycled, wire, body, b)
 		if !bytes.Equal(got, append([]byte("B:"), body...)) || a.associations.Load() != 1 || b.associations.Load() != 1 || a.forwarded.Load() != 2 || b.forwarded.Load() != 2 || originA.requests.Load() != 2 || originB.requests.Load() != 2 {
 			t.Fatal("released same-source/old-synthetic B reused A pc or replayed", string(got))
 		}
@@ -202,22 +203,4 @@ func TestScopedUDPBoundaryReviewActualOriginalPolicyAndRawMapping(t *testing.T) 
 			origin.mu.Unlock()
 		}
 	})
-}
-
-func scopedUDPBoundaryReviewReply(t *testing.T, local net.Addr, host string, destination netip.Addr, body []byte) []byte {
-	t.Helper()
-	packet := &scopedIngressPacket{payload: append([]byte(nil), body...), local: local, reply: make(chan []byte, 1), dropped: make(chan struct{})}
-	tunnel.Tunnel.HandleUDPPacket(packet, &C.Metadata{Type: C.INNER, NetWork: C.UDP, Host: host, DstIP: destination, DstPort: 80})
-	select {
-	case got := <-packet.reply:
-		select {
-		case <-packet.dropped:
-		case <-time.After(time.Second):
-			t.Fatal("actual packet ownership unsettled")
-		}
-		return got
-	case <-time.After(3 * time.Second):
-		t.Fatal("actual boundary-review reply missing", host, destination)
-	}
-	return nil
 }

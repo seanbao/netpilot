@@ -338,6 +338,9 @@ func (store *sqliteCoreStateStore) Load() (coreStateLoadResult, error) {
 	if err := validateCoreStateCandidate(&state, metadata.version, coreProfileContentPersisted, false); err != nil {
 		return coreStateLoadResult{}, err
 	}
+	if _, err := deleteContradictedSpeedPriors(tx, nil, state.RuntimeScopedTargetCache); err != nil {
+		return coreStateLoadResult{}, err
+	}
 	priors, err := loadSpeedPriors(tx)
 	if err != nil {
 		return coreStateLoadResult{}, err

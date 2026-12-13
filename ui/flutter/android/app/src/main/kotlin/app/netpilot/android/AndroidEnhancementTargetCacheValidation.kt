@@ -232,13 +232,13 @@ internal object AndroidEnhancementTargetCacheValidation {
     // A separate captured dial-to-first-down observation. CONNECT ACKs,
     // requested-address strings and target RTT/success cannot substitute it.
     private fun responseStartPriors(entry: RuntimeEnhancementTargetCacheEntry, capturedAt: Long) {
-        check(entry.responseStartPriorsCount <= 8 && entry.responseStartPriorsList.map { it.candidateIdentity }.distinct().size == entry.responseStartPriorsCount,
+        check(entry.responseStartPriorsCount <= 16 && entry.responseStartPriorsList.map { it.candidateIdentity }.distinct().size <= 8 && entry.responseStartPriorsList.map { it.candidateIdentity to it.measurementKind }.distinct().size == entry.responseStartPriorsCount,
             "response_start_priors.bound")
         entry.responseStartPriorsList.forEach { prior ->
             val paths = entry.pathsList.filter { it.candidateIdentity == prior.candidateIdentity }
             check(prior.identityKind == "scoped_branch" && text(prior.candidateIdentity) && paths.isNotEmpty() &&
                 paths.all { it.identityKind == "scoped_branch" && it.path == paths.first().path } && entry.target.protocol == "tcp" &&
-                prior.measurementKind == "dial_to_first_down", "response_start_priors.candidate")
+                (prior.measurementKind == "dial_to_first_down" || prior.measurementKind == "short_exchange_waiting" && prior.waitingP50Ms <= 30000), "response_start_priors.candidate")
             check(prior.sampleCount in 1..16 && prior.waitingP50Ms in 1..120000 &&
                 time(prior.firstObservedUnixMs) && prior.firstObservedUnixMs > 0 &&
                 time(prior.lastObservedUnixMs) && prior.lastObservedUnixMs in prior.firstObservedUnixMs..capturedAt &&

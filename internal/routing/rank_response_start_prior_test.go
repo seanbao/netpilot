@@ -25,3 +25,22 @@ func TestResponseStartPriorComparisonNeverMixesPhasesOrTreatsUnknownAsZero(t *te
 		t.Fatal("same measured response phase did not outrank slower/unknown priors", features)
 	}
 }
+
+func TestShortExchangeComparisonNeedsIndependentMeasurementsOnTwoPaths(t *testing.T) {
+	paths := []BoundPathRef{{Type: "node", Name: "early-hello", GraphGeneration: 1}, {Type: "node", Name: "early-body", GraphGeneration: 1}, {Type: "node", Name: "unknown", GraphGeneration: 1}}
+	health := map[pathIdentity]PathHealth{}
+	put := func(i int, raw, exchange, count uint32) {
+		health[pathIdentityOf(paths[i])] = PathHealth{State: PathHealthHealthy, EvidenceCount: 3, ResponseStartWaitingP50MS: raw, ResponseStartSampleCount: 3, ShortExchangeWaitingP50MS: exchange, ShortExchangeSampleCount: count}
+	}
+	put(0, 8, 176, 3)
+	put(1, 78, 92, 2)
+	f := normalizeRankFeaturesWithHealth(paths, health, false)
+	if f[0].connectLatency <= f[1].connectLatency {
+		t.Fatal("two later samples displaced the earlier comparable phase", f)
+	}
+	put(1, 78, 92, 3)
+	f = normalizeRankFeaturesWithHealth(paths, health, false)
+	if f[1].connectLatency <= f[0].connectLatency || f[2].connectLatency >= f[1].connectLatency {
+		t.Fatal("three independent exchanges on both did not favor the faster later exchange", f)
+	}
+}

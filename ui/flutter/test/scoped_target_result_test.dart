@@ -10,6 +10,7 @@ import 'package:netpilot/app_strings.dart';
 import 'package:netpilot/bridge/control_v1_errors.dart';
 import 'package:netpilot/bridge/gen/netpilot/v1/control.pb.dart' as pb;
 import 'package:netpilot/bridge/scoped_target_transfer_models.dart';
+import 'package:netpilot/home/adaptive_routing_presentation.dart';
 import 'control_v1_enhancement_target_cache_test.dart' show BinaryCacheHost;
 import 'support/enhancement_cache_fixtures.dart';
 import 'support/product_test_fonts.dart';
@@ -439,6 +440,85 @@ void main() {
     value.adoptions.single.downloadBytes = Int64.ZERO;
     await render(t, entry(value: value));
     expect(find.textContaining(confirmed), findsNothing);
+  });
+  const consistencyReason = 'transfer_consistency_preferred';
+  pb.RuntimeEnhancementTargetTransferEvidence consistentDownload() => transfer(
+      state: 'comparison_ready', adopted: true, stage: 'transport_closed')
+    ..adoptions.single.selection.rankBasis = consistencyReason;
+
+  for (final language in [AppLanguage.zh, AppLanguage.en]) {
+    testWidgets(
+        'typical download rate shows the bound exit in ${language.name}',
+        (t) async {
+      final strings = AppStrings(language);
+      final record = entry(value: consistentDownload());
+      await render(t, record,
+          language: language, summarizeConfirmedOutcome: true);
+      expect(
+          find.textContaining(strings.isZh
+              ? '实际出口 · Original Proxy → actual-observed-leaf'
+              : 'Actual route · Original Proxy → actual-observed-leaf'),
+          findsOneWidget);
+      expect(
+          find.textContaining(
+              strings.isZh ? '访问结果待确认' : 'Access result unconfirmed'),
+          findsOneWidget);
+      final details =
+          find.byKey(ValueKey('scoped-transfer-details:${record.id}'));
+      await t.ensureVisible(details);
+      await t.pumpAndSettle();
+      await t.tap(details);
+      await t.pumpAndSettle();
+      expect(
+          find.textContaining(strings.isZh
+              ? '排序依据: 多次下载的典型速率更高'
+              : 'Rank basis: Higher typical download rate'),
+          findsOneWidget);
+      expect(strings.cacheReason(consistencyReason),
+          contains(strings.isZh ? '中位速率' : 'median download rate'));
+      final summary = adaptiveRoutingConclusionBody(
+          strings, AdaptiveRoutingConclusion.ruleRouting);
+      expect(
+          summary,
+          contains(strings.isZh
+              ? '仅限已明确授权'
+              : 'limited to explicitly authorized scopes'));
+      expect(
+          '${strings.cacheReason(consistencyReason)} $summary',
+          isNot(matches(
+              RegExp('最快|绝对最优|fastest|guaranteed', caseSensitive: false))));
+    });
+  }
+  testWidgets('a typical rate cannot borrow a previous comparison or a dial',
+      (t) async {
+    for (final change
+        in <void Function(pb.RuntimeEnhancementTargetTransferAdoption)>[
+      (a) => a.selection.comparisonIdentitySha256 = cacheHash('d'),
+      (a) => a.selection.clearComparisonIdentitySha256(),
+      (a) => a.stage = 'adapter_return',
+      (a) => a.downloadBytes = Int64.ZERO,
+    ]) {
+      final value = consistentDownload();
+      change(value.adoptions.single);
+      await render(t, entry(value: value), summarizeConfirmedOutcome: true);
+      expect(find.text('Route selected using transfer evidence'), findsNothing);
+      expect(find.textContaining('Actual route ·'), findsNothing);
+      expect(find.textContaining('Rank basis: Higher typical download rate'),
+          findsOneWidget);
+    }
+  });
+  test('a typical rate with an invalid comparison or candidate is rejected',
+      () {
+    for (final change
+        in <void Function(pb.RuntimeEnhancementTargetSelectionFacts)>[
+      (s) => s.comparisonIdentitySha256 = 'invalid',
+      (s) => s.selectedCandidateIdentity = baseline,
+    ]) {
+      final value = consistentDownload();
+      change(value.adoptions.single.selection);
+      expect(() => ScopedTargetTransferRecordView(entry(value: value)),
+          throwsA(isA<NetPilotControlV1Exception>()));
+    }
   });
   testWidgets(
       'target details gives exact fallback a headline and folds evidence',

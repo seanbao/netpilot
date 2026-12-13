@@ -1305,7 +1305,7 @@ func (p *routeScopedProxy) openTCPLeaf(ctx context.Context, m *C.Metadata, race 
 	return p.promoteTCPLeaf(m, conn, started), nil
 }
 
-func (p *routeScopedProxy) promoteTCPLeaf(m *C.Metadata, conn C.Conn, started time.Time) C.Conn {
+func (p *routeScopedProxy) promoteTCPLeaf(m *C.Metadata, conn C.Conn, started time.Time) *routeScopedTCPConn {
 	flow := newRouteScopedTCPFlow(p, m, conn, started)
 	if p.leafInvoked.Load() && flow == nil && !p.deferControlOutcomes {
 		p.observeTCPOutcome(m, started, "adapter_return", nil, 0, 0, false)
@@ -1372,7 +1372,7 @@ func admitRouteScopedPreRelay(ctx context.Context, m *C.Metadata, candidate C.Pr
 // A sequence is sealed in the synchronous original match and contains only
 // independently qualified same-permit actors. All fallback is pre-business:
 // a returned connection (including early-handshake connections) ends selection.
-func dialRouteScopedTCP(ctx context.Context, p C.Proxy, m *C.Metadata) (result C.Conn, resultMetadata *C.Metadata, resultProxy C.Proxy, resultErr error) {
+func dialRouteScopedTCP(ctx context.Context, p C.Proxy, m *C.Metadata, startAt int) (result C.Conn, resultMetadata *C.Metadata, resultProxy C.Proxy, resultErr error) {
 	observer := installedSelectionDiagnosticObserver.Load()
 	diagnosticStage := diagnosticWholeInitialAdmission
 	var diagnosticAttempts uint32
@@ -1394,7 +1394,7 @@ func dialRouteScopedTCP(ctx context.Context, p C.Proxy, m *C.Metadata) (result C
 	primary := p.(*routeScopedProxy)
 	diagnosticActor = primary
 	actors := append([]*routeScopedProxy{primary}, primary.fallbacks...)
-	if len(actors) > MaxRouteScopedTCPAttempts {
+	if len(actors) > MaxRouteScopedTCPAttempts || startAt < 0 || startAt >= len(actors) || startAt != 0 && primary.trialCandidate != nil {
 		diagnosticStage = diagnosticWholeSequenceCapacity
 		return nil, m, p, C.ErrScopedExecutionRevoked
 	}
@@ -1420,6 +1420,7 @@ func dialRouteScopedTCP(ctx context.Context, p C.Proxy, m *C.Metadata) (result C
 			trialRelease()
 		}
 	}()
+	actors = actors[startAt:]
 	deferred := false
 	if observer, ok := primary.execution.permit.(routeScopedTCPFlowObserver); ok {
 		deferred = observer.RetainRouteScopedTCPPrebusinessOutcomes()
@@ -1460,7 +1461,7 @@ func dialRouteScopedTCP(ctx context.Context, p C.Proxy, m *C.Metadata) (result C
 		}
 		if isTrial {
 			actor.attemptLane = "trial_candidate"
-		} else if trialFailed && actor == primary {
+		} else if trialFailed && actor == primary && actor.execution.candidateIdentity == trialCandidate.trial.BaselineIdentity() {
 			actor.attemptLane = "trial_restore_baseline"
 		}
 		if isTrial {

@@ -85,6 +85,12 @@ func (b *Base) Id() string {
 	return b.id.String()
 }
 
+// RouteNativeBaseIdentity returns the same constructor UUID as Id without
+// formatting it for every live member of every inspected group.
+func (b *Base) RouteNativeBaseIdentity() [16]byte {
+	return b.id
+}
+
 // Type implements C.ProxyAdapter
 func (b *Base) Type() C.AdapterType {
 	return b.tp

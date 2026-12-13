@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"math"
 	"reflect"
 	"slices"
 	"sort"
@@ -25,6 +26,8 @@ const maxRuntimeEnhancementTargetPairs = 256
 // mobile reader supplies the actual synchronous occurrence, current DNS and
 // retained branch IDs; strings from diagnostic events cannot create facts.
 type RuntimeEnhancementTargetQuery struct {
+	AutomaticGroupSHA256                                      string                       `json:",omitempty"`
+	CandidateWindow                                           uint16                       `json:",omitempty"`
 	SpeedDestination                                          RuntimeSpeedPriorDestination `json:"-"`
 	RuleProviderSemanticSHA256                                string
 	Target                                                    routing.TargetDescriptor
@@ -40,6 +43,7 @@ type RuntimeEnhancementTargetOutcome struct {
 	StartedAtUnixMS, ObservedAtUnixMS, ElapsedMS  int64
 	UploadBytes, DownloadBytes                    uint64
 	CloseFailed                                   bool
+	ClosedBulkProgress                            bool
 	AdapterChain                                  []string
 	OriginAddress                                 string `json:"-"`
 	RequestedAddress                              string
@@ -189,6 +193,8 @@ type runtimeEnhancementLearningScopeKey struct {
 }
 
 type runtimeEnhancementLearningKey struct {
+	AutomaticGroupSHA256                                      string `json:",omitempty"`
+	CandidateWindow                                           uint16 `json:",omitempty"`
 	RuleProviderSemanticSHA256                                string `json:",omitempty"`
 	Scope                                                     runtimeEnhancementLearningScopeKey
 	DNSContextID, RuleSpace, RuleFingerprint, OriginalAdapter string
@@ -197,6 +203,10 @@ type runtimeEnhancementLearningKey struct {
 }
 
 type runtimeEnhancementTargetLearningEntry struct {
+	fallbackConnect            *scopedFallbackConnect
+	shortBudget                *runtimeShortExplorationBudget
+	shortOffer                 *runtimeShortExplorationOffer
+	automaticGroupCurrent      func(context.Context) bool // Original non-refreshing native group versions; never restored.
 	candidates                 []routing.ScopedNativeRankCandidate
 	paths                      []routing.BoundPathRef
 	snapshot                   routing.TargetEvidenceSnapshot
@@ -245,11 +255,13 @@ func (p *runtimeEnhancementTargetLearner) tlsRaceLearning(key runtimeEnhancement
 }
 
 type runtimeCompletedPassiveHealth struct {
-	snapshot      routing.TargetEvidenceSnapshot
-	adoptions     []RuntimeEnhancementTargetTransferAdoption
-	chainCaptures map[string]runtimeScopedNativeChainCapture
-	chainFence    *runtimeScopedTransferChainFence
-	checkpoint    *runtimeCompletedTransferCheckpoint
+	explorationStreams map[string]RuntimeEnhancementTargetNativeChainMetadata // RAM only, indexed by settled stream digest.
+	responseStarts     []runtimeScopedResponseStart
+	snapshot           routing.TargetEvidenceSnapshot
+	adoptions          []RuntimeEnhancementTargetTransferAdoption
+	chainCaptures      map[string]runtimeScopedNativeChainCapture
+	chainFence         *runtimeScopedTransferChainFence
+	checkpoint         *runtimeCompletedTransferCheckpoint
 }
 
 // RAM-only credit from exact durably settled flows, never from stored history.
@@ -352,11 +364,11 @@ func (p *runtimeEnhancementTargetLearner) key(lease *RuntimeEnhancementExecution
 	scope, ok := p.keys[lease]
 	if !ok || lease == nil || lease.private == nil || routing.ValidateTargetIdentity(q.Target.Identity) != nil ||
 		!runtimeCatalogBoundedText(q.DNSContextID, 256) || !runtimeCatalogBoundedText(q.RuleSpace, 256) || !validConfigurationRevision(q.RuleFingerprint) ||
-		!runtimeCatalogBoundedText(q.OriginalAdapter, 256) || len(q.Candidates) == 0 || len(q.Candidates) > routing.MaxRoutePlanCandidates {
+		!runtimeCatalogBoundedText(q.OriginalAdapter, 256) || len(q.Candidates) == 0 || len(q.Candidates) > routing.MaxRoutePlanCandidates || q.CandidateWindow > routing.MaxPolicyPaths {
 		return runtimeEnhancementLearningKey{}, false
 	}
 	b := lease.private.binding
-	if q.RuleProviderSemanticSHA256 != "" && !validConfigurationRevision(q.RuleProviderSemanticSHA256) {
+	if q.AutomaticGroupSHA256 != "" && !validConfigurationRevision(q.AutomaticGroupSHA256) || q.RuleProviderSemanticSHA256 != "" && !validConfigurationRevision(q.RuleProviderSemanticSHA256) {
 		return runtimeEnhancementLearningKey{}, false
 	}
 	name := ""
@@ -379,8 +391,108 @@ func (p *runtimeEnhancementTargetLearner) key(lease *RuntimeEnhancementExecution
 	if name == "" || q.OriginalAdapter != name || q.Target.DNSValidUntilUnixMS < 0 || q.Target.DNSValidUntilUnixMS != 0 && q.Target.DNSValidUntilUnixMS <= now {
 		return runtimeEnhancementLearningKey{}, false
 	}
-	return runtimeEnhancementLearningKey{RuleProviderSemanticSHA256: q.RuleProviderSemanticSHA256, Scope: scope, DNSContextID: q.DNSContextID, RuleSpace: q.RuleSpace, RuleFingerprint: q.RuleFingerprint,
+	return runtimeEnhancementLearningKey{AutomaticGroupSHA256: q.AutomaticGroupSHA256, CandidateWindow: q.CandidateWindow, RuleProviderSemanticSHA256: q.RuleProviderSemanticSHA256, Scope: scope, DNSContextID: q.DNSContextID, RuleSpace: q.RuleSpace, RuleFingerprint: q.RuleFingerprint,
 		OriginalAdapter: q.OriginalAdapter, BindingOrdinal: q.BindingOrdinal, Target: q.Target.Identity}, true
+}
+
+// CandidateWindow chooses which authorized group members to qualify for this
+// target's next flow. A success keeps its window and a window with only fresh
+// failures yields to an untried one. Rank still validates the complete chosen
+// set, permission and live chain before any socket is allocated.
+func (l *RuntimeEnhancementTargetLearner) CandidateWindow(lease *RuntimeEnhancementExecutionLease, q RuntimeEnhancementTargetQuery, count int, automaticGroupForWindow func(uint16) string) uint16 {
+	if l == nil || l.private == nil || count <= 0 || count > routing.MaxPolicyPaths {
+		return 1
+	}
+	p := l.private
+	view := p.cache.view.Load()
+	now := p.clock().UnixMilli()
+	key, ok := p.key(lease, q, now)
+	if !ok || view == nil || view.observedAt > now {
+		return 1
+	}
+	var unknown uint16
+	oldest := int64(math.MaxInt64)
+	firstRetry := uint16(1)
+	for window := uint16(1); int(window) <= count; window++ {
+		key.CandidateWindow = window
+		if automaticGroupForWindow != nil {
+			key.AutomaticGroupSHA256 = automaticGroupForWindow(window)
+		}
+		entry := view.entries[key]
+		healthy, failure := entry.candidateWindowEvidence(q, now)
+		if healthy {
+			if latest := p.cache.view.Load(); latest != view && (latest == nil || !selectionViewAllowsIssued(latest, key, view.observedAt)) {
+				return 1
+			}
+			return window
+		}
+		if failure == 0 && unknown == 0 {
+			unknown = window
+		}
+		if failure < oldest {
+			oldest, firstRetry = failure, window
+		}
+	}
+	if unknown != 0 {
+		return unknown
+	}
+	return firstRetry
+}
+
+// Keep a group with a live usable path. Failure-only windows need only the
+// last actual failure to order retries, including single UDP setup failures.
+func (entry runtimeEnhancementTargetLearningEntry) candidateWindowEvidence(q RuntimeEnhancementTargetQuery, now int64) (bool, int64) {
+	if !entry.nativeAuthenticated || len(entry.candidates) != len(entry.paths) || len(entry.candidates) > routing.MaxRoutePlanCandidates {
+		return false, 0
+	}
+	var current [routing.MaxRoutePlanCandidates]bool
+	for i, candidate := range entry.candidates {
+		if scopedTransferCandidateChainWithdrawn(entry, candidate.Identity) {
+			continue
+		}
+		capture, found := entry.chainCaptures[candidate.Identity]
+		current[i] = !found || scopedNativeChainCaptureCurrent(capture)
+	}
+	var latestFailure int64
+	var hasSuccess bool
+	for _, record := range entry.snapshot.Records {
+		if record.Key.Target != q.Target.Identity || record.Key.VerificationID != "" {
+			continue
+		}
+		i := slices.Index(entry.paths, record.Key.Path)
+		if i < 0 || !current[i] {
+			continue
+		}
+		for _, event := range record.Events {
+			if event.ValidUntilUnixMS <= now || event.ObservedAtUnixMS > now {
+				continue
+			}
+			switch event.Outcome {
+			case routing.TargetEvidenceSuccess:
+				hasSuccess = true
+			case routing.TargetEvidenceFailure:
+				latestFailure = max(latestFailure, event.ObservedAtUnixMS)
+			}
+		}
+	}
+	if !hasSuccess {
+		return false, latestFailure
+	}
+	evidence, err := runtimeEnhancementTargetEvidenceAt(entry.snapshot, now)
+	if err != nil {
+		return false, 0
+	}
+	health := entry.passiveRankHealth(routing.PathHealthSnapshot{ContextID: evidence.Scope.NetworkContextID}, evidence, q.Target.Identity, q.OriginalCandidateIdentity, now)
+	for _, row := range health.Paths {
+		if row.State != routing.PathHealthHealthy {
+			continue
+		}
+		i := slices.Index(entry.paths, row.Path)
+		if i >= 0 && current[i] {
+			return true, 0
+		}
+	}
+	return false, latestFailure
 }
 
 // Read is bounded pure memory. The supplied native time is only an upper/lower
@@ -459,6 +571,7 @@ func (l *RuntimeEnhancementTargetLearner) readWithContextReason(ctx context.Cont
 		return RuntimeEnhancementTargetHealth{}, false
 	}
 	p := l.private
+	view := p.cache.view.Load()
 	now := p.clock().UnixMilli()
 	if nativeNow <= 0 || nativeNow > now || now-nativeNow > 1000 {
 		setReason("native_time")
@@ -469,7 +582,6 @@ func (l *RuntimeEnhancementTargetLearner) readWithContextReason(ctx context.Cont
 		setReason("key_invalid")
 		return RuntimeEnhancementTargetHealth{}, false
 	}
-	view := p.cache.view.Load()
 	if view == nil {
 		setReason("view_missing")
 		return RuntimeEnhancementTargetHealth{}, false
@@ -478,10 +590,17 @@ func (l *RuntimeEnhancementTargetLearner) readWithContextReason(ctx context.Cont
 		setReason("view_time")
 		return RuntimeEnhancementTargetHealth{}, false
 	}
+	stillCurrent := func() bool {
+		if !l.currentWithContext(ctx) {
+			return false
+		}
+		latest := p.cache.view.Load()
+		return latest == view || latest != nil && selectionViewAllowsIssued(latest, key, view.observedAt)
+	}
 	entry, ok := view.entries[key]
 	if !ok || !entry.nativeAuthenticated {
 		if resumed, valid := p.resumedPassiveHealth(lease, key, q, view, now); valid {
-			if !l.currentWithContext(ctx) {
+			if !stillCurrent() {
 				setReason("final_current")
 				return RuntimeEnhancementTargetHealth{}, false
 			}
@@ -500,6 +619,10 @@ func (l *RuntimeEnhancementTargetLearner) readWithContextReason(ctx context.Cont
 		default:
 			setReason("native_unauthenticated")
 		}
+		return RuntimeEnhancementTargetHealth{}, false
+	}
+	if entry.automaticGroupCurrent != nil && !entry.automaticGroupCurrent(ctx) {
+		setReason("health_chain_not_current")
 		return RuntimeEnhancementTargetHealth{}, false
 	}
 	if !sameEnhancementLearningCandidates(q.Candidates, entry.candidates) {
@@ -565,7 +688,7 @@ func (l *RuntimeEnhancementTargetLearner) readWithContextReason(ctx context.Cont
 		setReason("health_expired")
 		return RuntimeEnhancementTargetHealth{}, false
 	}
-	if !l.currentWithContext(ctx) {
+	if !stillCurrent() {
 		setReason("final_current")
 		return RuntimeEnhancementTargetHealth{}, false
 	}
@@ -624,14 +747,69 @@ func (entry runtimeEnhancementTargetLearningEntry) passiveRankHealth(base routin
 				inconclusive = true
 			}
 		}
-		if inconclusive {
-			health.Paths = slices.DeleteFunc(health.Paths, func(row routing.PathHealth) bool {
-				return row.State == routing.PathHealthHealthy
-			})
-		}
+		// The fallback may close before the original dial receipt is committed.
+		// Its connect timing and handshake bytes still describe just one socket.
+		health.Paths = slices.DeleteFunc(health.Paths, func(row routing.PathHealth) bool {
+			return row.State == routing.PathHealthHealthy &&
+				(inconclusive || entry.onlyUnconfirmedFallback(evidence, row.Path, target, original, now))
+		})
 		break
 	}
 	return health
+}
+
+// A DIRECT connect can arrive before the adapter return. Keep the last such
+// fallback identity in RAM without inventing a return or a second observation.
+type scopedFallbackConnect struct {
+	attempt, candidate, original string
+}
+
+func coldFallback(s RuntimeEnhancementTargetSelectionFacts) bool {
+	return s.ActualAttemptLane == "ordered_prebusiness_fallback" && s.RankBasis == string(routing.RoutePlanReasonOriginalPreferred)
+}
+
+// Only DIRECT can publish target TCP connect timing ahead of its adapter
+// return. Keep independent proxy fallback observations eligible for ranking.
+// It cannot establish a failure on the selected path or supply positive health.
+func (entry runtimeEnhancementTargetLearningEntry) onlyUnconfirmedFallback(evidence routing.TargetEvidenceSnapshot, path routing.BoundPathRef, target routing.TargetIdentity, original string, now int64) bool {
+	i := slices.Index(entry.paths, path)
+	if i < 0 || i >= len(entry.candidates) || entry.candidates[i].Direction != "direct" {
+		return false
+	}
+	candidate := entry.candidates[i].Identity
+	if candidate == original || entry.fallbackConnect == nil && len(entry.adoptions) == 0 {
+		return false
+	}
+	var socket string
+	for _, record := range evidence.Records {
+		if record.Key.Path != path || record.Key.Target != target || record.Key.VerificationID != "" {
+			continue
+		}
+		for _, event := range record.Events {
+			if event.Outcome != routing.TargetEvidenceSuccess || event.ValidUntilUnixMS <= now || event.ObservedAtUnixMS > now {
+				continue
+			}
+			// Connect timing uses a distinct request suffix. Progress windows
+			// instead suffix the attempt, retaining the socket as their request.
+			id := event.RequestID
+			if record.Key.Level == routing.TargetEvidenceDial {
+				id = event.AttemptID
+			}
+			if id == "" || socket != "" && socket != id {
+				return false
+			}
+			socket = id
+		}
+	}
+	if socket == "" {
+		return false
+	}
+	if timing := entry.fallbackConnect; timing != nil && *timing == (scopedFallbackConnect{socket, candidate, original}) {
+		return true
+	}
+	return slices.ContainsFunc(entry.adoptions, func(a RuntimeEnhancementTargetTransferAdoption) bool {
+		return a.AttemptID == socket && a.CandidateIdentity == candidate && coldFallback(a.Selection) && a.Selection.SelectedCandidateIdentity == original
+	})
 }
 
 // Adapter return is only a prior, not proof of a completed remote handshake.
@@ -644,24 +822,15 @@ func (entry runtimeEnhancementTargetLearningEntry) passiveRankHealth(base routin
 func runtimeEnhancementTargetRankHealth(base routing.PathHealthSnapshot, evidence routing.TargetEvidenceSnapshot, target routing.TargetIdentity, now int64) routing.PathHealthSnapshot {
 	// A newer UDP path cooldown must survive a reply from a held socket.
 	// UDP availability comes from the matched bidirectional rows below.
-	result := runtimeTargetRankHealthAtLevel(base, evidence, target, routing.TargetEvidenceDial, now)
+	result := runtimeTargetRankHealthAtLevel(base, evidence, target, routing.TargetEvidenceDial, now, target.Protocol == routing.TargetTCP)
 	for _, record := range evidence.Records {
-		if record.Key.Target != target || record.Key.VerificationID != "" {
+		if record.Key.Target != target || record.Key.Level != routing.TargetEvidenceBidirectional || record.Key.VerificationID != "" {
 			continue
 		}
 		summary := targetRankSummary(record, now)
 		softFailure := target.Protocol == routing.TargetTCP && summary.State == routing.TargetEvidenceDegraded
 		stallCooldown := target.Protocol == routing.TargetTCP && summary.State == routing.TargetEvidenceCooling
-		switch record.Key.Level {
-		case routing.TargetEvidenceDial:
-			if !softFailure {
-				continue // the dial projection already handled success and cooldown
-			}
-		case routing.TargetEvidenceBidirectional:
-			if summary.State != routing.TargetEvidenceAvailable && !softFailure && !stallCooldown {
-				continue
-			}
-		default:
+		if summary.State != routing.TargetEvidenceAvailable && !softFailure && !stallCooldown {
 			continue
 		}
 		if summary.ValidUntilUnixMS <= now || summary.LastObservedUnixMS > now {
@@ -687,6 +856,24 @@ func runtimeEnhancementTargetRankHealth(base routing.PathHealthSnapshot, evidenc
 			value.State == routing.PathHealthDegraded && value.LastObservedUnixMS == summary.LastObservedUnixMS && !stallCooldown {
 			continue
 		}
+		var connections map[string]struct{}
+		var latestStart int64
+		if summary.State == routing.TargetEvidenceAvailable {
+			// Each progress window and close carries its original connection
+			// identity. They describe the same reachability observation.
+			connections = make(map[string]struct{}, len(record.Events))
+			for _, event := range record.Events {
+				if event.Outcome == routing.TargetEvidenceSuccess && event.ValidUntilUnixMS > now {
+					connections[event.RequestID] = struct{}{}
+					latestStart = max(latestStart, event.StartedAtUnixMS)
+				}
+			}
+		}
+		if value.State == routing.PathHealthDegraded && summary.State == routing.TargetEvidenceAvailable && latestStart <= value.LastObservedUnixMS {
+			// Bytes on a connection opened before the refusal cannot prove a
+			// later connection can open, even if the old flow closes afterward.
+			continue
+		}
 		if result.ValidUntilUnixMS == 0 || summary.ValidUntilUnixMS < result.ValidUntilUnixMS {
 			result.ValidUntilUnixMS = summary.ValidUntilUnixMS
 		}
@@ -704,7 +891,7 @@ func runtimeEnhancementTargetRankHealth(base routing.PathHealthSnapshot, evidenc
 			continue
 		}
 		value.State = routing.PathHealthHealthy
-		value.EvidenceCount = uint32(summary.SuccessCount)
+		value.EvidenceCount = uint32(len(connections))
 		value.AvailabilityConfidenceBPS = summary.ConfidenceBPS
 		value.CircuitOpenUntilUnixMS, value.ConsecutiveFailures = 0, 0
 		// A close frame proves only two-way bytes. It must not erase an
@@ -787,6 +974,7 @@ func (l *RuntimeEnhancementTargetLearner) Ingest(ctx context.Context, witnesses 
 	var settledDatagrams []datagramSettlement
 	var udpChanges []RuntimeEnhancementTargetOutcomeWitness
 	stagedFlows := map[*RuntimeEnhancementTargetFlow]*runtimeTargetTransferStream{}
+	stagedShort := map[*runtimeScopedTransferFlow]*runtimeShortExplorationOffer{}
 	next := &runtimeEnhancementTargetLearningView{entries: map[runtimeEnhancementLearningKey]runtimeEnhancementTargetLearningEntry{}, observedAt: now}
 	if previous != nil {
 		if now < previous.observedAt {
@@ -864,6 +1052,10 @@ func (l *RuntimeEnhancementTargetLearner) Ingest(ctx context.Context, witnesses 
 			updated.adoptions = scopedTransferAdoptions(updated.adoptions, facts)
 			stagedFlows[flow] = stream
 			if stream.Progress.Terminal {
+				updated = flow.private.learner.stageShortExploration(updated, flow.private, facts, now)
+				if updated.shortOffer != nil && updated.shortOffer != entry.shortOffer {
+					stagedShort[flow.private] = updated.shortOffer
+				}
 				collectPassiveQualificationEvents(qualificationEvents, key, updated.snapshot, facts.AttemptID)
 			}
 			next.entries[key] = updated
@@ -971,7 +1163,7 @@ func (l *RuntimeEnhancementTargetLearner) Ingest(ctx context.Context, witnesses 
 				}
 			}
 		}
-		if err != nil || !enhancementLearningWitnessCurrent(w) {
+		if err != nil || !enhancementLearningWitnessCurrent(w) || !retainScopedBodyHealth(entry.snapshot, event, now) {
 			result.Ignored++
 			continue
 		}
@@ -1012,6 +1204,9 @@ func (l *RuntimeEnhancementTargetLearner) Ingest(ctx context.Context, witnesses 
 		}
 		if protocol == routing.TargetTCP {
 			entry = retainTLSHelloRace(entry, key, w, facts, now)
+			if facts.Kind == "target_tcp_connected" && facts.Selection != nil && coldFallback(*facts.Selection) {
+				entry.fallbackConnect = &scopedFallbackConnect{facts.AttemptID, facts.CandidateIdentity, facts.Selection.SelectedCandidateIdentity}
+			}
 			entry.adoptions = scopedTransferAdoptions(entry.adoptions, facts)
 		} else if udpSetupFailure {
 			entry = retainScopedDatagramAttempt(entry, RuntimeEnhancementDatagramAttempt{
@@ -1098,7 +1293,13 @@ func (l *RuntimeEnhancementTargetLearner) Ingest(ctx context.Context, witnesses 
 	}
 	withdraw := func() {
 		suspendScopedTransferWithdrawals(previous, next)
-		p.cache.view.CompareAndSwap(previous, scopedIngestWithdrawnView(previous, next, changedFlowKeys))
+		withdrawn := scopedIngestWithdrawnView(previous, next, changedFlowKeys)
+		// Only this terminal may retry its unpublished, already debited offer.
+		// The withdrawn budget pointer also fences intervening writes or reloads.
+		for flow, offer := range stagedShort {
+			flow.shortRetry = &runtimeShortExplorationRetry{offer: offer, budget: withdrawn.entries[flow.key].shortBudget}
+		}
+		p.cache.view.CompareAndSwap(previous, withdrawn)
 	}
 	if !finalWitnessesCurrent() {
 		withdraw()
@@ -1157,6 +1358,7 @@ func (l *RuntimeEnhancementTargetLearner) Ingest(ctx context.Context, witnesses 
 			// Only the durable acknowledgment AND final authenticated source
 			// checks above can retire custody. A failed write keeps the original
 			// handle/cursor available for retry; this never closes its socket.
+			flow.private.shortRetry = nil
 			retireDurableScopedTransferFlow(p.cache, flow, now)
 			key := flow.private.key
 			entry := next.entries[key]
@@ -1168,7 +1370,7 @@ func (l *RuntimeEnhancementTargetLearner) Ingest(ctx context.Context, witnesses 
 		facts := witness.Facts()
 		if facts.Flow != nil || facts.Kind != "adapter_error" ||
 			facts.ErrorKind != "connection_refused" && facts.ErrorKind != "proxy_connect_rejected" &&
-				facts.ErrorKind != "dial_timeout" && facts.ErrorKind != "hello_transport_error" {
+				facts.ErrorKind != "dial_timeout" && !scopedTCPTransportFailure(facts.ErrorKind) {
 			continue
 		}
 		if key, valid := p.key(witness.Lease(), facts.Query, now); valid {
@@ -1232,6 +1434,8 @@ func scopedIngestWithdrawnView(previous, next *runtimeEnhancementTargetLearningV
 						continue
 					} // Do not restore evicted/cleared facts.
 					withdrawn.snapshot, withdrawn.adoptions = snapshot, passive.adoptions
+					withdrawn.responseStarts = sealedResponseStarts(passive.responseStarts, next.entries[key].responseStarts, nil, next.observedAt)
+					withdrawn.automaticGroupCurrent = entry.automaticGroupCurrent
 					withdrawn.chainCaptures, withdrawn.chainFence = passive.chainCaptures, passive.chainFence
 					withdrawn.nativeAuthenticated, withdrawn.nativeAuthenticationOrigin = true, ""
 					sealed := *passive
@@ -1255,6 +1459,10 @@ func scopedIngestWithdrawnView(previous, next *runtimeEnhancementTargetLearningV
 						}
 						withdrawn.chainFence = checkpoint.chainFence
 						withdrawn.comparisonFence, withdrawn.comparisonEpoch = checkpoint.comparisonFence, checkpoint.comparisonEpoch
+					} else if unchangedSettledExploration(key, entry, next.entries[key], next.observedAt) {
+						withdrawn.transfer, withdrawn.trial, withdrawn.transferAuthenticated = entry.transfer, entry.trial, true
+						withdrawn.chainCaptures, withdrawn.chainFence = entry.chainCaptures, entry.chainFence
+						withdrawn.comparisonFence, withdrawn.comparisonEpoch = entry.comparisonFence, entry.comparisonEpoch
 					}
 					withdrawn.completedPassive = &sealed
 					inert.entries[key] = withdrawn
@@ -1321,16 +1529,52 @@ func sealCompletedPassiveHealth(entry runtimeEnhancementTargetLearningEntry, att
 			}
 		}
 	}
+	var previousStarts []runtimeScopedResponseStart
+	if entry.completedPassive != nil {
+		previousStarts = entry.completedPassive.responseStarts
+	}
 	return &runtimeCompletedPassiveHealth{snapshot: snapshot, adoptions: adoptions,
-		chainCaptures: chains, chainFence: entry.chainFence, checkpoint: sealCompletedTransferCheckpoint(entry, flow, now)}
+		explorationStreams: sealedExplorationStreams(entry, flow, now),
+		responseStarts:     sealedResponseStarts(previousStarts, entry.responseStarts, flow, now),
+		chainCaptures:      chains, chainFence: entry.chainFence, checkpoint: sealCompletedTransferCheckpoint(entry, flow, now)}
 }
 
-// Reviews and later exploration rounds remain fail-closed. A checkpoint only
-// covers the original cohort and its original trial capability. A completed
-// comparison keeps its own cohort deadline; the old trial still cannot allocate
-// after its separate original deadline.
+// Preserve original, still-retained samples from independently settled sockets.
+// A failed transaction cannot promote first I/O from another open socket,
+// refresh a deadline, or reconstruct an original native chain.
+func sealedResponseStarts(previous, retained []runtimeScopedResponseStart, completed *RuntimeEnhancementTargetFlow, now int64) []runtimeScopedResponseStart {
+	if len(retained) == 0 || len(previous) == 0 && completed == nil {
+		return nil
+	}
+	type sampleKey struct {
+		attempt, candidate string
+		observed           int64
+	}
+	old := make(map[sampleKey]runtimeScopedResponseStart, len(previous))
+	for _, s := range previous {
+		old[sampleKey{s.AttemptID, s.CandidateIdentity, s.ObservedAtUnixMS}] = s
+	}
+	var result []runtimeScopedResponseStart
+	for _, s := range retained {
+		if s.ValidUntilUnixMS <= now {
+			continue
+		}
+		if completed != nil && s.AttemptID == completed.private.facts.AttemptID && s.CandidateIdentity == completed.private.facts.CandidateIdentity {
+			result = append(result, s)
+			continue
+		}
+		if prior, ok := old[sampleKey{s.AttemptID, s.CandidateIdentity, s.ObservedAtUnixMS}]; ok && prior.ValidUntilUnixMS > now {
+			result = append(result, prior)
+		}
+	}
+	return result
+}
+
+// Partial checkpoints cover only the original cohort and its first trial.
+// Later rounds must pass unchangedSettledExploration in full. Reviews cannot
+// be restored. The comparison and trial keep their separate original deadlines.
 func completedTransferCheckpointState(state *runtimeScopedTransferState, trial *RuntimeEnhancementTransferTrial, now int64) bool {
-	if state == nil || state.ExplorationSchemaVersion != 1 || !scopedTransferTrialUnstopped(state) ||
+	if state == nil || state.ExplorationSchemaVersion != 1 && state.ExplorationSchemaVersion != 2 || !scopedTransferTrialUnstopped(state) ||
 		len(state.CompletedRounds) != 0 || state.DialStopAttemptID != "" || state.DialStopKind != "" {
 		return false
 	}
@@ -1354,7 +1598,7 @@ func completedTransferCheckpointState(state *runtimeScopedTransferState, trial *
 }
 
 func sameCompletedTransferCohort(a, b *runtimeScopedTransferState) bool {
-	return a != nil && b != nil && reflect.DeepEqual(a.Decision.Binding, b.Decision.Binding) &&
+	return a != nil && b != nil && a.ExplorationSchemaVersion == b.ExplorationSchemaVersion && a.ExplorationUntilUnixMS == b.ExplorationUntilUnixMS && reflect.DeepEqual(a.Decision.Binding, b.Decision.Binding) &&
 		a.Decision.CreatedUnixMS == b.Decision.CreatedUnixMS && a.Decision.ValidUntilUnixMS == b.Decision.ValidUntilUnixMS &&
 		a.Decision.RelearnAfterUnixMS == b.Decision.RelearnAfterUnixMS
 }
@@ -1440,7 +1684,7 @@ func sealCompletedTransferCheckpoint(entry runtimeEnhancementTargetLearningEntry
 	}
 	if sealed == nil {
 		d := entry.transfer.Decision
-		sealed = &runtimeCompletedTransferCheckpoint{transfer: runtimeScopedTransferState{ExplorationSchemaVersion: 1,
+		sealed = &runtimeCompletedTransferCheckpoint{transfer: runtimeScopedTransferState{ExplorationSchemaVersion: entry.transfer.ExplorationSchemaVersion, ExplorationUntilUnixMS: entry.transfer.ExplorationUntilUnixMS,
 			Decision: runtimeTransferDecision{Binding: d.Binding, CreatedUnixMS: d.CreatedUnixMS, ValidUntilUnixMS: d.ValidUntilUnixMS, RelearnAfterUnixMS: d.RelearnAfterUnixMS}},
 			candidates: slices.Clone(entry.candidates), paths: slices.Clone(entry.paths), chainCaptures: map[string]runtimeScopedNativeChainCapture{},
 			chainFence: entry.chainFence, comparisonFence: entry.comparisonFence, comparisonEpoch: entry.comparisonEpoch}
@@ -1601,6 +1845,41 @@ func scopedBidirectionalOutcome(protocol routing.TargetProtocol, terminal bool, 
 	}
 }
 
+// At capacity, bytes from a socket already open at a later dial failure
+// cannot justify evicting that failure. The transfer cursor and terminal
+// settlement are independent of this optional availability observation.
+func retainScopedBodyHealth(snapshot routing.TargetEvidenceSnapshot, event routing.TargetObservation, now int64) bool {
+	if event.Key.Level != routing.TargetEvidenceBidirectional || event.Key.Target.Protocol != routing.TargetTCP || event.Outcome == routing.TargetEvidenceFailure {
+		return true
+	}
+	var count int
+	var lastFailure, lastSuccess int64
+	for _, record := range snapshot.Records {
+		if record.Key.Path != event.Key.Path || record.Key.Target != event.Key.Target {
+			continue
+		}
+		for _, retained := range record.Events {
+			if retained.ValidUntilUnixMS <= now {
+				continue
+			}
+			count++
+			if record.Key.Level == routing.TargetEvidenceDial {
+				switch retained.Outcome {
+				case routing.TargetEvidenceFailure:
+					lastFailure = max(lastFailure, retained.ObservedAtUnixMS)
+				case routing.TargetEvidenceSuccess:
+					lastSuccess = max(lastSuccess, retained.ObservedAtUnixMS)
+				}
+			}
+		}
+	}
+	return count < int(snapshot.Limits.EventsPerEntry) || lastFailure <= lastSuccess || event.StartedAtUnixMS > lastFailure
+}
+
+func scopedTCPTransportFailure(kind string) bool {
+	return kind == "hello_transport_error" || kind == "network_unreachable" || kind == "connection_reset"
+}
+
 func (p *runtimeEnhancementTargetLearner) observation(lease *RuntimeEnhancementExecutionLease, facts RuntimeEnhancementTargetOutcome, entry runtimeEnhancementTargetLearningEntry, now int64) (routing.TargetObservation, error) {
 	index := -1
 	for i, candidate := range entry.candidates {
@@ -1626,13 +1905,13 @@ func (p *runtimeEnhancementTargetLearner) observation(lease *RuntimeEnhancementE
 			outcome, code, confidence = routing.TargetEvidenceFailure, "dial_refused", 10000
 		case "proxy_connect_rejected":
 			outcome, code, confidence = routing.TargetEvidenceFailure, "proxy_connect_rejected", 10000
-		case "dial_timeout", "hello_transport_error":
-			if facts.Query.Target.Identity.Protocol != routing.TargetTCP {
+		case "dial_timeout", "hello_transport_error", "network_unreachable", "connection_reset":
+			if facts.ErrorKind == "hello_transport_error" && facts.Query.Target.Identity.Protocol != routing.TargetTCP {
 				return routing.TargetObservation{}, ErrRuntimeEnhancementTargetLearning
 			}
 			outcome, code, confidence = routing.TargetEvidenceFailure, facts.ErrorKind, 10000
-			if code == "hello_transport_error" {
-				code = "dial_error" // a witnessed pre-business stream failure
+			if scopedTCPTransportFailure(code) {
+				code = "dial_error" // a witnessed pre-business transport failure
 			}
 		case "dial_error":
 			if facts.Query.Target.Identity.Protocol == routing.TargetUDP {

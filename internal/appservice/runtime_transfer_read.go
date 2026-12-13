@@ -65,6 +65,11 @@ func projectRuntimeTransferDecision(d runtimeTransferDecision, now int64) runtim
 	}
 	var reviews []runtimeTransferSample
 	for _, r := range d.Reviews {
+		// Only the completed streak caused withdrawal. An opposing, partial
+		// streak remains a private admission watermark for continuation.
+		if d.RetiredAtUnixMS != 0 && len(r.Samples) != defaultTransferSamplesPerPath {
+			continue
+		}
 		for _, s := range r.Samples {
 			reviews = append(reviews, s.Sample)
 		}

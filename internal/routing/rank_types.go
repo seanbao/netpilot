@@ -78,6 +78,8 @@ type PathHealth struct {
 	ProxySetupSampleCount     uint32          `json:"proxy_setup_sample_count,omitempty"`
 	ResponseStartWaitingP50MS uint32          `json:"response_start_waiting_p50_ms,omitempty"`
 	ResponseStartSampleCount  uint32          `json:"response_start_sample_count,omitempty"`
+	ShortExchangeWaitingP50MS uint32          `json:"short_exchange_waiting_p50_ms,omitempty"`
+	ShortExchangeSampleCount  uint32          `json:"short_exchange_sample_count,omitempty"`
 	ConsecutiveFailures       uint16          `json:"consecutive_failures"`
 	ContextID                 string          `json:"context_id"`
 	EvidenceCount             uint32          `json:"evidence_count"`
@@ -102,6 +104,7 @@ type PathHealthSnapshot struct {
 type RoutePlanReasonCode string
 
 const (
+	RoutePlanReasonShortExploration         RoutePlanReasonCode = "short_connection_exploration"
 	RoutePlanReasonFixedPath                RoutePlanReasonCode = "fixed_path"
 	RoutePlanReasonOnlyEligible             RoutePlanReasonCode = "only_eligible_path"
 	RoutePlanReasonWeightedScore            RoutePlanReasonCode = "highest_weighted_score"
@@ -109,6 +112,7 @@ const (
 	RoutePlanReasonPreviousHysteresis       RoutePlanReasonCode = "previous_plan_hysteresis"
 	RoutePlanReasonOriginalPreferred        RoutePlanReasonCode = "original_rule_preferred"
 	RoutePlanReasonTargetTransfer           RoutePlanReasonCode = "target_transfer_preferred"
+	RoutePlanReasonTransferConsistency      RoutePlanReasonCode = "transfer_consistency_preferred"
 	RoutePlanReasonTransferBaselineRetained RoutePlanReasonCode = "transfer_baseline_retained"
 	RoutePlanReasonTransferTrial            RoutePlanReasonCode = "transfer_trial_collecting"
 	RoutePlanReasonTransferCollection       RoutePlanReasonCode = "transfer_baseline_collecting"

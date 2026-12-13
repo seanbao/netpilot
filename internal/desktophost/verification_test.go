@@ -3,7 +3,6 @@
 package desktophost
 
 import (
-	"context"
 	"io"
 	"net"
 	"net/netip"
@@ -69,7 +68,9 @@ func TestWakeOnSameWiFiRefreshesSocketsDNSAndPlan(t *testing.T) {
 	defer s.host.mu.Unlock()
 	e := &s.host.engine
 	const signature = "same Wi-Fi, gateway and DNS"
-	observe := func() (string, bool, bool, error) { return signature, true, false, nil }
+	observe := func() (desktopNetworkSample, error) {
+		return desktopNetworkSample{signature: signature, uplinkFacts: []string{signature}, v4: true}, nil
+	}
 	boot, mono := 3*time.Hour, time.Hour // Sleep before startup is not a wake.
 	readable := true
 	suspend := suspendDetector{read: func() (time.Duration, time.Duration, bool) {
@@ -147,7 +148,7 @@ func TestDesktopTargetVerification(t *testing.T) {
 	c := connect(t, s.Ready(), 'C')
 	id := saveProfile(t, c)
 	startProfile(t, c, id)
-	if _, _, _, err := observeNetwork(); err != nil {
+	if _, err := observeNetwork(); err != nil {
 		// The repository's offline network namespace can only observe loopback.
 		res := result(t, c, request(t, 226, &pb.VerifyRuntimeTargetRequest{Action: &pb.VerifyRuntimeTargetRequest_Context{Context: &pb.RuntimeTargetVerificationContextRequest{ProfileId: id}}})).GetVerifyRuntimeTarget()
 		if res.Context != nil || res.Disposition != "unavailable" {
@@ -155,13 +156,6 @@ func TestDesktopTargetVerification(t *testing.T) {
 		}
 		return
 	}
-	s.host.mu.Lock()
-	if s.host.engine.network.verification == nil {
-		_, err := s.host.engine.buildVerificationContext(context.Background(), id)
-		s.host.mu.Unlock()
-		t.Fatalf("no installed desktop verification context: %v", err)
-	}
-	s.host.mu.Unlock()
 	// An actual QUIC Initial must reach this local UDP socket. With no
 	// answering server the native receipt must show a bounded failed check.
 	packet, err := net.ListenPacket("udp4", "127.0.0.1:0")
@@ -182,7 +176,15 @@ func verifyQUIC(t *testing.T, c net.Conn, id string, port uint32, success bool) 
 	query := func(q *pb.VerifyRuntimeTargetRequest) *pb.VerifyRuntimeTargetResponse {
 		return result(t, c, request(t, 226, q)).GetVerifyRuntimeTarget()
 	}
-	v := query(&pb.VerifyRuntimeTargetRequest{Action: &pb.VerifyRuntimeTargetRequest_Context{Context: &pb.RuntimeTargetVerificationContextRequest{ProfileId: id}}})
+	contextRequest := &pb.VerifyRuntimeTargetRequest{Action: &pb.VerifyRuntimeTargetRequest_Context{Context: &pb.RuntimeTargetVerificationContextRequest{ProfileId: id}}}
+	// Startup can defer publication until the next background plan refresh.
+	// Observe the actual installed context through the read-only IPC API.
+	v := query(contextRequest)
+	until := time.Now().Add(8 * time.Second)
+	for v.GetDisposition() == "unavailable" && time.Now().Before(until) {
+		time.Sleep(100 * time.Millisecond)
+		v = query(contextRequest)
+	}
 	if v.GetContext() == nil {
 		t.Fatalf("verification context unavailable: %v", v)
 	}
@@ -207,15 +209,31 @@ func verifyQUIC(t *testing.T, c net.Conn, id string, port uint32, success bool) 
 	}
 }
 
+func observedDesktopSample(t *testing.T, addresses []underlayAddress, routes []defaultRoute, servers []string) desktopNetworkSample {
+	t.Helper()
+	sample, err := desktopNetworkIdentity(addresses, preferredDesktopRoutes(routes), servers)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return sample
+}
+
 func TestDefaultRouteChangesVerificationIdentity(t *testing.T) {
-	addresses := []string{"4/ethernet/192.0.2.10/24", "7/wifi/2001:db8::10/64"}
+	addresses := []underlayAddress{{4, "ethernet", netip.MustParsePrefix("192.0.2.10/24")}, {7, "wifi", netip.MustParsePrefix("2001:db8::10/64")}, {7, "wifi", netip.MustParsePrefix("192.0.2.20/24")}}
 	servers := []string{"127.0.0.53", "Link 4: 192.0.2.53"}
 	routes := []defaultRoute{
 		{4, netip.MustParseAddr("192.0.2.1"), 10},
 		{7, netip.MustParseAddr("192.0.2.2"), 20},
 		{7, netip.MustParseAddr("fe80::1"), 5},
 	}
-	initial := networkSignature(addresses, routes, servers)
+	initial := observedDesktopSample(t, addresses, routes, servers)
+	v4 := addresses[:1]
+	if observedDesktopSample(t, v4, routes, servers).signature != observedDesktopSample(t, v4, routes[:2], servers).signature {
+		t.Fatal("default route without an address in its family changed the active uplink")
+	}
+	if _, err := desktopNetworkIdentity(v4, routes[2:], servers); err == nil {
+		t.Fatal("unusable default route supplied a routing identity")
+	}
 	for _, change := range []func([]defaultRoute){
 		func(r []defaultRoute) { r[0].gateway = netip.MustParseAddr("192.0.2.3") },
 		func(r []defaultRoute) { r[2].gateway = netip.MustParseAddr("fe80::2") },
@@ -225,12 +243,12 @@ func TestDefaultRouteChangesVerificationIdentity(t *testing.T) {
 	} {
 		r := slices.Clone(routes)
 		change(r)
-		if networkSignature(addresses, r, servers) == initial {
+		if observedDesktopSample(t, addresses, r, servers).signature == initial.signature {
 			t.Fatal("effective default route change kept the old identity", r)
 		}
 	}
 	slices.Reverse(routes)
-	if networkSignature(addresses, routes, servers) != initial {
+	if observedDesktopSample(t, addresses, routes, servers).signature != initial.signature {
 		t.Fatal("table enumeration order changed identity")
 	}
 }
@@ -246,12 +264,16 @@ func TestGatewayAndUpstreamRevokeVerificationEpochs(t *testing.T) {
 	dns := []string{"127.0.0.53", "Link 2 (eth0): 192.0.2.53"}
 	observe := func() *pb.RuntimeNetworkContextSnapshot {
 		t.Helper()
-		if err := e.syncObservedNetwork(networkSignature(nil, routes, dns), true, false, nil); err != nil {
+		if err := e.syncObservedNetwork(observedDesktopSample(t, []underlayAddress{{2, "eth0", netip.MustParsePrefix("192.0.2.10/24")}}, routes, dns), nil); err != nil {
 			t.Fatal(err)
 		}
 		return e.network.wireContext()
 	}
 	old := observe()
+	system := &wakeTestResolver{Resolver: resolver.SystemResolver}
+	configured := &wakeTestResolver{Resolver: resolver.DefaultResolver}
+	resolver.SystemResolver, resolver.DefaultResolver = system, configured
+	defer func() { resolver.SystemResolver, resolver.DefaultResolver = system.Resolver, configured.Resolver }()
 	e.network.verification = &pb.RuntimeTargetVerificationContext{ProfileId: e.profile}
 	routes[0].gateway = netip.MustParseAddr("192.0.2.2")
 	gateway := observe()
@@ -267,5 +289,10 @@ func TestGatewayAndUpstreamRevokeVerificationEpochs(t *testing.T) {
 	}
 	if next := observe(); !proto.Equal(next, upstream) {
 		t.Fatal("stable observation changed epochs")
+	}
+	for _, r := range []*wakeTestResolver{system, configured} {
+		if !slices.Equal(r.events, []string{"reset", "flush", "reset", "flush"}) {
+			t.Fatalf("gateway and DNS changes must refresh the resolver before returning, got %v", r.events)
+		}
 	}
 }

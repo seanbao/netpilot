@@ -7,6 +7,8 @@ import (
 	"errors"
 	"reflect"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/metacubex/mihomo/adapter/outbound"
 	"github.com/metacubex/mihomo/common/utils"
@@ -22,13 +24,38 @@ func (p *Proxy) RouteNativeNodeInspection() (C.RouteNativeNodeInspection, error)
 		return C.RouteNativeNodeInspection{}, errRouteNativeNodeInspection
 	}
 	value := p.routeNodeInspection
-	if p.routeNodeAdapter == nil || p.ProxyAdapter == nil ||
-		!reflect.TypeOf(p.routeNodeAdapter).Comparable() || p.ProxyAdapter != p.routeNodeAdapter ||
-		value.Complete && (p.routeNodeValidator == nil || !p.routeNodeValidator()) {
+	if !p.routeNativeNodeCurrent() {
 		value.Complete = false
 		return value, errRouteNativeNodeInspection
 	}
 	return value, nil
+}
+
+func (p *Proxy) routeNativeNodeCurrent() bool {
+	return p.routeAdapterComparable && p.ProxyAdapter == p.routeNodeAdapter &&
+		(!p.routeNodeInspection.Complete || p.routeNodeValidator != nil && p.routeNodeValidator())
+}
+
+// RouteNativeMemberIdentity checks the live wrapper and leaf each time, but
+// avoids copying the full node descriptor for group membership checks.
+func (p *Proxy) RouteNativeMemberIdentity() (string, C.AdapterType, bool) {
+	if p == nil || !p.routeMemberValid || !p.routeNativeNodeCurrent() {
+		return "", 0, false
+	}
+	return p.routeNodeInspection.Name, p.routeNodeInspection.Kind, true
+}
+
+// ValidRouteInspectionName accepts bounded member and provider names for native routing.
+func ValidRouteInspectionName(value string) bool {
+	if value == "" || len(value) > 256 || !utf8.ValidString(value) {
+		return false
+	}
+	for _, r := range value {
+		if unicode.IsControl(r) {
+			return false
+		}
+	}
+	return true
 }
 
 func (p *Proxy) freezeRouteNativeNodeInspection(value C.RouteNativeNodeInspection) {
@@ -37,6 +64,8 @@ func (p *Proxy) freezeRouteNativeNodeInspection(value C.RouteNativeNodeInspectio
 	value.RuntimeIdentity = "rn1:" + strings.ReplaceAll(utils.NewUUIDV4().String(), "-", "")
 	p.routeNodeInspection = value
 	p.routeNodeAdapter = p.ProxyAdapter
+	p.routeAdapterComparable = p.ProxyAdapter != nil && reflect.TypeOf(p.ProxyAdapter).Comparable()
+	p.routeMemberValid = ValidRouteInspectionName(value.Name) && value.Kind.String() != "Unknown"
 }
 
 func routeNativeBuiltinInspection(proxy C.ProxyAdapter) C.RouteNativeNodeInspection {
@@ -152,14 +181,14 @@ func routeNativeLeafValidator(proxy C.ProxyAdapter) func() bool {
 		return nil
 	}
 	baseGetter := proxy.(interface {
+		RouteNativeBaseIdentity() [16]byte
 		RouteNativeBaseInspection() (outbound.BaseOption, bool)
 	})
 	base, _ := baseGetter.RouteNativeBaseInspection()
-	identityGetter := proxy.(interface{ Id() string })
-	identity := identityGetter.Id()
+	identity := baseGetter.RouteNativeBaseIdentity()
 	return func() bool {
 		current, valid := baseGetter.RouteNativeBaseInspection()
-		return valid && current == base && identityGetter.Id() == identity
+		return valid && current == base && baseGetter.RouteNativeBaseIdentity() == identity
 	}
 }
 

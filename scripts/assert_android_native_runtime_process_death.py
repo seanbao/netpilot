@@ -684,8 +684,8 @@ def _read_jobscheduler_evidence(path: Path, label: str) -> str:
 
 
 _JOB_HEADER_PATTERN = re.compile(
-    r"(?m)^  JOB (?:(?P<namespace>[A-Za-z0-9_.-]+):)?#?"
-    r"(?:u\d+a\d+|\d+)/(?P<job_id>-?\d+):"
+    r"(?m)^  JOB (?:(?P<namespace>[^:\s]+):)?#?"
+    r"(?P<uid>u\d+a\d+|\d+)/(?P<job_id>-?\d+):"
 )
 
 
@@ -696,6 +696,73 @@ def _normalized_component(value: str) -> str:
     if class_name.startswith("."):
         class_name = package + class_name
     return f"{package}/{class_name}"
+
+
+def _snapshot_uid(value: str) -> int:
+    markers = re.findall(r"(?m)^netpilot_app_uid=(.*)$", value)
+    if len(markers) != 1 or not re.fullmatch(r"[1-9]\d*", markers[0]):
+        raise NativeRuntimeProcessDeathVerificationError("ambiguous JobScheduler app uid")
+    return int(markers[0])
+
+
+def _contains_component(text: str, component: str) -> bool:
+    # JobScheduler may decorate a flattened component with a tag/namespace.
+    # An unrelated package ending with the target package is not a match.
+    return re.search(r"(?<![\w./])" + re.escape(component) + r"(?![\w.$/])", text) is not None
+
+
+def _recovery_job(
+    block: str, app_uid: int, label: str
+) -> _JobSchedulerJob | None:
+    # Job IDs are per UID. Another package may even use the same service class.
+    # Exclude a colliding slot only when header, Source and Service all agree.
+    line = block.partition("\n")[0]
+    services = re.findall(r"(?m)^[ \t]+Service:(.*)$", block)
+    component = _normalized_component(services[0].strip()) if services else ""
+    if not (
+        any(f"/{slot}:" in line for slot in DEADLINE_JOB_COMPONENTS)
+        or component == WORKMANAGER_JOB_SERVICE
+        or component in DEADLINE_JOB_COMPONENTS.values()
+        or _contains_component(line, WORKMANAGER_JOB_SERVICE)
+        or any(_contains_component(line, name) for name in DEADLINE_JOB_COMPONENTS.values())
+    ):
+        return None
+    invalid = NativeRuntimeProcessDeathVerificationError(
+        f"{label} has ambiguous recovery job ownership"
+    )
+    header = _JOB_HEADER_PATTERN.match(line)
+    sources = re.findall(r"(?m)^[ \t]+Source:(.*)$", block)
+    if header is None or len(sources) != 1 or len(services) != 1:
+        raise invalid
+    source = re.fullmatch(r"\s+uid=(\S+)\s+user=(\d+)\s+pkg=([\w.]+)\s*", sources[0])
+    if source is None or source[1] != header["uid"]:
+        raise invalid
+    uid = source[1]
+    if uid.isdecimal():
+        owner = int(uid)
+    else:
+        # Android's u<user>a<app-index> form for ordinary application UIDs.
+        encoded = re.fullmatch(r"u(\d+)a(\d+)", uid)
+        if encoded is None or int(encoded[2]) >= 10_000:
+            raise invalid
+        owner = int(encoded[1]) * 100_000 + 10_000 + int(encoded[2])
+    # On newer platforms a job tag may precede the namespace.
+    displayed = re.sub(r"^#[^#\s]+#", "", line.split()[-1])
+    if header["namespace"]:
+        displayed = displayed.removeprefix(f"@{header['namespace']}@")
+    if (
+        owner // 100_000 != int(source[2])
+        or not re.fullmatch(re.escape(source[3]) + r"/[\w.$]+", component)
+        or _normalized_component(displayed) != component
+        or (owner == app_uid) != (source[3] == PACKAGE_NAME)
+    ):
+        raise invalid
+    if owner != app_uid:
+        return None
+    job_id = int(header["job_id"])
+    if component in DEADLINE_JOB_COMPONENTS.values() and job_id not in DEADLINE_JOB_COMPONENTS:
+        raise NativeRuntimeProcessDeathVerificationError(f"{label} deadline job has an unknown slot")
+    return _JobSchedulerJob(int(source[2]), header["namespace"], job_id, component)
 
 
 def _jobscheduler_jobs(
@@ -720,34 +787,17 @@ def _jobscheduler_job_blocks(
     *,
     allow_empty: bool = False,
 ) -> list[tuple[_JobSchedulerJob, str]]:
-    headers = list(_JOB_HEADER_PATTERN.finditer(value))
+    app_uid = _snapshot_uid(value)
     pending_queue = re.search(r"(?m)^Pending queue:\s*$", value)
     top_level_end = pending_queue.start() if pending_queue is not None else len(value)
+    headers = list(re.finditer(r"(?m)^  JOB .*", value[:top_level_end]))
     jobs: list[tuple[_JobSchedulerJob, str]] = []
-    for index, header in enumerate(headers):
-        end = (
-            min(headers[index + 1].start(), top_level_end)
-            if index + 1 < len(headers)
-            else top_level_end
-        )
-        if header.start() >= top_level_end:
-            continue
-        block = value[header.start():end]
-        source = re.search(r"(?m)^\s+Source: .*\buser=(\d+)\s+pkg=([^\s]+)", block)
-        service = re.search(r"(?m)^\s+Service:\s+([^\s]+)", block)
-        if source is None or service is None:
-            continue
-        jobs.append(
-            (
-                _JobSchedulerJob(
-                    user_id=int(source.group(1)),
-                    namespace=header.group("namespace"),
-                    job_id=int(header.group("job_id")),
-                    component=_normalized_component(service.group(1)),
-                ),
-                block,
-            )
-        )
+    for index, line in enumerate(headers):
+        end = headers[index + 1].start() if index + 1 < len(headers) else top_level_end
+        block = value[line.start():end]
+        job = _recovery_job(block, app_uid, label)
+        if job is not None:
+            jobs.append((job, block))
     if not jobs and not allow_empty:
         raise NativeRuntimeProcessDeathVerificationError(
             f"{label} contains no parseable top-level jobs"
@@ -783,7 +833,7 @@ def _require_no_workmanager_quiescence_slots(value: str, label: str) -> None:
         ("Pending queue", pending.group("body")),
         ("Active jobs", active.group("body")),
     ):
-        if WORKMANAGER_JOB_SERVICE in body:
+        if _contains_component(body, WORKMANAGER_JOB_SERVICE):
             raise NativeRuntimeProcessDeathVerificationError(
                 f"{label} still contains app "
                 f"SystemJobService jobs in {section_name}"
@@ -888,7 +938,12 @@ def _require_no_deadline_jobs(value: str, label: str, *, device_api: int) -> Non
         raise NativeRuntimeProcessDeathVerificationError(
             f"{label} is missing the current pending/active JobScheduler sections"
         )
-    if any(component in current.group("body") for component in components):
+    # Current slots may use either flattened class spelling.
+    components.update(
+        component.replace(f"/{PACKAGE_NAME}.", "/.")
+        for component in DEADLINE_JOB_COMPONENTS.values()
+    )
+    if any(_contains_component(current.group("body"), component) for component in components):
         raise NativeRuntimeProcessDeathVerificationError(
             f"{label} still contains pending/active deadline watchdog jobs"
         )
@@ -1710,16 +1765,17 @@ def verify_native_runtime_process_death(
         )
 
     app_uid = process_observation.get("app_uid")
-    expected_uid_marker = f"netpilot_app_uid={app_uid}"
-    if expected_uid_marker not in jobscheduler_before_kill:
+    if _snapshot_uid(jobscheduler_before_kill) != app_uid:
         raise NativeRuntimeProcessDeathVerificationError(
             "pre-kill JobScheduler evidence is not bound to the app uid"
         )
-    service_pattern = re.compile(
-        r"app\.netpilot\.android/.{0,160}"
-        r"androidx\.work\.impl\.background\.systemjob\.SystemJobService"
+    before_jobs = _jobscheduler_jobs(
+        jobscheduler_before_kill, "pre-kill JobScheduler evidence", allow_empty=True
     )
-    if service_pattern.search(jobscheduler_before_kill) is None:
+    prekill_workmanager_jobs = [
+        job for job in before_jobs if job.component == WORKMANAGER_JOB_SERVICE
+    ]
+    if not prekill_workmanager_jobs:
         raise NativeRuntimeProcessDeathVerificationError(
             "pre-kill JobScheduler evidence has no app SystemJobService backing"
         )
@@ -1728,14 +1784,6 @@ def verify_native_runtime_process_death(
         assert required_workmanager_namespace is not None
         assert exact_system_job_id is not None
         assert periodic_system_job_id is not None
-        prekill_workmanager_jobs = [
-            job
-            for job in _jobscheduler_jobs(
-                jobscheduler_before_kill,
-                "pre-kill JobScheduler evidence",
-            )
-            if job.component == WORKMANAGER_JOB_SERVICE
-        ]
         for kind, job_id in (
             ("exact", exact_system_job_id),
             ("periodic", periodic_system_job_id),
@@ -1756,22 +1804,19 @@ def verify_native_runtime_process_death(
         jobscheduler_exact_uuid_linked = True
     else:
         jobscheduler_exact_uuid_linked = old_exact_work_uuid in jobscheduler_before_kill
-    if expected_uid_marker not in jobscheduler_after_new_pid:
+    if _snapshot_uid(jobscheduler_after_new_pid) != app_uid:
         raise NativeRuntimeProcessDeathVerificationError(
             "post-new-PID JobScheduler evidence is not bound to the app uid"
         )
-    if (
-        wake_evidence_mode == WORKMANAGER_WAKE_EVIDENCE_MODE
-        and service_pattern.search(jobscheduler_after_new_pid) is None
-    ):
-        raise NativeRuntimeProcessDeathVerificationError(
-            "post-new-PID JobScheduler evidence has no app SystemJobService backing"
+    if wake_evidence_mode == WORKMANAGER_WAKE_EVIDENCE_MODE:
+        after_jobs = _jobscheduler_jobs(
+            jobscheduler_after_new_pid, "post-new-PID JobScheduler evidence", allow_empty=True
         )
+        if not any(job.component == WORKMANAGER_JOB_SERVICE for job in after_jobs):
+            raise NativeRuntimeProcessDeathVerificationError(
+                "post-new-PID JobScheduler evidence has no app SystemJobService backing"
+            )
     if uses_two_phase_isolation:
-        before_jobs = _jobscheduler_jobs(
-            jobscheduler_before_kill,
-            "pre-kill JobScheduler evidence",
-        )
         _require_deadline_job_mapping(before_jobs, "pre-kill JobScheduler evidence")
         quiesce_paths = (
             (
@@ -1790,7 +1835,7 @@ def verify_native_runtime_process_death(
         for label, path in quiesce_paths:
             assert path is not None
             snapshot = _read_jobscheduler_evidence(path, label)
-            if expected_uid_marker not in snapshot:
+            if _snapshot_uid(snapshot) != app_uid:
                 raise NativeRuntimeProcessDeathVerificationError(
                     f"{label} is not bound to the app uid"
                 )

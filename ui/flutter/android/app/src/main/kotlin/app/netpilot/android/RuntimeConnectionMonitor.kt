@@ -1195,9 +1195,8 @@ internal class RuntimeConnectionMonitor(
     }
 
     /**
-     * Metric evidence no longer rewrites Mihomo YAML. Refresh the canonical snapshot at the
-     * exact Core generation returned by OP117 so the next connection can consume the new health
-     * ranking without a VPN restart or configuration reload.
+     * A concurrent Core commit can advance the generation after metrics are accepted. Refresh
+     * from a snapshot covering that receipt so new connections see the updated health ranking.
      */
     private fun refreshRoutePlanSnapshotAfterMetricReport(
         receipt: AndroidMetricSampleReportReceipt,
@@ -1219,7 +1218,7 @@ internal class RuntimeConnectionMonitor(
                 )
                 return
             }
-        if (refreshed == null || refreshed.stateVersion != receipt.commitEvidence.stateVersion) {
+        if (refreshed == null || !refreshed.stateVersion.covers(receipt.commitEvidence.stateVersion)) {
             logWarning("RoutePlanSnapshot metric refresh returned a stale Core generation")
             return
         }

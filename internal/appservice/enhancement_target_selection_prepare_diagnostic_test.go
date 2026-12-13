@@ -48,6 +48,10 @@ func selectionPrepareDiagnosticOriginal(l *RuntimeEnhancementTargetLearner, ctx 
 	}
 	healthReadStage := ""
 	health, hot := l.readWithReason(lease, facts.Query, now, &healthReadStage)
+	issued := now
+	if hot {
+		now = max(now, health.ObservedAtUnixMS)
+	}
 	var comparisonFence *runtimeScopedComparisonWriteFence
 	var comparisonEpoch uint64
 	if health.TransferComparison != nil {
@@ -79,7 +83,7 @@ func selectionPrepareDiagnosticOriginal(l *RuntimeEnhancementTargetLearner, ctx 
 	if !store.mu.TryLock() {
 		return routing.ScopedNativeRankResult{}, nil, context.DeadlineExceeded
 	}
-	if !store.prune(now) || len(store.tickets) >= maxRuntimeEnhancementTargetPairs {
+	if !store.prune(p.clock().UnixMilli()) || len(store.tickets) >= maxRuntimeEnhancementTargetPairs {
 		store.mu.Unlock()
 		return routing.ScopedNativeRankResult{}, nil, ErrRuntimeEnhancementTargetLearning
 	}
@@ -104,7 +108,7 @@ func selectionPrepareDiagnosticOriginal(l *RuntimeEnhancementTargetLearner, ctx 
 	ranked.Plan.ValidUntilUnixMS = until
 	ticket := &RuntimeEnhancementTargetSelectionTicket{private: &runtimeScopedSelectionTicket{learner: p, store: store, admission: w, lease: lease, key: key,
 		facts: facts, captures: captures, ranked: routing.ScopedNativeRankResult{Plan: cloneSelectionPlan(ranked.Plan), OrderedCandidateIdentities: slices.Clone(ranked.OrderedCandidateIdentities)},
-		health: cloneSelectionHealth(health), healthReadStage: healthReadStage, issued: now, until: until, comparisonFence: comparisonFence, comparisonEpoch: comparisonEpoch}}
+		health: cloneSelectionHealth(health), healthReadStage: healthReadStage, issued: issued, until: until, comparisonFence: comparisonFence, comparisonEpoch: comparisonEpoch}}
 	if !ticket.Current() || !store.mu.TryLock() {
 		return routing.ScopedNativeRankResult{}, nil, context.DeadlineExceeded
 	}
@@ -220,7 +224,7 @@ func TestScopedSelectionPrepareDiagnosticOriginalParityAndSingleCalls(t *testing
 				clockCalls := int64(0)
 				f.learner.private.clock = func() time.Time {
 					clockCalls++
-					if scenario == "publish-store-prune" && clockCalls == 5 {
+					if scenario == "publish-store-prune" && clockCalls == 6 {
 						store.clock = originalTime + 1
 					}
 					return originalClock()

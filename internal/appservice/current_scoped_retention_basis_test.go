@@ -2,10 +2,71 @@ package appservice
 
 import (
 	"fmt"
+	"reflect"
 	"testing"
 
 	"github.com/seanbao/netpilot/internal/routing"
 )
+
+func TestScopedFasterBaselineIsReconsideredOnSustainedReversal(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		path        int
+		rate, reset int64
+	}{
+		{"established_path_slows_down", 0, 1, 8},
+		{"alternative_recovers", 1, 32, 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := &currentScopedReviewFixture{f: newDefaultScopedTransfer(t, nil, 1, false)}
+			for i := range 3 {
+				c.stream(t, fmt.Sprintf("fast-baseline-%d", i), 0, nil, currentScopedReviewOriginalRate*8, false, false)
+			}
+			c.trial = c.f.health(t).Trial
+			if c.trial == nil {
+				t.Fatal("missing bounded trial")
+			}
+			for i := range 3 {
+				c.stream(t, fmt.Sprintf("slower-trial-%d", i), 1, c.trial, currentScopedReviewOriginalRate*2, false, false)
+			}
+			original := c.decision(t)
+			if c.f.rank(t, c.f.health(t)).Plan.ReasonCode != routing.RoutePlanReasonTransferBaselineRetained {
+				t.Fatal("slower trial replaced the established path")
+			}
+			// A partial streak on the opposite path must never be published
+			// as another completed reason for the withdrawal.
+			oppositeRate := int64(32)
+			if tc.path == 1 {
+				oppositeRate = 1
+			}
+			c.stream(t, "other-partial", 1-tc.path, nil, currentScopedReviewOriginalRate*oppositeRate, false, false)
+			for i, rate := range []int64{tc.rate, tc.rate, tc.reset, tc.rate, tc.rate, tc.rate} {
+				c.stream(t, fmt.Sprintf("later-stream-%d", i), tc.path, nil, currentScopedReviewOriginalRate*rate, false, false)
+				if err := validateScopedTransferState(defaultScopedTransferStoredEntry(t, c.f)); err != nil {
+					t.Fatal(err)
+				}
+				if i < 5 && (c.decision(t).RetiredAtUnixMS != 0 || c.f.rank(t, c.f.health(t)).OrderedCandidateIdentities[0] != c.f.query.Candidates[0].Identity) {
+					t.Fatal("interrupted reversal changed the established preference", i)
+				}
+			}
+			d, h := c.decision(t), c.f.health(t)
+			if d.RetiredAtUnixMS == 0 || h.TransferComparison == nil || c.f.rank(t, h).OrderedCandidateIdentities[0] != c.f.query.Candidates[1].Identity {
+				t.Fatal("three later independent streams did not reverse the old baseline preference")
+			}
+			read := scopedTransferReadForTest(t, c.f.svc, c.f.lease, c.f.clock.Load()).Transfer
+			if read == nil || read.State != "preference_retired" || len(read.ReviewPaths) != 1 ||
+				read.ReviewPaths[0].CandidateIdentity != c.f.query.Candidates[tc.path].Identity || read.ReviewPaths[0].SampleCount != 3 {
+				t.Fatal("read must project only the complete reversal")
+			}
+			if !reflect.DeepEqual(d.Samples, original.Samples) || !reflect.DeepEqual(d.Trial, original.Trial) ||
+				d.ValidUntilUnixMS != original.ValidUntilUnixMS || h.TransferComparison.ValidUntilUnixMS > d.ValidUntilUnixMS ||
+				h.Trial != nil || c.trial.Current() || h.TransferComparison.RetentionBaseline != *original.Baseline {
+				t.Fatal("review changed authority, budget, original measurements or expiry")
+			}
+			c.replayAll(t)
+		})
+	}
+}
 
 // Real public scoped consent and opaque Core window/withdrawal reducers, with
 // a detached planner dial-score control. Not native socket/Android evidence.

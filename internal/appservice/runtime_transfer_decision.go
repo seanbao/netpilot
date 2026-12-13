@@ -11,6 +11,7 @@ import (
 	"sort"
 	"time"
 
+	"github.com/seanbao/netpilot/internal/model"
 	"github.com/seanbao/netpilot/internal/routing"
 )
 
@@ -18,6 +19,8 @@ import (
 // requires controlled full-resource experiments before release acceptance.
 const (
 	defaultTransferMinWindows           = 3
+	closedBulkMinBytes                  = 8 << 20
+	closedBulkMinElapsedNS        int64 = 2_000_000_000
 	defaultTransferMinBytes       int64 = 64 << 10
 	defaultTransferMinElapsedNS   int64 = 3_000_000_000
 	defaultTransferSamplesPerPath       = 3
@@ -32,6 +35,7 @@ const (
 // may resolve the origin remotely, so this field must not be shown as proof of
 // an actual origin address. The native adapter chain is retained independently.
 type runtimeTransferSample struct {
+	ClosedBulk          bool                 `json:"closed_bulk,omitempty"`
 	StreamSHA256        string               `json:"stream_sha256"`
 	Path                routing.BoundPathRef `json:"path"`
 	AdapterChain        []string             `json:"adapter_chain"`
@@ -92,23 +96,35 @@ func transferSampleRate(sample runtimeTransferSample) uint64 {
 // reset. Never replace measured elapsed time with their wall-clock difference.
 // https://pkg.go.dev/time#hdr-Monotonic_Clocks
 func validRuntimeTransferSampleDuration(sample runtimeTransferSample) bool {
+	minElapsed, maxElapsed := defaultTransferMinElapsedNS, defaultTransferDecisionTTLMS*1_000_000
+	if sample.ClosedBulk {
+		if sample.DownloadBytes < closedBulkMinBytes || sample.Windows < defaultTransferMinWindows || sample.Windows > 8 {
+			return false
+		}
+		minElapsed, maxElapsed = closedBulkMinElapsedNS, 5_000_000_000
+	}
 	return sample.StartedUnixNS > 0 && sample.ObservedUnixNS > sample.StartedUnixNS &&
-		sample.ElapsedNS >= defaultTransferMinElapsedNS && sample.ElapsedNS <= defaultTransferDecisionTTLMS*1_000_000
+		sample.ElapsedNS >= minElapsed && sample.ElapsedNS <= maxElapsed
 }
 
 func qualifyRuntimeTransferSample(stream *runtimeTargetTransferStream) (runtimeTransferSample, bool) {
 	var sample runtimeTransferSample
 	a := stream.Admission
-	if a.CatalogBinding == nil || a.Target.Identity.Protocol != routing.TargetTCP || stream.Last == nil ||
-		stream.Last.Transfer == nil || len(a.AdapterChain) == 0 || len(a.AdapterChain) > 8 {
+	if !admittedTCPTransferStream(a) || stream.Last == nil || stream.Last.Transfer == nil {
 		return sample, false
 	}
 	windows := stream.Last.Transfer.Windows
 	// A later contiguous active segment may qualify after a pause or lost
 	// prefix. Never fill the missing/idle interval with an inferred byte rate.
 	end := len(windows)
-	if end > 0 && windows[end-1].Terminal && windows[end-1].ElapsedNS < 1_000_000_000 {
-		end--
+	if end > 0 {
+		last := windows[end-1]
+		// A keepalive can leave an idle socket open for seconds after the
+		// download finished. Its EOF still carries the measured active tail.
+		idle := last.UploadEndBytes == last.UploadStartBytes && last.DownloadEndBytes == last.DownloadStartBytes
+		if last.Terminal && (last.ElapsedNS < 1_000_000_000 || idle) {
+			end--
+		}
 	}
 	start := end
 	for start > 0 {
@@ -135,15 +151,59 @@ func qualifyRuntimeTransferSample(stream *runtimeTargetTransferStream) (runtimeT
 	if end-start < defaultTransferMinWindows || sample.DownloadBytes < defaultTransferMinBytes || sample.ElapsedNS < defaultTransferMinElapsedNS {
 		return runtimeTransferSample{}, false
 	}
+	return formRuntimeTransferSample(a, windows[start:end], sample)
+}
+
+// The scoped native transport supplies clean peer EOF, no observed I/O error,
+// and two actual byte milestones separated by at least a second. Account for
+// the entire original stream, including first-response wait and terminal tail.
+func qualifyScopedClosedBulk(stream *runtimeTargetTransferStream, facts RuntimeEnhancementTargetOutcome) (runtimeTransferSample, bool) {
+	if facts.Kind != "transport_closed" || !facts.ClosedBulkProgress || facts.CloseFailed || !admittedTCPTransferStream(stream.Admission) {
+		return runtimeTransferSample{}, false
+	}
+	p := stream.Progress
+	if stream.Last == nil || stream.Last.Transfer == nil || stream.Last.State != "closed" || !p.Terminal || p.MissingWindows ||
+		p.DownloadBytes < closedBulkMinBytes || p.UploadBytes <= 0 || p.UploadBytes >= p.DownloadBytes {
+		return runtimeTransferSample{}, false
+	}
+	w := stream.Last.Transfer.Windows
+	if len(w) < defaultTransferMinWindows || len(w) > 8 || p.Windows != int64(len(w)) ||
+		w[0].Sequence != 1 || w[0].DownloadStartBytes != 0 || w[0].UploadStartBytes != 0 || !w[len(w)-1].Terminal {
+		return runtimeTransferSample{}, false
+	}
+	terminal := w[len(w)-1]
+	if uint64(terminal.DownloadEndBytes) != facts.DownloadBytes || uint64(terminal.UploadEndBytes) != facts.UploadBytes ||
+		p.DownloadBytes != terminal.DownloadEndBytes || p.UploadBytes != terminal.UploadEndBytes {
+		return runtimeTransferSample{}, false
+	}
+	substantial := 0
+	for _, v := range w {
+		if down := v.DownloadEndBytes - v.DownloadStartBytes; down >= 1<<20 {
+			substantial++
+		} else if v.ElapsedNS >= 500_000_000 {
+			return runtimeTransferSample{}, false
+		}
+	}
+	if substantial < 2 {
+		return runtimeTransferSample{}, false
+	}
+	return formRuntimeTransferSample(stream.Admission, w, runtimeTransferSample{ClosedBulk: true, DownloadBytes: p.DownloadBytes, ElapsedNS: p.ElapsedNS})
+}
+
+func admittedTCPTransferStream(a runtimeTransferAdmission) bool {
+	return a.CatalogBinding != nil && a.Target.Identity.Protocol == routing.TargetTCP && len(a.AdapterChain) > 0 && len(a.AdapterChain) <= 8
+}
+
+func formRuntimeTransferSample(a runtimeTransferAdmission, windows []model.RuntimeTransferWindow, sample runtimeTransferSample) (runtimeTransferSample, bool) {
 	sample.StreamSHA256 = transferStreamSHA256(a.Key)
 	sample.Path = a.Path
 	sample.AdapterChain = append([]string(nil), a.AdapterChain...)
 	sample.RequestedAddress = a.DestinationIP
 	sample.DestinationIsFakeIP = a.DestinationIsFakeIP
 	sample.TrialIdentitySHA256 = a.TrialIdentitySHA256
-	sample.StartedUnixNS = windows[start].StartedUnixNS
-	sample.ObservedUnixNS = windows[end-1].ObservedUnixNS
-	sample.Windows = uint32(end - start)
+	sample.StartedUnixNS = windows[0].StartedUnixNS
+	sample.ObservedUnixNS = windows[len(windows)-1].ObservedUnixNS
+	sample.Windows = uint32(len(windows))
 	return sample, validRuntimeTransferSampleDuration(sample) && transferSampleRate(sample) > 0
 }
 
@@ -427,7 +487,7 @@ func validateRuntimeTransferDecisions(value *runtimeTargetLearningState) error {
 				!slices.Contains(value.Snapshot.Paths, s.Path) || len(s.AdapterChain) == 0 || len(s.AdapterChain) > 8 || len(s.RequestedAddress) > 64 ||
 				s.StartedUnixNS <= 0 || s.StartedUnixNS/1_000_000 <= item.RelearnAfterUnixMS || s.ObservedUnixNS <= s.StartedUnixNS || s.ObservedUnixNS/1_000_000 >= item.ValidUntilUnixMS ||
 				!validRuntimeTransferSampleDuration(s) ||
-				s.Windows < defaultTransferMinWindows || s.Windows > 8 || s.DownloadBytes < defaultTransferMinBytes || s.ElapsedNS < defaultTransferMinElapsedNS || transferSampleRate(s) == 0 ||
+				s.Windows < defaultTransferMinWindows || s.Windows > 8 || s.DownloadBytes < defaultTransferMinBytes || transferSampleRate(s) == 0 ||
 				s.TrialIdentitySHA256 != "" && !validConfigurationRevision(s.TrialIdentitySHA256) {
 				return bad
 			}

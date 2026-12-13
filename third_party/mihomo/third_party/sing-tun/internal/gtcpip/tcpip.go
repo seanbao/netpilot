@@ -21,6 +21,7 @@ import (
 	"math"
 	"math/bits"
 	"net"
+	"net/netip"
 	"strconv"
 	"strings"
 	"time"
@@ -144,13 +145,21 @@ type Timer interface {
 	Reset(d time.Duration)
 }
 
-// Address is a byte slice cast as a string that represents the address of a
-// network node. Or, in the case of unix endpoints, it may represent a path.
+// Address holds an IPv4 or IPv6 address. Its zero value is empty.
 //
 // +stateify savable
 type Address struct {
 	addr   [16]byte
 	length int
+}
+
+// String returns the IP address in text form, or an empty string for the zero value.
+func (a Address) String() string {
+	ip, ok := netip.AddrFromSlice(a.AsSlice())
+	if !ok {
+		return ""
+	}
+	return ip.String()
 }
 
 // AddrFrom4 converts addr to an Address.

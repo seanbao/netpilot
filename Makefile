@@ -123,7 +123,7 @@ test-native-composition-race:
 test-mihomo-patch:
 	@test "$$(go list -m -f '{{with .Replace}}{{.Dir}}{{end}}' github.com/metacubex/mihomo)" = "$$(pwd)/third_party/mihomo" || { echo "Mihomo local patch replacement is not active" >&2; exit 1; }
 	cd third_party/mihomo && go test -count=1 ./constant ./adapter/outbound ./adapter/outboundgroup
-	cd third_party/mihomo && go test -count=1 ./adapter/provider -run '^TestHealthCheckClose'
+	cd third_party/mihomo && go test -count=1 ./adapter/provider
 	cd third_party/mihomo && go test -count=1 ./component/resource -run '^TestFetcherClose'
 	cd third_party/mihomo && go test -count=1 ./rules/provider ./component/trie ./component/cidr
 	cd third_party/mihomo && go test -count=1 ./component/mmdb
@@ -133,7 +133,8 @@ test-mihomo-patch:
 	cd third_party/mihomo && go test -count=1 ./tunnel/statistic
 	cd third_party/mihomo && go test -count=1 ./tunnel
 	go test -count=1 github.com/metacubex/sing-tun -run '^TestNetpilotSystemAccept'
-	cd third_party/mihomo && go test -count=1 ./component/dialer ./component/sniffer ./transport/trusttunnel
+	go test -count=1 github.com/metacubex/sing-tun/internal/gtcpip/...
+	cd third_party/mihomo && go test -count=1 ./component/dialer ./component/sniffer ./transport/trusttunnel ./transport/sudoku/obfs/httpmask
 	go test -count=1 github.com/metacubex/sing-tun -run '^Test(ResolvedLinkRequests|TunDeviceDescriptorIsCloseOnExec|DaemonDNSPermit)$$'
 
 .PHONY: test-transfer-native
@@ -146,7 +147,7 @@ test-datagram-native:
 
 test-mihomo-patch-race:
 	cd third_party/mihomo && CGO_ENABLED=1 go test -race -count=1 ./constant ./adapter/outbound ./adapter/outboundgroup
-	cd third_party/mihomo && CGO_ENABLED=1 go test -race -count=1 ./adapter/provider -run '^TestHealthCheckClose'
+	cd third_party/mihomo && CGO_ENABLED=1 go test -race -count=1 ./adapter/provider
 	cd third_party/mihomo && CGO_ENABLED=1 go test -race -count=1 ./component/resource -run '^TestFetcherClose'
 	cd third_party/mihomo && CGO_ENABLED=1 go test -race -count=1 ./rules/provider ./component/trie ./component/cidr
 	cd third_party/mihomo && CGO_ENABLED=1 go test -race -count=1 ./component/mmdb
@@ -156,7 +157,8 @@ test-mihomo-patch-race:
 	cd third_party/mihomo && CGO_ENABLED=1 go test -race -count=1 ./tunnel/statistic
 	cd third_party/mihomo && CGO_ENABLED=1 go test -race -count=1 ./tunnel
 	CGO_ENABLED=1 go test -race -count=1 github.com/metacubex/sing-tun -run '^TestNetpilotSystemAccept'
-	cd third_party/mihomo && CGO_ENABLED=1 go test -race -count=1 ./component/dialer ./component/sniffer ./transport/trusttunnel
+	CGO_ENABLED=1 go test -race -count=1 github.com/metacubex/sing-tun/internal/gtcpip/...
+	cd third_party/mihomo && CGO_ENABLED=1 go test -race -count=1 ./component/dialer ./component/sniffer ./transport/trusttunnel ./transport/sudoku/obfs/httpmask
 	CGO_ENABLED=1 go test -race -count=1 github.com/metacubex/sing-tun -run '^Test(ResolvedLinkRequests|TunDeviceDescriptorIsCloseOnExec|DaemonDNSPermit)$$'
 
 test-go-portability:

@@ -27,6 +27,22 @@ func preferColdGroupBackups(candidates []rankCandidate, members []BoundPathRef, 
 	}
 }
 
+// Keep the primary and the relative order of proxy fallbacks. Only an eligible
+// DIRECT with no target evidence can take the reserved fallback position.
+func includeUntriedDirect(candidates []rankCandidate, slot int) bool {
+	if len(candidates) <= slot || candidates[0].path.Type == PathTypeDirect {
+		return false
+	}
+	for i := slot; i < len(candidates); i++ {
+		if candidate := candidates[i]; candidate.path.Type == PathTypeDirect && candidate.untried {
+			copy(candidates[slot+1:i+1], candidates[slot:i])
+			candidates[slot] = candidate
+			return true
+		}
+	}
+	return false
+}
+
 func weightedFeatureScore(weights PolicyWeights, features normalizedFeatures) uint16 {
 	total := uint64(weights.Availability)*uint64(features.availability) +
 		uint64(weights.ConnectLatency)*uint64(features.connectLatency) +
@@ -106,13 +122,15 @@ func addBPS(left uint16, right uint16) uint16 {
 	return uint16(total)
 }
 
+const minimumHedgeDelayMS = 50
+
 func calibratedHedgeDelay(configured uint32, primaryP95 uint32) uint32 {
 	result := configured
 	if calibrated := primaryP95 / 2; calibrated > result {
 		result = calibrated
 	}
-	if result < 50 {
-		return 50
+	if result < minimumHedgeDelayMS {
+		return minimumHedgeDelayMS
 	}
 	if result > 2_000 {
 		return 2_000
@@ -203,6 +221,8 @@ func validatePathHealth(prepared PreparedRankContext, contextID string, nowUnixM
 		health.LossRateBPS > PolicyWeightScale || health.MeteredCostBPS > PolicyWeightScale ||
 		health.ThroughputEWMABPS > MaxHealthThroughputBPS ||
 		health.ProxySetupLatencyP50MS > 120_000 || health.ProxySetupSampleCount > 16 ||
+		health.ShortExchangeWaitingP50MS > 30_000 || health.ShortExchangeSampleCount > health.ResponseStartSampleCount ||
+		(health.ShortExchangeSampleCount == 0) != (health.ShortExchangeWaitingP50MS == 0) ||
 		health.ResponseStartWaitingP50MS > 120_000 || health.ResponseStartSampleCount > 16 ||
 		(health.ResponseStartSampleCount == 0) != (health.ResponseStartWaitingP50MS == 0) ||
 		(health.ProxySetupSampleCount == 0) != (health.ProxySetupLatencyP50MS == 0) ||

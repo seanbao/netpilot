@@ -669,6 +669,54 @@ func TestNativeCompositionChainFixtureRefreshWaitsForOwnedWorkerLane(t *testing.
 	}
 }
 
+// The first socket on the new automatic member has already closed. It
+// starts a fresh series, while the original trial remains readable by
+// identity. The cache does not guarantee which generation comes first.
+func (f *compositionChainFixture) retiredTransfer(t *testing.T, original appservice.RuntimeEnhancementTargetTransferTrialSummary, comparisonID string) appservice.RuntimeEnhancementTargetTransferEvidence {
+	t.Helper()
+	read, err := f.service.ReadRuntimeEnhancementTargetCache(t.Context(), appservice.RuntimeEnhancementTargetCacheRequest{
+		ProfileID: f.profile, Target: &f.target, NowUnixMS: time.Now().UnixMilli(),
+	})
+	if err != nil || len(read.Entries) != 2 {
+		t.Fatal("expected retired and fresh automatic member histories", err, len(read.Entries))
+	}
+	old, fresh := read.Entries[0], read.Entries[1]
+	if old.Transfer == nil || fresh.Transfer == nil || old.ID == fresh.ID || old.RecordID != fresh.RecordID ||
+		!reflect.DeepEqual(old.Source, fresh.Source) || !reflect.DeepEqual(old.Target, fresh.Target) {
+		t.Fatal("automatic member histories lost their distinct entries or shared target and source")
+	}
+	if old.Transfer.Trial == nil {
+		old, fresh = fresh, old
+	}
+	retired, next := old.Transfer, fresh.Transfer
+	if retired.Trial == nil || *retired.Trial != original || retired.Withdrawal == nil ||
+		retired.Withdrawal.ComparisonIdentitySHA256 != comparisonID {
+		t.Fatal("withdrawal lost the original trial or comparison identity")
+	}
+	if len(retired.Paths) != 2 {
+		t.Fatal("retirement lost a measured path")
+	}
+	baseline, trial := retired.Paths[0], retired.Paths[1]
+	if baseline.CandidateIdentity != original.BaselineIdentity {
+		baseline, trial = trial, baseline
+	}
+	if baseline.CandidateIdentity != original.BaselineIdentity || baseline.SampleCount != 3 || baseline.TrialSampleCount != 0 ||
+		trial.CandidateIdentity != original.CandidateIdentity || trial.SampleCount != 3 || trial.TrialSampleCount != 3 {
+		t.Fatal("retirement changed the original baseline or trial samples")
+	}
+	if next.State != "collecting" || next.Trial != nil || next.ComparisonIdentitySHA256 != "" || next.Withdrawal != nil ||
+		next.ReviewContinuation != nil || next.Current != nil && next.Current.Trial != nil || len(next.Paths) != 1 || len(next.Adoptions) != 1 {
+		t.Fatal("new automatic member inherited an old trial, comparison or sample history")
+	}
+	path, adoption := next.Paths[0], next.Adoptions[0]
+	if path.SampleCount != 1 || path.TrialSampleCount != 0 || path.CandidateIdentity != original.CandidateIdentity || adoption.CandidateIdentity != path.CandidateIdentity ||
+		adoption.Stage != "transport_closed" || adoption.Selection.RankBasis != string(routing.RoutePlanReasonOriginalPreferred) || adoption.Selection.ActualAttemptLane != "rank_selected" ||
+		adoption.Selection.TrialIdentitySHA256 != "" || adoption.Selection.ComparisonIdentitySHA256 != "" {
+		t.Fatal("fresh member did not start with one independent original-rule sample")
+	}
+	return *retired
+}
+
 func TestNativeCompositionProductionAutomaticChainRetirementSettlesRealTLSComparison(t *testing.T) {
 	f := newCompositionChainFixture(t)
 	root := tunnel.Proxies()["Review"].Adapter().(interface{ Now() string })
@@ -721,20 +769,21 @@ func TestNativeCompositionProductionAutomaticChainRetirementSettlesRealTLSCompar
 	}
 	c := &productionScopedEnhancements
 	c.mu.Lock()
+	// Helpers may call Fatal while the production worker is excluded.
+	// Release the lock before fixture cleanup also acquires it.
+	unlock := sync.OnceFunc(c.mu.Unlock)
+	defer unlock()
 	body, metadata, err := f.exchange(t)
 	if err != nil || sha256.Sum256(body) != sha256.Sum256(f.body) || metadata.RouteScopedExecution == nil {
-		c.mu.Unlock()
 		t.Fatal("changed original automatic branch full body", err)
 	}
 	rows := native.DrainScopedEnhancementChainRetirements(64)
 	if len(rows) == 0 {
-		c.mu.Unlock()
 		t.Fatal("actual generation transition emitted no sealed retirement")
 	}
 	for _, row := range rows {
 		facts := row.Facts()
 		if !row.Current() || row.Lease() == nil || row.OriginalChainCustody() == nil || row.OriginalChainCustody().NativeCurrent() || facts.Guard == nil || facts.Guard.Metadata().ComparisonIdentitySHA256 != comparison.ComparisonIdentitySHA256 {
-			c.mu.Unlock()
 			t.Fatal("retirement lost original comparison/native generation custody")
 		}
 	}
@@ -743,17 +792,14 @@ func TestNativeCompositionProductionAutomaticChainRetirementSettlesRealTLSCompar
 	err = c.flushLocked(t.Context(), f.service)
 	remaining := native.DrainScopedEnhancementChainRetirements(64)
 	if err != nil || len(remaining) != 0 {
-		c.mu.Unlock()
 		t.Fatal("production chain retirement/ACK failed", err, len(remaining))
 	}
-	retiredBeforeBodyClose := f.transfer(t)
+	retiredBeforeBodyClose := f.retiredTransfer(t, originalTrial, comparison.ComparisonIdentitySHA256)
 	if retiredBeforeBodyClose.State != "incomparable" || retiredBeforeBodyClose.Withdrawal == nil || retiredBeforeBodyClose.Withdrawal.ReasonCode != "actual_path_changed" || retiredBeforeBodyClose.ComparisonIdentitySHA256 != "" {
-		c.mu.Unlock()
 		t.Fatal("actual chain retirement lacks durable original withdrawal before body Close")
 	}
 	select {
 	case result := <-held:
-		c.mu.Unlock()
 		t.Fatal("chain retirement closed or prematurely completed original held body", result.err)
 	default:
 	}
@@ -761,11 +807,9 @@ func TestNativeCompositionProductionAutomaticChainRetirementSettlesRealTLSCompar
 	select {
 	case result := <-held:
 		if result.err != nil || sha256.Sum256(result.body) != sha256.Sum256(f.body) || result.metadata.RouteScopedExecution == nil {
-			c.mu.Unlock()
 			t.Fatal("original established body was truncated/replayed", result.err)
 		}
 	case <-time.After(5 * time.Second):
-		c.mu.Unlock()
 		t.Fatal("original established body failed after owned release")
 	}
 	// Body continuity does not authorize learning from an obsolete automatic
@@ -774,23 +818,19 @@ func TestNativeCompositionProductionAutomaticChainRetirementSettlesRealTLSCompar
 	// not a persistence ACK. Keep this raw terminal's original Close deadline.
 	err = c.flushLocked(t.Context(), f.service)
 	if !errors.Is(err, appservice.ErrRuntimeEnhancementObservationPending) || len(c.pending) != 1 {
-		c.mu.Unlock()
 		t.Fatal("obsolete chain terminal did not remain denied/pending", err, len(c.pending))
 	}
 	terminal := c.pending[0]
 	facts := terminal.Facts()
 	deadline, deadlineKnown := terminal.(interface{ TerminalObservationRetryUntilUnixMS() int64 })
 	if facts.Kind != "transport_closed" || facts.Flow == nil || facts.Flow.TerminalSettled() || terminal.Current() || facts.NativeChain == nil || facts.NativeChain.NativeCurrent() || facts.Selection == nil || facts.Selection.ComparisonIdentitySHA256 != comparison.ComparisonIdentitySHA256 || facts.UploadBytes == 0 || facts.DownloadBytes < uint64(len(f.body)) || len(facts.Windows) == 0 || !facts.Windows[len(facts.Windows)-1].Terminal || !deadlineKnown {
-		c.mu.Unlock()
 		t.Fatal("original completed body terminal gained obsolete chain authority or lost raw custody")
 	}
 	until := deadline.TerminalObservationRetryUntilUnixMS()
 	if until <= time.Now().UnixMilli() || until-time.Now().UnixMilli() > native.ScopedEnhancementClosedTerminalRetention.Milliseconds() {
-		c.mu.Unlock()
 		t.Fatal("terminal lacks original native closed-observation expiry")
 	}
 	if err = c.flushLocked(t.Context(), f.service); !errors.Is(err, appservice.ErrRuntimeEnhancementObservationPending) || len(c.pending) != 1 || c.pending[0] != terminal || !reflect.DeepEqual(c.pending[0].Facts(), facts) || facts.Flow.TerminalSettled() {
-		c.mu.Unlock()
 		t.Fatal("failed terminal report ACKed/rebased/replaced original raw facts", err)
 	}
 	timer := time.NewTimer(time.Until(time.UnixMilli(until)))
@@ -798,29 +838,24 @@ func TestNativeCompositionProductionAutomaticChainRetirementSettlesRealTLSCompar
 	case <-timer.C:
 	case <-t.Context().Done():
 		timer.Stop()
-		c.mu.Unlock()
 		t.Fatal("owned terminal original-expiry cleanup canceled", t.Context().Err())
 	}
 	if time.Now().UnixMilli() < until {
-		c.mu.Unlock()
 		t.Fatal("terminal cleanup returned before original expiry")
 	}
 	err = c.flushLocked(t.Context(), f.service)
 	remainingOutcomes := native.DrainScopedEnhancementTCPOutcomes(64)
 	pendingCount := len(c.pending)
-	c.mu.Unlock()
+	unlock()
 	if err != nil || pendingCount != 0 || len(remainingOutcomes) != 0 || facts.Flow.TerminalSettled() || terminal.Current() {
 		t.Fatal("original expiry production pruning fabricated ACK or retained old terminal", err, pendingCount, len(remainingOutcomes))
 	}
-	withdrawn := f.transfer(t)
+	withdrawn := f.retiredTransfer(t, originalTrial, comparison.ComparisonIdentitySHA256)
 	if withdrawn.State != "incomparable" || withdrawn.Withdrawal == nil || withdrawn.Withdrawal.ReasonCode != "actual_path_changed" || withdrawn.ComparisonIdentitySHA256 != "" {
 		t.Fatal("durable retirement projection missing", withdrawn.State)
 	}
 	if !reflect.DeepEqual(withdrawn.Withdrawal, retiredBeforeBodyClose.Withdrawal) || !reflect.DeepEqual(withdrawn.Paths, retiredBeforeBodyClose.Paths) || !reflect.DeepEqual(withdrawn.Trial, retiredBeforeBodyClose.Trial) {
 		t.Fatal("obsolete body terminal changed durable withdrawal, samples or original trial")
-	}
-	if withdrawn.Trial != nil && *withdrawn.Trial != originalTrial {
-		t.Fatal("retirement rebased finite original trial")
 	}
 	if withdrawn.Current != nil && withdrawn.Current.Trial != nil {
 		account := withdrawn.Current.Trial
@@ -842,9 +877,14 @@ func TestNativeCompositionScopedTLSHelloColdGrantAndWarmComparison(t *testing.T)
 			warm := name == "warm"
 			f := newCompositionChainGrantFixture(t, &productionScopedEnhancements, nil, true)
 			if warm {
+				// The baseline needs three original-path samples. Keep hedging
+				// enabled, but delay the alternate ServerHello during this phase
+				// so a scheduling pause cannot easily split those samples.
+				f.fastHelloDelay.Store(int64(800 * time.Millisecond))
 				for i := 0; i < 3; i++ {
 					f.download(t)
 				}
+				f.fastHelloDelay.Store(0)
 				if transfer := f.transfer(t); transfer.Trial == nil || transfer.State != "trial_issued" {
 					t.Fatal("missing actual finite trial before warm-up", transfer.State)
 				}

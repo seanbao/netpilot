@@ -104,14 +104,9 @@ extension _OrdinaryTrafficSetup on _EnhancementGrantsPageState {
     );
   }
 
-  List<String> get _ordinaryGroupNames => [
-        for (final group
-            in _groups?.groups ?? <pb.EnhancementGrantGroupChoice>[])
-          if (group.effectiveMemberCount > 0 &&
-              !const {'GLOBAL', 'DIRECT', 'REJECT', 'PASS', 'COMPATIBLE'}
-                  .contains(group.name.toUpperCase()))
-            group.name
-      ];
+  List<String> get _ordinaryGroupNames =>
+      _groups?.groups.where(_eligibleProxyBackup).map((g) => g.name).toList() ??
+      const [];
 
   bool _usesDailyRuleSelection(_DailyRuleCatalog catalog,
           {required bool hasDefaultPermissions}) =>

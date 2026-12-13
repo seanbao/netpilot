@@ -179,10 +179,11 @@ class AndroidPreservedDatagramTest(unittest.TestCase):
             device = Device("NEVER_EXECUTED_ADB", "HOST_ONLY", root)
             instrument = SimpleNamespace(poll=lambda: None)
             with patch("scripts.android_preserved_datagram.subprocess.run", side_effect=transport), \
-                    patch("scripts.android_preserved_datagram.time.monotonic", side_effect=[0, 0, 0.25]), \
-                    patch("scripts.android_preserved_datagram.time.sleep") as sleep:
+                    patch("scripts.android_preserved_datagram.time") as clock:
+                clock.monotonic.side_effect = [0, 0, 0.25]
                 self.assertEqual(raw, wait_owned(device, RUN, "ready.json", instrument, 120))
-            self.assertEqual(2, len(calls)); sleep.assert_called_once_with(0.25)
+            self.assertEqual(2, len(calls))
+            clock.sleep.assert_called_once_with(0.25)
 
     def test_private_read_permission_transport_and_unframed_errors_are_terminal(self):
         cases = [(1, b"", b"run-as: permission denied"), (1, b"", b"device offline"),

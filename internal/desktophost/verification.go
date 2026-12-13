@@ -24,13 +24,12 @@ import (
 )
 
 type networkObservation struct {
+	desktopNetworkSample
 	lastWake         time.Time
 	verification     *pb.RuntimeTargetVerificationContext
 	nextAttempt      time.Time
-	signature        string
 	generation       uint64
 	source           *pb.RuntimeDNSCaptureSource
-	v4, v6           bool
 	observationBound bool
 }
 
@@ -40,9 +39,32 @@ type defaultRoute struct {
 	metric  uint64
 }
 
+type desktopNetworkSample struct {
+	signature   string
+	uplinkFacts []string // Sorted source addresses and default next hops.
+	v4, v6      bool
+}
+
+// An additional address or default route can change the next dial without
+// invalidating any path an established connection was already using.
+func (s desktopNetworkSample) retainsUplink(previous desktopNetworkSample) bool {
+	for _, fact := range previous.uplinkFacts {
+		if _, present := slices.BinarySearch(s.uplinkFacts, fact); !present {
+			return false
+		}
+	}
+	return true
+}
+
+type underlayAddress struct {
+	link   int
+	name   string
+	prefix netip.Prefix
+}
+
 // Keep all equal-cost next hops in each family. A backup taking precedence
 // changes the identity even if the local addresses and DNS stay the same.
-func networkSignature(addresses []string, routes []defaultRoute, servers []string) string {
+func preferredDesktopRoutes(routes []defaultRoute) []defaultRoute {
 	best := map[bool]uint64{}
 	for _, route := range routes {
 		v4 := route.gateway.Is4()
@@ -50,56 +72,100 @@ func networkSignature(addresses []string, routes []defaultRoute, servers []strin
 			best[v4] = route.metric
 		}
 	}
-	facts := slices.Clone(addresses)
+	var preferred []defaultRoute
 	for _, route := range routes {
 		if route.metric == best[route.gateway.Is4()] {
+			preferred = append(preferred, route)
+		}
+	}
+	return preferred
+}
+
+func desktopNetworkIdentity(addresses []underlayAddress, preferred []defaultRoute, servers []string) (desktopNetworkSample, error) {
+	var facts []string
+	type linkFamily struct {
+		link int
+		v4   bool
+	}
+	usable := make(map[linkFamily]bool)
+	for _, route := range preferred {
+		usable[linkFamily{route.link, route.gateway.Is4()}] = false
+	}
+	var v4, v6 bool
+	for _, addr := range addresses {
+		is4 := addr.prefix.Addr().Is4()
+		key := linkFamily{addr.link, is4}
+		if _, preferred := usable[key]; !preferred {
+			continue
+		}
+		usable[key] = true
+		v4 = v4 || is4
+		v6 = v6 || !is4
+		facts = append(facts, fmt.Sprintf("%d/%s/%s", addr.link, addr.name, addr.prefix))
+	}
+	if !v4 && !v6 {
+		return desktopNetworkSample{}, errors.New("no addresses on observed desktop uplinks")
+	}
+	for _, route := range preferred {
+		if usable[linkFamily{route.link, route.gateway.Is4()}] {
 			facts = append(facts, fmt.Sprintf("default %d %s", route.link, route.gateway))
 		}
 	}
 	slices.Sort(facts)
-	return digest([]byte(strings.Join(facts, "\n") + "\ndns\n" + strings.Join(servers, "\n")))
+	facts = slices.Compact(facts)
+	return desktopNetworkSample{
+		signature:   digest([]byte(strings.Join(facts, "\n") + "\ndns\n" + strings.Join(servers, "\n"))),
+		uplinkFacts: facts, v4: v4, v6: v6,
+	}, nil
 }
 
-func observeNetwork() (string, bool, bool, error) {
+func observeNetwork() (desktopNetworkSample, error) {
 	interfaces, err := net.Interfaces()
 	if err != nil {
-		return "", false, false, err
+		return desktopNetworkSample{}, err
 	}
-	var facts []string
+	var observations []underlayAddress
 	links := make(map[int]bool)
-	var v4, v6 bool
 	for _, i := range interfaces {
 		if i.Flags&net.FlagUp == 0 || i.Flags&net.FlagLoopback != 0 || i.Name == "NetPilot" {
 			continue
 		}
-		addresses, err := i.Addrs()
-		if err != nil {
+		links[i.Index] = true
+	}
+	routes, err := platformDefaultRoutes(links)
+	if err != nil {
+		return desktopNetworkSample{}, err
+	}
+	preferred := preferredDesktopRoutes(routes)
+	clear(links)
+	for _, route := range preferred {
+		links[route.link] = true
+	}
+	for _, i := range interfaces {
+		if !links[i.Index] {
 			continue
 		}
-		links[i.Index] = true
+		addresses, err := i.Addrs()
+		if err != nil {
+			return desktopNetworkSample{}, err
+		}
 		for _, addr := range addresses {
 			p, err := netip.ParsePrefix(addr.String())
 			if err != nil || !p.Addr().IsGlobalUnicast() {
 				continue
 			}
-			v4 = v4 || p.Addr().Is4()
-			v6 = v6 || p.Addr().Is6()
-			facts = append(facts, fmt.Sprintf("%d/%s/%s", i.Index, i.Name, p))
+			observations = append(observations, underlayAddress{i.Index, i.Name, p})
 		}
 	}
 	servers, err := dns.DesktopSystemServers()
-	if err != nil || len(servers) == 0 || (!v4 && !v6) {
-		return "", false, false, errors.New("no observed desktop underlay")
-	}
-	routes, err := platformDefaultRoutes(links)
-	if err != nil {
-		return "", false, false, err
+	if err != nil || len(servers) == 0 || len(observations) == 0 {
+		return desktopNetworkSample{}, errors.New("no observed desktop underlay")
 	}
 	servers, err = platformDNSFacts(servers)
 	if err != nil {
-		return "", false, false, err
+		return desktopNetworkSample{}, err
 	}
-	return networkSignature(facts, routes, servers), v4, v6, nil
+	return desktopNetworkIdentity(observations, preferred, servers)
 }
 
 // Changes to the observed underlay revoke outstanding native work. The v1
@@ -108,19 +174,24 @@ func (e *engine) syncNetwork() error {
 	return e.syncObservedNetwork(observeNetwork())
 }
 
-func (e *engine) syncObservedNetwork(sig string, v4, v6 bool, err error) error {
+func (e *engine) syncObservedNetwork(sample desktopNetworkSample, err error) error {
 	n := &e.network
-	if err != nil {
-		sig = ""
-	}
+	// A failed observation revokes new routing decisions, but cannot prove
+	// that live streams lost their underlay. Retain the last confirmed
+	// signature so recovery can distinguish the same uplink from a replacement.
+	changed := err == nil && sample.signature != n.signature
 	if e.lanEnabled {
 		e.validateLanSharing(e.lanInterfaces())
 	}
-	if sig != n.signature || err != nil {
+	if changed || err != nil && n.source != nil {
+		_ = native.ClearDNSCaptureContext(e.epoch)
+		native.ClearRoutePlanSnapshot()
 		if e.in != nil && e.epoch != "" {
-			if n.signature != "" && sig != n.signature {
-				if cutoff := native.CaptureUnderlayConnectionCutoff(); cutoff != nil {
-					// Native cleanup owns the captured generation and survives this poll.
+			if changed && n.signature != "" {
+				if sample.retainsUplink(n.desktopNetworkSample) {
+					dns.FlushCacheWithDefaultResolver()
+				} else if cutoff := native.PrepareWakeRecoveryCutoff(); cutoff != nil {
+					// Detach old pools before publishing the new routing context.
 					go cutoff.CloseStaleConnections()
 				}
 			}
@@ -128,11 +199,11 @@ func (e *engine) syncObservedNetwork(sig string, v4, v6 bool, err error) error {
 				e.probeCancel()
 			}
 		}
-		_ = native.ClearDNSCaptureContext(e.epoch)
-		native.ClearRoutePlanSnapshot()
 		n.verification = nil
 		n.nextAttempt = time.Time{}
-		n.signature = sig
+		if changed {
+			n.desktopNetworkSample = sample
+		}
 		n.generation++
 		n.source = nil
 		n.observationBound = false
@@ -148,12 +219,11 @@ func (e *engine) syncObservedNetwork(sig string, v4, v6 bool, err error) error {
 		return err
 	}
 	n.source = &pb.RuntimeDNSCaptureSource{CaptureId: source.CaptureID, OwnerEpoch: source.OwnerEpoch, ArtifactSha256: source.ArtifactSHA256, AndroidNetworkGeneration: source.AndroidNetworkGeneration, NetworkGeneration: source.NetworkGeneration, DnsEpoch: source.DNSEpoch, NetworkContextId: source.NetworkContextID, DnsContextId: source.DNSContextID}
-	n.v4, n.v6 = v4, v6
 	return nil
 }
 
 func (e *engine) networkFingerprint() string {
-	if e.in == nil || e.network.signature == "" {
+	if e.in == nil || e.network.source == nil || e.network.signature == "" {
 		return ""
 	}
 	return fmt.Sprintf("desktop:%d:%s", e.network.generation, e.network.signature)
@@ -182,12 +252,12 @@ func (s *suspendDetector) woke() bool {
 	return wake
 }
 
-func (e *engine) refreshAfterPowerResume(ctx context.Context, observe func() (string, bool, bool, error)) {
+func (e *engine) refreshAfterPowerResume(ctx context.Context, observe func() (desktopNetworkSample, error)) {
 	// Windows can deliver multiple notifications for one resume.
 	e.refreshNetworkPlan(ctx, time.Since(e.network.lastWake) >= 5*time.Second, observe)
 }
 
-func (e *engine) refreshNetworkPlan(ctx context.Context, wake bool, observe func() (string, bool, bool, error)) {
+func (e *engine) refreshNetworkPlan(ctx context.Context, wake bool, observe func() (desktopNetworkSample, error)) {
 	if wake {
 		e.network.lastWake = time.Now()
 		// Detach DNS transports and flush their caches before publishing the
@@ -197,7 +267,7 @@ func (e *engine) refreshNetworkPlan(ctx context.Context, wake bool, observe func
 		}
 		// Force a new capture and plan even if the same gateway came back.
 		// The wake cutoff already covers a simultaneous change of gateway.
-		e.network.signature = ""
+		e.network.desktopNetworkSample = desktopNetworkSample{}
 	}
 	if err := e.syncObservedNetwork(observe()); err != nil {
 		return

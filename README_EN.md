@@ -99,6 +99,14 @@ When the Profile already provides multiple paths, NetPilot can combine candidate
 connection results to update the order used by later connections. Candidate selection never leaves
 the paths authorized by the profile and matching rule.
 
+For example, a single `MATCH` rule can send several sites to the same proxy group. When you
+allow switching within that group and separately allow direct connections, NetPilot learns each
+destination’s performance from subsequent visits. For short requests it measures the wait for the
+first bytes. When both paths have enough single-request TLS samples, it can also compare the
+wait for the service to respond after the handshake.
+Once independent downloads provide enough throughput measurements, later connections can use
+the faster exit. A download already in progress keeps its connection.
+
 ### Headquarters should be direct while branch services use enterprise gateways
 
 Advanced rules can pin headquarters domains or networks to `DIRECT` and define candidate gateways

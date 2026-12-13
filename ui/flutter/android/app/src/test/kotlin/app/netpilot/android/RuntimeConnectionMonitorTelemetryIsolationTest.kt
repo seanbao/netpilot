@@ -7,6 +7,7 @@ import app.netpilot.contract.v1.FieldViolation
 import app.netpilot.contract.v1.RuntimeObservation
 import app.netpilot.contract.v1.RuntimePathPlanSource
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.util.Collections
@@ -197,11 +198,16 @@ class RuntimeConnectionMonitorTelemetryIsolationTest {
     }
 
     @Test
+    fun `a later Core commit still publishes the route plan covering the accepted metric`() {
+        verifyEvidencePublication(activeTransfer = false, publishedGeneration = 3L)
+    }
+
+    @Test
     fun `active transfer commit publishes before closure and repeated progress reuses the installed generation`() {
         verifyEvidencePublication(activeTransfer = true)
     }
 
-    private fun verifyEvidencePublication(activeTransfer: Boolean) {
+    private fun verifyEvidencePublication(activeTransfer: Boolean, publishedGeneration: Long = 2L) {
         val profileID = "profile-telemetry-isolation"
         val lineage = "s1:${"8".repeat(32)}"
         val path = AndroidRuntimePath("proxy_group", "Proxy")
@@ -287,7 +293,7 @@ class RuntimeConnectionMonitorTelemetryIsolationTest {
                 samples: List<MetricSample>,
             ): AndroidMetricSampleReportReceipt {
                 check(!activeTransfer) { "active progress must not produce a closure metric" }
-                currentGeneration.set(2)
+                currentGeneration.set(publishedGeneration.toInt())
                 return AndroidMetricSampleReportReceipt(
                     batchID = "metrics-${samples.size}",
                     counts = AndroidRuntimeEvidenceCounts(samples.size, 0, 0),
@@ -340,7 +346,7 @@ class RuntimeConnectionMonitorTelemetryIsolationTest {
         fixture.monitor.writeConnectionSnapshots(listOf(observed))
         awaitCondition(
             predicate = {
-                installed.get()?.generation == 2L && telemetry.snapshot().activeTasks.isEmpty()
+                installed.get()?.generation == publishedGeneration && telemetry.snapshot().activeTasks.isEmpty()
             },
             detail = {
                 "installed=${installed.get()} built=$builtGenerations " +
@@ -349,7 +355,7 @@ class RuntimeConnectionMonitorTelemetryIsolationTest {
             },
         )
 
-        assertEquals(listOf(1L, 2L), builtGenerations)
+        assertEquals(listOf(1L, publishedGeneration), builtGenerations)
         assertEquals(if (activeTransfer) 0L else 1L, fixture.monitor.statusSnapshot().metricReports)
         if (activeTransfer) {
             val reads = snapshotReadCount.get()
@@ -770,13 +776,19 @@ class RuntimeConnectionMonitorTelemetryIsolationTest {
         awaitCondition { telemetry.snapshot().activeTasks.isEmpty() }
         now.set(1_100L)
         deadlines.latest.action()
-        awaitCondition { builds.get() == 2 && telemetry.snapshot().activeTasks.isEmpty() }
+        // The failed install schedules its own retry before telemetry retires
+        // the task. The expiry retry is scheduled by the later terminal callback.
+        awaitCondition {
+            builds.get() == 2 && telemetry.snapshot().activeTasks.isEmpty() && deadlines.pendingCount == 2
+        }
         assertEquals(AndroidRoutePlanRefreshState.Failed, fixture.monitor.statusSnapshot().adaptiveRoutePlanRefreshState)
-        assertEquals(2_000L, deadlines.latest.delayMs)
+        val pending = synchronized(deadlines.tasks) { deadlines.tasks.filter { it.pending } }
+        assertEquals(listOf(250L, 2_000L), pending.map { it.delayMs })
         now.set(3_100L)
-        deadlines.latest.action()
+        pending.last().action()
         awaitCondition { builds.get() == 3 && telemetry.snapshot().activeTasks.isEmpty() }
         assertEquals(2, installs.get())
+        assertFalse(pending.first().pending)
         assertEquals(AndroidRoutePlanRefreshState.Ready, fixture.monitor.statusSnapshot().adaptiveRoutePlanRefreshState)
         oldDeadline.action()
         assertEquals(3, builds.get())

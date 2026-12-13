@@ -98,6 +98,8 @@ class ScopedTargetResultPanel extends StatelessWidget {
     String basis(String value) => switch (value) {
           'original_rule_preferred' =>
             text('优先保留原规则', 'Original rule preference'),
+          'short_connection_exploration' => text('使用本次短连接比较授权线路',
+              'Comparing an authorized route on this connection'),
           'highest_weighted_score' =>
             text('已有依据的综合排序', 'Evidence-weighted ranking'),
           'only_eligible_path' => text('唯一符合约束的路径', 'Only eligible path'),
@@ -112,6 +114,8 @@ class ScopedTargetResultPanel extends StatelessWidget {
             text('试用已结束，保留基线', 'Trial ended; preserve baseline'),
           'target_transfer_preferred' =>
             text('这个目标的传输比较', 'This target’s transfer comparison'),
+          'transfer_consistency_preferred' =>
+            text('多次下载的典型速率更高', 'Higher typical download rate'),
           'transfer_baseline_retained' => text('未证实下载更快，保持现有路径',
               'No confirmed transfer improvement; keeping the established path'),
           'fixed_path' => text('明确固定路径', 'Explicit fixed path'),
@@ -193,7 +197,10 @@ class ScopedTargetResultPanel extends StatelessWidget {
         a.adapterChain.isNotEmpty &&
         (a.adapterChain.length == 1 || !a.adapterChain.contains('DIRECT'));
     bool transferPreferred(pb.RuntimeEnhancementTargetTransferAdoption a) =>
-        a.selection.rankBasis == 'target_transfer_preferred' &&
+        const {
+          'target_transfer_preferred',
+          'transfer_consistency_preferred',
+        }.contains(a.selection.rankBasis) &&
         matchesComparison(a) &&
         hasObservedRoute(a);
     ({Text summary, String route, bool fallback})? routeSummary(
@@ -581,38 +588,57 @@ class ScopedTargetResultPanel extends StatelessWidget {
                 if (responseStartPriors.isNotEmpty) ...[
                   const SizedBox(height: 8),
                   Text(
-                      text('首次下行等待（含客户端调度/消费）',
-                          'First downstream waiting (includes client scheduling/consumption)'),
+                      responseStartPriors.any((p) =>
+                              p.facts.measurementKind ==
+                              'short_exchange_waiting')
+                          ? text('首次下行与短连接往返等待',
+                              'First downstream and short-exchange waiting')
+                          : text('首次下行等待（含客户端调度/消费）',
+                              'First downstream waiting (includes client scheduling/consumption)'),
                       key:
                           ValueKey('scoped-response-start:${record.facts.id}')),
                   Text(text(
                       '这是从拨号开始到首次读取下行字节的等待，独立于代理命令 ACK。不是网络 RTT，也不代表目标 TCP、TLS、HTTP 或应用任务成功。',
                       'This is waiting from dial start to the first downstream read, separate from proxy command ACK. It is not network RTT or proof of target TCP, TLS, HTTP or application-task success.')),
+                  if (responseStartPriors.any((p) =>
+                      p.facts.measurementKind == 'short_exchange_waiting'))
+                    Text(text('短连接往返等待还包括后续上行后套接字等待读到数据的时间。',
+                        'Short-exchange waiting also includes time spent reading the socket after later uploads.')),
                   Text(text('资格保留自快照采集时，不是实时授权或续页重新核验。',
                       'Eligibility was captured with the snapshot, not live permission or a new check by this continuation.')),
                   for (final prior in responseStartPriors) ...[
                     const SizedBox(height: 8),
                     Text(prior.facts.candidateIdentity),
-                    Text(
-                        'P50 ${prior.facts.waitingP50Ms} ms · ${prior.facts.sampleCount} ${text('个首次下行样本', 'first-downstream samples')}'),
+                    Text(prior.facts.measurementKind == 'short_exchange_waiting'
+                        ? 'P50 ${prior.facts.waitingP50Ms} ms · ${prior.facts.sampleCount} ${text('个短连接往返等待样本', 'short-exchange waiting samples')}'
+                        : 'P50 ${prior.facts.waitingP50Ms} ms · ${prior.facts.sampleCount} ${text('个首次下行样本', 'first-downstream samples')}'),
                     Text(
                         '${text('首次 / 最近观察', 'First / last observation')}: ${time(prior.facts.firstObservedUnixMs.toInt())} / ${time(prior.facts.lastObservedUnixMs.toInt())}'),
                     Text(
                         '${text('原记录截止时间', 'Original record deadline')}: ${time(prior.facts.validUntilUnixMs.toInt())}'),
                     Text(
                         '${text('采集时样本链来源 / 授权', 'Captured sample-chain source / permission')}: ${status(prior.sourceCurrent)} / ${status(prior.permissionCurrent)}'),
-                    Text(prior.eligibleForRank == null
-                        ? text('采集时的首次下行等待参考资格未知。',
-                            'Eligibility as a first-downstream waiting reference was unknown at capture.')
-                        : prior.eligibleForRank!
-                            ? text('采集时可作为后续新连接的首次下行等待参考；不代表已换路或任务成功。',
-                                'At capture, eligible as a first-downstream waiting reference for future new connections; not proof of a route change or task success.')
-                            : text('采集时不能作为后续新连接的首次下行等待参考，仅保留观察。',
-                                'At capture, not eligible as a first-downstream waiting reference for future new connections; retained observation only.')),
+                    if (prior.facts.measurementKind == 'short_exchange_waiting')
+                      Text(
+                          "${text('后续往返等待参考资格', 'Later exchange waiting eligibility')} · ${status(prior.eligibleForRank)}")
+                    else
+                      Text(prior.eligibleForRank == null
+                          ? text('采集时的首次下行等待参考资格未知。',
+                              'Eligibility as a first-downstream waiting reference was unknown at capture.')
+                          : prior.eligibleForRank!
+                              ? text('采集时可作为后续新连接的首次下行等待参考；不代表已换路或任务成功。',
+                                  'At capture, eligible as a first-downstream waiting reference for future new connections; not proof of a route change or task success.')
+                              : text('采集时不能作为后续新连接的首次下行等待参考，仅保留观察。',
+                                  'At capture, not eligible as a first-downstream waiting reference for future new connections; retained observation only.')),
                     if (prior.facts.state == 'historical' ||
                         now >= prior.facts.validUntilUnixMs.toInt())
-                      Text(text('这份首次下行等待记录仅作历史，不恢复原授权或期限。',
-                          'This first-downstream waiting record is historical only; it does not restore permission or its original deadline.')),
+                      if (prior.facts.measurementKind ==
+                          'short_exchange_waiting')
+                        Text(text('这份短连接往返记录已过期。',
+                            'This short-exchange record expired.'))
+                      else
+                        Text(text('这份首次下行等待记录仅作历史，不恢复原授权或期限。',
+                            'This first-downstream waiting record is historical only; it does not restore permission or its original deadline.')),
                   ],
                 ],
               ]),

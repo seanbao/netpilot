@@ -81,10 +81,10 @@ func runtimeTargetSnapshotEntries(req model.RuntimePathPlanRequest, graph routin
 // Global health and other targets retain their original evidence. Neither
 // transport layer becomes TLS, HTTP, or application success.
 func runtimeTargetRankHealth(base routing.PathHealthSnapshot, evidence routing.TargetEvidenceSnapshot, target routing.TargetIdentity, now int64) routing.PathHealthSnapshot {
-	return runtimeTargetRankHealthAtLevel(base, evidence, target, runtimeTargetAvailabilityLevel(target), now)
+	return runtimeTargetRankHealthAtLevel(base, evidence, target, runtimeTargetAvailabilityLevel(target), now, false)
 }
 
-func runtimeTargetRankHealthAtLevel(base routing.PathHealthSnapshot, evidence routing.TargetEvidenceSnapshot, target routing.TargetIdentity, level routing.TargetEvidenceLevel, now int64) routing.PathHealthSnapshot {
+func runtimeTargetRankHealthAtLevel(base routing.PathHealthSnapshot, evidence routing.TargetEvidenceSnapshot, target routing.TargetIdentity, level routing.TargetEvidenceLevel, now int64, includeDegraded bool) routing.PathHealthSnapshot {
 	result := base
 	result.Paths = append([]routing.PathHealth(nil), base.Paths...)
 	for _, record := range evidence.Records {
@@ -92,11 +92,12 @@ func runtimeTargetRankHealthAtLevel(base routing.PathHealthSnapshot, evidence ro
 			continue
 		}
 		summary := targetRankSummary(record, now)
+		softFailure := includeDegraded && summary.State == routing.TargetEvidenceDegraded
 		if target.Protocol == routing.TargetUDP && level == routing.TargetEvidenceDial && summary.State != routing.TargetEvidenceCooling {
 			continue // UDP setup can supply cooldown, never target reachability.
 		}
 		if summary.ValidUntilUnixMS <= now || summary.LastObservedUnixMS > now ||
-			(summary.State != routing.TargetEvidenceCooling && summary.State != routing.TargetEvidenceAvailable) {
+			(summary.State != routing.TargetEvidenceCooling && summary.State != routing.TargetEvidenceAvailable && !softFailure) {
 			continue
 		}
 		if result.ValidUntilUnixMS == 0 || summary.ValidUntilUnixMS < result.ValidUntilUnixMS {
@@ -117,12 +118,19 @@ func runtimeTargetRankHealthAtLevel(base routing.PathHealthSnapshot, evidence ro
 		// A global probe/other-target circuit is a prior, not proof that this
 		// exact target cannot use the path. Current target dial evidence may
 		// replace it in this detached view. Explicit quarantine remains hard.
-		if value.State == routing.PathHealthQuarantined {
+		if value.State == routing.PathHealthQuarantined || softFailure &&
+			(value.State == routing.PathHealthUnhealthy || value.LastObservedUnixMS > summary.LastObservedUnixMS) {
 			continue
 		}
 		value.EvidenceCount = uint32(summary.SuccessCount) + uint32(summary.FailureCount)
 		value.LastObservedUnixMS = summary.LastObservedUnixMS
 		switch summary.State {
+		case routing.TargetEvidenceDegraded:
+			// A single scoped TCP refusal keeps the path as a serial fallback.
+			value.State = routing.PathHealthDegraded
+			value.ConsecutiveFailures = summary.ConsecutiveFailures
+			value.CircuitOpenUntilUnixMS = 0
+			value.EvidenceCount, value.AvailabilityConfidenceBPS = 0, 0
 		case routing.TargetEvidenceCooling:
 			value.State = routing.PathHealthUnhealthy
 			value.CircuitOpenUntilUnixMS = summary.CooldownUntilUnixMS

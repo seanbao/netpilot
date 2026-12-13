@@ -217,14 +217,31 @@ func (s *ScopedEnhancementExecution) observeScopedChainTransitions(r tunnel.Rout
 		return true
 	}
 	for _, selection := range selections {
-		original, ok := guard.NativeChain(selection.CandidateIdentity()).(*scopedEnhancementNativeChainCustody)
 		observed, admitted := selection.ObservationCustody().(*scopedEnhancementNativeChainCustody)
-		if !ok || !admitted || !observed.native.TransitionFrom(original.native) {
+		if !admitted {
 			continue
 		}
+		candidate := selection.CandidateIdentity()
+		original, _ := guard.NativeChain(candidate).(*scopedEnhancementNativeChainCustody)
 		m := observed.Metadata()
+		// A new immediate member has another candidate UUID. Only an actual
+		// generation advance on the same retained group can retire the old one.
+		if original == nil && selection.AutomaticGroupVersion() != "" && len(m.Generations) > 0 {
+			for _, path := range guard.Metadata().Paths {
+				g := path.NativeChain.Generations
+				if len(g) != 0 && g[0].ObjectIdentity == m.Generations[0].ObjectIdentity && g[0].Generation < m.Generations[0].Generation {
+					candidate = path.CandidateIdentity
+					original, _ = guard.NativeChain(candidate).(*scopedEnhancementNativeChainCustody)
+					break
+				}
+			}
+		}
+		if original == nil || !observed.native.TransitionFrom(original.native) {
+			continue
+		}
+
 		w := &scopedEnhancementChainRetirement{session: s, lease: retained.lease, original: original, observed: observed,
-			facts: appservice.RuntimeEnhancementTargetChainRetirement{Guard: guard, CandidateIdentity: selection.CandidateIdentity(),
+			facts: appservice.RuntimeEnhancementTargetChainRetirement{Guard: guard, CandidateIdentity: candidate,
 				AttemptID: fmt.Sprintf("native-scoped-chain-v1:%d", scopedChainRetirementSequence.Add(1)), Kind: "unwrap",
 				ObservedChain: m.AdapterChain, ObservedGenerations: m.Generations, ObservedAtUnixMS: now}}
 		if !w.Current() || !scopedTCPOutcomeQueue.mu.TryLock() {

@@ -666,7 +666,7 @@ func routeSelectionDiagnosticCandidateHash(identity string) string {
 func routeSelectionDiagnosticRankBasis(value string) string {
 	switch value {
 	case "", "fixed_path", "only_eligible_path", "highest_weighted_score", "preference_tie_break", "previous_plan_hysteresis",
-		"original_rule_preferred", "target_transfer_preferred", "transfer_baseline_retained", "transfer_trial_collecting", "transfer_baseline_collecting", "transfer_trial_ended":
+		"original_rule_preferred", "short_connection_exploration", "target_transfer_preferred", "transfer_consistency_preferred", "transfer_baseline_retained", "transfer_trial_collecting", "transfer_baseline_collecting", "transfer_trial_ended":
 		return value
 	default:
 		return "unspecified"
@@ -888,7 +888,7 @@ func routeSelectionDiagnosticTicketStage(value string) string {
 	switch value {
 	case "":
 		return ""
-	case "ticket_original_parent_context", "ticket_context_input", "ticket_missing_or_retired", "ticket_comparison_fence", "ticket_transfer_control", "ticket_comparison_current", "ticket_initial_window_or_view", "ticket_admission_current", "ticket_admission_facts", "ticket_lease_current", "ticket_capture_current", "ticket_after_context_view_or_comparison", "ticket_final_context", "ticket_final_clock_window":
+	case "ticket_original_parent_context", "ticket_context_input", "ticket_missing_or_retired", "ticket_comparison_fence", "ticket_short_exploration_current", "ticket_transfer_control", "ticket_comparison_current", "ticket_initial_window_or_view", "ticket_admission_current", "ticket_admission_facts", "ticket_lease_current", "ticket_capture_current", "ticket_after_context_view_or_comparison", "ticket_final_context", "ticket_final_clock_window":
 		return value
 	default:
 		return "unspecified"

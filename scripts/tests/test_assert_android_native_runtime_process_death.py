@@ -1359,6 +1359,71 @@ class NativeRuntimeProcessDeathVerifierTest(unittest.TestCase):
                 mutate_jobscheduler=mutate,
             )
 
+    def test_deadline_job_id_is_scoped_to_its_verified_package_and_uid(self) -> None:
+        def add_collision(snapshots):
+            other = jobscheduler_job_block(snapshots["before"], DEADLINE_B_JOB_ID)
+            other = other.replace("u0a123", "u0a456").replace(
+                "app.netpilot.android/", "app.netpilot.android.other/"
+            ).replace("pkg=app.netpilot.android", "pkg=app.netpilot.android.other")
+            for key in ("before", "responsive1", "responsive2", "frozen"):
+                snapshots[key] = snapshots[key].replace(
+                    f"netpilot_app_uid={APP_UID}\n", f"netpilot_app_uid={APP_UID}\n" + other
+                )
+
+        for kwargs in (
+            {},
+            {"require_deadline_watchdog": True},
+            {"sticky_authority_recovery": True},
+        ):
+            with self.subTest(mode=kwargs):
+                self.verify(mutate_jobscheduler=add_collision, **kwargs)
+
+    def test_deadline_job_owner_must_be_consistent_and_unambiguous(self) -> None:
+        for change in (
+            lambda block: block.replace("u0a123", "u0a456"),
+            lambda block: block.replace("u0a123", "unrecognized"),
+            lambda block: block.replace("Source: uid", "Source:uid"),
+            lambda block: block.replace("uid=u0a123", "uid=u0a456"),
+            lambda block: block.replace("user=0", "user=1"),
+            lambda block: block.replace("pkg=app.netpilot.android", "pkg=other.app"),
+            lambda block: block.replace("Service: app.netpilot.android/", "Service: other.app/"),
+            lambda block: block.replace("Source:", "Missing:"),
+            lambda block: block.replace("Service:", "Missing:"),
+            lambda block: block + "    Service: other.app/.Other\n",
+            lambda block: block + block,
+            lambda block: block + f"netpilot_app_uid={APP_UID}\n",
+        ):
+            def mutate(snapshots):
+                before = snapshots["frozen"]
+                block = jobscheduler_job_block(before, DEADLINE_B_JOB_ID)
+                snapshots["frozen"] = before.replace(block, change(block))
+
+            with self.subTest(mutation=change):
+                with self.assertRaises(NativeRuntimeProcessDeathVerificationError):
+                    self.verify(require_deadline_watchdog=True, mutate_jobscheduler=mutate)
+
+    def test_workmanager_checks_owner_across_all_required_snapshots(self) -> None:
+        for key in ("before", "responsive1", "responsive2", "frozen", "after"):
+            def mutate(snapshots):
+                snapshots[key] = snapshots[key].replace("u0a123", "u0a456", 2)
+
+            with self.subTest(snapshot=key):
+                with self.assertRaisesRegex(NativeRuntimeProcessDeathVerificationError, "ownership"):
+                    self.verify(mutate_jobscheduler=mutate)
+
+    def test_foreign_workmanager_cannot_replace_one_owned_slot(self) -> None:
+        def mutate(snapshots):
+            block = jobscheduler_job_block(snapshots["frozen"], EXACT_SYSTEM_JOB_ID)
+            foreign = block.replace("u0a123", "u0a456").replace(
+                "app.netpilot.android", "other.app.netpilot.android"
+            )
+            snapshots["frozen"] = snapshots["frozen"].replace(block, foreign)
+
+        with self.assertRaisesRegex(
+            NativeRuntimeProcessDeathVerificationError, "exactly two WorkManager"
+        ):
+            self.verify(mutate_jobscheduler=mutate)
+
     def test_forced_deadline_mode_rejects_wrong_top_level_slot_mapping(self) -> None:
         def mutate(jobscheduler):
             jobscheduler["responsive1"] = jobscheduler["responsive1"].replace(
@@ -1871,14 +1936,14 @@ class NativeRuntimeProcessDeathGateScriptContractTest(unittest.TestCase):
     def test_api29_workmanager_jobs_bind_by_persisted_job_id_without_namespace(self) -> None:
         snapshot = (
             f"netpilot_app_uid={APP_UID}\n"
-            "  JOB #u0a135/4: exact app.netpilot.android/"
+            "  JOB #u0a123/4: exact app.netpilot.android/"
             "androidx.work.impl.background.systemjob.SystemJobService\n"
-            "    Source: uid=u0a135 user=0 pkg=app.netpilot.android\n"
+            "    Source: uid=u0a123 user=0 pkg=app.netpilot.android\n"
             "    Service: app.netpilot.android/"
             "androidx.work.impl.background.systemjob.SystemJobService\n"
-            "  JOB #u0a135/0: periodic app.netpilot.android/"
+            "  JOB #u0a123/0: periodic app.netpilot.android/"
             "androidx.work.impl.background.systemjob.SystemJobService\n"
-            "    Source: uid=u0a135 user=0 pkg=app.netpilot.android\n"
+            "    Source: uid=u0a123 user=0 pkg=app.netpilot.android\n"
             "    Service: app.netpilot.android/"
             "androidx.work.impl.background.systemjob.SystemJobService\n"
             "Pending queue:\n  None\n\n"
@@ -2704,6 +2769,10 @@ Idle contexts (1):
                 ("clean", clean, 0),
                 ("registered", registered, 1),
                 ("active", active, 1),
+                ("other_registered", registered.replace("app.netpilot.android/.",
+                    "app.netpilot.android.foldcheck/app.netpilot.android."), 0),
+                ("other_active", active.replace("app.netpilot.android:", "app.netpilot.android.foldcheck:")
+                    .replace("app.netpilot.android/.", "app.netpilot.android.foldcheck/app.netpilot.android."), 0),
             ):
                 path = temporary / f"{name}.txt"
                 path.write_text(value, encoding="utf-8")
@@ -3734,12 +3803,43 @@ Concurrency:
         source = (root / "scripts/android-native-runtime-process-death-gate.sh").read_text(
             encoding="utf-8"
         )
-        validator = shell_embedded_python(source, "validate_quiesced_jobscheduler")
-        direct = (
-            f"  JOB #u0a352/{DEADLINE_A_JOB_ID}: abc "
-            "app.netpilot.android/.AndroidPlatformDurableRecoveryDeadlineJobServiceA\n"
-            f"  JOB #u0a352/{DEADLINE_B_JOB_ID}: def "
-            "app.netpilot.android/.AndroidPlatformDurableRecoveryDeadlineJobServiceB\n"
+        # Exercise the real shell argument order and sibling module lookup.
+        name = "validate_quiesced_jobscheduler"
+        validator = name + "() {" + shell_function(source, name) + '\n}\n' + name + ' "$1"'
+
+        def validate(path, mode, api=35, uid=APP_UID):
+            return subprocess.run(
+                ["bash", "-euo", "pipefail", "-c", validator, "validator", str(path)],
+                cwd=path.parent,
+                env={
+                    **os.environ,
+                    "PACKAGE_NAME": "app.netpilot.android",
+                    "WAKE_EVIDENCE_MODE": mode,
+                    "device_api": str(api),
+                    "OUT_DIR": str(path.parent),
+                    "SCRIPT_DIR": str(root / "scripts"),
+                    "APP_UID": str(uid),
+                },
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+
+        def slot(job_id: int, component: str) -> str:
+            short = component.replace("/app.netpilot.android.", "/.")
+            return (
+                f"  JOB #u0a123/{job_id}: abc {short}\n"
+                "    Source: uid=u0a123 user=0 pkg=app.netpilot.android\n"
+                f"    Service: {component}\n"
+            )
+
+        a = slot(DEADLINE_A_JOB_ID, DEADLINE_A_COMPONENT)
+        b = slot(DEADLINE_B_JOB_ID, DEADLINE_B_COMPONENT)
+        direct = a + b
+        other = b.replace("u0a123", "u0a456").replace(
+            "app.netpilot.android/.", "app.netpilot.android/app.netpilot.android."
+        ).replace("app.netpilot.android/", "app.netpilot.android.other/").replace(
+            "pkg=app.netpilot.android", "pkg=app.netpilot.android.other"
         )
         clean = (
             f"netpilot_app_uid={APP_UID}\n"
@@ -3758,16 +3858,8 @@ Concurrency:
                 f"@androidx.work.systemjobscheduler@{WORKMANAGER_COMPONENT}\n"
             ),
         )
-        a_only = clean.replace(
-            f"  JOB #u0a352/{DEADLINE_B_JOB_ID}: def "
-            "app.netpilot.android/.AndroidPlatformDurableRecoveryDeadlineJobServiceB\n",
-            "",
-        )
-        no_direct = a_only.replace(
-            f"  JOB #u0a352/{DEADLINE_A_JOB_ID}: abc "
-            "app.netpilot.android/.AndroidPlatformDurableRecoveryDeadlineJobServiceA\n",
-            "",
-        )
+        a_only = clean.replace(b, "")
+        no_direct = a_only.replace(a, "")
         sticky_active_workmanager = no_direct.replace(
             "Active jobs:\n  None\n",
             (
@@ -3776,13 +3868,19 @@ Concurrency:
                 f"@androidx.work.systemjobscheduler@{WORKMANAGER_COMPONENT}\n"
             ),
         )
-        workmanager_jobs = (
-            "  JOB androidx.work.systemjobscheduler:#u0a352/4: wm-exact "
-            f"@androidx.work.systemjobscheduler@{WORKMANAGER_COMPONENT}\n"
-            "    Extras: mParcelledData.dataSize=248\n"
-            "  JOB androidx.work.systemjobscheduler:#u0a352/5: wm-periodic "
-            f"@androidx.work.systemjobscheduler@{WORKMANAGER_COMPONENT}\n"
-            "    Extras: mParcelledData.dataSize=248\n"
+        def work_slot(identifier):
+            namespace = "androidx.work.systemjobscheduler"
+            return (
+                f"  JOB {namespace}:#u0a123/{identifier}: job "
+                f"#tag#@{namespace}@{WORKMANAGER_COMPONENT}\n"
+                "    Source: uid=u0a123 user=0 pkg=app.netpilot.android\n"
+                f"    Service: {WORKMANAGER_COMPONENT}\n"
+                "    Extras: mParcelledData.dataSize=248\n"
+            )
+
+        workmanager_jobs = work_slot(4) + work_slot(5)
+        foreign_work = work_slot(5).replace("u0a123", "u0a456").replace(
+            "app.netpilot.android", "other.app.netpilot.android"
         )
         workmanager_isolated = no_direct.replace(
             f"netpilot_app_uid={APP_UID}\n",
@@ -3792,12 +3890,7 @@ Concurrency:
             f"netpilot_app_uid={APP_UID}\n",
             f"netpilot_app_uid={APP_UID}\n" + workmanager_jobs,
         )
-        workmanager_missing_periodic = workmanager_isolated.replace(
-            "  JOB androidx.work.systemjobscheduler:#u0a352/5: wm-periodic "
-            f"@androidx.work.systemjobscheduler@{WORKMANAGER_COMPONENT}\n"
-            "    Extras: mParcelledData.dataSize=248\n",
-            "",
-        )
+        workmanager_missing_periodic = workmanager_isolated.replace(work_slot(5), "")
         unrelated_trailing_controller = clean.replace(
             "Pending queue:\n",
             (
@@ -3842,6 +3935,62 @@ Concurrency:
             )
             for name, snapshot, mode, expected in (
                 ("direct-clean", clean, DIRECT_DEADLINE_WAKE_EVIDENCE_MODE, 0),
+                ("direct-collision", other + clean, DIRECT_DEADLINE_WAKE_EVIDENCE_MODE, 0),
+                ("foreign-only", other + no_direct, DIRECT_DEADLINE_WAKE_EVIDENCE_MODE, 1),
+                ("foreign-sticky", other + no_direct, STICKY_AUTHORITY_WAKE_EVIDENCE_MODE, 0),
+                ("foreign-work", other + workmanager_isolated, WORKMANAGER_WAKE_EVIDENCE_MODE, 0),
+                ("duplicate-local", b + clean, DIRECT_DEADLINE_WAKE_EVIDENCE_MODE, 1),
+                (
+                    "compact-service-cannot-hide-remaining-work",
+                    workmanager_isolated.replace("Service: ", "Service:"),
+                    STICKY_AUTHORITY_WAKE_EVIDENCE_MODE,
+                    1,
+                ),
+                (
+                    "workmanager-other-package",
+                    foreign_work + workmanager_isolated,
+                    WORKMANAGER_WAKE_EVIDENCE_MODE,
+                    0,
+                ),
+                (
+                    "workmanager-other-cannot-replace-periodic",
+                    foreign_work + workmanager_missing_periodic,
+                    WORKMANAGER_WAKE_EVIDENCE_MODE,
+                    1,
+                ),
+                (
+                    "workmanager-wrong-owner",
+                    workmanager_isolated.replace("u0a123", "u0a456"),
+                    WORKMANAGER_WAKE_EVIDENCE_MODE,
+                    1,
+                ),
+                (
+                    "other-pending-component",
+                    sticky_active_workmanager.replace("app.netpilot.android/", "other.app.netpilot.android/"),
+                    STICKY_AUTHORITY_WAKE_EVIDENCE_MODE,
+                    0,
+                ),
+                (
+                    "mismatched",
+                    other.replace("uid=u0a456", "uid=u0a123") + clean,
+                    DIRECT_DEADLINE_WAKE_EVIDENCE_MODE,
+                    1,
+                ),
+                (
+                    "pending-deadline",
+                    no_direct.replace(
+                        "Pending queue:",
+                        "Pending queue:\n  app.netpilot.android/.AndroidPlatformDurableRecoveryDeadlineJobServiceB",
+                    ),
+                    STICKY_AUTHORITY_WAKE_EVIDENCE_MODE,
+                    1,
+                ),
+                (
+                    "decimal-uid",
+                    clean.replace("u0a123", str(APP_UID)),
+                    DIRECT_DEADLINE_WAKE_EVIDENCE_MODE,
+                    0,
+                ),
                 (
                     "direct-unrelated-trailing-controller",
                     unrelated_trailing_controller,
@@ -3890,21 +4039,7 @@ Concurrency:
             ):
                 path = temp / f"{name}.txt"
                 path.write_text(snapshot, encoding="utf-8")
-                result = subprocess.run(
-                    [
-                        "python3",
-                        "-c",
-                        validator,
-                        str(path),
-                        "app.netpilot.android",
-                        mode,
-                        "35",
-                        str(quiesced),
-                    ],
-                    capture_output=True,
-                    text=True,
-                    check=False,
-                )
+                result = validate(path, mode)
                 if expected == 0:
                     self.assertEqual(0, result.returncode, result.stderr)
                 else:
@@ -3915,20 +4050,9 @@ Concurrency:
                 clean.replace("Idle contexts (0):", "Concurrency:"),
                 encoding="utf-8",
             )
-            api29_result = subprocess.run(
-                [
-                    "python3",
-                    "-c",
-                    validator,
-                    str(api29),
-                    "app.netpilot.android",
-                    DIRECT_DEADLINE_WAKE_EVIDENCE_MODE,
-                    "29",
-                    str(quiesced),
-                ],
-                capture_output=True,
-                text=True,
-                check=False,
+            api29_result = validate(api29, DIRECT_DEADLINE_WAKE_EVIDENCE_MODE, api=29)
+            self.assertNotEqual(
+                0, validate(api29, DIRECT_DEADLINE_WAKE_EVIDENCE_MODE, api=29, uid=APP_UID + 1).returncode
             )
             self.assertEqual(0, api29_result.returncode, api29_result.stderr)
 
@@ -3936,26 +4060,12 @@ Concurrency:
             api29_workmanager.write_text(
                 workmanager_isolated
                 .replace("Idle contexts (0):", "Concurrency:")
-                .replace("androidx.work.systemjobscheduler:#u0a352/4", "#u0a352/4")
-                .replace("androidx.work.systemjobscheduler:#u0a352/5", "#u0a352/5")
-                .replace("@androidx.work.systemjobscheduler@", ""),
+                .replace("androidx.work.systemjobscheduler:#u0a123/4", "#u0a123/4")
+                .replace("androidx.work.systemjobscheduler:#u0a123/5", "#u0a123/5")
+                .replace("#tag#@androidx.work.systemjobscheduler@", ""),
                 encoding="utf-8",
             )
-            api29_workmanager_result = subprocess.run(
-                [
-                    "python3",
-                    "-c",
-                    validator,
-                    str(api29_workmanager),
-                    "app.netpilot.android",
-                    WORKMANAGER_WAKE_EVIDENCE_MODE,
-                    "29",
-                    str(quiesced),
-                ],
-                capture_output=True,
-                text=True,
-                check=False,
-            )
+            api29_workmanager_result = validate(api29_workmanager, WORKMANAGER_WAKE_EVIDENCE_MODE, api=29)
             self.assertEqual(
                 0,
                 api29_workmanager_result.returncode,

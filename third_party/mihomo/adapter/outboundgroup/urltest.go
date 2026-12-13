@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"sync"
+	stdatomic "sync/atomic"
 	"time"
 
 	"github.com/metacubex/mihomo/common/atomic"
@@ -29,9 +30,29 @@ type URLTest struct {
 	tolerance      uint16
 	disableUDP     bool
 	fastNode       C.Proxy
-	fastSingle     *singledo.Single[C.Proxy]
+	fastCache      stdatomic.Pointer[urlTestMemberCache]
 	selectionMutex sync.Mutex
 	choiceTracker  nativeAutoChoiceTracker
+}
+
+type urlTestMemberCache struct {
+	members []C.Proxy
+	single  *singledo.Single[C.Proxy]
+}
+
+// GetProxies publishes a new immutable slice on a provider version change.
+// Share latency decisions for ten seconds only within the same membership.
+func (u *URLTest) cacheFor(members []C.Proxy) *singledo.Single[C.Proxy] {
+	prior := u.fastCache.Load()
+	if prior != nil && len(prior.members) == len(members) &&
+		(&prior.members[0] == &members[0] || len(members) == 1 && prior.members[0] == members[0]) {
+		return prior.single
+	}
+	next := &urlTestMemberCache{members: members, single: singledo.NewSingle[C.Proxy](10 * time.Second)}
+	// A concurrent publication or reset wins. This caller can still compute
+	// against its own snapshot without contaminating the shared cache.
+	u.fastCache.CompareAndSwap(prior, next)
+	return next.single
 }
 
 func (u *URLTest) Now() string {
@@ -57,7 +78,7 @@ func (u *URLTest) ForceSet(name string) {
 	endAuthorityChange := ruleauthority.Begin(ruleauthority.Proxies)
 	defer endAuthorityChange()
 	u.selected.Store(name)
-	u.fastSingle.Reset()
+	u.fastCache.Store(nil)
 }
 
 // DialContext implements C.ProxyAdapter
@@ -87,6 +108,8 @@ func (u *URLTest) DialContext(ctx context.Context, metadata *C.Metadata) (c C.Co
 				u.onDialFailed(proxy.Type(), err, u.healthCheck)
 			}
 		})
+	} else if !speculative && err == nil {
+		u.onDialSuccess()
 	}
 
 	return c, err
@@ -111,23 +134,20 @@ func (u *URLTest) Unwrap(metadata *C.Metadata, touch bool) C.Proxy {
 }
 
 func (u *URLTest) healthCheck() {
-	u.fastSingle.Reset()
+	u.fastCache.Store(nil)
 	u.GroupBase.healthCheck()
-	u.fastSingle.Reset()
+	u.fastCache.Store(nil)
 }
 
 func (u *URLTest) fast(touch bool) C.Proxy {
-	elm, _, shared := u.fastSingle.Do(func() (C.Proxy, error) {
-		proxies := u.GetProxies(touch)
+	proxies := u.GetProxies(touch)
+	elm, _, _ := u.cacheFor(proxies).Do(func() (C.Proxy, error) {
 		u.selectionMutex.Lock()
 		defer u.selectionMutex.Unlock()
 		selected := u.selected.Load()
 		u.fastNode = nativeSelectFast(proxies, selected, u.fastNode, u.tolerance, func(p C.Proxy) bool { return p.AliveForTestUrl(u.testUrl) }, func(p C.Proxy) uint16 { return p.LastDelayForTestUrl(u.testUrl) })
 		return u.fastNode, nil
 	})
-	if shared && touch { // a shared fastSingle.Do() may cause providers untouched, so we touch them again
-		u.Touch()
-	}
 	_, _ = u.choiceTracker.record(elm, false)
 
 	return elm
@@ -206,7 +226,6 @@ func NewURLTest(option GroupCommonOption, urlTestOption URLTestOption, emptyFall
 			Interval:       option.Interval,
 			Lazy:           option.Lazy,
 		}),
-		fastSingle:     singledo.NewSingle[C.Proxy](time.Second * 10),
 		disableUDP:     option.DisableUDP,
 		testUrl:        option.URL,
 		expectedStatus: option.ExpectedStatus,

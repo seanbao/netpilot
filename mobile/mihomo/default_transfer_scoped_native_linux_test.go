@@ -142,8 +142,9 @@ func runScopedMeasuredTransferLab(t *testing.T, direction string) {
 		if ruleauthority.Read().Source() != s.source.Source() || chain.NativeCurrent() {
 			t.Fatal("automatic change did not invalidate the original chain under the same structural source")
 		}
+		oldGroup := s.query.AutomaticGroupSHA256
 		lab.groupTransition = true
-		after := lab.download(t, s.observedHost, "after-automatic-group-change", true)
+		after := resource("after-automatic-group-change", original, "ordinary")
 		lab.groupTransition = false
 		if after.Path != original {
 			t.Fatal("member change reused old route", after)
@@ -153,15 +154,41 @@ func runScopedMeasuredTransferLab(t *testing.T, direction string) {
 		if slices.ContainsFunc(s.query.Candidates, func(c routing.ScopedNativeRankCandidate) bool { return c.Identity == oldProxy.Identity }) {
 			t.Fatal("next real socket kept the old URLTest member", s.query.Candidates)
 		}
-		h, ok := s.learner.Read(installedScopedEnhancements.Load().sessions[0].lease, s.query, time.Now().UnixMilli())
-		if ok && (h.TransferComparison != nil || h.Trial != nil || h.TransferTrialPreference != nil || h.ChainGuard != nil) {
-			t.Fatal("old comparison or trial still active on the new candidate", h)
+		h := s.health(t)
+		if s.trial.Current() || oldGroup == "" || s.query.AutomaticGroupSHA256 == oldGroup || s.query.AutomaticGroupSHA256 == "" ||
+			len(h.Health) == 0 || h.TransferComparison != nil || h.Trial != nil || h.TransferTrialPreference != nil {
+			t.Fatal("first fresh member outcome failed to learn independent health", h)
 		}
-		s.export(t, "after-group-change")
+		resource("new-group-baseline-2", original, "ordinary")
+		if h := s.health(t); h.Trial != nil || h.TransferComparison != nil {
+			t.Fatal("new member inherited old sample credit", h)
+		}
+		resource("new-group-baseline-3", original, "ordinary")
+		h = s.health(t)
+		if h.Trial == nil || h.Trial.Metadata().IdentitySHA256 == s.originalTrial.IdentitySHA256 || h.TransferComparison != nil {
+			t.Fatal("three fresh measured sockets did not form an independent finite trial", h)
+		}
+		page := s.transferPage(t, "after-group-change")
+		if page == nil || len(page.Entries) != 2 {
+			t.Fatal("missing original or new group history", page)
+		}
+		var originalRecord, newRecord bool
+		for _, row := range page.Entries {
+			v := row.GetTransfer()
+			switch v.GetTrial().GetIdentitySha256() {
+			case s.originalTrial.IdentitySHA256:
+				originalRecord = v.GetWithdrawal() != nil && v.GetCreatedAtUnixMs() == s.initial.CreatedAtUnixMs && v.GetValidUntilUnixMs() == s.initial.ValidUntilUnixMs
+			case h.Trial.Metadata().IdentitySHA256:
+				newRecord = v.GetComparisonIdentitySha256() == "" && v.GetCreatedAtUnixMs() > s.initial.CreatedAtUnixMs
+			}
+		}
+		if !originalRecord || !newRecord {
+			t.Fatal("original history or new group samples mixed", page)
+		}
 		resource("other-after-group-change", "AUTO", "ungranted")
 		finishHeld()
 		s.checkPermission(t)
-		lab.verifyMeasuredResources(t, direction, baseline, nil, 10, nil, nil)
+		lab.verifyMeasuredResources(t, direction, baseline, nil, 12, nil, nil)
 		return
 	}
 	for i := 0; i < 20; i++ {
@@ -211,8 +238,8 @@ func runScopedMeasuredTransferLab(t *testing.T, direction string) {
 	lab.verifyMeasuredResources(t, direction, baseline, warm, expected, addressChange, rateChange)
 }
 
-// Match the controller's settlement order. A cold original after a member
-// change can deliver the body while Core declines observations of the old path.
+// Match the controller settlement order, then demand the same private native
+// receipts as every other independent download.
 func (lab *measuredTransferLab) pumpGroupTransition(t *testing.T) {
 	t.Helper()
 	s := lab.scoped
@@ -228,21 +255,5 @@ func (lab *measuredTransferLab) pumpGroupTransition(t *testing.T) {
 		}
 		AcknowledgeScopedEnhancementChainRetirements(rows, result)
 	}
-	rows := DrainScopedEnhancementTCPOutcomes(64)
-	if len(rows) == 0 {
-		return
-	}
-	for _, row := range rows {
-		f := row.Facts()
-		s.query = f.Query
-		if f.Query.Target.Identity.Value != s.observedHost || f.Query.OriginalAdapter != s.original || f.Selection == nil ||
-			f.Selection.SelectedCandidateIdentity != f.Query.OriginalCandidateIdentity || f.Selection.RankBasis != string(routing.RoutePlanReasonOriginalPreferred) ||
-			f.Selection.ComparisonIdentitySHA256 != "" || f.Selection.TrialIdentitySHA256 != "" {
-			t.Fatal("changed member reused original comparison or trial", f.Kind, f.Selection)
-		}
-	}
-	result, err := s.learner.Ingest(t.Context(), rows)
-	if err != nil || result.Accepted+result.Ignored != len(rows) {
-		t.Fatal("failed to process changed member outcomes", result, err)
-	}
+	s.pump(t, false)
 }

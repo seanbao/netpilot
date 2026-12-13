@@ -9,6 +9,11 @@ import re
 import subprocess
 from urllib.parse import urlsplit
 
+if __package__:
+    from .proxy_receipts import index_proxy_connections
+else:
+    from proxy_receipts import index_proxy_connections
+
 ROOT = Path(__file__).resolve().parents[2]
 if not __debug__:
     raise RuntimeError('receipt validation requires Python assertions enabled')
@@ -41,6 +46,16 @@ def verify(fixture, report, sources, proxies):
     run = manifest['run_id']
     assert re.fullmatch('[0-9a-f]{16}', run) and report['run_id'] == run
     assert report['engine_condition'] == 'netpilot_builtin_default_download_controls'
+    # The owner belongs to the installed plan. An ungranted original-rule
+    # connection carries the match source, without an execution grant.
+    initial = report['initial_native_snapshot']
+    assert initial['installed'] is True and initial['owner_epoch'] == report['owner_epoch'] != ''
+    assert re.fullmatch(r'sha256:[0-9a-f]{64}', initial['catalog_identity_sha256'])
+    publication = report['download_route_source']
+    assert publication['loaded_artifact_sha256'] == 'sha256:' + report['applied_artifact_sha256']
+    assert type(publication['native_epoch']) is int and 0 < publication['native_epoch'] < 2**64
+    for revision in ('rule_revision', 'proxy_revision'):
+        assert re.fullmatch(r'sha256:[0-9a-f]{64}', publication[revision])
     assert report['passed'] is True and report['g7_complete'] is False
     assert report['native_fallback_matrix'] == report['twenty_sample_matrix'] == 'not_run'
     assert all(report[key] is True for key in ('original_configuration_preserved', 'original_running_state_restored', 'temporary_profile_deleted'))
@@ -66,8 +81,7 @@ def verify(fixture, report, sources, proxies):
         assert key not in receipts, 'replayed or duplicated source request'
         receipts[key] = item
     assert set(receipts) == {row['request_id'] for row in rows}, 'missing or unaccounted business download'
-    proxy_by_id = {item['connection_id']: item for item in proxies}
-    assert len(proxy_by_id) == len(proxies)
+    proxy_by_id = index_proxy_connections(proxies)
     actual_source_endpoints = set()
     dns_networks = set()
     joined = []
@@ -103,8 +117,14 @@ def verify(fixture, report, sources, proxies):
         assert flow['chains'][0] == 'TargetLabProxy' and flow['rule'].lower() == 'domain' and flow['rulePayload'] == url.hostname
         assert metadata['host'] == url.hostname and int(metadata['destinationPort']) == url.port
         assert int(metadata['sourcePort']) == row['application_local_port']
-        assert metadata['routeOwnerEpoch'] == report['owner_epoch']
-        assert metadata['routeCatalogIdentitySha256'] == report['initial_native_snapshot']['catalog_identity_sha256']
+        assert type(metadata['routeAuthorityEpoch']) is int and metadata['routeAuthorityEpoch'] == publication['native_epoch']
+        assert metadata['routeAuthorityRuleRevision'] == publication['rule_revision']
+        assert metadata['routeAuthorityProxyRevision'] == publication['proxy_revision']
+        assert not metadata.keys() & {
+            'routeOwnerEpoch', 'routeCatalogIdentitySha256', 'routePlanIdentity', 'routePlanGeneration',
+            'routePlanEnforced', 'routePlanApplied', 'routePlanHedged', 'routePlanSourceBound',
+            'routeTargetScopeIdentity', 'routeTargetScopeEpoch', 'routeTargetEpoch',
+        }, 'ungranted download acquired execution authority'
         assert metadata['routeOriginalAdapter'] == 'TargetLabProxy'
         assert metadata['routeResolutionMode'] == 'rule' and metadata['routeResolutionKind'] == 'concrete_rule'
         assert metadata['routeRuleIndexKnown'] is True and metadata['routeRuleSpace'] == 'main'

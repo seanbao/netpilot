@@ -4445,7 +4445,8 @@ def _validate_scoped_f8_transfer(value: Any, path: Path) -> None:
                 _validate_scoped_f8_path(p, path)
     adoptions = v.get("adoptions", [])
     _scoped_f8_check(isinstance(adoptions, list) and len(adoptions) <= 16, path, "adoptions")
-    bases = {"fixed_path", "only_eligible_path", "highest_weighted_score", "preference_tie_break", "previous_plan_hysteresis", "original_rule_preferred", "target_transfer_preferred", "transfer_trial_collecting", "transfer_baseline_collecting", "transfer_trial_ended"}
+    comparison_bases = {"target_transfer_preferred", "transfer_consistency_preferred", "transfer_baseline_retained"}
+    bases = comparison_bases | {"short_connection_exploration", "fixed_path", "only_eligible_path", "highest_weighted_score", "preference_tie_break", "previous_plan_hysteresis", "original_rule_preferred", "transfer_trial_collecting", "transfer_baseline_collecting", "transfer_trial_ended"}
     ids = set()
     for a in adoptions:
         a = _scoped_f8_object(a, {"attemptId", "stage", "candidateIdentity", "observedAtUnixMs", "selection", "adapterChain", "uploadBytes", "downloadBytes"}, path, "adoption")
@@ -4454,7 +4455,7 @@ def _validate_scoped_f8_transfer(value: Any, path: Path) -> None:
         _scoped_f8_check(_scoped_f8_text(a.get("attemptId")) and a["attemptId"] not in ids and _scoped_f8_text(a.get("candidateIdentity")) and a.get("stage") in ("adapter_error", "adapter_return", "transport_opened", "transport_progress", "transport_closed") and 0 < _integer(a.get("observedAtUnixMs", 0), "useAt", path) <= 8640000000000000 and isinstance(chain, list) and len(chain) <= 8 and all(_scoped_f8_text(x) for x in chain) and s.get("rankBasis") in bases and s.get("actualAttemptLane") in ("rank_selected", "ordered_prebusiness_fallback", "trial_candidate", "trial_restore_baseline") and _scoped_f8_text(s.get("selectedCandidateIdentity")) and valid_hash(s.get("comparisonIdentitySha256")) and valid_hash(s.get("trialIdentitySha256")), path, "adoption")
         ids.add(a["attemptId"])
         _scoped_f8_check(s["actualAttemptLane"] != "rank_selected" or s["selectedCandidateIdentity"] == a["candidateIdentity"], path, "actual_rank_actor")
-        _scoped_f8_check(not s.get("comparisonIdentitySha256") or s["rankBasis"] == "target_transfer_preferred" and s["actualAttemptLane"] == "rank_selected" and s["selectedCandidateIdentity"] == a["candidateIdentity"], path, "comparison_actor")
+        _scoped_f8_check(not s.get("comparisonIdentitySha256") or s["rankBasis"] in comparison_bases and s["actualAttemptLane"] == "rank_selected" and s["selectedCandidateIdentity"] == a["candidateIdentity"], path, "comparison_actor")
         _scoped_f8_check(s["actualAttemptLane"] not in ("trial_candidate", "trial_restore_baseline") or bool(s.get("trialIdentitySha256")), path, "trial_actor")
         for k in ("uploadBytes", "downloadBytes"):
             n = _integer(a.get(k, 0), k, path)

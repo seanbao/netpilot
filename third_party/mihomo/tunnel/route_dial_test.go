@@ -110,6 +110,35 @@ func TestTCPRoutePlanReturnsAfterBothCandidatesFail(t *testing.T) {
 	}
 }
 
+func TestTCPRoutePlanClosesConnectionReturnedWithRetiredPath(t *testing.T) {
+	for _, lane := range []string{"single", "hedged", "fallback"} {
+		t.Run(lane, func(t *testing.T) {
+			retired := newRouteDialTestConn("retired")
+			t.Cleanup(func() { _ = retired.Close() })
+			returnRetired := func(context.Context, *C.Metadata) (C.Conn, error) { return retired, C.ErrTransferPathChanged }
+			fail := func(context.Context, *C.Metadata) (C.Conn, error) { return nil, errors.New("connection unavailable") }
+			primary := &routeDialTestProxy{name: "PRIMARY", dial: fail}
+			secondary := &routeDialTestProxy{name: "SECONDARY", dial: fail}
+			fallback := &routeDialTestProxy{name: "FALLBACK", dial: returnRetired}
+			t.Cleanup(installRouteDialTestProxies(primary, secondary, fallback))
+			m := routeDialTestMetadata(2000)
+			switch lane {
+			case "single":
+				m.RoutePlanSecondaryAdapter = ""
+				primary.dial = returnRetired
+			case "hedged":
+				secondary.dial = returnRetired
+			case "fallback":
+				m.RoutePlanFallbackAdapters = []string{"FALLBACK"}
+			}
+			conn, _, _, err := dialTCPRoutePlanOnce(t.Context(), primary, m, func(C.Proxy, error) {})
+			if !errors.Is(err, C.ErrTransferPathChanged) || conn != nil || !retired.closed.Load() || retired.writeCalls.Load() != 0 {
+				t.Fatal("retired path did not close a returned connection before refresh", err, retired.closed.Load())
+			}
+		})
+	}
+}
+
 func TestTCPRoutePlanTriesThirdCandidateOnlyAfterFirstTwoFail(t *testing.T) {
 	primaryFailure := errors.New("primary failed")
 	secondaryFailure := errors.New("secondary failed")

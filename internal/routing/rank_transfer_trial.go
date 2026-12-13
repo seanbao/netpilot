@@ -35,7 +35,7 @@ func validateTransferTrialPreference(input RankInput, prepared PreparedRankConte
 
 func preferTransferTrialBaseline(input RankInput, validated rankValidation, candidates []rankCandidate) bool {
 	v := input.TransferTrialPreference
-	if v == nil || len(candidates) < 2 || candidates[0].path != v.Baseline && candidates[0].path != v.Candidate {
+	if v == nil || len(candidates) < 2 || !transferPairCompetitive(validated, candidates, v.Baseline, v.Candidate) {
 		return false
 	}
 	for _, path := range []BoundPathRef{v.Baseline, v.Candidate} {
@@ -45,7 +45,8 @@ func preferTransferTrialBaseline(input RankInput, validated rankValidation, cand
 	}
 	b := validated.healthByPath[pathIdentityOf(v.Baseline)]
 	c := validated.healthByPath[pathIdentityOf(v.Candidate)]
-	if !transferPathHasNoAvailabilityLoss(b, validated, input.NowUnixMS) || transferAvailabilityLower(b, c) {
+	if !transferPathHasNoAvailabilityLoss(b, validated, input.NowUnixMS) || transferAvailabilityLower(b, c) ||
+		transferAvailabilityLower(b, validated.healthByPath[pathIdentityOf(candidates[0].path)]) {
 		return false
 	}
 	moveRankCandidateFirst(candidates, v.Baseline)

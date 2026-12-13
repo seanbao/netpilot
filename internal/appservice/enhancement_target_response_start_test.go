@@ -137,3 +137,51 @@ func TestScopedResponseStartInvalidPhaseTupleOrMissingPositiveIOCannotMintPrior(
 		})
 	}
 }
+
+func TestScopedShortExchangeClosedSamplesCorrectEarlyTLSOrdering(t *testing.T) {
+	svc, learner, lease, query, _, clock := enhancementLearningFixture(t)
+	query.OriginalCandidateIdentity = query.Candidates[0].Identity
+	for i, phases := range [][2]int64{{8, 176}, {78, 92}} {
+		id := query.Candidates[i].Identity
+		chain := scopedChainCustodyForTest(id, 1)
+		for a := 0; a < 3; a++ {
+			flow := scopedChainOpenedForTest(t, learner, lease, query, clock, fmt.Sprintf("later-%d-%d", i, a), id, nil, chain)
+			duration := time.Duration(phases[1]) * time.Millisecond
+			facts := scopedTerminalFacts(flow, duration)
+			clock.Store(facts.ObservedAtUnixMS)
+			raw := flow.private.facts.ObservedAtUnixMS
+			w := &responseStartTestWitness{enhancementLearningTestWitness: &enhancementLearningTestWitness{lease: lease, current: true, facts: facts},
+				timing: RuntimeEnhancementResponseStartTiming{AttemptID: facts.AttemptID, CandidateIdentity: id, StartedAtUnixMS: raw, FinishedAtUnixMS: raw + phases[0], Elapsed: time.Duration(phases[0]) * time.Millisecond, ShortExchangeElapsed: duration}, valid: true}
+			if r, err := learner.Ingest(t.Context(), []RuntimeEnhancementTargetOutcomeWitness{w}); err != nil || r.Accepted != 1 {
+				t.Fatal(err, r)
+			}
+		}
+	}
+	health, ok := learner.Read(lease, query, clock.Load())
+	if !ok {
+		t.Fatal("missing target health")
+	}
+	for _, row := range health.Health {
+		if row.Health.ShortExchangeSampleCount != 3 || row.Health.ResponseStartSampleCount != 3 {
+			t.Fatal(row.Health)
+		}
+	}
+	rank, err := routing.PrepareScopedNativeRank(learner.private.profile, learner.private.generation, learner.private.collection.Planning().Behavior, query.Candidates)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, _ := routing.RoutePlanTargetMatchKey(query.Target.Identity)
+	r, err := rank.Rank(routing.ScopedNativeRankInput{NowUnixMS: clock.Load(), ValidUntilUnixMS: lease.Binding().ValidUntilUnixMS, Network: learner.private.network, MatchKey: m, Health: health.Health, HealthObservedAtUnixMS: health.ObservedAtUnixMS, HealthValidUntilUnixMS: health.ValidUntilUnixMS})
+	if err != nil || r.OrderedCandidateIdentities[0] != query.Candidates[1].Identity {
+		t.Fatal("later comparable phase did not reach production rank", r, err)
+	}
+	d := scopedTransferReadForTest(t, svc, lease, clock.Load())
+	if len(d.ResponseStartPriors) != 4 {
+		t.Fatal("both phases per candidate required", d.ResponseStartPriors)
+	}
+	for _, q := range d.ResponseStartPriors {
+		if q.SampleCount != 3 || q.MeasurementKind == "short_exchange_waiting" && q.WaitingP50MS != 92 && q.WaitingP50MS != 176 {
+			t.Fatal(q)
+		}
+	}
+}

@@ -22,6 +22,7 @@ const (
 )
 
 var errScopedTLSHello = errors.New("unsupported scoped TLS hello")
+var errScopedTLSFatalAlert = errors.New("peer rejected scoped TLS hello")
 
 // A string owns immutable wire bytes, independent of the inbound bufio.Reader.
 // The sole constructor runs the complete conservative wire grammar below.
@@ -44,24 +45,38 @@ type tlsHelloOffer struct {
 func inspectScopedClientHello(c *N.BufferedConn, peek *sync.Mutex, deadline time.Time) *sealedClientHello {
 	peek.Lock()
 	defer peek.Unlock()
-	if !time.Now().Before(deadline) || c.SetReadDeadline(deadline) != nil {
+	if c.SetReadDeadline(deadline) != nil {
 		return nil
 	}
 	defer c.SetReadDeadline(time.Time{})
-	header, err := c.Peek(5)
-	if err != nil || header[0] != 22 || header[1] != 3 || header[2] < 1 || header[2] > 3 {
+	// An ordinary rule match can outlast the inspection window (for
+	// example while resolving a domain). Only a socket read needs the
+	// remaining budget. A complete, already buffered record costs no wait.
+	peekBytes := func(n int) []byte {
+		buffered := c.Buffered() >= n
+		if !buffered && !time.Now().Before(deadline) {
+			return nil
+		}
+		b, err := c.Peek(n)
+		if err != nil || !buffered && !time.Now().Before(deadline) {
+			return nil
+		}
+		return b
+	}
+	header := peekBytes(5)
+	if header == nil || header[0] != 22 || header[1] != 3 || header[2] < 1 || header[2] > 3 {
 		return nil
 	}
 	size := 5 + int(binary.BigEndian.Uint16(header[3:]))
 	if size > maxClientHelloRecord || size >= c.Reader().Size() {
 		return nil // A full reader cannot establish the absence of buffered trailing bytes.
 	}
-	record, err := c.Peek(size)
-	if err != nil || c.Buffered() != size || !time.Now().Before(deadline) {
+	record := peekBytes(size)
+	if record == nil || c.Buffered() != size {
 		return nil
 	}
 	offer, ok := parseScopedClientHello(record[5:])
-	if !ok || !time.Now().Before(deadline) {
+	if !ok {
 		return nil
 	}
 	return &sealedClientHello{wire: string(record), offer: offer}
@@ -139,6 +154,14 @@ func parseScopedClientHello(msg tlsBytes) (o tlsHelloOffer, ok bool) {
 	}
 	if o.psks > 0 && (!o.versions[tls.VersionTLS13] || len(o.pskModes) == 0) {
 		return o, false
+	}
+	// An unrecognized negotiated suite must still work through ordinary relay.
+	// Admit the offer only when every selectable suite can be validated here.
+	for cipher := range o.ciphers {
+		if !scopedTLS12Ciphers[cipher] && !(cipher >= 0x1301 && cipher <= 0x1305) &&
+			cipher != 0x00ff && cipher != 0x5600 && !tlsGrease(cipher) {
+			return o, false
+		}
 	}
 	return o, o.versions[tls.VersionTLS12] || o.versions[tls.VersionTLS13]
 }
@@ -303,6 +326,15 @@ func readScopedServerHello(r io.Reader, offer *tlsHelloOffer) (scopedServerHello
 			return scopedServerHello{}, err
 		}
 		length := int(binary.BigEndian.Uint16(header[3:]))
+		if record == 0 && header[0] == 21 && header[1] == 3 && header[2] >= 1 && header[2] <= 3 && length == 2 {
+			var alert [2]byte
+			if _, err := io.ReadFull(r, alert[:]); err != nil {
+				return scopedServerHello{}, err
+			}
+			if alert[0] == 2 { // A complete fatal alert terminates this peer's handshake.
+				return scopedServerHello{}, errScopedTLSFatalAlert
+			}
+		}
 		if header[0] != 22 || header[1] != 3 || header[2] != 3 || length == 0 || length > 16384 || len(wire)+5+length > maxServerHelloFlight {
 			return scopedServerHello{}, errScopedTLSHello
 		}
@@ -373,7 +405,7 @@ func (o *tlsHelloOffer) serverHello(b tlsBytes) (retry, ok bool) {
 		}
 		return retry, o.server13Extensions(exts, retry)
 	}
-	if retry || !o.versions[tls.VersionTLS12] || !scopedTLS12Cipher(cipher) ||
+	if retry || !o.versions[tls.VersionTLS12] || !scopedTLS12Ciphers[cipher] ||
 		o.versions[tls.VersionTLS13] && (bytes.Equal(random[24:], []byte("DOWNGRD\x01")) || bytes.Equal(random[24:], []byte("DOWNGRD\x00"))) {
 		return false, false
 	}
@@ -418,16 +450,19 @@ func (o *tlsHelloOffer) serverHello(b tlsBytes) (retry, ok bool) {
 	return false, true
 }
 
-func scopedTLS12Cipher(id uint16) bool {
+// The Go TLS endpoint does not implement finite-field DHE. Its two
+// DHE_RSA AES-GCM suites use the same TLS 1.2 ServerHello grammar.
+var scopedTLS12Ciphers = func() map[uint16]bool {
+	known := map[uint16]bool{0x009e: true, 0x009f: true}
 	for _, suites := range [][]*tls.CipherSuite{tls.CipherSuites(), tls.InsecureCipherSuites()} {
 		for _, suite := range suites {
-			if suite.ID == id {
-				return slices.Contains(suite.SupportedVersions, uint16(tls.VersionTLS12))
+			if slices.Contains(suite.SupportedVersions, uint16(tls.VersionTLS12)) {
+				known[suite.ID] = true
 			}
 		}
 	}
-	return false
-}
+	return known
+}()
 
 func (o *tlsHelloOffer) server13Extensions(exts map[uint16]tlsBytes, retry bool) bool {
 	_, hasShare := exts[51]

@@ -58,6 +58,8 @@ func (f *Fallback) DialContext(ctx context.Context, metadata *C.Metadata) (C.Con
 				f.onDialFailed(proxy.Type(), err, f.healthCheck)
 			}
 		})
+	} else if !speculative && err == nil {
+		f.onDialSuccess()
 	}
 
 	return c, err
@@ -76,7 +78,7 @@ func (f *Fallback) ListenPacketContext(ctx context.Context, metadata *C.Metadata
 
 func (f *Fallback) ManualProbeChild(*C.Metadata) C.Proxy {
 	return nativeSelectFirstAlive(f.GetProxies(false), f.selected.Load(),
-		func(p C.Proxy) bool { return p.AliveForTestUrl(f.testUrl) }, func(string) string { return "" })
+		func(p C.Proxy) bool { return p.AliveForTestUrl(f.testUrl) }, nil)
 }
 
 // SupportUDP implements C.ProxyAdapter

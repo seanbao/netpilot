@@ -85,6 +85,40 @@ class ScopedTransferRepeatedNativeCoreFixtureTest {
     }
     @Test fun `actual nineteen TLS resource reviews retain original trial and supersede latest comparison`() = verifyCurrentRepeatedDirections()
 
+    @Test fun `short closed TCP bulk requires plausible volume and never relaxes UDP`() {
+        val base = row("proxy_to_direct", "initial").transfer
+        fun sample(ms: Long, rate: Long) = base.toBuilder().setPaths(0,
+            base.getPaths(0).toBuilder().setMinSampleDurationMs(ms)
+                .setLowerBytesPerSecond(rate).setUpperBytesPerSecond(rate)).build()
+        val fast = sample(2000, 4L shl 20)
+        AndroidScopedTransferValidation.transfer(fast)
+        val udp = fast.toBuilder().clearTrial().clearCurrent().clearAdoptions().clearPaths()
+            .setState("collecting").clearComparisonIdentitySha256().clearRequestedDestinationRelation()
+            .addPaths(fast.getPaths(0).toBuilder().setTrialSampleCount(0).setMaxSampleDurationMs(3000)).build()
+        AndroidScopedTransferValidation.transfer(udp.toBuilder()
+            .setPaths(0, udp.getPaths(0).toBuilder().setMinSampleDurationMs(3000)).build(), protocol = "udp")
+        assertThrows(AndroidControlV1ProviderDataException::class.java) {
+            AndroidScopedTransferValidation.transfer(udp, protocol = "udp")
+        }
+        for (v in listOf(sample(1999, 8L shl 20), sample(2400, 100_000))) {
+            assertThrows(AndroidControlV1ProviderDataException::class.java) { AndroidScopedTransferValidation.transfer(v) }
+        }
+    }
+
+    @Test fun `three later samples may reverse the former slower path only against its own pair`() {
+        val v = row("proxy_to_direct", "first-review-3").transfer
+        val r = v.getReviewPaths(0)
+        val i = v.pathsList.indexOfFirst { it.candidateIdentity == r.candidateIdentity }
+        val slower = v.getPaths(i).toBuilder().setLowerBytesPerSecond(10_000).setUpperBytesPerSecond(20_000)
+        val faster = r.toBuilder().setLowerBytesPerSecond(50_000_000).setUpperBytesPerSecond(60_000_000)
+        val recovered = v.toBuilder().setPaths(i, slower).setReviewPaths(0, faster).build()
+        AndroidScopedTransferValidation.transfer(recovered)
+        assertThrows(AndroidControlV1ProviderDataException::class.java) {
+            AndroidScopedTransferValidation.transfer(recovered.toBuilder()
+                .setReviewPaths(0, faster.setLowerBytesPerSecond(1000)).build())
+        }
+    }
+
     @Test fun `actual repeated frames reject wrong sealed source renewal stale review and invented pending cohort`() {
         for (direction in listOf("proxy_to_direct", "direct_to_proxy")) {
             val (q, r) = pair(direction, "second-review-3")

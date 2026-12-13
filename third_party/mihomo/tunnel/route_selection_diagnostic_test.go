@@ -199,3 +199,10 @@ func TestScopedSelectReturnProjectionIsClosedAndPassive(t *testing.T) {
 		t.Fatal("unknown candidate error escaped closed projection")
 	}
 }
+
+func TestShortExplorationDiagnosticKeepsSeparateRankBasis(t *testing.T) {
+	const basis = "short_connection_exploration"
+	if routeSelectionDiagnosticRankBasis(basis) != basis || routeSelectionDiagnosticRankBasis("unreviewed-new-label") != "unspecified" {
+		t.Fatal("short connection selection lost its bounded native diagnostic reason")
+	}
+}

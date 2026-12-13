@@ -27,6 +27,7 @@ import (
 // No source mapping, permission, packet peer or outcome is synthesized.
 type scopedUDPRelayFixture struct {
 	tcp              net.Listener
+	respondToSetup   func(net.Conn)
 	mu               sync.Mutex
 	connections      map[net.Conn]bool
 	allowed          map[string]*net.UDPAddr
@@ -64,11 +65,16 @@ func scopedUDPRelayTuple(addr *net.UDPAddr) netip.AddrPort {
 
 func newScopedUDPRelayFixture(t *testing.T) *scopedUDPRelayFixture {
 	t.Helper()
+	return newScopedUDPRelayFixtureWithSetup(t, nil)
+}
+
+func newScopedUDPRelayFixtureWithSetup(t *testing.T, respond func(net.Conn)) *scopedUDPRelayFixture {
+	t.Helper()
 	l, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
-	f := &scopedUDPRelayFixture{tcp: l, connections: make(map[net.Conn]bool), allowed: make(map[string]*net.UDPAddr),
+	f := &scopedUDPRelayFixture{tcp: l, respondToSetup: respond, connections: make(map[net.Conn]bool), allowed: make(map[string]*net.UDPAddr),
 		discarded:   make(chan [32]byte, 8),
 		completions: make(chan scopedUDPRelayCompletion, 64), completionPeers: make(map[scopedUDPRelaySendKey]scopedUDPRelayCompletion)}
 	f.wg.Add(1)
@@ -116,6 +122,10 @@ func (f *scopedUDPRelayFixture) serve(c net.Conn) {
 		return
 	}
 	if _, err := socks5.ReadAddr0(c); err != nil {
+		return
+	}
+	if f.respondToSetup != nil {
+		f.respondToSetup(c)
 		return
 	}
 	pc, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1)})
@@ -326,12 +336,26 @@ func scopedUDPActualSend(t *testing.T, local net.Addr, host string, destination 
 		t.Fatal("one actual relay is required for an explicit fixture join")
 	}
 	var relay *scopedUDPRelayFixture
+	if len(relays) == 1 {
+		relay = relays[0]
+	}
+	m, reply := scopedUDPActualExchange(t, local, host, destination, netip.AddrPortFrom(destination, 80), payload, relay)
+	if !bytes.Equal(reply, append([]byte(expect), payload...)) {
+		t.Fatalf("actual full UDP body changed: bytes=%d hash=%x", len(reply), sha256.Sum256(reply))
+	}
+	return m
+}
+
+// A reply can arrive before the relay commits its upstream write count.
+// Join that exact write using the expected SOCKS peer, while the original
+// ingress address (possibly a fake IP) still goes through native resolution.
+func scopedUDPActualExchange(t *testing.T, local net.Addr, host string, ingress netip.Addr, wire netip.AddrPort, payload []byte, relay *scopedUDPRelayFixture) (*C.Metadata, []byte) {
+	t.Helper()
 	var receiveOrdinal uint64
 	var origin netip.AddrPort
 	var key scopedUDPRelaySendKey
 	var payloadSHA [32]byte
-	if len(relays) == 1 {
-		relay = relays[0]
+	if relay != nil {
 		relay.sendMu.Lock()
 		defer relay.sendMu.Unlock()
 		floor := relay.received.Load()
@@ -339,7 +363,7 @@ func scopedUDPActualSend(t *testing.T, local net.Addr, host string, destination 
 			t.Fatalf("relay has an unexpected unjoined receive: actual=%d confirmed=%d", floor, relay.confirmedReceive)
 		}
 		receiveOrdinal = floor + 1
-		key = scopedUDPRelaySendKey{source: local.String(), host: host, destination: net.JoinHostPort(destination.String(), "80")}
+		key = scopedUDPRelaySendKey{source: local.String(), host: host, destination: wire.String()}
 		relay.mu.Lock()
 		allowed := relay.allowed[key.destination]
 		if allowed != nil {
@@ -354,15 +378,13 @@ func scopedUDPActualSend(t *testing.T, local net.Addr, host string, destination 
 		defer relay.completionArmed.Store(false)
 	}
 	p := &scopedIngressPacket{payload: append([]byte(nil), payload...), local: local, reply: make(chan []byte, 1), dropped: make(chan struct{})}
-	m := &C.Metadata{Type: C.INNER, NetWork: C.UDP, Host: host, DstIP: destination, DstPort: 80}
+	m := &C.Metadata{Type: C.INNER, NetWork: C.UDP, Host: host, DstIP: ingress, DstPort: wire.Port()}
 	tunnel.Tunnel.HandleUDPPacket(p, m)
+	var reply []byte
 	select {
-	case reply := <-p.reply:
-		if !bytes.Equal(reply, append([]byte(expect), payload...)) {
-			t.Fatalf("actual full UDP body changed: bytes=%d hash=%x", len(reply), sha256.Sum256(reply))
-		}
+	case reply = <-p.reply:
 	case <-time.After(3 * time.Second):
-		t.Fatal("actual UDP reply missing", host)
+		t.Fatal("actual UDP reply missing", host, ingress, wire.Port())
 	}
 	// The original post-reply ownership second covers both actual completions.
 	ownershipUntil := time.Now().Add(time.Second)
@@ -405,7 +427,7 @@ func scopedUDPActualSend(t *testing.T, local net.Addr, host string, destination 
 		relay.confirmedReceive, relay.confirmedCommit = receiveOrdinal, accepted.commitOrdinal
 		relay.completionPeers[key] = accepted
 	}
-	return m
+	return m, reply
 }
 
 func scopedUDPActualRevoke(t *testing.T, f enhancementGrantNativeFixture, lease *appservice.RuntimeEnhancementExecutionLease) {
@@ -416,6 +438,74 @@ func scopedUDPActualRevoke(t *testing.T, f enhancementGrantNativeFixture, lease 
 	out, err := f.service.ExecuteCoreMutation(context.Background(), enhancementGrantNativeMutation(t, appservice.CoreMutationRevokeEnhancementGrant, payload, 50102))
 	if err != nil || out == nil || out.State != appservice.MutationStateCommitted || lease.Current() {
 		t.Fatal("actual public revoke", err, out)
+	}
+}
+
+func TestScopedUDPActualSetupFailureAndCallerCancellation(t *testing.T) {
+	for _, kind := range []string{"dial_timeout", "network_unreachable", "connection_reset", "caller_cancel"} {
+		t.Run(kind, func(t *testing.T) {
+			started, closed := make(chan struct{}, 2), make(chan struct{}, 2)
+			primary := newScopedUDPRelayFixtureWithSetup(t, func(c net.Conn) {
+				started <- struct{}{}
+				defer func() { closed <- struct{}{} }()
+				switch kind {
+				case "network_unreachable":
+					_, _ = c.Write([]byte{5, byte(socks5.ErrNetworkUnreachable), 0, 1, 0, 0, 0, 0, 0, 0})
+				case "connection_reset":
+					_ = c.(*net.TCPConn).SetLinger(0)
+				default:
+					_, _ = io.Copy(io.Discard, c)
+				}
+			})
+			f, planning, alternate, _, origin, _, destination := scopedUDPActualLabWithPrimary(t, "udp4", primary)
+			ordinal := uint32(0)
+			_, learner := scopedMigrationInstall(t, f, planning, &ordinal, 51349)
+			local, err := net.ListenPacket("udp4", "127.0.0.1:0")
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer local.Close()
+			if kind == "caller_cancel" {
+				packet := &scopedIngressPacket{payload: []byte("cancel before association"), local: local.LocalAddr(), dropped: make(chan struct{}), reply: make(chan []byte, 1)}
+				tunnel.Tunnel.HandleUDPPacket(packet, &C.Metadata{Type: C.INNER, NetWork: C.UDP, Host: "scope.example", DstIP: destination, DstPort: 80})
+				select {
+				case <-started:
+				case <-time.After(time.Second):
+					t.Fatal("SOCKS server never received UDP ASSOCIATE")
+				}
+				tunnel.CloseRouteScopedUDPAssociations()
+				select {
+				case <-closed:
+				case <-time.After(time.Second):
+					t.Fatal("caller cancellation did not close SOCKS handshake")
+				}
+				select {
+				case <-packet.dropped:
+				case <-time.After(time.Second):
+					t.Fatal("cancelled datagram still pending")
+				}
+				if alternate.associations.Load() != 0 || origin.requests.Load() != 0 || len(DrainScopedEnhancementUDPObservations(64)) != 0 {
+					t.Fatal("caller cancellation retried or became route health")
+				}
+				return
+			}
+			scopedUDPActualSend(t, local.LocalAddr(), "scope.example", destination, []byte("one datagram after setup failure"), "A:", alternate)
+			matched := DrainScopedEnhancementUDPOutcomes(64)
+			if len(matched) != 1 || matched[0].Facts().Kind != "datagram_bidirectional" {
+				t.Fatal("missing the alternate's exact matched exchange")
+			}
+			if result, err := learner.Ingest(t.Context(), matched); err != nil || result.Accepted != 1 {
+				t.Fatal("alternate delivery did not reach route health", result, err)
+			}
+			failures := DrainScopedEnhancementUDPObservations(64)
+			if len(failures) != 1 || failures[0].Facts().ErrorKind != kind || !failures[0].(*ScopedEnhancementUDPOutcome).TargetDatagramSetupFailed() ||
+				primary.associations.Load() != 0 || alternate.associations.Load() != 1 || origin.requests.Load() != 1 {
+				t.Fatalf("expected one %s setup failure and one alternate delivery, failures=%d", kind, len(failures))
+			}
+			if result, err := learner.Ingest(t.Context(), failures); err != nil || result.Accepted != 1 || result.Ignored != 0 {
+				t.Fatal("failed setup did not reach scoped route health", result, err)
+			}
+		})
 	}
 }
 

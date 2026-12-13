@@ -905,6 +905,7 @@ abstract final class ExperienceSelectionRow {
     required bool value,
     required ValueChanged<bool?>? onChanged,
     required Widget title,
+    Widget? subtitle,
     String? disabledReason,
   }) =>
       CheckboxListTile(
@@ -913,7 +914,8 @@ abstract final class ExperienceSelectionRow {
         value: value,
         onChanged: onChanged,
         title: _label(title, onChanged != null),
-        subtitle: _subtitle(null, onChanged == null ? disabledReason : null),
+        subtitle:
+            _subtitle(subtitle, onChanged == null ? disabledReason : null),
         activeColor: NetPilotTheme.brand,
         checkColor: Colors.white,
         controlAffinity: ListTileControlAffinity.leading,

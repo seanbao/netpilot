@@ -100,6 +100,8 @@ func (lb *LoadBalance) DialContext(ctx context.Context, metadata *C.Metadata) (c
 				lb.onDialFailed(proxy.Type(), err, lb.healthCheck)
 			}
 		})
+	} else if err == nil {
+		lb.onDialSuccess()
 	}
 
 	return

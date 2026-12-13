@@ -257,7 +257,7 @@ func TestDesktopSelectorDialBudgetAndNetworkFence(t *testing.T) {
 	}
 	h := s.host
 	h.mu.Lock()
-	err := h.engine.syncObservedNetwork("changed-during-probe", true, false, nil)
+	err := h.engine.syncObservedNetwork(desktopNetworkSample{signature: "changed-during-probe", uplinkFacts: []string{"changed-during-probe"}, v4: true}, nil)
 	h.mu.Unlock()
 	if err != nil {
 		t.Fatal(err)
@@ -272,6 +272,11 @@ func TestDesktopSelectorDialBudgetAndNetworkFence(t *testing.T) {
 func trackedPipe(t *testing.T) (statistic.Tracker, net.Conn) {
 	t.Helper()
 	conn, peer := net.Pipe()
+	return trackTestConnection(t, conn, peer), peer
+}
+
+func trackTestConnection(t *testing.T, conn, peer net.Conn) statistic.Tracker {
+	t.Helper()
 	tracker := statistic.NewTCPTracker(outbound.NewConn(conn, outbound.NewDirect()), statistic.DefaultManager, &C.Metadata{UnderlayGeneration: statistic.UnderlayGeneration()}, nil, 0, 0, false)
 	t.Cleanup(func() {
 		peer.Close()
@@ -279,7 +284,7 @@ func trackedPipe(t *testing.T) (statistic.Tracker, net.Conn) {
 			tracker.Close()
 		}
 	})
-	return tracker, peer
+	return tracker
 }
 
 func TestDesktopCloseConnectionInspection(t *testing.T) {
@@ -348,20 +353,97 @@ func TestDesktopUnderlayCutoff(t *testing.T) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	e := &h.engine
-	e.network.signature = ""
+	e.network.desktopNetworkSample = desktopNetworkSample{}
 	before := statistic.UnderlayGeneration()
-	old, peer := trackedPipe(t)
-	sig := func(gw string) string {
-		return networkSignature([]string{"4/ethernet/192.168.1.5/24"}, []defaultRoute{{4, netip.MustParseAddr(gw), 10}}, []string{"192.168.1.1"})
+	listener, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
 	}
-	if err := e.syncObservedNetwork(sig("192.168.1.1"), true, false, nil); err != nil {
+	defer listener.Close()
+	conn, err := net.DialTimeout("tcp4", listener.Addr().String(), time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	peer, err := listener.Accept()
+	if err != nil {
+		conn.Close()
+		t.Fatal(err)
+	}
+	old := trackTestConnection(t, conn, peer)
+	transfer := func(message string) {
+		t.Helper()
+		if err := conn.SetWriteDeadline(time.Now().Add(time.Second)); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := io.WriteString(conn, message); err != nil {
+			t.Fatal(err)
+		}
+		peer.SetReadDeadline(time.Now().Add(time.Second))
+		buf := make([]byte, len(message))
+		if _, err := io.ReadFull(peer, buf); err != nil || string(buf) != message {
+			t.Fatalf("transfer %q: received %q, %v", message, buf, err)
+		}
+	}
+	addresses := []underlayAddress{{4, "ethernet", netip.MustParsePrefix("192.168.1.5/24")}}
+	servers := []string{"192.168.1.1"}
+	var ipv6Routes []defaultRoute
+	sig := func(gw string) desktopNetworkSample {
+		return observedDesktopSample(t, addresses, append([]defaultRoute{{4, netip.MustParseAddr(gw), 10}}, ipv6Routes...), servers)
+	}
+	if err := e.syncObservedNetwork(sig("192.168.1.1"), nil); err != nil {
 		t.Fatal(err)
 	}
 	if statistic.UnderlayGeneration() != before || statistic.DefaultManager.Get(old.ID()) != old {
 		t.Fatal("initial observation cut live sockets")
 	}
 	first := e.networkFingerprint()
-	if err := e.syncObservedNetwork(sig("192.168.1.2"), true, false, nil); err != nil {
+	addresses = append(addresses, underlayAddress{8, "docker0", netip.MustParsePrefix("172.17.0.1/16")})
+	if err := e.syncObservedNetwork(sig("192.168.1.1"), nil); err != nil || e.networkFingerprint() != first {
+		t.Fatal("unrelated bridge changed uplink", err)
+	}
+	// Router advertisements and privacy addresses can arrive after IPv4 has
+	// already carried application traffic on this interface.
+	addresses = append(addresses, underlayAddress{4, "ethernet", netip.MustParsePrefix("2001:db8::5/64")})
+	ipv6Routes = []defaultRoute{{4, netip.MustParseAddr("fe80::1"), 10}}
+	if err := e.syncObservedNetwork(sig("192.168.1.1"), nil); err != nil || !e.network.v6 ||
+		e.networkFingerprint() == first || statistic.UnderlayGeneration() != before {
+		t.Fatal("IPv6 arrival must refresh planning and preserve the IPv4 stream", err)
+	}
+	transfer("IPv4 download after IPv6 arrived")
+	dualStack := e.networkFingerprint()
+	addresses = append(addresses, underlayAddress{4, "ethernet", netip.MustParsePrefix("2001:db8::7/64")})
+	if err := e.syncObservedNetwork(sig("192.168.1.1"), nil); err != nil ||
+		e.networkFingerprint() == dualStack || statistic.UnderlayGeneration() != before {
+		t.Fatal("adding a privacy address cut an existing stream", err)
+	}
+	transfer("download after privacy address arrived")
+	beforeDNS := e.networkFingerprint()
+	servers = []string{"192.168.1.53"}
+	if err := e.syncObservedNetwork(sig("192.168.1.1"), nil); err != nil || e.networkFingerprint() == beforeDNS || statistic.UnderlayGeneration() != before {
+		t.Fatal("DNS change must renew routing authority and preserve the stream", err)
+	}
+	transfer("after bridge and DNS change")
+	samplingErr := errors.New("temporary observation failure")
+	generation := e.network.generation
+	if err := e.syncObservedNetwork(desktopNetworkIdentity(addresses, nil, servers)); err == nil || e.networkFingerprint() != "" {
+		t.Fatal("missing default route retained authority")
+	}
+	for range 2 {
+		if err := e.syncObservedNetwork(desktopNetworkSample{}, samplingErr); err != samplingErr || e.networkFingerprint() != "" || e.network.generation != generation+1 {
+			t.Fatal("failed sample retained routing authority", err)
+		}
+	}
+	transfer("during sampling failure")
+	if statistic.UnderlayGeneration() != before || statistic.DefaultManager.Get(old.ID()) != old {
+		t.Fatal("failed observation or bridge closed a live stream")
+	}
+	if err := e.syncObservedNetwork(sig("192.168.1.1"), nil); err != nil ||
+		e.networkFingerprint() == "" || e.network.generation != generation+1 || statistic.UnderlayGeneration() != before {
+		t.Fatal("return to same uplink must resume planning and preserve streams", err)
+	}
+	transfer("same uplink restored")
+	_ = e.syncObservedNetwork(desktopNetworkSample{}, samplingErr)
+	if err := e.syncObservedNetwork(sig("192.168.1.2"), nil); err != nil {
 		t.Fatal(err)
 	}
 	if e.networkFingerprint() == "" || first == e.networkFingerprint() {
@@ -449,7 +531,7 @@ func TestDesktopLanConsent(t *testing.T) {
 	h.engine.lanInterfaces = func() []lanInterface {
 		return []lanInterface{{name: "other-link", ip: links[0].ip, link: links[0].link + 1}}
 	}
-	err = h.engine.syncObservedNetwork("replacement", true, false, nil)
+	err = h.engine.syncObservedNetwork(desktopNetworkSample{signature: "replacement", uplinkFacts: []string{"replacement"}, v4: true}, nil)
 	h.mu.Unlock()
 	if revoked := call(lanRequest{Action: "status"}); err != nil || native.LanProxyStatus().Active || revoked.Enabled || revoked.Reason != "link_changed" {
 		t.Fatal("interface replacement kept consent", err)

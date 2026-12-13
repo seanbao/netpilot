@@ -311,6 +311,64 @@ Future<void> _render(
 
 void main() {
   setUpAll(loadProductTestFonts);
+  test('short closed TCP bulk requires plausible volume and does not relax UDP',
+      () {
+    final v = _pair('proxy_to_direct', 'initial')
+        .$2
+        .execute
+        .readRuntimeEnhancementTargetCache
+        .entries
+        .single
+        .transfer
+        .deepCopy();
+    final p = v.paths.first;
+    p.minSampleDurationMs = Int64(2000);
+    p.lowerBytesPerSecond = p.upperBytesPerSecond = Int64(4 << 20);
+    validateScopedTransfer(v);
+    final udp = pb.RuntimeEnhancementTargetTransferEvidence(
+      state: 'collecting',
+      historicalOnly: true,
+      createdAtUnixMs: v.createdAtUnixMs,
+      validUntilUnixMs: v.validUntilUnixMs,
+      paths: [
+        p.deepCopy()
+          ..trialSampleCount = 0
+          ..maxSampleDurationMs = Int64(3000)
+      ],
+    );
+    final invalid = throwsA(isA<NetPilotControlV1Exception>());
+    expect(() => validateScopedTransfer(udp, protocol: 'udp'), invalid);
+    udp.paths.single.minSampleDurationMs = Int64(3000);
+    validateScopedTransfer(udp, protocol: 'udp');
+    p.minSampleDurationMs = Int64(1999);
+    expect(() => validateScopedTransfer(v), invalid);
+    p.minSampleDurationMs = Int64(2400);
+    p.lowerBytesPerSecond = p.upperBytesPerSecond = Int64(100000);
+    expect(() => validateScopedTransfer(v), invalid);
+  });
+
+  test('a slower path may recover against its own transfer pair', () {
+    final v = _pair('proxy_to_direct', 'first-review-3')
+        .$2
+        .execute
+        .readRuntimeEnhancementTargetCache
+        .entries
+        .single
+        .transfer
+        .deepCopy();
+    final r = v.reviewPaths.single;
+    final before =
+        v.paths.singleWhere((p) => p.candidateIdentity == r.candidateIdentity);
+    before.lowerBytesPerSecond = Int64(10000);
+    before.upperBytesPerSecond = Int64(20000);
+    r.lowerBytesPerSecond = Int64(50000000);
+    r.upperBytesPerSecond = Int64(60000000);
+    validateScopedTransfer(v);
+    r.lowerBytesPerSecond = Int64(1000);
+    expect(() => validateScopedTransfer(v),
+        throwsA(isA<NetPilotControlV1Exception>()));
+  });
+
   test(
       'all frozen nineteen-resource TLS envelopes and full bodies retain exact hashes',
       () {

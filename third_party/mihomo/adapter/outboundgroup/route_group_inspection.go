@@ -7,8 +7,6 @@ import (
 	"reflect"
 	"strings"
 	"time"
-	"unicode"
-	"unicode/utf8"
 
 	"github.com/metacubex/mihomo/adapter"
 	AP "github.com/metacubex/mihomo/adapter/provider"
@@ -38,11 +36,11 @@ func routeInspectionMemberIdentity(proxy C.Proxy) (routeMemberIdentity, error) {
 	if !ok || wrapped == nil {
 		return routeMemberIdentity{}, ErrRouteNativeGroupInspection
 	}
-	facts, err := wrapped.RouteNativeNodeInspection()
-	if err != nil || facts.RuntimeIdentity == "" || !routeInspectionName(facts.Name) || facts.Kind.String() == "Unknown" {
+	name, kind, valid := wrapped.RouteNativeMemberIdentity()
+	if !valid {
 		return routeMemberIdentity{}, ErrRouteNativeGroupInspection
 	}
-	return routeMemberIdentity{facts.Name, facts.Kind}, nil
+	return routeMemberIdentity{name, kind}, nil
 }
 
 // Only actual factory-owned provider implementations can expose member lists.
@@ -86,18 +84,6 @@ func routeInspectionNil(value any) bool {
 	return false
 }
 
-func routeInspectionName(value string) bool {
-	if value == "" || len(value) > 256 || !utf8.ValidString(value) {
-		return false
-	}
-	for _, r := range value {
-		if unicode.IsControl(r) {
-			return false
-		}
-	}
-	return true
-}
-
 func routeInspectionFilters(value string) ([]*regexp2.Regexp, error) {
 	if value == "" {
 		return nil, nil
@@ -129,8 +115,8 @@ func (gb *GroupBase) inspectRouteGroup(strategy, selectionMode, rawSelected stri
 			out, err = C.RouteNativeGroupInspection{}, ErrRouteNativeGroupInspection
 		}
 	}()
-	if gb == nil || gb.Base == nil || !routeInspectionName(gb.Name()) || len(gb.providers) > C.MaxRouteNativeGroupProviders ||
-		len(gb.providers) == 0 || routeInspectionNil(gb.emptyFallback) || rawSelected != "" && !routeInspectionName(rawSelected) ||
+	if gb == nil || gb.Base == nil || !adapter.ValidRouteInspectionName(gb.Name()) || len(gb.providers) > C.MaxRouteNativeGroupProviders ||
+		len(gb.providers) == 0 || routeInspectionNil(gb.emptyFallback) || rawSelected != "" && !adapter.ValidRouteInspectionName(rawSelected) ||
 		len(gb.routeFilter) > 16384 || len(gb.routeExcludeFilter) > 16384 || len(gb.routeExcludeType) > 16384 ||
 		len(algorithm.TestURL) > 16384 || len(algorithm.ExpectedStatus) > 4096 || len(gb.filterRegs) > 64 || len(gb.excludeFilterRegs) > 64 {
 		return out, ErrRouteNativeGroupInspection
@@ -164,13 +150,21 @@ func (gb *GroupBase) inspectRouteGroup(strategy, selectionMode, rawSelected stri
 	vehicles := make([]P.VehicleType, len(gb.providers))
 	providers := make([]C.RouteNativeProviderInspection, len(gb.providers))
 	total := 0
-	identities := make(map[C.Proxy]routeMemberIdentity)
+	// Unfiltered groups still validate every live member. They need only the
+	// ordered projection, so avoid a per-member hash table and three copies
+	// on every scoped choice and authority check.
+	filtered := gb.routeFilter != "" || gb.routeExcludeFilter != "" || len(gb.excludeTypeArray) != 0
+	var identities map[C.Proxy]routeMemberIdentity
+	var effective []C.Proxy
+	if filtered {
+		identities = make(map[C.Proxy]routeMemberIdentity)
+	}
 	for i, pd := range gb.providers {
 		vehicle, err := routeInspectionProviderVehicle(pd)
 		if err != nil {
 			return out, err
 		}
-		if !routeInspectionName(pd.Name()) || pd.Type() != P.Proxy {
+		if !adapter.ValidRouteInspectionName(pd.Name()) || pd.Type() != P.Proxy {
 			return out, ErrRouteNativeGroupInspection
 		}
 		tracked, ok := pd.(interface{ AuthorityTracked() bool })
@@ -184,38 +178,49 @@ func (gb *GroupBase) inspectRouteGroup(strategy, selectionMode, rawSelected stri
 			return out, ErrRouteNativeGroupInspection
 		}
 		total += len(published)
-		members[i] = append([]C.Proxy(nil), published...)
+		if filtered {
+			members[i] = append([]C.Proxy(nil), published...)
+		} else {
+			start := len(effective)
+			effective = append(effective, published...)
+			members[i] = effective[start:]
+		}
 		for _, p := range members[i] {
 			identity, err := routeInspectionMemberIdentity(p)
 			if err != nil {
 				return out, ErrRouteNativeGroupInspection
 			}
-			identities[p] = identity
+			if filtered {
+				identities[p] = identity
+			}
 		}
 		if pd.Version() != version {
 			return out, ErrRouteNativeGroupInspection
 		}
 		providers[i] = C.RouteNativeProviderInspection{Name: pd.Name(), Type: pd.Type().String(), Vehicle: vehicles[i].String(), Version: version, AuthorityTracked: true}
 	}
-	filters, err := routeInspectionFilters(gb.routeFilter)
-	if err != nil {
-		return out, err
-	}
-	exclusions, err := routeInspectionFilters(gb.routeExcludeFilter)
-	if err != nil {
-		return out, err
-	}
-	pureFilters := &GroupBase{filterRegs: filters, excludeFilterRegs: exclusions, excludeTypeArray: gb.excludeTypeArray}
-	effective, err := pureFilters.filteredRouteMembers(len(members), func(i int) P.VehicleType { return vehicles[i] }, func(i int) []C.Proxy { return members[i] }, true,
-		func(p C.Proxy) (string, C.AdapterType, error) {
-			identity, ok := identities[p]
-			if !ok {
-				return "", C.AdapterType(-1), ErrRouteNativeGroupInspection
-			}
-			return identity.name, identity.kind, nil
-		})
-	if err != nil || len(effective) > C.MaxRouteNativeGroupMembers {
-		return out, ErrRouteNativeGroupInspection
+	if filtered {
+		filters, err := routeInspectionFilters(gb.routeFilter)
+		if err != nil {
+			return out, err
+		}
+		exclusions, err := routeInspectionFilters(gb.routeExcludeFilter)
+		if err != nil {
+			return out, err
+		}
+		pureFilters := &GroupBase{filterRegs: filters, excludeFilterRegs: exclusions, excludeTypeArray: gb.excludeTypeArray}
+		effective, err = pureFilters.filteredRouteMembers(len(members), func(i int) P.VehicleType { return vehicles[i] }, func(i int) []C.Proxy { return members[i] }, true,
+			func(p C.Proxy) (string, C.AdapterType, error) {
+				identity, ok := identities[p]
+				if !ok {
+					return "", C.AdapterType(-1), ErrRouteNativeGroupInspection
+				}
+				return identity.name, identity.kind, nil
+			})
+		if err != nil || len(effective) > C.MaxRouteNativeGroupMembers {
+			return out, ErrRouteNativeGroupInspection
+		}
+
 	}
 	for i, pd := range gb.providers {
 		if pd.Version() != providers[i].Version {
@@ -223,7 +228,7 @@ func (gb *GroupBase) inspectRouteGroup(strategy, selectionMode, rawSelected stri
 		}
 	}
 	out = C.RouteNativeGroupInspection{Name: gb.Name(), Kind: gb.Type(), Strategy: strategy, SelectionMode: selectionMode, RawSelected: rawSelected,
-		DisableUDP: disableUDP, EffectiveMembers: append([]C.Proxy{}, effective...), Providers: providers, EmptyFallback: gb.emptyFallback, EmptyFallbackUsed: len(effective) == 0}
+		DisableUDP: disableUDP, EffectiveMembers: effective, Providers: providers, EmptyFallback: gb.emptyFallback, EmptyFallbackUsed: len(effective) == 0}
 	if out.EmptyFallbackUsed {
 		out.EffectiveMembers = []C.Proxy{gb.emptyFallback}
 	}
