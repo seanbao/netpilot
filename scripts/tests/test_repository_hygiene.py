@@ -1,5 +1,6 @@
 from pathlib import Path
 import shutil
+import subprocess
 import tempfile
 import unittest
 
@@ -12,6 +13,35 @@ REPOSITORY = Path(__file__).resolve().parents[2]
 class RepositoryHygieneTest(unittest.TestCase):
     def test_current_repository_is_distributable_preview_source(self) -> None:
         self.assertEqual([], check(REPOSITORY))
+
+    @unittest.skipUnless(shutil.which("git"), "Git is required to evaluate ignore rules")
+    def test_git_ignores_local_files_without_hiding_build_inputs(self) -> None:
+        private = {
+            "release-env.sh", "signing/release.jks.bak", "key.properties",
+            "ui/flutter/android/key.properties", "ui/flutter/android/local.properties",
+            "ui/flutter/.private/profile.yaml", "phone.local.yaml.txt", "compiled.yaml",
+            "netpilot-backup-1700000000000.txt", "data/netpilot-state.json.prev",
+            "data/netpilot-runtime-history.sqlite3-wal", "NetPilot.apk.idsig",
+            "ui/flutter/android/app/libs/.netpilot-aar.123456/netpilot-sources.jar",
+        }
+        public = {
+            ".env.example", ".env.sample", "fixtures/mihomo/basic.yaml",
+            "ui/flutter/pubspec.lock", "ui/flutter/android/gradle.properties",
+            "ui/flutter/android/gradle/wrapper/gradle-wrapper.jar",
+            "ui/flutter/test/goldens/aerogrid_live_wide.png",
+        }
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            subprocess.run(["git", "init", "--quiet", "--template="], cwd=root, check=True)
+            for folder in (".", "ui/flutter", "ui/flutter/android"):
+                (root / folder).mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(REPOSITORY / folder / ".gitignore", root / folder / ".gitignore")
+            result = subprocess.run(
+                ["git", "-c", "core.excludesFile=/dev/null", "check-ignore", "--no-index", "--stdin"],
+                cwd=root, input="\n".join(sorted(private | public)) + "\n",
+                text=True, capture_output=True, check=True,
+            )
+            self.assertEqual(private, set(result.stdout.splitlines()))
 
     def test_navigation_theme_rejects_version_contrast_and_inheritance_drift(self) -> None:
         mutations = (
