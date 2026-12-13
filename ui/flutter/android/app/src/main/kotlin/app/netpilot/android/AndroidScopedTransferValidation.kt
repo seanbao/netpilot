@@ -10,7 +10,7 @@ internal object AndroidScopedTransferValidation {
     private val bases = setOf("fixed_path", "only_eligible_path", "highest_weighted_score",
         "preference_tie_break", "previous_plan_hysteresis", "original_rule_preferred",
         "target_transfer_preferred", "transfer_baseline_retained", "transfer_trial_collecting", "transfer_baseline_collecting", "transfer_trial_ended")
-    private val lanes = setOf("rank_selected", "ordered_prebusiness_fallback", "trial_candidate", "trial_restore_baseline")
+    private val lanes = setOf("rank_selected", "ordered_prebusiness_fallback", "trial_candidate", "trial_restore_baseline", "tls_hello_race")
     private fun check(value: Boolean, field: String) {
         if (!value) throw AndroidControlV1ProviderDataException("enhancement_target_cache.transfer.$field",
             "scoped source, transport facts or current observation is malformed")
@@ -196,6 +196,7 @@ internal object AndroidScopedTransferValidation {
             val s = a.selection
             check(s.rankBasis in bases && s.actualAttemptLane in lanes && text(s.selectedCandidateIdentity) &&
                 optionalHash(s.comparisonIdentitySha256) && optionalHash(s.trialIdentitySha256), "selection")
+            if (s.actualAttemptLane == "tls_hello_race") check(s.comparisonIdentitySha256.isEmpty() && s.trialIdentitySha256.isEmpty() && s.selectedCandidateIdentity == a.candidateIdentity, "race_actor")
             if (s.actualAttemptLane == "rank_selected") check(s.selectedCandidateIdentity == a.candidateIdentity, "actual_rank_actor")
             if (s.comparisonIdentitySha256.isNotEmpty()) check(s.rankBasis in setOf("target_transfer_preferred", "transfer_baseline_retained") &&
                 s.actualAttemptLane == "rank_selected" && s.selectedCandidateIdentity == a.candidateIdentity, "comparison_actor")

@@ -318,6 +318,7 @@ func TestScopedTLSHelloRaceVerifiedDownload(t *testing.T) {
 		fastPrimary, hrr, fragment, late bool
 	}{
 		{"TLS12", tls.VersionTLS12, false, false, false, false},
+		{"slow_backup_hello", tls.VersionTLS13, false, false, false, false},
 		{"TLS12_SCT", tls.VersionTLS12, false, false, false, false},
 		{"TLS13", tls.VersionTLS13, false, false, false, false},
 		{"lazy_VLESS_primary_times_out", tls.VersionTLS13, false, false, false, false},
@@ -385,9 +386,12 @@ func TestScopedTLSHelloRaceVerifiedDownload(t *testing.T) {
 					if lazyTimeout {
 						select {
 						case <-primaryFailed:
-						case <-time.After(4 * time.Second):
+						case <-time.After(RouteScopedTCPOverallBudget):
 							return
 						}
+					}
+					if v.name == "slow_backup_hello" {
+						time.Sleep(RouteScopedTCPAttemptBudget + 300*time.Millisecond)
 					}
 					if v.fragment {
 						first, err := readHelloTestRecord(up)

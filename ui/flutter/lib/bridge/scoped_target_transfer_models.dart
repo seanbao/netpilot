@@ -19,6 +19,44 @@ void _require(bool value) {
   }
 }
 
+/// Resolves a native winner within one target, grant and publication. Candidate IDs
+/// stay opaque. A path direction can survive after the named exit has aged out.
+({List<String> chain, bool? direct}) scopedTlsWinnerRoute(
+    pb.RuntimeEnhancementTargetCacheEntry entry) {
+  final race = entry.lastTlsHelloRace;
+  final winner = race.winnerCandidateIdentity;
+  final adopted = entry.transfer.adoptions
+      .where((a) =>
+          a.attemptId == race.winnerAttemptId &&
+          a.candidateIdentity == winner &&
+          a.stage != 'adapter_error' &&
+          a.adapterChain.isNotEmpty)
+      .singleOrNull;
+  final path = entry.transfer.paths
+      .where((p) => p.candidateIdentity == winner)
+      .singleOrNull;
+  final types = {
+    for (final record in entry.paths)
+      if (record.candidateIdentity == winner) record.path.type
+  };
+  final direct = switch (types.singleOrNull) {
+    'direct' => true,
+    'node' => false,
+    _ => switch (path?.direction) {
+        'direct' => true,
+        'proxy' => false,
+        _ => null
+      },
+  };
+  return (
+    chain: adopted?.adapterChain ??
+        (path?.consistentIdentity == true
+            ? path!.adapterChain
+            : const <String>[]),
+    direct: direct
+  );
+}
+
 void validateScopedCacheSource(pb.RuntimeEnhancementTargetCacheSource value) {
   _require([
         value.configurationRevision,
@@ -378,9 +416,14 @@ void validateScopedTransfer(pb.RuntimeEnhancementTargetTransferEvidence value,
           'rank_selected',
           'ordered_prebusiness_fallback',
           'trial_candidate',
-          'trial_restore_baseline'
+          'trial_restore_baseline',
+          'tls_hello_race'
         }.contains(s.actualAttemptLane) &&
         _text(s.selectedCandidateIdentity, 512) &&
+        (s.actualAttemptLane != 'tls_hello_race' ||
+            s.comparisonIdentitySha256.isEmpty &&
+                s.trialIdentitySha256.isEmpty &&
+                s.selectedCandidateIdentity == a.candidateIdentity) &&
         (s.actualAttemptLane != 'rank_selected' ||
             s.selectedCandidateIdentity == a.candidateIdentity) &&
         (s.comparisonIdentitySha256.isEmpty ||

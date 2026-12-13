@@ -1,5 +1,14 @@
 package app.netpilot.android
 
+/** Derived from the persisted negative proof, so every wake (including a new process) uses the same deadline. */
+internal fun AndroidHostCommandEffect.nativeRetryNotBefore(): Long? {
+    if (state != AndroidHostCommandEffectState.Ready || attempt <= 0 ||
+        lastProof?.outcome != AndroidHostCommandEffectProofOutcome.NotApplied ||
+        !AndroidPlatformNativeServiceDispatchTicketPolicy.isNativeKind(kind)) return null
+    val delayMs = (250L shl (attempt - 1).coerceAtMost(7).toInt()).coerceAtMost(30_000L)
+    return updatedUnixMs.coerceAtMost(Long.MAX_VALUE - delayMs) + delayMs
+}
+
 /** Exact claimed capability handler selected by durable effect kind after the wake is drained. */
 internal fun interface AndroidPlatformOutboxClaimHandler {
     fun handle(claim: AndroidHostCommandEffectClaim, nowUnixMs: Long)
@@ -234,6 +243,9 @@ internal class AndroidPlatformOutboxPump(
         }
     }
 
+    private var lastConfirmedNativeRows = emptyList<Pair<String, Long>>()
+    private var lastRetainedWakeUnixMs = 0L
+
     /** Rebuilds persistent native recovery and Ready wakes from one Authority snapshot. */
     fun scanAndScheduleAtProcessStart(
         scheduler: AndroidPlatformOutboxPumpScheduler,
@@ -254,11 +266,18 @@ internal class AndroidPlatformOutboxPump(
         // Confirm one authority-wide persistent wake from the same snapshot before any Ready row can
         // be submitted or uncertain-effect reconciliation can be scheduled. KEEP preserves a Work
         // that may have created this process while rebuilding a missing or terminal old obligation.
-        val retainedNativeEffect = effects.any { effect ->
-            AndroidPlatformNativeServiceDispatchTicketPolicy.isNativeKind(effect.kind)
-        }
-        if (retainedNativeEffect) {
-            recoveryWakeScheduler.armRetainedNativeEffects()
+        val nativeRows = effects.filter { AndroidPlatformNativeServiceDispatchTicketPolicy.isNativeKind(it.kind) }
+            .map { it.effectID to it.updatedUnixMs }
+        synchronized(this) {
+            // A fresh process or changed row must confirm KEEP immediately. Repeated scans of
+            // identical rows share that confirmation for WorkManager's minimum backoff window.
+            val elapsed = nowUnixMs - lastRetainedWakeUnixMs
+            if (nativeRows.isNotEmpty() && (nativeRows != lastConfirmedNativeRows ||
+                    elapsed !in 0L until androidx.work.WorkRequest.MIN_BACKOFF_MILLIS)) {
+                recoveryWakeScheduler.armRetainedNativeEffects()
+                lastRetainedWakeUnixMs = nowUnixMs
+            }
+            lastConfirmedNativeRows = nativeRows
         }
         val ready = mutableListOf<AndroidPlatformStatePostCommitWorkTicket>()
         val scheduled = mutableListOf<AndroidPlatformStatePostCommitWorkTicket>()
@@ -271,6 +290,7 @@ internal class AndroidPlatformOutboxPump(
             val ticket = effect.ticket(authority.host.version)
             if (effect.state == AndroidHostCommandEffectState.Ready) {
                 ready += ticket
+                if ((effect.nativeRetryNotBefore() ?: 0L) > nowUnixMs) return@forEach
                 try {
                     when (scheduler.schedule(ticket)) {
                         AndroidPlatformOutboxWakeDisposition.Scheduled -> scheduled += ticket
@@ -386,7 +406,8 @@ internal class AndroidPlatformOutboxPump(
         val current = repository.snapshotAuthority()
         requireTicketAuthority(current, ticket)
         val effect = exactEffect(current, ticket)
-        if (effect.state != AndroidHostCommandEffectState.Ready) {
+        if (effect.state != AndroidHostCommandEffectState.Ready ||
+            (effect.nativeRetryNotBefore() ?: 0L) > nowUnixMs) {
             return AndroidPlatformOutboxClaimResult.NotClaimable(current, effect.state)
         }
         val candidate = AndroidHostDurableAggregatePolicy.claimEffect(
@@ -465,7 +486,7 @@ internal class AndroidPlatformOutboxPump(
                     effect.leaseUntilUnixMs,
                 ),
             )
-        } else if (!effect.state.terminal) {
+        } else if (!effect.state.terminal && (effect.nativeRetryNotBefore() ?: 0L) <= nowUnixMs) {
             fail("Ready outbox effect was returned without a durable claim")
         }
     }

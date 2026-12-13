@@ -763,6 +763,7 @@ internal class AndroidPlatformStateProcessCompositionBuilder<ContextRef>(
             }
             val ownerFreeStopProcessStartConvergence = nativeRuntime?.let { boundary ->
                 AndroidOwnerFreeStopProcessStartConvergence(
+                    topology = boundary.topologyObservationPort,
                     repository = repository,
                     proofStore = boundary.proofStore,
                     processEpoch = boundary.processEpoch,

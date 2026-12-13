@@ -1096,7 +1096,7 @@ internal class AndroidPlatformOutboxAuthoritativeAdapterException(
     cause: Throwable? = null,
 ) : IllegalStateException(message, cause)
 
-private fun AndroidHostCommandEffect.retainedClaim(): AndroidHostCommandEffectClaim =
+internal fun AndroidHostCommandEffect.retainedClaim(): AndroidHostCommandEffectClaim =
     AndroidHostCommandEffectClaim(
         effectID = effectID,
         ordinal = ordinal,

@@ -123,6 +123,7 @@ class _TargetDetailsPageState extends State<TargetDetailsPage> {
   int _dailyMatchRefresh = 0;
   late bool _lastOwnerCurrent;
   DailyMatchCatalog? _lastDailyCatalog;
+  (String, pb.EnhancementGrantRuleChoice)? _resolvedRule;
 
   bool get _ownerCurrent => widget.isCurrentOwner();
   DailyMatchCatalog? get _dailyCatalog =>
@@ -1035,6 +1036,10 @@ class _TargetDetailsPageState extends State<TargetDetailsPage> {
             tunnel?.lifecycle.state == TunnelLifecycleStateView.running &&
             tunnel?.lifecycle.profileId == widget.profile.id &&
             source.profileId == widget.profile.id &&
+            entry.target == enhancementCacheTarget(widget.target) &&
+            (_dailyCatalog?.identity == null ||
+                _dailyCatalog?.identity ==
+                    entry.source.catalogIdentitySha256) &&
             entry.source.configurationRevision ==
                 widget.reviewedConfigurationRevision &&
             entry.source.publication.ownerEpoch == source.ownerEpoch &&
@@ -1321,6 +1326,7 @@ class _TargetDetailsPageState extends State<TargetDetailsPage> {
                             target: widget.target,
                             event: visitEvents.firstOrNull,
                             scoped: ownedVisits,
+                            resolvedRule: _resolvedRule,
                           ),
                         ],
                         if ((page != null || _scopedPage != null) &&
@@ -1410,6 +1416,13 @@ class _TargetDetailsPageState extends State<TargetDetailsPage> {
                               revision: widget.reviewedConfigurationRevision,
                               client: widget.dailyRoutingClient!,
                               catalog: dailyCatalog,
+                              onResolved: (catalog, rule) {
+                                if (mounted &&
+                                    _resolvedRule != (catalog, rule)) {
+                                  setState(
+                                      () => _resolvedRule = (catalog, rule));
+                                }
+                              },
                               observationRevision: page.snapshotId,
                               source: widget.loadTemporaryAuthoritySource!,
                               current: () =>
@@ -2026,7 +2039,8 @@ typedef _ScopedRoutingDecision = ({
   int at,
   String attempt,
   String lane,
-  List<String> chain
+  List<String> chain,
+  bool? direct
 });
 
 Iterable<_ScopedRoutingDecision> _scopedRoutingDecisions(
@@ -2042,17 +2056,20 @@ Iterable<_ScopedRoutingDecision> _scopedRoutingDecisions(
               adoption.selection.actualAttemptLane == 'rank_selected'
           ? 'target_transfer_preferred'
           : adoption.selection.actualAttemptLane,
-      chain: adoption.adapterChain
+      direct: null,
+      chain: adoption.stage == 'adapter_error'
+          ? const <String>[]
+          : adoption.adapterChain
     );
   }
   if (race != null) {
-    final adoption =
-        adoptions.where((a) => a.attemptId == race.winnerAttemptId).firstOrNull;
+    final route = scopedTlsWinnerRoute(entry);
     yield (
       at: race.observedAtUnixMs.toInt(),
       attempt: race.winnerAttemptId,
       lane: 'tls_hello_race',
-      chain: adoption?.adapterChain ?? const <String>[]
+      direct: route.direct,
+      chain: route.chain
     );
   }
   if (race != null || adoptions.isNotEmpty) return;
@@ -2065,13 +2082,19 @@ Iterable<_ScopedRoutingDecision> _scopedRoutingDecisions(
     at: entry.observedAtUnixMs.toInt(),
     attempt: '',
     lane: '',
+    direct: null,
     chain: const <String>[]
   );
 }
 
 class _TargetEvidenceChain extends StatelessWidget {
   const _TargetEvidenceChain(
-      {required this.target, required this.event, required this.scoped});
+      {required this.target,
+      required this.event,
+      required this.scoped,
+      this.resolvedRule});
+
+  final (String, pb.EnhancementGrantRuleChoice)? resolvedRule;
 
   final List<pb.RuntimeEnhancementTargetCacheEntry> scoped;
   final TargetIdentityView target;
@@ -2116,24 +2139,57 @@ class _TargetEvidenceChain extends StatelessWidget {
             : value != null && value.planId.isNotEmpty
                 ? text('已记录选路', 'Route plan recorded')
                 : unknown;
+    final scopedSource = useScoped && decision != null ? latest?.$1 : null;
+    final rule = resolvedRule?.$2;
+    String? matchedRule;
+    if (scopedSource != null && scopedSource.ruleFingerprint.isNotEmpty) {
+      if (rule != null &&
+          resolvedRule?.$1 == scopedSource.catalogIdentitySha256 &&
+          rule.ruleFingerprint == scopedSource.ruleFingerprint &&
+          rule.ruleSpace == scopedSource.ruleSpace &&
+          rule.bindingOrdinal == scopedSource.bindingOrdinal &&
+          rule.originalAdapter == scopedSource.originalAdapter) {
+        matchedRule = targetMatchedRuleTitle(context, rule.kind, rule.value);
+      } else if (event != null &&
+          event!.ruleFingerprint == scopedSource.ruleFingerprint &&
+          event!.ruleSpace == scopedSource.ruleSpace &&
+          event!.originalAdapter == scopedSource.originalAdapter &&
+          event!.ruleProviderRevision == scopedSource.catalogIdentitySha256 &&
+          event!.ruleType.isNotEmpty) {
+        matchedRule = targetMatchedRuleType(context, event!.ruleType);
+      } else {
+        final fingerprint =
+            scopedSource.ruleFingerprint.replaceFirst('sha256:', '');
+        matchedRule =
+            '${scopedSource.ruleSpace} · ${fingerprint.substring(0, fingerprint.length.clamp(0, 12))} → ${scopedSource.originalAdapter}';
+      }
+    }
     final cells = [
       (text('目标与传输', 'Target and transport'), target.value),
       (
         text('命中规则', 'Matched rule'),
-        value == null || value.ruleType.isEmpty
-            ? unknown
-            : [
-                if (value.ruleIndexKnown && value.ruleIndex != null)
-                  text('第 ${value.ruleIndex! + 1} 条',
-                      'Rule ${value.ruleIndex! + 1}'),
-                targetMatchedRuleType(context, value.ruleType),
-              ].join(' · ')
+        matchedRule ??
+            (value == null || value.ruleType.isEmpty
+                ? unknown
+                : [
+                    if (value.ruleIndexKnown && value.ruleIndex != null)
+                      text('第 ${value.ruleIndex! + 1} 条',
+                          'Rule ${value.ruleIndex! + 1}'),
+                    targetMatchedRuleType(context, value.ruleType),
+                  ].join(' · '))
       ),
       (text('选路模式', 'Routing mode'), mode),
       (
         text('实际出口', 'Observed exit'),
-        useScoped && decision != null && decision.chain.isNotEmpty
-            ? decision.chain.reversed.join(' → ')
+        useScoped && decision != null
+            ? decision.chain.isNotEmpty
+                ? decision.chain.reversed.join(' → ')
+                : switch (decision.direct) {
+                    true => 'DIRECT',
+                    false =>
+                      text('代理出口（未记录节点名）', 'Proxy (node name unavailable)'),
+                    null => unknown
+                  }
             : value == null || value.actualAdapter.isEmpty
                 ? unknown
                 : value.actualAdapter

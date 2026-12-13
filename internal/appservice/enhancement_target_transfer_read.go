@@ -607,6 +607,8 @@ func validScopedSelection(v RuntimeEnhancementTargetSelectionFacts) bool {
 		return false
 	}
 	switch v.ActualAttemptLane {
+	case "tls_hello_race":
+		return v.ComparisonIdentitySHA256 == "" && v.TrialIdentitySHA256 == ""
 	case "rank_selected", "ordered_prebusiness_fallback", "trial_candidate", "trial_restore_baseline":
 		return true
 	}
@@ -846,5 +848,11 @@ func retainTLSHelloRace(e runtimeEnhancementTargetLearningEntry, k runtimeEnhanc
 		return e
 	}
 	e.lastTLSHelloRace = &r
+	// Only the claimed native race can bind a parallel winner to its observed chain.
+	if len(f.AdapterChain) > 0 && (f.Kind == "adapter_return" || f.Kind == "transport_opened") {
+		f.Selection = &RuntimeEnhancementTargetSelectionFacts{RankBasis: string(p.ranked.Plan.ReasonCode),
+			ActualAttemptLane: "tls_hello_race", SelectedCandidateIdentity: r.WinnerCandidateIdentity}
+		e.adoptions = scopedTransferAdoptions(e.adoptions, f)
+	}
 	return e
 }

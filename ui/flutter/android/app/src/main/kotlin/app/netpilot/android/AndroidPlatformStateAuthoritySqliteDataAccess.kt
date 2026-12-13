@@ -648,6 +648,34 @@ internal object AndroidPlatformStateAuthorityTopologyFenceReverseGate {
         candidate: AndroidPlatformStateAuthority,
         fence: AndroidPlatformNativeRuntimeStableStateFence?,
     ): Boolean {
+        val ownership = current.host.lifecycleOwnership
+        val waiter = ownership.reservedStop
+        val blockerCancelled = waiter != null && candidate.host.effectHistories[waiter.blockingOwnerRef.logicalID]
+            .orEmpty().any { it.effectID == waiter.blockingEffectID && it.state == AndroidHostCommandEffectState.Cancelled } &&
+            ownership.executionOwner?.effects.orEmpty().any { it.effectID == waiter.blockingEffectID &&
+                it.state in setOf(AndroidHostCommandEffectState.Claimed, AndroidHostCommandEffectState.Unknown) }
+        val failedCleanupReleased = current.host.artifactLifecycle.phase == AndroidTunnelArtifactLifecyclePhase.Failed &&
+            ownership.executionOwner?.command?.ref?.operation == AndroidHostCommandOperation.StopTunnel &&
+            candidate.host.lifecycleOwnership.executionOwner == null
+        if (failedCleanupReleased && candidate.host.commands.keys != current.host.commands.keys) {
+            val added = (candidate.host.commands.keys - current.host.commands.keys).singleOrNull() ?: return false
+            val receipt = candidate.host.commands.getValue(added)
+            val request = receipt.copy(phase = AndroidHostCommandPhase.Preparing, state = AndroidHostCommandState.Running,
+                updatedUnixMs = receipt.createdUnixMs, terminalUnixMs = null, resultJSON = null, error = null)
+            return fence != null && runCatching {
+                AndroidDetachedFailedStopRecovery.admitFailedCleanupStop(current, request, fence, receipt.updatedUnixMs)
+                    ?.transaction?.authority == candidate
+            }.getOrDefault(false)
+        }
+        val orphanReconciled = AndroidPlatformStoppedRuntimeRecoveryPolicy.needsReconciliation(current) &&
+            candidate.tunnelSession?.runtimeApply?.recoveryRequired == false && current.host == candidate.host.copy(version = current.host.version)
+        if (blockerCancelled || failedCleanupReleased || orphanReconciled) {
+            if (fence != null) return AndroidDetachedFailedStopRecovery.settle(current, fence) == candidate
+            if (!orphanReconciled) return false
+            val historical = AndroidPlatformStoppedRuntimeRecoveryPolicy.reconcileLegacy(current)
+                as? AndroidPlatformStateAuthorityTransition.Commit
+            return historical?.transaction?.authority == candidate
+        }
         // A pure preparing Start cancellation MUST carry native absence into this same SQL CAS.
         // The original claim and full original payload are reverse-proved, never adopted by phase.
         if (AndroidPreparingStartCancellation.capture(current) != null &&

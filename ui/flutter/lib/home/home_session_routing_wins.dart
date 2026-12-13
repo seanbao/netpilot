@@ -36,6 +36,8 @@ class HomeSessionRoutingWins {
   }
 
   void observe(HomeNetworkScene scene, String? epoch) {
+    // The same session may temporarily lose telemetry between foreground reads.
+    epoch ??= _epoch;
     if (_epoch != epoch) {
       clear();
       _epoch = epoch;

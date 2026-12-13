@@ -135,13 +135,17 @@ func (a *scopedTLSAttempt) exchange(ctx context.Context, hello *sealedClientHell
 	// Connecting the proxy (including its own TLS handshake) and awaiting the
 	// target's ServerHello are distinct exchanges. Both share the original
 	// race deadline, but progress at the proxy must leave time for the target.
-	dialCtx, finishDial := context.WithTimeoutCause(ctx, RouteScopedTCPAttemptBudget, errRouteScopedTCPAttemptBudget)
+	// The two authorized dials overlap. The serial per-candidate slice would
+	// cut off a healthy peer even after the other path refused or timed out.
+	// Keep a bounded stage and the shared six-second transaction deadline.
+	const stageBudget = RouteScopedTCPOverallBudget - RouteScopedTCPAttemptBudget
+	dialCtx, finishDial := context.WithTimeoutCause(ctx, stageBudget, errRouteScopedTCPAttemptBudget)
 	socket, err := a.actor.openTCPLeaf(dialCtx, a.metadata, a)
 	finishDial()
 	if err != nil {
 		return err
 	}
-	ctx, finishHello := context.WithTimeout(ctx, RouteScopedTCPAttemptBudget)
+	ctx, finishHello := context.WithTimeout(ctx, stageBudget)
 	defer finishHello()
 	deadline, _ := ctx.Deadline()
 	if err = a.armDeadline(deadline); err != nil {

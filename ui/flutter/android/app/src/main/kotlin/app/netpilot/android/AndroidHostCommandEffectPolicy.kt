@@ -444,6 +444,27 @@ internal object AndroidHostCommandEffectPolicy {
         )
     }
 
+    /** A detached checkpoint retires this exact blocker before a late Service can register it. */
+    fun cancelDetachedStopBlocker(
+        effect: AndroidHostCommandEffect,
+        stop: AndroidHostCommandRef,
+        fence: AndroidPlatformNativeRuntimeStableStateFence,
+    ): AndroidHostCommandEffect {
+        require(stop.operation == AndroidHostCommandOperation.StopTunnel &&
+            fence.state.lifecycle == AndroidPlatformNativeRuntimeDurableLifecycle.Detached &&
+            fence.state.activeReceiptKey == null && fence.state.observedOwner == null)
+        require(effect.state == AndroidHostCommandEffectState.Claimed || effect.state == AndroidHostCommandEffectState.Unknown)
+        val proof = AndroidHostCommandEffectProof(
+            AndroidPlatformHostCommandIdentityPolicy.stopTakeoverCancellationProofID(stop), effect.retainedClaim(),
+            AndroidHostCommandEffectProofOutcome.Cancelled, fence.observedUnixMs,
+            externalWitnessID = fence.externalWitnessID, detail = "Stop confirmed the native runtime detached",
+        )
+        requireProofBinding(effect, proof)
+        requireProofTime(effect, proof, fence.observedUnixMs, requireActiveLease = false)
+        return terminal(effect, proof, AndroidHostCommandEffectState.Cancelled, fence.observedUnixMs,
+            effect.desiredArtifact, requireCancellationProof(proof))
+    }
+
     /** Resolves Unknown with exact positive, negative, terminal-failure, or cancellation proof. */
     fun resolveUnknown(
         effect: AndroidHostCommandEffect,

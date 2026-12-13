@@ -87,6 +87,7 @@ class ScopedTargetResultPanel extends StatelessWidget {
               };
     String lane(String value) => switch (value) {
           'rank_selected' => text('按排序首选尝试', 'Rank-selected attempt'),
+          'tls_hello_race' => text('TLS 握手竞速', 'TLS handshake race'),
           'ordered_prebusiness_fallback' =>
             text('业务发送前的有序备选', 'Ordered pre-business fallback'),
           'trial_candidate' => text('有限试用候选', 'Finite trial candidate'),

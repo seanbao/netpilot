@@ -863,6 +863,14 @@ func TestTLSHelloRaceOnlyClaimedWinnerEmitsFrozenCacheObservation(t *testing.T) 
 		if e != nil || len(p.Entries) != 1 || p.Entries[0].LastTLSHelloRace == nil {
 			t.Fatal("live cache observation", p, e)
 		}
+		transfer := p.Entries[0].Transfer
+		if transfer == nil || len(transfer.Adoptions) != 1 {
+			t.Fatalf("winner has no retained adapter chain: %+v", transfer)
+		}
+		a := transfer.Adoptions[0]
+		if a.AttemptID != observation.WinnerAttemptID || a.CandidateIdentity != ids[1] || a.Selection.ActualAttemptLane != "tls_hello_race" || len(a.AdapterChain) == 0 || !slices.Equal(a.AdapterChain, facts.AdapterChain) {
+			t.Fatalf("winner was attributed to a different exit: %+v", a)
+		}
 		return p.Entries[0].LastTLSHelloRace
 	}
 	first := read()

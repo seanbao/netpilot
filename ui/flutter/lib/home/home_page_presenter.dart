@@ -862,6 +862,7 @@ class HomePagePresenter {
                 : ConfiguredNodeField(nodes: profile.nodes)
             : HomeTrafficOverview(
                 owner: mapOwner,
+                sessionRoutingWins: controller.routingWinsFor(mapOwner),
                 desktopOwnerEpoch: desktopOwnerEpoch,
                 liveWorkspace: true,
                 snapshotAuthorityConfirmed: liveOwner != null,

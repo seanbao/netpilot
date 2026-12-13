@@ -531,7 +531,8 @@ class _HomeLiveConnectionsState extends State<HomeLiveConnections> {
           widget.desktopOwnerEpoch ?? telemetry.value?.producerEpoch;
       final wins = widget.sessionRoutingWins ??
           (_localWins..observe(widget.scene, producer));
-      final ownerMatches = wins.matchesProducer(producer);
+      final ownerMatches = wins.matchesProducer(producer) ||
+          producer == null && widget.sessionRoutingWins != null && current;
       final reroutedCount = ownerMatches ? wins.reroutes : 0;
       final trialCount = ownerMatches ? wins.trials : 0;
       final attentionCount = projection.attention.length;
@@ -933,7 +934,9 @@ class _HomeLiveConnectionsState extends State<HomeLiveConnections> {
             (
               _ConnectionFilter.rerouted,
               text('已换线', 'Rerouted'),
-              reroutedLines.length
+              appFilter == null && reroutedCount > reroutedLines.length
+                  ? reroutedCount
+                  : reroutedLines.length
             ),
             (
               _ConnectionFilter.attention,

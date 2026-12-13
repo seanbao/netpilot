@@ -72,6 +72,8 @@ internal class AndroidOwnerFreeStopProcessStartConvergence(
     private val processEpoch: AndroidPlatformNativeRuntimeProcessEpoch,
     private val recoveryWakeScheduler: AndroidPlatformDurableRecoveryWakeScheduler,
     private val clock: () -> Long = System::currentTimeMillis,
+    private val topology: AndroidPlatformNativeRuntimeTopologyObservationPort? = null,
+    private val readRuntime: () -> AndroidTunnelRuntimeSnapshot = { AndroidVpnProcessController.runtimeSnapshot() },
 ) : AndroidOwnerFreeStopProcessStartConvergencePort {
     override fun converge() {
         val runtime = proofStore.readRuntime() ?: return
@@ -79,6 +81,7 @@ internal class AndroidOwnerFreeStopProcessStartConvergence(
             state = runtime,
             currentProcessEpoch = processEpoch,
         ) ?: return
+        if (topology != null) AndroidDetachedFailedStopRecovery.reconcile(repository, topology, readRuntime)
         val logicalID = repository.snapshotAuthority().openNativeStopLogicalID() ?: return
         AndroidRevokedVpnPermissionStopConvergenceCoordinator(
             repository = repository,

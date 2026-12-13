@@ -17,6 +17,7 @@ import 'package:netpilot/design/connection_controls.dart';
 import 'package:netpilot/home/home_live_connections.dart';
 import 'package:netpilot/home/home_network_inspector.dart';
 import 'package:netpilot/home/home_network_scene.dart';
+import 'package:netpilot/home/home_session_routing_wins.dart';
 import 'package:netpilot/home/home_traffic_overview.dart';
 
 import 'support/target_evidence_fixtures.dart';
@@ -104,6 +105,59 @@ RuntimeConfigView trafficSnapshot(
         ]);
 
 void main() {
+  testWidgets(
+      'two confirmed exits survive Home remount and eviction from the recent window',
+      (tester) async {
+    final owner = trafficOwner('5');
+    final wins = HomeSessionRoutingWins();
+    final epoch = 'rm1:${'d' * 32}:1';
+    final decision = RuntimeRouteDecisionView(
+        originalAdapter: 'DIRECT',
+        reason: RuntimeRouteChangeReason.fallback,
+        grantSha256: 'sha256:${'a' * 64}');
+    final snapshot = trafficSnapshot(owner, [
+      for (final host in ['a.example', 'b.example'])
+        (
+          host: host,
+          exit: 'HK',
+          sent: 123,
+          received: 456,
+          concern: false,
+          probe: false
+        )
+    ], rerouted: {
+      'a.example': decision,
+      'b.example': decision
+    });
+    Future<void> show(RuntimeConfigView read, String producer) async {
+      await tester.pumpWidget(AppStringsScope(
+          language: AppLanguage.en,
+          onLanguageChanged: (_) {},
+          child: MaterialApp(
+              home: Scaffold(
+                  body: ListView(children: [
+            HomeTrafficOverview(
+                owner: owner,
+                desktopOwnerEpoch: producer,
+                sessionRoutingWins: wins,
+                minimumStateVersion: targetFixtureVersion,
+                liveWorkspace: true,
+                read: (_) async => read)
+          ])))));
+      await tester.pumpAndSettle();
+    }
+
+    await show(snapshot, epoch);
+    expect(wins.reroutes, 2);
+    await tester.pumpWidget(const SizedBox());
+    await show(trafficSnapshot(owner, []), epoch);
+    expect(find.text('Rerouted 2'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox());
+    await show(trafficSnapshot(owner, []), 'rm1:${'e' * 32}:1');
+    expect(find.text('Rerouted 2'), findsNothing);
+    expect(wins.reroutes, 0);
+  });
+
   testWidgets(
       'quiet Home action follows preference and active grants across busy, guide and unknown reads',
       (tester) async {

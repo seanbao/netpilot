@@ -389,6 +389,7 @@ internal data class AndroidPlatformDurableRecoveryObligation(
     val attempt: Long,
     val leaseOwner: String? = null,
     val leaseUntilUnixMs: Long? = null,
+    val retryNotBeforeUnixMs: Long? = null,
 )
 
 internal sealed interface AndroidPlatformDurableRecoveryWakeDecision {
@@ -460,6 +461,12 @@ internal object AndroidPlatformDurableRecoveryWakeDiagnostics {
 
 /** Pure Authority projection: a wake can observe obligations but cannot execute or settle one. */
 internal object AndroidPlatformDurableRecoveryWakePolicy {
+    fun allNativeRetriesDeferred(obligations: List<AndroidPlatformDurableRecoveryObligation>, nowUnixMs: Long): Boolean {
+        val open = obligations.filterNot { it.state.terminal }
+        return open.isNotEmpty() && open.all { it.state == AndroidHostCommandEffectState.Ready &&
+            AndroidPlatformNativeServiceDispatchTicketPolicy.isNativeKind(it.kind) && (it.retryNotBeforeUnixMs ?: 0L) > nowUnixMs }
+    }
+
     fun decide(
         target: AndroidPlatformDurableRecoveryWakeTarget,
         obligations: List<AndroidPlatformDurableRecoveryObligation>,
@@ -598,7 +605,8 @@ internal object AndroidPlatformLiveRecoveryWakePolicy {
                 exact.attempt >= target.nextAttempt &&
                 exact.leaseOwner == currentLeaseOwner &&
                 (exact.leaseUntilUnixMs ?: 0L) > nowUnixMs
-        return if (livePreClaim || liveClaim) {
+        val deferred = exact.state == AndroidHostCommandEffectState.Ready && (exact.retryNotBeforeUnixMs ?: 0L) > nowUnixMs
+        return if (livePreClaim || liveClaim || deferred) {
             AndroidPlatformLiveRecoveryWakeDecision.YieldToLiveProcess
         } else {
             AndroidPlatformLiveRecoveryWakeDecision.Recover
@@ -1157,6 +1165,9 @@ class AndroidPlatformDurableRecoveryWakeWorker(
             }
             if (target == AndroidPlatformDurableRecoveryWakeTarget.AllNativeEffects) {
                 AndroidNetpilotPlatformStateProcessRuntime.acquiredOrNull()?.let { composition ->
+                    if (AndroidPlatformDurableRecoveryWakePolicy.allNativeRetriesDeferred(
+                            composition.repository.snapshotAuthority().durableRecoveryObligations(), System.currentTimeMillis()
+                        )) return retryOrFail("retained native retry is cooling down")
                     val proofStore = composition.nativeRuntimeProofStore
                     if (proofStore != null && AndroidPlatformCompletedOwnerFreeWakePreflight.converged(
                             currentProcessEpoch = composition.nativeRuntimeProcessEpoch,
@@ -1345,6 +1356,7 @@ internal fun AndroidPlatformStateAuthority.durableRecoveryObligations():
             kind = effect.kind,
             state = effect.state,
             attempt = effect.attempt,
+            retryNotBeforeUnixMs = effect.nativeRetryNotBefore(),
             leaseOwner = effect.leaseOwner,
             leaseUntilUnixMs = effect.leaseUntilUnixMs,
         )

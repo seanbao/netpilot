@@ -49,6 +49,7 @@ class DailyMatchCard extends StatefulWidget {
       required this.open,
       this.catalog,
       this.observationRevision,
+      this.onResolved,
       this.event,
       this.scoped});
   final ProfileView profile;
@@ -63,6 +64,8 @@ class DailyMatchCard extends StatefulWidget {
       source;
   final bool Function() current;
   final ValueChanged<DailyRuleHint> open;
+  final void Function(String catalog, pb.EnhancementGrantRuleChoice rule)?
+      onResolved;
 
   /// Prefer the newest attributable visit. An archived binding ordinal is not
   /// a native rule index; resolve it against actual rule choices before use.
@@ -279,6 +282,7 @@ class _DailyMatchCardState extends State<DailyMatchCard>
             eligible: eligible
           );
         });
+        w.onResolved?.call(page.catalogIdentitySha256, row);
         return;
       } on NetPilotControlV1Exception catch (e) {
         if (!current() ||

@@ -92,6 +92,7 @@ import '../rules/runtime_rule_action_coordinator.dart';
 import '../rules/runtime_rule_command_coordinator.dart';
 import 'home_view_state.dart';
 import 'home_network_scene.dart';
+import 'home_session_routing_wins.dart';
 import 'live_stall_hint.dart';
 import 'target_memory_clear.dart';
 import 'home_selector_selection_result.dart';
@@ -614,6 +615,16 @@ class HomeController extends ChangeNotifier {
     return _readTrafficAndStalls(profileId);
   }
 
+  RuntimeEvidenceOwner? _winsOwner;
+  HomeSessionRoutingWins _sessionWins = HomeSessionRoutingWins();
+  HomeSessionRoutingWins routingWinsFor(RuntimeEvidenceOwner owner) {
+    if (_winsOwner != owner) {
+      _winsOwner = owner;
+      _sessionWins = HomeSessionRoutingWins();
+    }
+    return _sessionWins;
+  }
+
   final stallHints = LiveStallHintController();
   Future<RuntimeConfigView>? _stallRead;
   RuntimeEvidenceOwner? _stallOwner;
@@ -658,12 +669,13 @@ class HomeController extends ChangeNotifier {
       if (owner == _liveStallOwner &&
           source != null &&
           source.profileId == profileId &&
-          source.artifactSha256 == 'sha256:${owner.artifact.configSha256}' &&
-          snapshot.observations.any((row) => row.suspect)) {
-        stallHints.observe(
-            HomeNetworkScene.build(snapshot: snapshot, owner: owner),
-            source.ownerEpoch,
-            DateTime.now().millisecondsSinceEpoch);
+          source.artifactSha256 == 'sha256:${owner.artifact.configSha256}') {
+        final scene = HomeNetworkScene.build(snapshot: snapshot, owner: owner);
+        routingWinsFor(owner).observe(scene, source.ownerEpoch);
+        if (snapshot.observations.any((row) => row.suspect)) {
+          stallHints.observe(
+              scene, source.ownerEpoch, DateTime.now().millisecondsSinceEpoch);
+        }
       }
       return snapshot;
     } finally {

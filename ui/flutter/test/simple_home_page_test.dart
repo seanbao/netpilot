@@ -18,6 +18,47 @@ import 'support/tunnel_status_fixtures.dart';
 
 void main() {
   testWidgets(
+      'detached failed Stop readback restores Connect on its stopped successor',
+      (tester) async {
+    const t = AppStrings(AppLanguage.zh);
+    final old = TunnelSessionCursorView(
+        opaqueId: 'a' * 64, generation: 4, revision: 2, updatedAt: 1234);
+    var starts = 0;
+    Future<void> show(TunnelLifecycleStateView state,
+        TunnelSessionCursorView cursor, bool requiresRecovery) async {
+      final status = tunnelStatusFixture(
+          state: state,
+          profileId: _profile.id,
+          session: cursor,
+          artifactApply: artifactApplyFixture(
+              state: TunnelArtifactApplyStateView.failed,
+              recoveryRequired: requiresRecovery),
+          hostRuntimeActive: false,
+          ingressActive: false,
+          controlEndpointActive: false,
+          nativeOwnerConfirmed: false);
+      await tester
+          .pumpWidget(_app(_home(status: status, onStart: () => starts++)));
+      await tester.pumpAndSettle();
+    }
+
+    await show(TunnelLifecycleStateView.failed, old, true);
+    await show(TunnelLifecycleStateView.stopping, old, true);
+    expect(starts, 0);
+    await tester.pumpWidget(const SizedBox());
+    await show(
+        TunnelLifecycleStateView.stopped,
+        TunnelSessionCursorView(
+            opaqueId: 'b' * 64, generation: 5, revision: 1, updatedAt: 1250),
+        false);
+    final connect = find.text(t.connect);
+    expect(connect, findsWidgets);
+    await tester.tap(connect.first);
+    await tester.pump();
+    expect(starts, 1);
+  });
+
+  testWidgets(
       'the configured and live overviews crossfade in the same scroll view',
       (tester) async {
     final group = ProxyGroupView(name: 'Group', type: 'select');

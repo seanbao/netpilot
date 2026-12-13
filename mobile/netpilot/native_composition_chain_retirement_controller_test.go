@@ -889,6 +889,21 @@ func TestNativeCompositionScopedTLSHelloColdGrantAndWarmComparison(t *testing.T)
 					race.ClientHelloToServerHelloUS == 0 || race.WinnerAttemptID == "" || race.ObservedAtUnixMS <= 0 {
 					t.Fatal("real two-attempt ServerHello did not reach its cache page", race)
 				}
+				transfer := page.Entries[0].Transfer
+				if transfer == nil {
+					t.Fatal("the native TLS winner has no returned exit evidence")
+				}
+				var confirmed int
+				for _, adoption := range transfer.Adoptions {
+					if adoption.AttemptID == race.WinnerAttemptID && adoption.CandidateIdentity == race.WinnerCandidateIdentity &&
+						adoption.Selection.ActualAttemptLane == "tls_hello_race" && len(adoption.AdapterChain) > 0 &&
+						adoption.AdapterChain[0] == m.RoutePlanWinnerAdapter {
+						confirmed++
+					}
+				}
+				if confirmed != 1 {
+					t.Fatalf("expected the one winning attempt to carry its returned exit %q, got %d", m.RoutePlanWinnerAdapter, confirmed)
+				}
 			}
 		})
 	}

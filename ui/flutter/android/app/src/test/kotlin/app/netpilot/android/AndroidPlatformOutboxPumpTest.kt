@@ -240,6 +240,8 @@ class AndroidPlatformOutboxPumpTest {
         val arms = mutableListOf<AndroidPlatformDurableRecoveryWakeArmRequest>()
         val reports = RecordingReporter()
         val handlerCalls = AtomicInteger()
+        var now = NOW
+        var retainedArms = 0
         var advanceReadyAttempt = true
         val pump = pump(
             store = store,
@@ -247,11 +249,15 @@ class AndroidPlatformOutboxPumpTest {
                 AndroidHostCommandEffectKind.StartNativeTunnel to
                     AndroidPlatformOutboxClaimHandler { _, _ -> handlerCalls.incrementAndGet() },
             ),
-            recoveryWakeScheduler = AndroidPlatformDurableRecoveryWakeScheduler { request ->
+            clock = { now },
+            recoveryWakeScheduler = object : AndroidPlatformDurableRecoveryWakeScheduler {
+                override fun armRetainedNativeEffects() { retainedArms++ }
+                override fun arm(request: AndroidPlatformDurableRecoveryWakeArmRequest) {
                 arms += request
                 if (advanceReadyAttempt) {
                     advanceReadyAttempt = false
                     advanceNativeReadyAttempt(repository)
+                }
                 }
             },
             reporter = reports,
@@ -260,11 +266,30 @@ class AndroidPlatformOutboxPumpTest {
 
         pump.wakeForDurableClaim(authority.singleTicket()) {}
 
+        val deadline = requireNotNull(store.current.singleEffect().nativeRetryNotBefore())
+        val sleeper = AndroidPlatformLiveRecoveryWakePolicy.decide(
+            AndroidPlatformDurableRecoveryWakeTarget.ExactEffect(arms.single().effectID, 1, NOW + 10_000),
+            store.current.durableRecoveryObligations(), LEASE_OWNER, now, 0)
+        assertEquals(AndroidPlatformLiveRecoveryWakeDecision.YieldToLiveProcess, sleeper)
+        repeat(301) {
+            pump.scanAndScheduleAtProcessStart { error("cooling Ready must not dispatch") }
+            pump.wakeForDurableClaim(authority.singleTicket()) {}
+        }
+        assertEquals(listOf(1L), arms.map { it.nextAttempt })
+        assertEquals(1, retainedArms)
+        assertEquals(0, handlerCalls.get())
+        assertTrue(AndroidPlatformDurableRecoveryWakePolicy.allNativeRetriesDeferred(store.current.durableRecoveryObligations(), now))
+        now = deadline
+        pump.wakeForDurableClaim(authority.singleTicket()) {}
         assertEquals(listOf(1L, 2L), arms.map { it.nextAttempt })
         assertEquals(3, store.commitAttempts)
         assertEquals(3, store.successfulCommits)
         assertEquals(2L, store.current.singleEffect().attempt)
         assertEquals(AndroidHostCommandEffectState.Claimed, store.current.singleEffect().state)
+        repeat(301) {
+            pump.scanAndScheduleAtProcessStart { error("a live native claim must not dispatch again") }
+        }
+        assertEquals(2, retainedArms)
         assertEquals(1, handlerCalls.get())
         assertEquals(1, reports.events.count {
             it is AndroidPlatformOutboxPumpReport.ClaimRaceRebased

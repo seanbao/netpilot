@@ -1116,7 +1116,7 @@ internal class AndroidPlatformNativeOutboxWorker(
     ): AndroidPlatformNativeOutboxWorkerResult {
         val effect = located.effect
         if (AndroidHostCommandEffectPolicy.isExactNotAppliedRelease(effect, claim)) {
-            scheduleReleasedClaim(located.authority, claim, InvocationClock(timeSource).now())
+            scheduleReleasedClaim(located.authority, claim, located.effect.updatedUnixMs)
             return AndroidPlatformNativeOutboxWorkerResult.RetryableRejected(
                 located.authority,
                 NOT_APPLIED_REPLAY_DETAIL,
@@ -1164,20 +1164,12 @@ internal class AndroidPlatformNativeOutboxWorker(
         if (!AndroidHostCommandEffectPolicy.isExactNotAppliedRelease(durable.effect, claim)) {
             fail("native retry wake lost its exact NotApplied proof")
         }
-        val notBeforeUnixMs = retryNotBefore(nowUnixMs, claim.attempt)
+        val notBeforeUnixMs = maxOf(nowUnixMs, requireNotNull(durable.effect.nativeRetryNotBefore()))
         retryScheduler.schedule(
             durable.effect.ticket(durable.authority.host.version),
             notBeforeUnixMs,
             claim.attempt,
         )
-    }
-
-    private fun retryNotBefore(nowUnixMs: Long, attempt: Long): Long {
-        if (nowUnixMs <= 0 || attempt <= 0) fail("native retry delay input is invalid")
-        val shift = (attempt - 1).coerceAtMost(MAX_RETRY_BACKOFF_SHIFT.toLong()).toInt()
-        val delay = (BASE_RETRY_BACKOFF_MS shl shift).coerceAtMost(MAX_RETRY_BACKOFF_MS)
-        if (nowUnixMs > Long.MAX_VALUE - delay) fail("native retry delay overflows")
-        return nowUnixMs + delay
     }
 
     private fun wakeReadySuccessor(
@@ -1572,9 +1564,6 @@ internal class AndroidPlatformNativeOutboxWorker(
         const val ROLLBACK_TERMINAL_DETAIL =
             "native Reload failed; the previous artifact was restored"
         const val MAX_NOT_APPLIED_CAS_ATTEMPTS = 4
-        const val BASE_RETRY_BACKOFF_MS = 250L
-        const val MAX_RETRY_BACKOFF_MS = 30_000L
-        const val MAX_RETRY_BACKOFF_SHIFT = 16
         const val NOT_APPLIED_REPLAY_DETAIL = "native effect was previously not dispatched"
         val WITNESS_PATTERN = Regex("[A-Za-z0-9._:/-]{1,256}")
         val SUPPORTED_INPUT_KINDS = setOf(

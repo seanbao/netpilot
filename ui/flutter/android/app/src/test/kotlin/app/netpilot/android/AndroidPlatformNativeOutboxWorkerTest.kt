@@ -860,6 +860,54 @@ class AndroidPlatformNativeOutboxWorkerTest {
     }
 
     @Test
+    fun `detached failed apply releases exactly its reserved Stop after SQL restart`() {
+        val scenario = claimedStart("e2")
+        val claim = scenario.claim
+        val cursor = requireNotNull(claim.desiredSession)
+        val at = claim.leaseUntilUnixMs
+        val unknown = AndroidPlatformStateAuthorityTransitionPolicy.expireNativeStartToUnknown(
+            scenario.authority, AndroidHostCommandEffectProof(
+                AndroidPlatformHostCommandIdentityPolicy.proofID(claim, AndroidHostCommandEffectProofOutcome.Unknown),
+                claim, AndroidHostCommandEffectProofOutcome.Unknown, at, externalWitnessID = "test:lost-runtime",
+                detail = "runtime apply result uncertain"),
+            AndroidPlatformTunnelSessionMaterialization(cursor, START_DESCRIPTOR, START_CONFIG, PROFILE_ID, CLASH_PORT), at,
+        ) as AndroidPlatformStateAuthorityTransition.Commit
+        val stop = command(AndroidHostCommandOperation.StopTunnel, cursor, "e3")
+        val reserved = AndroidPlatformStopAuthorityTransitionPolicy.reserveActiveStop(
+            unknown.transaction.authority, stop, AndroidPlatformHostCommandIdentityPolicy.effectID(stop.ref, 1),
+            AndroidPlatformHostCommandIdentityPolicy.stoppedSuccessorCursor(stop.ref, cursor, at + 1), at + 1,
+        ) as AndroidPlatformStateAuthorityTransition.Commit
+        val before = AndroidPlatformStateAuthoritySqlRowCodec.decode(AndroidPlatformStateAuthoritySqlRowCodec.encode(reserved.transaction.authority))
+        assertTrue(requireNotNull(before.tunnelSession).runtimeApply.recoveryRequired)
+        val store = FakeStore(before, scenario.artifacts, mutableListOf())
+        val repository = AndroidPlatformStateRepository(store)
+        val absence = exactNoOwnerNativeRuntimeTopology().let { it.copy(fence = it.fence.copy(observedUnixMs = at + 3)) }
+        val topology = AndroidPlatformNativeRuntimeTopologyObservationPort { absence }
+        val idle = AndroidTunnelRuntimeSnapshot.unobserved().copy(hostRuntimeActive = false, ingressActive = false,
+            controlEndpointActive = false, nativeOwnerConfirmed = false, transition = AndroidVpnTransitionPhase.Idle)
+        for (live in listOf(idle.copy(hostRuntimeActive = true), idle.copy(ingressActive = true),
+            idle.copy(controlEndpointActive = true), idle.copy(nativeOwnerConfirmed = true),
+            idle.copy(transition = AndroidVpnTransitionPhase.StartingRuntime))) {
+            assertEquals(null, AndroidDetachedFailedStopRecovery.reconcile(repository, topology, { live }))
+        }
+        assertEquals(null, AndroidDetachedFailedStopRecovery.settle(before, absence.fence.copy(observedUnixMs = 100)))
+        val result = requireNotNull(AndroidDetachedFailedStopRecovery.reconcile(repository, topology, { idle.copy(nativeOwnerConfirmed = null) }, stop.ref))
+        val next = result.authority
+        assertTrue(result.committed)
+        assertTrue(AndroidPlatformStateAuthorityTopologyFenceReverseGate.accepts(before, next, absence.fence))
+        assertFalse(AndroidPlatformStateAuthorityTopologyFenceReverseGate.accepts(before, next, null))
+        assertEquals(AndroidHostCommandEffectState.Cancelled, next.effect(claim.effectID).state)
+        assertEquals(AndroidHostCommandState.Committed, next.host.commands.getValue(stop.ref.logicalID).state)
+        assertEquals(AndroidHostCommandState.RejectedTerminal, next.host.commands.getValue(claim.commandRef.logicalID).state)
+        assertTrue(AndroidPlatformStoppedRuntimeRecoveryPolicy.ownerFreeStopped(next))
+        assertFalse(requireNotNull(next.tunnelSession).runtimeApply.recoveryRequired)
+        assertEquals(cursor.ref.generation + 1, requireNotNull(next.tunnelSession).ref.generation)
+        assertEquals(next, AndroidPlatformStateAuthoritySqlRowCodec.decode(AndroidPlatformStateAuthoritySqlRowCodec.encode(next)))
+        assertEquals(null, AndroidDetachedFailedStopRecovery.reconcile(AndroidPlatformStateRepository(store), topology, { idle }))
+        assertEquals(1, store.commitCount)
+    }
+
+    @Test
     fun `Reserved Stop atomically commits when Start is proved not applied`() {
         val scenario = claimedStart("22")
         val stop = command(
@@ -1822,6 +1870,16 @@ class AndroidPlatformNativeOutboxWorkerTest {
         assertEquals(setOf(APPLIED_OWNER), failed.authority.host.artifactLifecycle.cleanupOwners)
         assertEquals(AndroidHostCommandEffectState.FailedTerminal, failed.authority.effect().state)
         assertEquals(AndroidHostCommandState.Running, failed.authority.command().state)
+        val absence = exactNoOwnerNativeRuntimeTopology().fence.copy(observedUnixMs = NOW + 100)
+        val secondStop = command(AndroidHostCommandOperation.StopTunnel, CLEANUP_STOPPED_CURSOR, "e7")
+        val recorded = requireNotNull(AndroidDetachedFailedStopRecovery.admitFailedCleanupStop(
+            failed.authority, secondStop, absence, NOW + 101)).transaction.authority
+        assertTrue(AndroidPlatformStateAuthorityTopologyFenceReverseGate.accepts(failed.authority, recorded, absence))
+        assertFalse(AndroidPlatformStateAuthorityTopologyFenceReverseGate.accepts(failed.authority, recorded, null))
+        assertTrue(AndroidPlatformStoppedRuntimeRecoveryPolicy.ownerFreeStopped(recorded))
+        assertFalse(requireNotNull(recorded.tunnelSession).runtimeApply.recoveryRequired)
+        assertEquals(AndroidHostCommandState.Committed, recorded.host.commands.getValue(secondStop.ref.logicalID).state)
+        assertEquals(failed.authority.effect(), recorded.effect(terminal.claim.effectID))
         terminalWorker.execute(terminal.claim) as AndroidPlatformNativeOutboxWorkerResult.Replayed
         assertEquals(1, terminalNative.requests.size)
 

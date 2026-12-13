@@ -56,6 +56,7 @@ class HomeTrafficOverview extends StatefulWidget {
   const HomeTrafficOverview(
       {super.key,
       required this.owner,
+      this.sessionRoutingWins,
       required this.minimumStateVersion,
       required this.read,
       this.snapshotAuthorityConfirmed = true,
@@ -92,6 +93,7 @@ class HomeTrafficOverview extends StatefulWidget {
       this.hasSavedSelectorGroupGrant});
 
   final RuntimeEvidenceOwner owner;
+  final HomeSessionRoutingWins? sessionRoutingWins;
   final String? desktopOwnerEpoch;
   final CoreStateVersionView minimumStateVersion;
   final Future<RuntimeConfigView> Function(String profileId) read;
@@ -225,7 +227,9 @@ class _HomeTrafficOverviewState extends State<HomeTrafficOverview>
   final _hasThroughput = ValueNotifier(false);
   StreamSubscription<void>? _telemetryEvents;
   final _throughput = ThroughputHistory();
-  final _routingWins = HomeSessionRoutingWins();
+  final _localRoutingWins = HomeSessionRoutingWins();
+  HomeSessionRoutingWins get _routingWins =>
+      widget.sessionRoutingWins ?? _localRoutingWins;
   int _routingInspections = 0;
   Timer? _refresh, _telemetryTimer;
   bool _samplingTelemetry = false, _telemetryEventPending = false;
@@ -435,7 +439,7 @@ class _HomeTrafficOverviewState extends State<HomeTrafficOverview>
         oldWidget.liveTelemetryChanges != widget.liveTelemetryChanges ||
         (oldWidget.readLiveConnectionTelemetry == null) !=
             (widget.readLiveConnectionTelemetry == null)) {
-      _routingWins.clear();
+      _localRoutingWins.clear();
       _updateLiveTelemetry(null);
       _restart();
     } else if (oldWidget.minimumStateVersion != widget.minimumStateVersion &&
@@ -490,7 +494,7 @@ class _HomeTrafficOverviewState extends State<HomeTrafficOverview>
     _telemetryTimer = null;
     _reading = false;
     if (clear) {
-      _routingWins.clear();
+      _localRoutingWins.clear();
       _snapshot = null;
       _closedObservationIds.clear();
       _failed = false;

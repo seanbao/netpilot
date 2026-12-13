@@ -1,6 +1,7 @@
 import '../bridge/control_v1_enhancement_target_cache.dart';
 import '../bridge/gen/netpilot/v1/control.pb.dart' as pb;
 import '../bridge/target_evidence_models.dart';
+import '../bridge/scoped_target_transfer_models.dart';
 
 enum FastestRouteObservationKind { tlsHello, learned, fallback, authorized }
 
@@ -150,29 +151,7 @@ List<VerifiedRouteInsight> latestFastestRouteInsights(
         tlsUs > 0 &&
         raceAt <= page.readUnixMs &&
         raceAt > 0) {
-      // Each path can have a separate record at several evidence levels.
-      final types = {
-        for (final record in entry.paths)
-          if (record.candidateIdentity == winner) record.path.type,
-      };
-      final adopted = entry.transfer.adoptions
-          .where((adoption) =>
-              adoption.attemptId == race.winnerAttemptId &&
-              adoption.candidateIdentity == winner &&
-              adoption.stage != 'adapter_error')
-          .firstOrNull;
-      final path = entry.transfer.paths
-          .where((path) => path.candidateIdentity == winner)
-          .singleOrNull;
-      final direct = switch (types.singleOrNull) {
-        'direct' => true,
-        'node' => false,
-        _ => switch (path?.direction) {
-            'direct' => true,
-            'proxy' => false,
-            _ => null,
-          },
-      };
+      final route = scopedTlsWinnerRoute(entry);
       retain(
           FastestRouteObservation(
             at: raceAt,
@@ -180,11 +159,8 @@ List<VerifiedRouteInsight> latestFastestRouteInsights(
             original: source.originalAdapter,
             kind: FastestRouteObservationKind.tlsHello,
             target: enhancementCacheTargetView(entry.target),
-            direct: direct,
-            exit: adopted?.adapterChain.firstOrNull ??
-                (path?.consistentIdentity == true
-                    ? path?.adapterChain.firstOrNull
-                    : null),
+            direct: route.direct,
+            exit: route.chain.firstOrNull,
             tlsElapsedUs: tlsUs,
             backupWon: winner == race.secondaryCandidateIdentity,
           ),

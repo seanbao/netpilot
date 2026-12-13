@@ -18,6 +18,8 @@ import 'package:netpilot/bridge/target_evidence_models.dart';
 import 'package:netpilot/bridge/target_operation_intent_models.dart';
 import 'package:netpilot/bridge/target_verification_models.dart';
 
+import 'enhancement_grants_page_test.dart' show config;
+import 'ordinary_traffic_setup_test.dart' show OrdinaryHost, rule;
 import 'support/enhancement_cache_fixtures.dart';
 import 'support/product_test_fonts.dart';
 import 'support/tunnel_status_fixtures.dart';
@@ -77,52 +79,107 @@ void main() {
     });
   }
 
-  testWidgets('multi-path details retain the TLS winner and its handshake time',
-      (tester) async {
-    final pair = _ReadPair();
-    pair.ordinary.firstDetails =
-        targetFixturePage(details: true, found: false, items: []);
-    final entry = cacheEntry('b', targetFixtureIdentity);
-    final original = entry.paths.single;
-    final alternate = original.deepCopy()
-      ..candidateIdentity = 'actual-root/alternate';
-    entry.paths
-        .addAll([alternate, alternate.deepCopy()..level = 'bidirectional']);
-    final observed = Int64(cacheNow - 3000);
-    entry.lastTlsHelloRace = wire.RuntimeEnhancementTLSHelloRace(
-        primaryCandidateIdentity: original.candidateIdentity,
-        secondaryCandidateIdentity: alternate.candidateIdentity,
-        winnerCandidateIdentity: alternate.candidateIdentity,
-        winnerAttemptId: 'winner-1',
-        clientHelloToServerHelloUs: Int64(227700),
-        observedAtUnixMs: observed);
-    pair.scoped.response = _scopedRead(entries: [entry]);
-    await pair.initialize();
-    addTearDown(pair.operations.dispose);
-    final status = tunnelStatusFixture(
-        state: TunnelLifecycleStateView.running,
-        profileId: pair.ordinary.profile.id,
-        monitor: RuntimeMonitorStatusView(
-            connectionState: RuntimeMonitorConnectionStateView.connected,
-            routeAuthoritySource: RouteAuthoritySourceView(
-                profileId: pair.ordinary.profile.id,
-                ownerEpoch: entry.source.publication.ownerEpoch,
-                artifactSha256: entry.source.publication.artifactSha256)));
-    await tester.pumpWidget(_app(pair, details: true, tunnel: status));
-    await tester.pumpAndSettle();
-    final cell = find.byKey(const ValueKey('target-evidence-hop-3'));
-    await _reveal(tester, cell);
-    final time = DateTime.fromMillisecondsSinceEpoch(observed.toInt())
-        .toLocal()
-        .toString()
-        .split('.')
-        .first;
-    expect(
-        find.descendant(
-            of: cell,
-            matching: find.text('NetPilot · TLS handshake race · $time')),
-        findsOneWidget);
-  });
+  for (final (direct, named) in [
+    (true, false),
+    (false, true),
+    (false, false)
+  ]) {
+    testWidgets(
+        'scoped TLS winner shows the bound rule and actual exit without adoption direct=$direct named=$named',
+        (tester) async {
+      final profile = targetFixtureProfile('p');
+      final pair =
+          _ReadPair(ordinary: TargetEvidenceFixtureClient(profile: profile));
+      pair.ordinary.firstDetails = targetFixturePage(
+          profile: profile, details: true, found: false, items: []);
+      final entry = cacheEntry('b', targetFixtureIdentity);
+      final original = entry.paths.single;
+      final alternate = original.deepCopy()
+        ..candidateIdentity = 'actual-root/alternate';
+      alternate.path.type = direct ? 'direct' : 'node';
+      if (named) {
+        entry.transfer = pb.RuntimeEnhancementTargetTransferEvidence(
+            state: 'collecting',
+            historicalOnly: true,
+            createdAtUnixMs: Int64(cacheNow - 10000),
+            validUntilUnixMs: Int64(cacheNow + 60000));
+        entry.transfer.paths.add(pb.RuntimeEnhancementTargetTransferPathSummary(
+            identityKind: 'scoped_branch',
+            candidateIdentity: alternate.candidateIdentity,
+            direction: 'proxy',
+            sampleCount: 1,
+            minSampleDurationMs: Int64(3000),
+            maxSampleDurationMs: Int64(3000),
+            lowerBytesPerSecond: Int64(1000),
+            upperBytesPerSecond: Int64(2000),
+            firstObservedUnixMs: Int64(cacheNow - 9000),
+            lastObservedUnixMs: Int64(cacheNow - 5000),
+            consistentIdentity: true,
+            adapterChain: ['HK', 'Gateway']));
+      }
+      entry.paths
+          .addAll([alternate, alternate.deepCopy()..level = 'bidirectional']);
+      final observed = Int64(cacheNow - 3000);
+      entry.lastTlsHelloRace = wire.RuntimeEnhancementTLSHelloRace(
+          primaryCandidateIdentity: original.candidateIdentity,
+          secondaryCandidateIdentity: alternate.candidateIdentity,
+          winnerCandidateIdentity: alternate.candidateIdentity,
+          winnerAttemptId: 'winner-1',
+          clientHelloToServerHelloUs: Int64(227700),
+          observedAtUnixMs: observed);
+      pair.scoped.response =
+          _scopedRead(profileId: profile.id, entries: [entry]);
+      await pair.initialize();
+      addTearDown(pair.operations.dispose);
+      final status = tunnelStatusFixture(
+          state: TunnelLifecycleStateView.running,
+          profileId: pair.ordinary.profile.id,
+          monitor: RuntimeMonitorStatusView(
+              connectionState: RuntimeMonitorConnectionStateView.connected,
+              routeAuthoritySource: RouteAuthoritySourceView(
+                  profileId: pair.ordinary.profile.id,
+                  ownerEpoch: entry.source.publication.ownerEpoch,
+                  artifactSha256: entry.source.publication.artifactSha256)));
+      final catalog = named
+          ? OrdinaryHost([
+              rule(0, exit: entry.source.originalAdapter)
+                ..value = 'example.test',
+              rule(1, kind: 'Match')
+            ])
+          : null;
+      await tester.pumpWidget(
+          _app(pair, details: true, tunnel: status, catalog: catalog));
+      await tester.pumpAndSettle();
+      final cell = find.byKey(const ValueKey('target-evidence-hop-3'));
+      await _reveal(tester, cell);
+      final time = DateTime.fromMillisecondsSinceEpoch(observed.toInt())
+          .toLocal()
+          .toString()
+          .split('.')
+          .first;
+      expect(
+          find.descendant(
+              of: cell,
+              matching: find.text('NetPilot · TLS handshake race · $time')),
+          findsOneWidget);
+      expect(
+          find.descendant(
+              of: find.byKey(const ValueKey('target-evidence-hop-4')),
+              matching: find.text(direct
+                  ? 'DIRECT'
+                  : named
+                      ? 'Gateway → HK'
+                      : 'Proxy (node name unavailable)')),
+          findsOneWidget);
+      expect(
+          find.descendant(
+              of: find.byKey(const ValueKey('target-evidence-hop-2')),
+              matching: find.text(named
+                  ? 'Exact domain example.test'
+                  : 'main · aaaaaaaaaaaa → Original Proxy')),
+          findsOneWidget);
+    });
+  }
 
   testWidgets(
       'scoped-only passive target is discoverable and stays unconfirmed',
@@ -467,7 +524,8 @@ void _expectReadOnly(_ReadPair pair) {
   expect(pair.store.deletes, 0);
 }
 
-Widget _app(_ReadPair pair, {bool details = false, TunnelStatusView? tunnel}) {
+Widget _app(_ReadPair pair,
+    {bool details = false, TunnelStatusView? tunnel, OrdinaryHost? catalog}) {
   Widget controls(BuildContext context,
           {required bool localOperationInProgress, required bool compact}) =>
       const SizedBox.shrink();
@@ -486,6 +544,12 @@ Widget _app(_ReadPair pair, {bool details = false, TunnelStatusView? tunnel}) {
                   connectionControlsBuilder: controls,
                   reviewedConfigurationRevision: targetFixtureHash,
                   readDailyTunnelStatus: () => tunnel,
+                  dailyRoutingClient: catalog,
+                  onOpenDailyRule: catalog == null ? null : (_) {},
+                  loadTemporaryAuthoritySource:
+                      catalog == null || tunnel == null
+                          ? null
+                          : () async => (config: config(), tunnel: tunnel),
                   nowUnixMs: cacheNow,
                   onOpenDiagnostics: () {},
                   onChanged: (_) {},

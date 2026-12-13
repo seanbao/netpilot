@@ -92,8 +92,11 @@ internal class AndroidRepositoryControlV1PlatformHostMutationOperations(
                     session.runtimeApply.recoveryRequired
             } == true
         ) {
-            runCatching { nativeRuntimeTopology?.observe() }.getOrNull()
-                as? AndroidPlatformNativeRuntimeTopologyObservation.ExactNoOwner
+            (runCatching { nativeRuntimeTopology?.observe() }.getOrNull()
+                as? AndroidPlatformNativeRuntimeTopologyObservation.ExactNoOwner)?.takeIf {
+                    snapshot().host.lifecycleOwnership.executionOwner == null ||
+                        AndroidDetachedFailedStopRecovery.runtimeIdle(runtimeTunnelStatus())
+                }
         } else {
             null
         }
@@ -105,6 +108,11 @@ internal class AndroidRepositoryControlV1PlatformHostMutationOperations(
         val ownership = applied.authority.host.lifecycleOwnership
         if (ownership.reservedStop?.command?.ref == validated.ref) {
             ownership.blockedNativeStartCursor()?.let(cancelStartPreparation)
+        }
+        if (validated.execute.operationCase == ExecuteRequest.OperationCase.STOP_TUNNEL &&
+            AndroidDetachedFailedStopRecovery.eligible(applied.authority)) {
+            val recovered = AndroidDetachedFailedStopRecovery.reconcile(repository, nativeRuntimeTopology, runtimeTunnelStatus, validated.ref)
+            if (recovered?.committed == true) return response(validated, recovered.authority, positiveClock(), replayed = !applied.committed)
         }
         if (!applied.committed) {
             return replay(validated, applied.authority, observedAt)
@@ -304,11 +312,16 @@ internal class AndroidRepositoryControlV1PlatformHostMutationOperations(
                             nowUnixMs = nowUnixMs,
                         )
                     AndroidTunnelSessionPhase.Stopped -> if (current.host.lifecycleOwnership.executionOwner != null) {
-                        val (reviewed, noOwner) = preparingCancellation ?: throw failedPrecondition(
-                            "execute.stop_tunnel.expected_tunnel", "stopped lifecycle owner is not an exact cancellable preparing Start")
-                        AndroidPlatformStopAuthorityTransitionPolicy.cancelPreparingStart(current, stopCommand, effectID(validated),
-                            AndroidPlatformHostCommandIdentityPolicy.stoppedSuccessorCursor(validated.ref, target, nowUnixMs),
-                            reviewed, noOwner, nowUnixMs)
+                        val recovered = ownerFreeRecovery?.let { absence ->
+                            AndroidDetachedFailedStopRecovery.admitFailedCleanupStop(current, stopCommand, absence.fence, nowUnixMs)
+                        }
+                        recovered ?: run {
+                            val (reviewed, noOwner) = preparingCancellation ?: throw failedPrecondition(
+                                "execute.stop_tunnel.expected_tunnel", "stopped lifecycle owner requires an exact preparation or detached failed cleanup")
+                            AndroidPlatformStopAuthorityTransitionPolicy.cancelPreparingStart(current, stopCommand, effectID(validated),
+                                AndroidPlatformHostCommandIdentityPolicy.stoppedSuccessorCursor(validated.ref, target, nowUnixMs),
+                                reviewed, noOwner, nowUnixMs)
+                        }
                     } else AndroidPlatformStopAuthorityTransitionPolicy.completeAlreadyStoppedStopWithRecovery(
                             current = current,
                             command = stopCommand,
