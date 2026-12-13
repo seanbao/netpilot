@@ -600,8 +600,8 @@ class _ProfileLifecyclePageState extends State<ProfileLifecyclePage>
 
   String _failureMessage(Object error, _ProfileOperation operation) {
     if (_pendingHandle != null) {
-      return _t('查询尚未确认保存结果。请继续查询同一次操作；不要重新保存，已选内容仍为这次操作保留。',
-          'The query has not confirmed the save outcome. Check the same operation again; do not save anew. Its selected content is still retained.');
+      return _t('暂时无法确认是否已保存。已保留你的选择，点「查询保存结果」可继续查看这次保存。',
+          'The query has not confirmed the save outcome yet. Your selection is still here. Tap “Check save outcome” to try again.');
     }
     if (operation == _ProfileOperation.restoreBackup &&
         error is NetPilotControlV1Exception &&

@@ -46,7 +46,7 @@ class HomeSessionRoutingWins {
 
     if (identical(scene, _lastScene)) return;
     _lastScene = scene;
-    final byConnection = {for (final win in recent) win.attempt: win};
+    Map<String, FastestRouteObservation>? byConnection;
     for (final line in scene.connections) {
       final row = line.observation;
       if (epoch != null && !matchesConnectionProducer(row, epoch)) continue;
@@ -84,6 +84,7 @@ class HomeSessionRoutingWins {
         }
       }
       final at = row.lastEventAt * 1000;
+      byConnection ??= {for (final win in recent) win.attempt: win};
       final previous = byConnection[line.id];
       if (previous != null && previous.at > at) continue;
       byConnection[line.id] = FastestRouteObservation(
@@ -100,6 +101,7 @@ class HomeSessionRoutingWins {
             previous?.downloadBytesPerSec,
       );
     }
+    if (byConnection == null) return;
     final latest = byConnection.values.toList()..sort(recentRoutingWinsFirst);
     recent = latest.take(fastestRouteObservationLimit).toList(growable: false);
   }

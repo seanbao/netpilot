@@ -427,7 +427,9 @@ class _NotificationPreferenceTileState
         subtitle: Semantics(
           liveRegion: true,
           child: Text(_checking
-              ? (zh ? '正在确认状态…' : 'Checking status…')
+              ? (enabled == null
+                  ? (zh ? '正在确认状态…' : 'Checking status…')
+                  : (zh ? '正在应用设置…' : 'Applying setting…'))
               : (zh ? '状态待确认' : 'Status unconfirmed')),
         ),
         trailing: _checking

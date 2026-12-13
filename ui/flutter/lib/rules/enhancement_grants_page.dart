@@ -1095,10 +1095,15 @@ class _EnhancementGrantsPageState extends State<EnhancementGrantsPage> {
       }
       pb.ReadEnhancementGrantChoicesResponse? groups;
       if (choices != null) {
+        final fallback =
+            widget.ordinaryTraffic ? _ordinaryChoice(choices) : null;
         if (!_targets && !_rules) {
           groups = choices;
         } else if (!widget.ordinaryTraffic ||
-            _ordinaryChoice(choices)?.originalAdapter == 'DIRECT') {
+            fallback != null &&
+                (fallback.adapterIsGroup ||
+                    fallback.originalAdapter == 'DIRECT' ||
+                    dailyRules.any((r) => selectableDailyRule(r, fallback)))) {
           final authority = source.tunnel.runtime.monitor?.routeAuthoritySource;
           if (authority != null) {
             final groupRequest = pb.ReadEnhancementGrantChoicesRequest(
@@ -1237,9 +1242,7 @@ class _EnhancementGrantsPageState extends State<EnhancementGrantsPage> {
             }
             preparePreview = _hasPermission &&
                 _mayReview &&
-                !_usesDailyRuleSelection(rule,
-                    hasOptions:
-                        dailyRules.any((r) => selectableDailyRule(r, rule)),
+                !_usesDailyRuleSelection(_dailyCatalog(rule),
                     hasDefaultPermissions: false);
           }
         }

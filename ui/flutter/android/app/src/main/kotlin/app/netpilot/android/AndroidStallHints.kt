@@ -29,10 +29,10 @@ internal class StallHintThrottle {
 }
 
 internal fun stallHintText(fallbackRecorded: Boolean, zh: Boolean): String = when {
-    fallbackRecorded && zh -> "当前连接长时间无响应，已记录此次异常；取消重试后下次将自动尝试备用线路"
-    fallbackRecorded -> "This connection has stopped responding. The stall was recorded. Cancel and retry to try a backup route automatically."
-    zh -> "检测到当前连接无响应，可取消重试，或稍后在 NetPilot 调整路由 / 设为绕过 VPN"
-    else -> "This connection is unresponsive. Cancel and retry, or adjust the route or VPN bypass in NetPilot."
+    fallbackRecorded && zh -> "连接没有响应，已记录此次异常。重试时，新连接可按授权尝试备用线路。"
+    fallbackRecorded -> "This connection stopped responding. The stall was recorded. A retry may use an available backup path if your rules allow it."
+    zh -> "连接暂时没有响应。可以重试，或在 NetPilot 中查看这条连接的线路和应用分流设置。"
+    else -> "This connection is not responding. Try again or check its route and app VPN settings in NetPilot."
 }
 
 internal class AndroidStallHints(private val context: Context) {

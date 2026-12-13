@@ -5,7 +5,7 @@ enum _DailySavePhase { editing, saving, reviewChanged, outcomeUnconfirmed }
 enum _DailyMenu { reload, permissions, keepYaml }
 
 class _DailyRuleCatalog {
-  _DailyRuleCatalog(this.rules, this.fallback) {
+  _DailyRuleCatalog(this.rules, this.fallback, this.groupPage) {
     for (final rule in rules) {
       if (selectableDailyRule(rule, fallback)) {
         options.add(rule);
@@ -17,6 +17,20 @@ class _DailyRuleCatalog {
 
   final List<pb.EnhancementGrantRuleChoice> rules;
   final pb.EnhancementGrantRuleChoice fallback;
+  final pb.ReadEnhancementGrantChoicesResponse? groupPage;
+  late final _failoverGroups = {
+    for (final group
+        in groupPage?.groups ?? const <pb.EnhancementGrantGroupChoice>[])
+      if (_dailyFailoverGroup(group)) group.name: group,
+  };
+  pb.EnhancementGrantGroupChoice? failoverGroup(
+      pb.EnhancementGrantRuleChoice rule) {
+    final group = _failoverGroups[rule.originalAdapter];
+    return rule.adapterIsGroup && group?.kind == rule.adapterKind
+        ? group
+        : null;
+  }
+
   final options = <pb.EnhancementGrantRuleChoice>[];
   final retained = <pb.EnhancementGrantRuleChoice>[];
 }
@@ -27,16 +41,15 @@ class _DailyRuleSelection extends StatefulWidget {
       required this.owner,
       required this.desired,
       required this.choices,
-      required this.fallback,
-      required this.groups,
-      required this.options,
-      required this.retained});
+      required this.catalog,
+      required this.groups});
   final _EnhancementGrantsPageState owner;
   final pb.ReadEnhancementGrantsResponse desired;
   final pb.ReadEnhancementGrantChoicesResponse choices;
-  final pb.EnhancementGrantRuleChoice fallback;
+  final _DailyRuleCatalog catalog;
+  pb.EnhancementGrantRuleChoice get fallback => catalog.fallback;
+  List<pb.EnhancementGrantRuleChoice> get options => catalog.options;
   final List<String> groups;
-  final List<pb.EnhancementGrantRuleChoice> options, retained;
   @override
   State<_DailyRuleSelection> createState() => _DailyRuleSelectionState();
 }
@@ -260,6 +273,13 @@ class _DailyRuleSelectionState extends State<_DailyRuleSelection> {
       int n, pb.ReadEnhancementGrantsResponse desired, String? group) async {
     final rule = rows[n]!;
     final direct = rule.originalAdapter == 'DIRECT';
+    final adapterType = rule.adapterIsGroup
+        ? 'group'
+        : direct
+            ? 'direct'
+            : 'node';
+    final originalGroup = widget.catalog.failoverGroup(rule);
+    final failover = originalGroup != null;
     if (direct && (group == null || !widget.groups.contains(group))) {
       throw StateError('choose a backup');
     }
@@ -292,12 +312,12 @@ class _DailyRuleSelectionState extends State<_DailyRuleSelection> {
             catalogIdentitySha256: widget.choices.catalogIdentitySha256,
             rule: pb.EnhancementGrantRuleReference(bindingOrdinal: n),
             permissions: pb.EnhancementGrantPermissionIntent(
-                withinOriginalGroup: false,
+                withinOriginalGroup: failover,
                 directToProxy: direct,
                 proxyToDirect: !direct,
                 otherGroupNames: direct ? [group!] : [],
                 activeProbe: false,
-                hedge: false)));
+                hedge: failover)));
         final p = r.permissions;
         if (!current ||
             r.profileId != desired.profileId ||
@@ -305,11 +325,19 @@ class _DailyRuleSelectionState extends State<_DailyRuleSelection> {
             r.collectionRevision != desired.collectionRevision ||
             !r.scope.hasRule() ||
             !dailyBindingMatches(r.scope.rule, rule) ||
-            r.scope.rule.originalAdapterType != (direct ? 'direct' : 'group') ||
+            r.scope.rule.originalAdapterType != adapterType ||
+            !p.hasProxyToDirect() ||
+            !p.hasDirectToProxy() ||
+            !p.hasWithinOriginalGroup() ||
+            !p.hasHedge() ||
+            !p.hasActiveProbe() ||
             p.proxyToDirect == direct ||
             p.directToProxy != direct ||
-            p.withinOriginalGroup ||
-            p.hedge ||
+            p.withinOriginalGroup != failover ||
+            p.hedge != failover ||
+            (failover &&
+                (r.originalGroup != originalGroup ||
+                    r.scope.rule.originalGroup.name != rule.originalAdapter)) ||
             p.activeProbe ||
             (direct
                 ? p.otherGroups.length != 1 ||
@@ -443,7 +471,8 @@ class _DailyRuleSelectionState extends State<_DailyRuleSelection> {
         final next = await host.client.read(host.profileId);
         final hash = r?.scopeSha256 ?? slots[n]!.scopeSha256;
         if (!usable() ||
-            !confirmsDailyScopeChange(desired, next, hash, result.result)) {
+            !confirmsDailyScopeChange(desired, next, hash, result.result,
+                review: r)) {
           throw StateError('readback changed');
         }
         completed++;
@@ -484,7 +513,7 @@ class _DailyRuleSelectionState extends State<_DailyRuleSelection> {
     final primary = widget.fallback;
     final filtered = _visibleRules(selected);
     final missingHint = hintMissing;
-    final retained = widget.retained;
+    final retained = widget.catalog.retained;
     final canKeepYaml =
         a.isEmpty && phase != _DailySavePhase.outcomeUnconfirmed;
     String exitLabel(String adapter) =>
@@ -510,6 +539,19 @@ class _DailyRuleSelectionState extends State<_DailyRuleSelection> {
           ? msg('原出口 $original · 备用 $alternate',
               'YAML exit: $original · Backup: $alternate')
           : msg('原出口 $original', 'YAML exit: $original');
+      // A saved grant keeps the permissions the user actually confirmed.
+      final groupFailover = a.contains(n)
+          ? slots[n]!.record.permissions.withinOriginalGroup
+          : widget.catalog.failoverGroup(r) != null;
+      final permissions = !checked
+          ? null
+          : groupFailover
+              ? msg('允许组内自动换线。发送应用数据前，最多可在两条线路上进行首包 TLS 竞速，只有胜出线路传输应用数据。',
+                  'May switch within this group. Up to two paths may race the first TLS handshake. Only the winner carries app data.')
+              : a.contains(n) && widget.catalog.failoverGroup(r) != null
+                  ? msg('当前只允许改走直连。如需组内换线和 TLS 竞速，请先取消勾选并保存，再重新授权。',
+                      'Only direct fallback is allowed. To enable group failover and TLS racing, uncheck and save this rule, then authorize it again.')
+                  : null;
       return CheckboxListTile(
           key: ValueKey('daily-rule-$n'),
           contentPadding: const EdgeInsetsDirectional.fromSTEB(8, 2, 16, 2),
@@ -529,7 +571,10 @@ class _DailyRuleSelectionState extends State<_DailyRuleSelection> {
                   : unavailableBackup
                       ? msg('没有可用的备用代理组，继续按 YAML 直连。',
                           'No backup proxy group is available. This rule follows your YAML.')
-                      : '$description · $route',
+                      : [
+                          '$description · $route',
+                          if (permissions != null) permissions
+                        ].join('\n'),
               style: theme.textTheme.bodySmall
                   ?.copyWith(color: checked ? colors.onSurfaceVariant : null)),
           onChanged: mutable &&
@@ -838,6 +883,13 @@ class _DailyRuleSelectionState extends State<_DailyRuleSelection> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             if (writing) const LinearProgressIndicator(),
+            if (changes.additions
+                .any((n) => widget.catalog.failoverGroup(rows[n]!) != null))
+              Text(
+                  msg('允许组内自动换线、代理转直连和首包 TLS 竞速。',
+                      'Allow group failover, direct fallback and TLS handshake racing.'),
+                  key: const Key('daily-failover-disclosure'),
+                  style: theme.textTheme.bodySmall),
             if (notice case final message?)
               Semantics(
                 liveRegion: true,

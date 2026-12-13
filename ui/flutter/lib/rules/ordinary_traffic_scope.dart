@@ -119,8 +119,9 @@ bool confirmsDailyScopeChange(
   pb.ReadEnhancementGrantsResponse before,
   pb.ReadEnhancementGrantsResponse after,
   String scopeHash,
-  pb.EnhancementGrantMutationResult result,
-) {
+  pb.EnhancementGrantMutationResult result, {
+  pb.EnhancementGrantReview? review,
+}) {
   if (result.profileId != before.profileId ||
       after.profileId != before.profileId ||
       after.configurationRevision != before.configurationRevision ||
@@ -134,7 +135,10 @@ bool confirmsDailyScopeChange(
       changed.revision != result.revision ||
       changed.record.identitySha256 != result.recordSha256 ||
       changed.slotRevision != result.slotRevision ||
-      changed.desiredState != result.desiredState) {
+      changed.desiredState != result.desiredState ||
+      review != null &&
+          (changed.record.scope != review.scope ||
+              changed.record.permissions != review.permissions)) {
     return false;
   }
 
@@ -286,14 +290,24 @@ bool ordinaryPermissionShape(pb.EnhancementGrantSlot slot) {
       !p.hasProxyToDirect() ||
       !p.hasHedge() ||
       !p.hasActiveProbe() ||
-      p.withinOriginalGroup ||
-      p.activeProbe ||
-      p.hedge) {
+      p.withinOriginalGroup != p.hedge ||
+      p.activeProbe) {
     return false;
   }
-  return slot.record.scope.rule.originalAdapter == 'DIRECT'
-      ? p.directToProxy && !p.proxyToDirect && p.otherGroups.length == 1
-      : p.proxyToDirect && !p.directToProxy && p.otherGroups.isEmpty;
+  final rule = scope.rule;
+  if (rule.originalAdapter == 'DIRECT') {
+    return !p.withinOriginalGroup &&
+        p.directToProxy &&
+        !p.proxyToDirect &&
+        p.otherGroups.length == 1;
+  }
+  return p.proxyToDirect &&
+      !p.directToProxy &&
+      p.otherGroups.isEmpty &&
+      (!p.withinOriginalGroup ||
+          rule.originalAdapterType == 'group' &&
+              rule.hasOriginalGroup() &&
+              rule.originalGroup.name == rule.originalAdapter);
 }
 
 bool currentOrdinaryPermission(pb.EnhancementGrantSlot slot,

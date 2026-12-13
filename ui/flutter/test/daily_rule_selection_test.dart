@@ -32,6 +32,19 @@ class DailyHost extends OrdinaryHost {
   VoidCallback? onReadback;
   int epoch = 1, sequence = 0, peakLiveReviews = 0;
   String activeCatalog = h();
+  pb.EnhancementGrantGroupChoice? catalogGroup, reviewedGroup;
+  bool? reviewedHedge;
+
+  @override
+  Future<pb.ReadEnhancementGrantChoicesResponse> choices(
+      pb.ReadEnhancementGrantChoicesRequest q) async {
+    final page = await super.choices(q);
+    if (catalogGroup != null && q.offset == 0 && page.groups.isNotEmpty) {
+      page.groups[0] = catalogGroup!.deepCopy();
+    }
+    return page;
+  }
+
   @override
   Future<pb.ReadEnhancementGrantsResponse> read(String profile) async {
     if (records.isNotEmpty) onReadback?.call();
@@ -74,6 +87,13 @@ class DailyHost extends OrdinaryHost {
     if (r.scope.rule.kind == 'RULE-SET') {
       r.scope.rule.ruleProviderSemanticSha256 = h();
     }
+    if (r.scope.rule.originalAdapter == catalogGroup?.name) {
+      final group = reviewedGroup ?? catalogGroup!;
+      r.originalGroup = group.deepCopy();
+      r.scope.rule.originalGroup = pb.EnhancementGrantGroupBinding(
+          name: group.name, semanticSha256: h(), memberSetSha256: h());
+    }
+    if (reviewedHedge != null) r.permissions.hedge = reviewedHedge!;
     prepared[r.reviewId] = r.deepCopy();
     inspected.add(r.deepCopy());
     if (prepared.length > peakLiveReviews) peakLiveReviews = prepared.length;
@@ -143,6 +163,184 @@ class DailyHost extends OrdinaryHost {
 
 void main() {
   setUpAll(loadProductTestFonts);
+  for (final (kind, mode, count, direct, eligible) in [
+    ('Selector', 'selector', 2, false, true),
+    ('Fallback', 'native_auto', 3, false, true),
+    ('Selector', 'selector', 1, false, false),
+    ('Fallback', 'manual_override', 3, false, false),
+    ('Selector', 'selector', 8, false, false),
+    ('Selector', 'selector', 2, true, false),
+  ]) {
+    testWidgets(
+        'guided grant discloses and confirms $kind/$mode/$count, direct=$direct',
+        (t) async {
+      final host = DailyHost(rows: [
+        rule(0, kind: 'RULE-SET')..adapterKind = kind,
+        rule(1, kind: 'Match', exit: direct ? 'DIRECT' : 'Review')
+          ..adapterKind = direct ? 'Direct' : kind,
+      ])
+        ..catalogGroup = pb.EnhancementGrantGroupChoice(
+            name: 'Review',
+            kind: kind,
+            selectionMode: mode,
+            effectiveMemberCount: count,
+            rawSelected: mode == 'native_auto' ? '' : 'primary');
+      final language = kind == 'Fallback' ? AppLanguage.en : AppLanguage.zh;
+      final ordinal = direct ? 1 : 0;
+      await show(t, host,
+          ordinaryTraffic: true,
+          language: language,
+          viewport: language == AppLanguage.zh
+              ? const Size(360, 640)
+              : const Size(1124, 1240),
+          textScale: 1.3,
+          onOrdinarySetupFinished: () {});
+      final row = find.byKey(ValueKey('daily-rule-$ordinal'));
+      await t.ensureVisible(row);
+      await t.tap(row);
+      await t.pumpAndSettle();
+      final disclosure = find.byKey(const Key('daily-failover-disclosure'));
+      expect(disclosure, eligible ? findsOneWidget : findsNothing);
+      if (eligible) {
+        expect(
+            find.descendant(
+                of: row,
+                matching: find.textContaining(language == AppLanguage.zh
+                    ? '只有胜出线路传输应用数据'
+                    : 'Only the winner carries app data')),
+            findsOneWidget);
+      }
+      final save = find.byKey(const Key('daily-save'));
+      expect(t.getSize(save).height, greaterThanOrEqualTo(48));
+      expect(host.sends, 0);
+      await t.tap(save);
+      await t.pumpAndSettle();
+      final intent = host.lastPreview!.permissions;
+      expect((
+        intent.withinOriginalGroup,
+        intent.hedge,
+        intent.directToProxy,
+        intent.proxyToDirect,
+        intent.activeProbe
+      ), (
+        eligible,
+        eligible,
+        direct,
+        !direct,
+        false
+      ));
+      expect(intent.otherGroupNames, direct ? ['Review'] : isEmpty);
+      final reviewed = host.inspected.single;
+      expect((
+        reviewed.permissions.withinOriginalGroup,
+        reviewed.permissions.hedge
+      ), (
+        eligible,
+        eligible
+      ));
+      expect(host.lastPreparedCommand!.confirmEnhancementGrant.reviewId,
+          reviewed.reviewId);
+      expect(host.records[ordinal]!.record.permissions, reviewed.permissions);
+      expect(host.committed, [ordinal]);
+      expect(t.takeException(), isNull);
+      await t.pumpWidget(const SizedBox());
+    });
+  }
+
+  testWidgets(
+      'a fixed default keeps only its direct fallback without a group read',
+      (t) async {
+    final host = DailyHost(rows: [
+      rule(0, kind: 'Match', exit: 'Primary')..adapterKind = 'Socks5',
+    ]);
+    await show(t, host, ordinaryTraffic: true, onOrdinarySetupFinished: () {});
+    final row = find.byKey(const Key('daily-rule-0'));
+    await t.ensureVisible(row);
+    await t.tap(row);
+    await t.pumpAndSettle();
+    expect(find.byKey(const Key('daily-failover-disclosure')), findsNothing);
+    await t.tap(find.byKey(const Key('daily-save')));
+    await t.pumpAndSettle();
+    expect(host.choiceReads, 0);
+    final record = host.records[0]!.record;
+    expect(record.scope.rule.originalAdapterType, 'node');
+    expect(
+        record.permissions,
+        pb.EnhancementGrantPermissions(
+            withinOriginalGroup: false,
+            directToProxy: false,
+            proxyToDirect: true,
+            activeProbe: false,
+            hedge: false));
+    await t.pumpWidget(const SizedBox());
+  });
+
+  testWidgets(
+      'an existing direct fallback stays narrow until explicitly reauthorized',
+      (t) async {
+    final host = DailyHost()
+      ..catalogGroup = pb.EnhancementGrantGroupChoice(
+          name: 'Review',
+          kind: 'Selector',
+          selectionMode: 'selector',
+          effectiveMemberCount: 1);
+    await show(t, host, ordinaryTraffic: true);
+    final row = find.byKey(const Key('daily-rule-2'));
+    final save = find.byKey(const Key('daily-save'));
+    Future<void> change() async {
+      await t.ensureVisible(row);
+      await t.tap(row);
+      await t.pumpAndSettle();
+      await t.tap(save);
+      await t.pumpAndSettle();
+    }
+
+    await change();
+    expect(host.records[2]!.record.permissions.hedge, isFalse);
+    host.catalogGroup = host.catalogGroup!.deepCopy()..effectiveMemberCount = 2;
+    await t.tap(find.byKey(const Key('daily-actions')));
+    await t.pumpAndSettle();
+    await t.tap(find.text('读取当前范围'));
+    await t.pumpAndSettle();
+    expect(find.textContaining('当前只允许改走直连'), findsOneWidget);
+    expect(host.sends, 1);
+    await change();
+    expect(host.records[2]!.desiredState, 'revoked');
+    await change();
+    expect(host.records[2]!.record.permissions.withinOriginalGroup, isTrue);
+    expect(host.records[2]!.record.permissions.hedge, isTrue);
+    expect(t.widget<CheckboxListTile>(row).value, isTrue);
+    await change();
+    expect(host.records[2]!.desiredState, 'revoked');
+    await t.pumpWidget(const SizedBox());
+  });
+
+  for (final changed in ['group', 'permissions']) {
+    testWidgets('guided $changed drift requires rereading before confirm',
+        (t) async {
+      final group = pb.EnhancementGrantGroupChoice(
+          name: 'Review',
+          kind: 'Selector',
+          selectionMode: 'selector',
+          effectiveMemberCount: 2);
+      final host = DailyHost()..catalogGroup = group;
+      if (changed == 'group') {
+        host.reviewedGroup = group.deepCopy()..effectiveMemberCount = 1;
+      } else {
+        host.reviewedHedge = false;
+      }
+      await show(t, host, ordinaryTraffic: true);
+      await t.tap(find.byKey(const Key('daily-rule-2')));
+      await t.pumpAndSettle();
+      await t.tap(find.byKey(const Key('daily-save')));
+      await t.pumpAndSettle();
+      expect(host.lastPreview!.permissions.hedge, isTrue);
+      expect(host.prepares, 0);
+      expect(host.sends, 0);
+      expect(find.byKey(const Key('daily-read-current-scope')), findsOneWidget);
+      await t.pumpWidget(const SizedBox());
+    });
+  }
   for (final viewport in [
     const Size(360, 640),
     const Size(393, 873),

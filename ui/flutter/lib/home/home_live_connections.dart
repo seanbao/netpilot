@@ -12,6 +12,7 @@ import '../bridge/target_evidence_models.dart';
 import '../design/experience_components.dart';
 import '../diagnostics/value_formatters.dart';
 import '../platform/desktop/desktop_proxy_tile.dart';
+import '../rules/routing_grant_status.dart';
 import 'fastest_route_insights_card.dart';
 import 'home_network_inspector.dart';
 import 'home_network_scene.dart';
@@ -92,6 +93,9 @@ class _LiveConnectionProjection {
       hasError |= scene.unresolvedSuspects.contains(line.id);
       hasUnknownSource |=
           line.observation.routeSource == RuntimeRouteSource.unknown;
+      hasYamlTransfer |=
+          line.observation.routeSource == RuntimeRouteSource.yaml &&
+              line.observation.downloadBytes > 0;
       for (final node in line.nodeIds) {
         final stats = nodeStats.putIfAbsent(node, _NodeStats.new);
         if (line.observation.active) {
@@ -144,7 +148,7 @@ class _LiveConnectionProjection {
   final attention = <HomeNetworkConnection>[];
   int active = 0;
   int activeUpload = 0, activeDownload = 0;
-  bool hasError = false, hasUnknownSource = false;
+  bool hasError = false, hasUnknownSource = false, hasYamlTransfer = false;
 }
 
 class _NodeStats {
@@ -192,6 +196,7 @@ class HomeLiveConnections extends StatefulWidget {
     this.probeInProgress = false,
     this.onProbePaths,
     this.onConfigureAdaptiveRouting,
+    this.smartRoutingEnabled,
     this.needsRoutingSetup,
     this.selectorOverrides,
     this.liveSelectorGroups = const {},
@@ -225,7 +230,7 @@ class HomeLiveConnections extends StatefulWidget {
   final bool probeInProgress;
   final VoidCallback? onProbePaths;
   final VoidCallback? onConfigureAdaptiveRouting;
-  final bool? needsRoutingSetup;
+  final bool? smartRoutingEnabled, needsRoutingSetup;
   final SelectorGroupOverridesView? selectorOverrides;
   final Map<String, LiveSelectorGroupView> liveSelectorGroups;
   final bool Function(String group)? liveSelectionCurrent;
@@ -246,16 +251,35 @@ class _HomeLiveConnectionsState extends State<HomeLiveConnections> {
   Map<(String, String), PathProbeItemView> _measurements = const {};
 
   final _nodeTraffic = <String, _NodeTraffic>{};
+  String? get _producer =>
+      widget.desktopOwnerEpoch ??
+      (widget.liveTelemetry == null
+              ? widget.telemetry
+              : widget.liveTelemetry!.value)
+          ?.producerEpoch;
+  String? _lastProducer;
+
+  void _producerChanged() {
+    final producer = _producer;
+    if (producer != _lastProducer) setState(() => _lastProducer = producer);
+  }
 
   @override
   void initState() {
     super.initState();
+    _lastProducer = _producer;
+    widget.liveTelemetry?.addListener(_producerChanged);
     widget.sessionTraffic?.addListener(_updateNodeTraffic);
   }
 
   @override
   void didUpdateWidget(HomeLiveConnections oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (widget.liveTelemetry != oldWidget.liveTelemetry) {
+      oldWidget.liveTelemetry?.removeListener(_producerChanged);
+      widget.liveTelemetry?.addListener(_producerChanged);
+    }
+    _lastProducer = _producer;
     if (widget.appFilter != null && widget.appFilter != oldWidget.appFilter) {
       _filter = _ConnectionFilter.all;
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -273,10 +297,7 @@ class _HomeLiveConnectionsState extends State<HomeLiveConnections> {
 
   Widget? _routingWins({bool linkOnly = false, bool compactHome = false}) {
     if (!mounted || widget.observationNotice != null) return null;
-    final sample = widget.liveTelemetry == null
-        ? widget.telemetry
-        : widget.liveTelemetry!.value;
-    final producer = widget.desktopOwnerEpoch ?? sample?.producerEpoch;
+    final producer = _producer;
     if (widget.sessionRoutingWins == null && producer == null) return null;
     final wins = widget.sessionRoutingWins ??
         (_localWins..observe(widget.scene, producer));
@@ -312,6 +333,7 @@ class _HomeLiveConnectionsState extends State<HomeLiveConnections> {
 
   @override
   void dispose() {
+    widget.liveTelemetry?.removeListener(_producerChanged);
     widget.sessionTraffic?.removeListener(_updateNodeTraffic);
     for (final traffic in _nodeTraffic.values) {
       traffic.dispose();
@@ -386,6 +408,40 @@ class _HomeLiveConnectionsState extends State<HomeLiveConnections> {
       _updateNodeTraffic();
     }
     final projection = _projection;
+    final grants = RoutingGrantStatus.maybeOf(context)?.active;
+    String zeroReroutes() {
+      if (widget.smartRoutingEnabled == false) {
+        return text('智能选路已暂停，连接沿用原配置。',
+            'Smart routing is paused. Connections follow the configured routes.');
+      }
+      if (grants?.isEmpty == true) {
+        return text('当前配置还没有自动换线授权。',
+            'No rules in this profile have permission to reroute.');
+      }
+      if (projection.lines.isEmpty) {
+        return text('当前没有可查看的近期连接。', 'No recent connections to show.');
+      }
+      if (grants != null &&
+          !grants.any((g) => g.permissions.withinOriginalGroup)) {
+        return text('本次尚无换线记录。当前授权未开启组内换线。',
+            'No reroutes recorded this session. Current permissions do not allow switching within a group.');
+      }
+      if (projection.hasUnknownSource) {
+        return text('本次尚无已确认的换线，部分连接的线路来源待确认。',
+            'No reroutes confirmed this session. Some connections have an unknown route.');
+      }
+      if (projection.hasYamlTransfer &&
+          projection.attention.isEmpty &&
+          projection.rerouted.isEmpty) {
+        return text('近期连接在原线路上收到了数据，本次尚无换线记录。',
+            'Recent connections received data on their configured routes. No reroutes recorded this session.');
+      }
+      return text('本次尚无换线记录。只有连接实际改走其他线路才会计入。',
+          'No reroutes recorded this session. A connection counts when it actually takes another path.');
+    }
+
+    late final zeroLabel = zeroReroutes();
+
     if (_lastProbe != widget.pathProbeResult) {
       _lastProbe = widget.pathProbeResult;
       _measurements = {
@@ -529,29 +585,33 @@ class _HomeLiveConnectionsState extends State<HomeLiveConnections> {
                     : projection.hasError
                         ? ExperienceTone.error
                         : ExperienceTone.caution,
-                label: projection.lines.isEmpty && reroutedCount == 0
-                    ? text('等待本次连接的访问记录', 'Waiting for access records')
-                    : attentionCount > 0 && reroutedCount > 0
-                        ? text(
-                            '发现 $attentionCount 条异常/降速 · 已换线 $reroutedCount 条',
-                            '$attentionCount need attention · $reroutedCount rerouted')
-                        : attentionCount > 0
+                label: reroutedCount == 0 &&
+                        attentionCount == 0 &&
+                        widget.smartRoutingEnabled != null
+                    ? zeroLabel
+                    : projection.lines.isEmpty && reroutedCount == 0
+                        ? text('等待本次连接的访问记录', 'Waiting for access records')
+                        : attentionCount > 0 && reroutedCount > 0
                             ? text(
-                                '发现 $attentionCount 条异常/降速',
-                                attentionCount == 1
-                                    ? '1 connection needs attention'
-                                    : '$attentionCount connections need attention')
-                            : reroutedCount > 0
+                                '发现 $attentionCount 条异常/降速 · 已换线 $reroutedCount 条',
+                                '$attentionCount need attention · $reroutedCount rerouted')
+                            : attentionCount > 0
                                 ? text(
-                                    '本次有 $reroutedCount 条连接换过线路',
-                                    reroutedCount == 1
-                                        ? '1 connection was rerouted this session'
-                                        : '$reroutedCount connections were rerouted this session')
-                                : projection.hasUnknownSource
-                                    ? text('暂无异常回退 · 部分选路来源待确认',
-                                        'No recorded fallback · Some routes are unconfirmed')
-                                    : text('原配置直通运行 · 暂无异常回退',
-                                        'Configured routes active · No fallback observed'),
+                                    '发现 $attentionCount 条异常/降速',
+                                    attentionCount == 1
+                                        ? '1 connection needs attention'
+                                        : '$attentionCount connections need attention')
+                                : reroutedCount > 0
+                                    ? text(
+                                        '本次有 $reroutedCount 条连接换过线路',
+                                        reroutedCount == 1
+                                            ? '1 connection was rerouted this session'
+                                            : '$reroutedCount connections were rerouted this session')
+                                    : projection.hasUnknownSource
+                                        ? text('暂无异常回退 · 部分选路来源待确认',
+                                            'No recorded fallback · Some routes are unconfirmed')
+                                        : text('原配置直通运行 · 暂无异常回退',
+                                            'Configured routes active · No fallback observed'),
                 details: [
                   if (wins.fallbacks > 0)
                     text('首包回退 ${wins.fallbacks} 次',
@@ -903,7 +963,16 @@ class _HomeLiveConnectionsState extends State<HomeLiveConnections> {
           if (selected.isEmpty)
             Padding(
               padding: const EdgeInsets.symmetric(vertical: 8),
-              child: Text(text('此筛选暂无记录', 'No matching observations'),
+              child: Text(
+                  _filter != _ConnectionFilter.rerouted || !current
+                      ? text('此筛选暂无记录', 'No matching observations')
+                      : appFilter != null
+                          ? text('这个应用近期没有换线记录。',
+                              'No recent reroutes for this app.')
+                          : reroutedCount > 0
+                              ? text('本次有过换线，近期列表已没有对应的连接。',
+                                  'Earlier reroutes are no longer in the recent connections list.')
+                              : zeroLabel,
                   style: theme.textTheme.bodySmall),
             ),
           if (wide && selected.isNotEmpty)
@@ -973,6 +1042,10 @@ class _HomeLiveConnectionsState extends State<HomeLiveConnections> {
           ],
         ],
       );
+      // Counters change every sample. History changes with the scene or producer.
+      final winsCard = current && _filter == _ConnectionFilter.all
+          ? _routingWins(compactHome: true)
+          : null;
       final stream = AeroGridEntrance(
           key: _streamKey,
           order: 2,
@@ -991,19 +1064,12 @@ class _HomeLiveConnectionsState extends State<HomeLiveConnections> {
                                 padding: const EdgeInsets.only(bottom: 6),
                                 child: ThroughputSparkline(samples: samples),
                               ))),
-              ValueListenableBuilder(
-                  valueListenable: telemetry,
-                  builder: (_, sample, __) {
-                    final card = current && _filter == _ConnectionFilter.all
-                        ? _routingWins(compactHome: true)
-                        : null;
-                    return ExperienceAnimatedSize(
-                        child: card == null
-                            ? const SizedBox.shrink()
-                            : Padding(
-                                padding: const EdgeInsets.only(bottom: 6),
-                                child: card));
-                  }),
+              ExperienceAnimatedSize(
+                  child: winsCard == null
+                      ? const SizedBox.shrink()
+                      : Padding(
+                          padding: const EdgeInsets.only(bottom: 6),
+                          child: winsCard)),
               if (!wide) filters,
               AnimatedSwitcher(
                 duration: ExperienceMotion.transition(context),
@@ -1022,11 +1088,7 @@ class _HomeLiveConnectionsState extends State<HomeLiveConnections> {
                 child: streamBody,
               ),
               if (current && _filter == _ConnectionFilter.rerouted)
-                ValueListenableBuilder(
-                    valueListenable: telemetry,
-                    builder: (_, __, ___) =>
-                        _routingWins(linkOnly: true) ??
-                        const SizedBox.shrink()),
+                _routingWins(linkOnly: true) ?? const SizedBox.shrink(),
             ]),
             wide
                 ? Row(mainAxisSize: MainAxisSize.min, children: [

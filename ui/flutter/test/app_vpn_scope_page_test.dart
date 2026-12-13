@@ -524,6 +524,20 @@ void main() {
     await tester.tap(find.byKey(const Key('app-scope-clear-search')));
     await tester.pumpAndSettle();
     expect(tester.widget<TextField>(search).controller!.text, isEmpty);
+    await tester.tap(find.text('System apps'));
+    await tester.enterText(search, 'missing-app');
+    await tester.pumpAndSettle();
+    final reset = find.byKey(const Key('app-scope-reset-filters'));
+    await _reveal(tester, reset);
+    expect(tester.getSize(reset).height, greaterThanOrEqualTo(48));
+    await tester.tap(reset);
+    await tester.pumpAndSettle();
+    expect(tester.widget<TextField>(search).controller!.text, isEmpty);
+    expect(
+        tester
+            .widget<ChoiceChip>(find.widgetWithText(ChoiceChip, 'All apps'))
+            .selected,
+        isTrue);
     await _reveal(tester, find.byKey(const Key('app-scope-org.personal.mail')));
     expect(find.text('Personal Mail'), findsOneWidget);
     expect(client.calls, isEmpty);

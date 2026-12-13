@@ -18,6 +18,21 @@ bool _eligibleGroup(pb.EnhancementGrantGroupChoice group) =>
     group.effectiveMemberCount > 0 &&
     !_nonProxyExits.contains(group.name.toUpperCase());
 
+// The native ranker accepts eight candidates. The daily preset also offers
+// DIRECT, and the catalog does not enumerate leaves that might deduplicate.
+bool _dailyFailoverGroup(pb.EnhancementGrantGroupChoice group) =>
+    _eligibleGroup(group) &&
+    group.effectiveMemberCount >= 2 &&
+    group.effectiveMemberCount < 8 &&
+    switch (group.kind) {
+      'Selector' => group.selectionMode == 'selector',
+      'URLTest' ||
+      'Fallback' ||
+      'LoadBalance' =>
+        group.selectionMode == 'native_auto' && group.rawSelected.isEmpty,
+      _ => false,
+    };
+
 pb.EnhancementGrantGroupChoice? _preferredGroup(
     Iterable<pb.EnhancementGrantGroupChoice> groups) {
   final eligible = groups.where(_eligibleGroup);

@@ -1505,7 +1505,11 @@ class _HomeTrafficOverviewState extends State<HomeTrafficOverview>
       if (rerouted.isEmpty && _hasFreshSnapshot)
         Padding(
           padding: const EdgeInsets.only(bottom: 8),
-          child: Text(text('近期暂无已确认换线', 'No confirmed recent reroutes'),
+          child: Text(
+              widget.smartRoutingEnabled == true
+                  ? text('图中只统计近期连接，其中尚无已确认的换线。',
+                      'No confirmed reroutes among the recent connections shown here.')
+                  : text('近期暂无已确认换线', 'No confirmed recent reroutes'),
               key: const Key('home-rerouting-empty'),
               style: Theme.of(context).textTheme.bodySmall),
         ),
@@ -1650,6 +1654,7 @@ class _HomeTrafficOverviewState extends State<HomeTrafficOverview>
               : (node) => unawaited(selectorPicker(node).show(context)),
           probeInProgress: widget.probeInProgress,
           onProbePaths: widget.onProbePaths,
+          smartRoutingEnabled: widget.smartRoutingEnabled,
           needsRoutingSetup: _needsRoutingSetup(context),
           onConfigureAdaptiveRouting: HomeRoutingGuideScope.isVisible(context)
               ? null
@@ -1932,6 +1937,8 @@ class _HomeNetworkChoices<T> extends StatefulWidget {
   State<_HomeNetworkChoices<T>> createState() => _HomeNetworkChoicesState<T>();
 }
 
+enum _CloseAllPhase { idle, confirming, closing }
+
 class _HomeNetworkChoicesState<T> extends State<_HomeNetworkChoices<T>> {
   final _search = TextEditingController();
   final _searchField = GlobalKey();
@@ -1942,7 +1949,7 @@ class _HomeNetworkChoicesState<T> extends State<_HomeNetworkChoices<T>> {
   Widget? _picker;
   (List<T>, String, AppLanguage, int?)? _filterKey;
   late List<T> _filtered;
-  bool _closingAll = false;
+  _CloseAllPhase _closePhase = _CloseAllPhase.idle;
   late bool _detailOpened = widget.initialSelection != null;
   late Object? _selectedIdentity =
       switch (widget.initialSelection ?? widget.items.firstOrNull) {
@@ -1985,13 +1992,16 @@ class _HomeNetworkChoicesState<T> extends State<_HomeNetworkChoices<T>> {
 
   Future<void> _closeAll(
       BuildContext context, _CloseAllConnections close) async {
-    if (_closingAll) return;
+    if (_closePhase != _CloseAllPhase.idle) return;
     final selected = _selectedIdentity;
-    setState(() => _closingAll = true);
-    final closed = await confirmCloseAllLiveConnections(context, close);
+    setState(() => _closePhase = _CloseAllPhase.confirming);
+    final closed = await confirmCloseAllLiveConnections(context, () {
+      setState(() => _closePhase = _CloseAllPhase.closing);
+      return close();
+    });
     if (!mounted) return;
     setState(() {
-      _closingAll = false;
+      _closePhase = _CloseAllPhase.idle;
       if (closed && _selectedIdentity == selected) {
         _selectedIdentity = null;
         _detailOpened = false;
@@ -2122,10 +2132,12 @@ class _HomeNetworkChoicesState<T> extends State<_HomeNetworkChoices<T>> {
                     ? null
                     : TextButton(
                         key: const Key('live-connections-close-all'),
-                        onPressed: _closingAll
+                        onPressed: _closePhase != _CloseAllPhase.idle
                             ? null
                             : () => _closeAll(context, close),
-                        child: Text(zh ? '全部断开' : 'Close all')),
+                        child: Text(_closePhase == _CloseAllPhase.closing
+                            ? (zh ? '正在断开…' : 'Closing…')
+                            : (zh ? '全部断开' : 'Close all'))),
                 closeLabel: widget.closeLabel);
             final fixedSearch = box.maxHeight >=
                 180 * MediaQuery.textScalerOf(context).scale(1);

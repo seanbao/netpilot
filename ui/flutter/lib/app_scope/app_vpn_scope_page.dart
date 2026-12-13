@@ -50,6 +50,7 @@ class _AppVpnScopePageState extends State<AppVpnScopePage>
     with WidgetsBindingObserver {
   final _scrollController = ScrollController();
   AppVpnScopeView? _baseline;
+  Set<String> _baselinePackages = const {};
   List<_IndexedApp> _apps = const [];
   bool _hasAppKinds = false;
   int _selectedRevision = 0;
@@ -98,7 +99,12 @@ class _AppVpnScopePageState extends State<AppVpnScopePage>
     final baseline = _baseline;
     return baseline != null &&
         (_mode != baseline.mode ||
-            _mode != 'all' && !setEquals(_selected, baseline.packages.toSet()));
+            _mode != 'all' && !setEquals(_selected, _baselinePackages));
+  }
+
+  void _setBaseline(AppVpnScopeView scope) {
+    _baseline = scope;
+    _baselinePackages = scope.packages.toSet();
   }
 
   bool get _zh => context.appLanguage == AppLanguage.zh;
@@ -166,7 +172,7 @@ class _AppVpnScopePageState extends State<AppVpnScopePage>
       final scope = await widget.client.appVpnScope(widget.profileId);
       if (!mounted || generation != _readGeneration) return;
       setState(() {
-        _baseline = scope;
+        _setBaseline(scope);
         _selectedRevision++;
         _mode = scope.mode;
         _selected
@@ -208,7 +214,17 @@ class _AppVpnScopePageState extends State<AppVpnScopePage>
           final label = await widget.loadAppLabel?.call(package);
           if (mounted && generation == _inventoryGeneration && label != null) {
             _resolvedLabels[package] = label;
-            if (label != package) setState(() => _visibleKey = null);
+            if (label != package) {
+              final query = _search.text.trim().toLowerCase();
+              final matchesPackage = package.toLowerCase().contains(query);
+              final newMatch =
+                  !matchesPackage && label.toLowerCase().contains(query);
+              if (matchesPackage || newMatch) {
+                setState(() {
+                  if (newMatch) _visibleKey = null;
+                });
+              }
+            }
           }
           return label;
         } catch (_) {
@@ -393,7 +409,7 @@ class _AppVpnScopePageState extends State<AppVpnScopePage>
       if (mounted) {
         setState(() {
           _pendingSave = null;
-          _baseline = selection;
+          _setBaseline(selection);
           _saved = true;
         });
       }
@@ -1121,6 +1137,22 @@ class _AppVpnScopePageState extends State<AppVpnScopePage>
             ExperienceMessage(
               icon: Icons.search_off,
               title: text('没有匹配的应用。', 'No matching applications.'),
+              action:
+                  _mode == 'all' || _search.text.isEmpty && _systemApps == null
+                      ? null
+                      : TextButton(
+                          key: const Key('app-scope-reset-filters'),
+                          onPressed: _editingBlocked
+                              ? null
+                              : () {
+                                  FocusManager.instance.primaryFocus?.unfocus();
+                                  setState(() {
+                                    _search.clear();
+                                    _systemApps = null;
+                                  });
+                                  _scheduleLabelSearch();
+                                },
+                          child: Text(text('清除筛选', 'Clear filters'))),
             ),
         ],
       ),

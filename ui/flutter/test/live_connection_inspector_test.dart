@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:netpilot/activity/access_path_map.dart';
 import 'package:netpilot/activity/target_details_page.dart';
+import 'package:netpilot/activity/target_diagnosis.dart';
 import 'package:netpilot/activity/target_evidence_page.dart';
 import 'package:netpilot/app/netpilot_theme.dart';
 import 'package:netpilot/app_route.dart';
@@ -1285,12 +1286,17 @@ void main() {
     final inventory =
         find.descendant(of: _sheet, matching: find.byType(ListView));
     final unchangedList = tester.widget<ListView>(inventory);
+    final diagnosis =
+        find.descendant(of: detail, matching: find.byType(TargetDiagnosisCard));
+    final originalDiagnosis = tester.widget<TargetDiagnosisCard>(diagnosis);
     final before = captured;
     for (var tick = 0; tick < 3; tick++) {
       snapshot = _snapshot(owner);
       await tester.pump(const Duration(seconds: 8));
       await tester.pumpAndSettle();
       expect(tester.widget<ListView>(inventory), same(unchangedList));
+      expect(tester.widget<TargetDiagnosisCard>(diagnosis),
+          same(originalDiagnosis));
     }
     expect(captured, before + 3);
     snapshot = _snapshot(owner, includeStream: false);

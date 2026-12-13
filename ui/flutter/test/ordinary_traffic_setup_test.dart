@@ -72,8 +72,11 @@ class OrdinaryHost extends Grants {
           kind: r.kind,
           value: r.value,
           originalAdapter: r.originalAdapter,
-          originalAdapterType:
-              r.originalAdapter == 'DIRECT' ? 'direct' : 'group',
+          originalAdapterType: r.adapterIsGroup
+              ? 'group'
+              : r.originalAdapter == 'DIRECT'
+                  ? 'direct'
+                  : 'node',
           originalAdapterSha256: h());
   @override
   Future<pb.EnhancementGrantReview> preview(
@@ -85,8 +88,8 @@ class OrdinaryHost extends Grants {
         withinOriginalGroup: q.permissions.withinOriginalGroup,
         directToProxy: q.permissions.directToProxy,
         proxyToDirect: q.permissions.proxyToDirect,
-        activeProbe: false,
-        hedge: false,
+        activeProbe: q.permissions.activeProbe,
+        hedge: q.permissions.hedge,
         otherGroups: q.permissions.otherGroupNames.map((n) =>
             pb.EnhancementGrantGroupBinding(
                 name: n, semanticSha256: h(), memberSetSha256: h())));

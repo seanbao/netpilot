@@ -779,27 +779,28 @@ class HomeLineDetails extends StatelessWidget {
                             tone: ExperienceTone.action,
                             maxLines: 3),
                       ),
-                    _withTraffic((traffic) => TargetDiagnosisCard(
-                          outcome: outcome(traffic),
-                          exitPath: homeNetworkPath(context, line),
-                          throughput: sample == null
-                              ? null
-                              : '↑ ${homeNetworkTransferRate(sample.averageUploadBytesPerSecond)} · ↓ ${homeNetworkTransferRate(sample.averageDownloadBytesPerSecond)}',
-                          checkScope: scope,
-                          scopeLabel:
-                              text('在应用分流中定位此应用', 'Manage in App VPN scope'),
-                          scopeKey: const Key('network-line-app-scope'),
-                          checkRules: check,
-                          checkKey: const Key('network-line-check'),
-                          reviewRouting: onAdjustRouting == null
-                              ? null
-                              : () => open(() => onAdjustRouting!(target)),
-                          openRecords: onOpen == null
-                              ? null
-                              : () => open(() => onOpen!(target)),
-                          copyTarget: () => copyTargetEndpoint(context, target,
-                              haptics: haptics),
-                        )),
+                    TargetDiagnosisCard(
+                      outcome:
+                          _withTraffic((traffic) => Text(outcome(traffic))),
+                      exitPath: homeNetworkPath(context, line),
+                      throughput: sample == null
+                          ? null
+                          : '↑ ${homeNetworkTransferRate(sample.averageUploadBytesPerSecond)} · ↓ ${homeNetworkTransferRate(sample.averageDownloadBytesPerSecond)}',
+                      checkScope: scope,
+                      scopeLabel:
+                          text('在应用分流中定位此应用', 'Manage in App VPN scope'),
+                      scopeKey: const Key('network-line-app-scope'),
+                      checkRules: check,
+                      checkKey: const Key('network-line-check'),
+                      reviewRouting: onAdjustRouting == null
+                          ? null
+                          : () => open(() => onAdjustRouting!(target)),
+                      openRecords: onOpen == null
+                          ? null
+                          : () => open(() => onOpen!(target)),
+                      copyTarget: () =>
+                          copyTargetEndpoint(context, target, haptics: haptics),
+                    ),
                     const SizedBox(height: 8),
                     Wrap(spacing: 8, runSpacing: 4, children: [
                       if (onCloseConnection case final close?)
@@ -930,7 +931,9 @@ class _CloseConnectionButtonState extends State<_CloseConnectionButton> {
             minimumSize: const Size(48, 48),
             visualDensity: VisualDensity.standard),
         icon: const Icon(Icons.link_off_rounded),
-        label: Text(targetText(context, '断开连接', 'Close connection')),
+        label: Text(_pending
+            ? targetText(context, '正在断开…', 'Closing…')
+            : targetText(context, '断开连接', 'Close connection')),
       );
 }
 

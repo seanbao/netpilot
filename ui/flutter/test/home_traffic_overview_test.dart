@@ -158,6 +158,82 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
+  for (final language in AppLanguage.values) {
+    testWidgets(
+        'zero reroutes explains current evidence and permissions in ${language.name}',
+        (tester) async {
+      final zh = language == AppLanguage.zh;
+      tester.view.physicalSize =
+          zh ? const Size(360, 740) : const Size(2248, 2480);
+      tester.view.devicePixelRatio = zh ? 1 : 2.75;
+      addTearDown(tester.view.reset);
+      final owner = trafficOwner('7');
+      final snapshot = trafficSnapshot(
+          owner,
+          [
+            const (
+              host: 'files.example',
+              exit: 'DIRECT',
+              sent: 120,
+              received: 480,
+              concern: false,
+              probe: false
+            )
+          ],
+          routeSource: RuntimeRouteSource.yaml);
+      Future<void> show(
+          bool enabled, List<pb.EnhancementGrantRecord>? grants) async {
+        await tester.pumpWidget(AppStringsScope(
+            language: language,
+            onLanguageChanged: (_) {},
+            child: MaterialApp(
+                home: Scaffold(
+                    body: SingleChildScrollView(
+                        child: RoutingGrantStatus(
+                            active: grants,
+                            child: HomeTrafficOverview(
+                                owner: owner,
+                                minimumStateVersion: targetFixtureVersion,
+                                liveWorkspace: true,
+                                smartRoutingEnabled: enabled,
+                                read: (_) async => snapshot)))))));
+        await tester.pumpAndSettle();
+      }
+
+      final legacy = pb.EnhancementGrantRecord(
+          permissions: pb.EnhancementGrantPermissions(proxyToDirect: true));
+      final grouped = legacy.deepCopy()..permissions.withinOriginalGroup = true;
+      await show(true, []);
+      final noGrants = find.textContaining(
+          zh ? '还没有自动换线授权' : 'No rules in this profile have permission');
+      expect(noGrants, findsOneWidget);
+      final filter =
+          find.byKey(const ValueKey('live-connections-filter-rerouted'));
+      await tester.ensureVisible(filter);
+      expect(tester.getSize(filter).height, greaterThanOrEqualTo(48));
+      await tester.tap(filter);
+      await tester.pumpAndSettle();
+      expect(noGrants, findsNWidgets(2));
+      await show(true, [legacy]);
+      expect(
+          find.textContaining(
+              zh ? '当前授权未开启组内换线' : 'do not allow switching within a group'),
+          findsWidgets);
+      await show(true, [grouped]);
+      expect(
+          find.textContaining(
+              zh ? '原线路上收到了数据' : 'received data on their configured routes'),
+          findsWidgets);
+      await show(false, [grouped]);
+      expect(find.textContaining(zh ? '智能选路已暂停' : 'Smart routing is paused'),
+          findsWidgets);
+      await show(true, null);
+      expect(noGrants, findsNothing);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox());
+    });
+  }
+
   testWidgets(
       'traffic updates retain the scene and keyed rows until a new read',
       (tester) async {

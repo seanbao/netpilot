@@ -72,16 +72,14 @@ class ActivityObservationProjection {
     Object? ordinaryError,
     Object? scopedError,
   }) {
-    final ordinaryRows = (ordinaryItems ??
-            ordinaryPage?.items ??
-            const <TargetEvidenceItemView>[])
-        .toList();
-    final scopedRows = (scopedEntries ??
-            scopedPage?.facts.entries ??
-            const <pb.RuntimeEnhancementTargetCacheEntry>[])
-        .toList();
-    if (ordinaryRows.isNotEmpty && ordinaryPage == null ||
-        scopedRows.isNotEmpty && scopedPage == null) {
+    final ordinaryRows = ordinaryItems ??
+        ordinaryPage?.items ??
+        const <TargetEvidenceItemView>[];
+    final scopedRows = scopedEntries ??
+        scopedPage?.facts.entries ??
+        const <pb.RuntimeEnhancementTargetCacheEntry>[];
+    if (ordinaryPage == null && ordinaryRows.isNotEmpty ||
+        scopedPage == null && scopedRows.isNotEmpty) {
       throw const FormatException(
           'Observation rows require their own snapshot');
     }
@@ -98,8 +96,7 @@ class ActivityObservationProjection {
       throw const FormatException('Observation selected targets differ');
     }
 
-    // The insertion-ordered set keeps loaded rows in their source order;
-    // source order; different grants remain distinct scoped entries.
+    // Keep source order and retain separate scoped entries for different grants.
     final identities = <TargetIdentityView>{};
     final ordinaryByTarget =
         <TargetIdentityView, List<TargetEvidenceItemView>>{};
@@ -124,7 +121,8 @@ class ActivityObservationProjection {
       }
       final previous = entriesById[entry.id];
       if (previous != null) {
-        if (!_sameBytes(previous.writeToBuffer(), entry.writeToBuffer())) {
+        if (!identical(previous, entry) &&
+            !_sameBytes(previous.writeToBuffer(), entry.writeToBuffer())) {
           throw const FormatException('Conflicting scoped history entry');
         }
         continue;

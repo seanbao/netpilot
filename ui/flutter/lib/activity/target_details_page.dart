@@ -976,13 +976,13 @@ class _TargetDetailsPageState extends State<TargetDetailsPage> {
                         ? text('上次路径探测失败。', 'The last path check failed.')
                         : null;
     return TargetDiagnosisCard(
-      outcome: [
+      outcome: Text([
         if (visitResult != null) visitResult,
         if (checkResult != null) checkResult,
         if (visitResult == null && checkResult == null)
           text('有连接记录，访问结果待确认。',
               'Records are available. Reachability is unconfirmed.')
-      ].join(' '),
+      ].join(' ')),
       exitPath: datagram?.adapterChain.join(' → ') ?? visit?.actualAdapter,
       latencyMs: measured != null && measured.latencyMs > 0
           ? measured.latencyMs

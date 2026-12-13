@@ -68,6 +68,7 @@ void main() {
       await tester.tap(tile);
       await tester.pump();
       expect(tile, findsNothing);
+      expect(find.text('Applying setting…'), findsOneWidget);
       saved.complete(null);
       await tester.pumpAndSettle();
       expect(retry, findsOneWidget);

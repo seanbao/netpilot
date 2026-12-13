@@ -23,7 +23,7 @@ class TargetDiagnosisCard extends StatelessWidget {
     this.checkKey,
   });
 
-  final String outcome;
+  final Widget outcome;
   final String? exitPath, throughput, scopeLabel;
   final int? latencyMs;
   final bool verified, enabled;
@@ -88,7 +88,7 @@ class TargetDiagnosisCard extends StatelessWidget {
           children: [
             Text(text('诊断结论与建议下一步', 'Diagnosis & next step'),
                 style: Theme.of(context).textTheme.titleSmall),
-            Text(outcome),
+            outcome,
             Text(path == null || path.isEmpty
                 ? text('未记录实际出口', 'Actual exit unknown')
                 : text('实际出口 · $path', 'Actual exit · $path')),

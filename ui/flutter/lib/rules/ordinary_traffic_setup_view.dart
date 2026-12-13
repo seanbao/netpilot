@@ -113,13 +113,14 @@ extension _OrdinaryTrafficSetup on _EnhancementGrantsPageState {
             group.name
       ];
 
-  bool _usesDailyRuleSelection(pb.EnhancementGrantRuleChoice fallback,
-          {required bool hasOptions, required bool hasDefaultPermissions}) =>
-      hasOptions ||
+  bool _usesDailyRuleSelection(_DailyRuleCatalog catalog,
+          {required bool hasDefaultPermissions}) =>
+      catalog.options.isNotEmpty ||
+      catalog.failoverGroup(catalog.fallback) != null ||
       widget.suggestedRule != null ||
       (widget.onOrdinarySetupFinished != null &&
           !hasDefaultPermissions &&
-          (fallback.originalAdapter != 'DIRECT' ||
+          (catalog.fallback.originalAdapter != 'DIRECT' ||
               _ordinaryGroupNames.isNotEmpty));
 
   Future<void> _chooseOrdinaryBackup() async {
@@ -209,18 +210,15 @@ extension _OrdinaryTrafficSetup on _EnhancementGrantsPageState {
         _choices != null &&
         !_snapshotStale &&
         catalog != null &&
-        _usesDailyRuleSelection(rule,
-            hasOptions: catalog.options.isNotEmpty,
+        _usesDailyRuleSelection(catalog,
             hasDefaultPermissions: slots.isNotEmpty)) {
       return _DailyRuleSelection(
           key: ValueKey((_readEpoch, _sourceAuthority, rule.ruleFingerprint)),
           owner: this,
           desired: desired,
           choices: _choices!,
-          fallback: rule,
-          groups: names,
-          options: catalog.options,
-          retained: catalog.retained);
+          catalog: catalog,
+          groups: names);
     }
     final title = guided
         ? s('第 3 步 · 确认选择', 'Step 3 · Confirm your choices')
@@ -416,9 +414,11 @@ extension _OrdinaryTrafficSetup on _EnhancementGrantsPageState {
     final cached = _dailyRuleCatalog;
     if (cached != null &&
         identical(cached.rules, _dailyRules) &&
-        identical(cached.fallback, fallback)) {
+        identical(cached.fallback, fallback) &&
+        identical(cached.groupPage, _groups)) {
       return cached;
     }
-    return _dailyRuleCatalog = _DailyRuleCatalog(_dailyRules, fallback);
+    return _dailyRuleCatalog =
+        _DailyRuleCatalog(_dailyRules, fallback, _groups);
   }
 }
