@@ -707,6 +707,14 @@ func TestScopedSelectionTicketContextKeepsOneShotDefaultAndAuthorityFences(t *te
 	}
 }
 
+func tlsHelloTestCandidates(ticket *RuntimeEnhancementTargetSelectionTicket) []RuntimeEnhancementTargetSelectionCandidate {
+	var candidates []RuntimeEnhancementTargetSelectionCandidate
+	for _, id := range ticket.private.ranked.OrderedCandidateIdentities {
+		candidates = append(candidates, RuntimeEnhancementTargetSelectionCandidate{id, ticket.private.captures[id].custody})
+	}
+	return candidates
+}
+
 func TestTLSHelloRacePermitActualGrantAndCustody(t *testing.T) {
 	for _, mode := range []string{"cold", "probe_only", "active_trial", "strong_exact", "persisted_exact", "pause", "revoke"} {
 		t.Run(mode, func(t *testing.T) {
@@ -763,13 +771,14 @@ func TestTLSHelloRacePermitActualGrantAndCustody(t *testing.T) {
 			if mode == "strong_exact" && !ticket.StrongL1() || mode == "active_trial" && ticket.Health().Trial == nil {
 				t.Fatal("missing warm/trial control fixture")
 			}
-			ids := [2]string{r.OrderedCandidateIdentities[0], r.OrderedCandidateIdentities[1]}
-			chains := [2]RuntimeEnhancementTargetNativeChainCustody{ticket.private.captures[ids[0]].custody, ticket.private.captures[ids[1]].custody}
+			candidates := tlsHelloTestCandidates(ticket)
 			claim := func() func(context.Context) bool {
-				_, current := ticket.ClaimTLSHelloRace(t.Context(), ids, chains)
+				_, current := ticket.ClaimTLSHelloRace(t.Context(), candidates)
 				return current
 			}
-			if _, current := ticket.ClaimTLSHelloRace(t.Context(), ids, [2]RuntimeEnhancementTargetNativeChainCustody{chains[1], chains[0]}); current != nil {
+			swapped := slices.Clone(candidates)
+			swapped[0].NativeChain, swapped[1].NativeChain = swapped[1].NativeChain, swapped[0].NativeChain
+			if _, current := ticket.ClaimTLSHelloRace(t.Context(), swapped); current != nil {
 				t.Fatal("swapped native handles admitted")
 			}
 			current := claim()
@@ -824,6 +833,12 @@ func (w *tlsHelloTestWitness) TargetTLSHelloRace() (RuntimeEnhancementTLSHelloRa
 }
 
 func TestTLSHelloRaceOnlyClaimedWinnerEmitsFrozenCacheObservation(t *testing.T) {
+	for _, winner := range []int{1, 2} {
+		t.Run(fmt.Sprintf("candidate_%d", winner+1), func(t *testing.T) { testTLSHelloWinnerObservation(t, winner) })
+	}
+}
+
+func testTLSHelloWinnerObservation(t *testing.T, winner int) {
 	store, err := newFileStore(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -832,22 +847,44 @@ func TestTLSHelloRaceOnlyClaimedWinnerEmitsFrozenCacheObservation(t *testing.T) 
 	defer f.svc.Close()
 	f.query.Target.Identity.Value = "download.customer.com"
 	f.query.SpeedDestination.Family = "ipv4"
+	if winner == 2 {
+		f.query.Candidates = append(f.query.Candidates, routing.ScopedNativeRankCandidate{Identity: "actual-root/third", Direction: "proxy"})
+	}
 	for i := range f.query.Candidates {
 		f.query.Candidates[i].SemanticSHA256 = speedPriorHash(i)
 	}
 	speedTestCollection(t, &f, speedPriorHash("same underlay"))
 	rank, ticket := f.prepare(t)
-	ids := [2]string{rank.OrderedCandidateIdentities[0], rank.OrderedCandidateIdentities[1]}
-	chains := [2]RuntimeEnhancementTargetNativeChainCustody{ticket.private.captures[ids[0]].custody, ticket.private.captures[ids[1]].custody}
+	ids := rank.OrderedCandidateIdentities
+	candidates := tlsHelloTestCandidates(ticket)
+	chain := candidates[winner].NativeChain
 	at := f.clock.Add(3)
-	facts := RuntimeEnhancementTargetOutcome{Query: f.query, Kind: "adapter_return", AttemptID: "native-scoped-tcp-v1:102", CandidateIdentity: ids[1], StartedAtUnixMS: at - 1, ObservedAtUnixMS: at, NativeChain: chains[1], AdapterChain: chains[1].Metadata().AdapterChain}
-	observation := RuntimeEnhancementTLSHelloRace{PrimaryCandidateIdentity: ids[0], SecondaryCandidateIdentity: ids[1], WinnerCandidateIdentity: ids[1], WinnerAttemptID: facts.AttemptID, ClientHelloToServerHelloUS: 739, ObservedAtUnixMS: at}
+	facts := RuntimeEnhancementTargetOutcome{Query: f.query, Kind: "adapter_return", AttemptID: "native-scoped-tcp-v1:102", CandidateIdentity: ids[winner], StartedAtUnixMS: at - 1, ObservedAtUnixMS: at, NativeChain: chain, AdapterChain: chain.Metadata().AdapterChain}
+	observation := RuntimeEnhancementTLSHelloRace{PrimaryCandidateIdentity: ids[0], SecondaryCandidateIdentity: ids[winner], WinnerCandidateIdentity: ids[winner], WinnerAttemptID: facts.AttemptID, ClientHelloToServerHelloUS: 739, ObservedAtUnixMS: at}
 	w := &tlsHelloTestWitness{&enhancementLearningTestWitness{lease: f.lease, current: true, facts: facts}, observation, ticket}
 	if retainTLSHelloRace(runtimeEnhancementTargetLearningEntry{}, ticket.private.key, w, facts, at).lastTLSHelloRace != nil {
 		t.Fatal("unclaimed race emitted evidence")
 	}
-	if _, current := ticket.ClaimTLSHelloRace(t.Context(), ids, chains); current == nil || !current(t.Context()) {
-		t.Fatal("missing two-attempt grant")
+	if winner == 2 {
+		for _, bad := range []RuntimeEnhancementTargetSelectionCandidate{{ids[2], nil}, {ids[2], candidates[1].NativeChain}, {ids[1], chain}} {
+			invalid := slices.Clone(candidates)
+			invalid[2] = bad
+			if _, current := ticket.ClaimTLSHelloRace(t.Context(), invalid); current != nil {
+				t.Fatal("claimed a third branch with mismatched identity or custody")
+			}
+		}
+		_, pair := f.prepare(t)
+		if _, current := pair.ClaimTLSHelloRace(t.Context(), candidates[:2]); current == nil {
+			t.Fatal("missing two-candidate claim")
+		}
+		w.ticket = pair
+		if retainTLSHelloRace(runtimeEnhancementTargetLearningEntry{}, pair.private.key, w, facts, at).lastTLSHelloRace != nil {
+			t.Fatal("two-candidate claim emitted evidence for an unclaimed third winner")
+		}
+		w.ticket = ticket
+	}
+	if _, current := ticket.ClaimTLSHelloRace(t.Context(), candidates); current == nil || !current(t.Context()) {
+		t.Fatal("missing race grant")
 	}
 	w.observation.WinnerAttemptID = "other"
 	if retainTLSHelloRace(runtimeEnhancementTargetLearningEntry{}, ticket.private.key, w, facts, at).lastTLSHelloRace != nil {
@@ -868,7 +905,7 @@ func TestTLSHelloRaceOnlyClaimedWinnerEmitsFrozenCacheObservation(t *testing.T) 
 			t.Fatalf("winner has no retained adapter chain: %+v", transfer)
 		}
 		a := transfer.Adoptions[0]
-		if a.AttemptID != observation.WinnerAttemptID || a.CandidateIdentity != ids[1] || a.Selection.ActualAttemptLane != "tls_hello_race" || len(a.AdapterChain) == 0 || !slices.Equal(a.AdapterChain, facts.AdapterChain) {
+		if a.AttemptID != observation.WinnerAttemptID || a.CandidateIdentity != ids[winner] || a.Selection.ActualAttemptLane != "tls_hello_race" || len(a.AdapterChain) == 0 || !slices.Equal(a.AdapterChain, facts.AdapterChain) {
 			t.Fatalf("winner was attributed to a different exit: %+v", a)
 		}
 		return p.Entries[0].LastTLSHelloRace

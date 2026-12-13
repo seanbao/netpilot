@@ -3,9 +3,11 @@ package tunnel
 import (
 	"context"
 	"errors"
-	C "github.com/metacubex/mihomo/constant"
 	"reflect"
+	"slices"
 	"time"
+
+	C "github.com/metacubex/mihomo/constant"
 )
 
 var errRouteScopedTCPAttemptBudget = errors.New("scoped TCP internal pre-business attempt budget exhausted")
@@ -209,38 +211,52 @@ func BindRouteScopedTCPSelectionFacts(ctx context.Context, selection *RouteScope
 	return true
 }
 
-// Only the holder of the actual grant can consume the Core ticket for these
-// two capture-local actors. The returned closure borrows each caller's budget.
+type RouteScopedTLSHelloCandidate struct {
+	Identity string
+	Custody  RouteScopedObservationCustody
+}
+
+// Only the holder of the actual grant can consume the Core ticket for this
+// ordered prefix. The returned closure borrows each caller's budget.
 type scopedTLSRaceIssuer interface {
-	ClaimRouteScopedTLSHelloRace(context.Context, RouteScopedTCPSelectionTicket, [2]string, [2]RouteScopedObservationCustody) (time.Duration, func(context.Context) bool)
+	ClaimRouteScopedTLSHelloRace(context.Context, RouteScopedTCPSelectionTicket, []RouteScopedTLSHelloCandidate) (time.Duration, func(context.Context) bool)
 }
 
 func claimScopedTLSHelloRace(ctx context.Context, primary *routeScopedProxy) *scopedTLSRace {
 	if primary == nil || primary.network != C.TCP || primary.trialCandidate != nil || primary.selectionTicket == nil ||
-		!primary.execution.facts.Hedge || len(primary.fallbacks) == 0 {
-		return nil
-	}
-	second := primary.fallbacks[0]
-	if second == nil || second == primary || second.selectionTicket != primary.selectionTicket ||
-		primary.execution.facts != second.execution.facts || !sameScopedPermit(primary.execution.permit, second.execution.permit) ||
-		primary.resolution != second.resolution || !tlsRaceLeafSupported(primary) || !tlsRaceLeafSupported(second) ||
-		primary.branch[len(primary.branch)-1] == second.branch[len(second.branch)-1] {
+		!primary.execution.facts.Hedge || len(primary.fallbacks) == 0 || primary.observationCustody == nil || !tlsRaceLeafSupported(primary) {
 		return nil
 	}
 	issuer, ok := primary.execution.permit.(scopedTLSRaceIssuer)
 	if !ok {
 		return nil
 	}
-	ids := [2]string{primary.execution.candidateIdentity, second.execution.candidateIdentity}
-	handles := [2]RouteScopedObservationCustody{primary.observationCustody, second.observationCustody}
-	if ids[0] == ids[1] || handles[0] == nil || handles[1] == nil {
+	actors := []*routeScopedProxy{primary}
+	for _, next := range primary.fallbacks {
+		if len(actors) == MaxRouteScopedTCPAttempts || next == nil || next.network != C.TCP || next.selectionTicket != primary.selectionTicket || next.observationCustody == nil ||
+			next.execution.facts != primary.execution.facts || !sameScopedPermit(primary.execution.permit, next.execution.permit) ||
+			next.resolution != primary.resolution || !tlsRaceLeafSupported(next) {
+			break
+		}
+		if slices.ContainsFunc(actors, func(a *routeScopedProxy) bool {
+			return a.execution.candidateIdentity == next.execution.candidateIdentity || a.branch[len(a.branch)-1] == next.branch[len(next.branch)-1]
+		}) {
+			break
+		}
+		actors = append(actors, next)
+	}
+	if len(actors) < 2 {
 		return nil
 	}
-	delay, current := issuer.ClaimRouteScopedTLSHelloRace(ctx, primary.selectionTicket, ids, handles)
+	candidates := make([]RouteScopedTLSHelloCandidate, len(actors))
+	for i, a := range actors {
+		candidates[i] = RouteScopedTLSHelloCandidate{a.execution.candidateIdentity, a.observationCustody}
+	}
+	delay, current := issuer.ClaimRouteScopedTLSHelloRace(ctx, primary.selectionTicket, candidates)
 	if current == nil || delay < 50*time.Millisecond || delay > 2*time.Second {
 		return nil
 	}
-	return &scopedTLSRace{actors: [2]*routeScopedProxy{primary, second}, stagger: delay, current: current}
+	return &scopedTLSRace{actors: actors, stagger: delay, current: current}
 }
 
 // Group traversal stays on its guarded native path. Only a reviewed concrete

@@ -1,6 +1,7 @@
 package routing
 
 import (
+	"slices"
 	"testing"
 )
 
@@ -89,6 +90,29 @@ func TestRankColdOriginalPreferenceNeverWidensEligibility(t *testing.T) {
 				t.Fatalf("false reason: %#v", plan)
 			}
 		})
+	}
+}
+
+func TestRankColdProxyGroupMemberBeforeCrossBoundaryDirect(t *testing.T) {
+	graph, policy := rankFixture(t, "latency_first", 81)
+	group := findBoundPath(t, policy.AllowedPaths, PathTypeProxyGroup, "AUTO")
+	direct := findBoundPath(t, policy.AllowedPaths, PathTypeDirect, "")
+	member := group
+	member.Type, member.Name = PathTypeNode, "node-a"
+	policy.AdaptiveScope = AdaptiveScopeAllRules
+	policy.AllowedPaths = []BoundPathRef{direct, member, group}
+	policy.PreferenceOrder = []BoundPathRef{direct, group, member}
+	network := rankNetwork(t, graph, policy)
+	input := rankInput(graph, policy, network, unknownRankHealth(network.OpaqueID))
+	input.Flow.MatchKey = RouteMatchKey{Kind: RouteMatchKindColdOriginal}
+	input.ColdOriginalPath = &group
+	plan, err := Rank(input)
+	if err != nil || !slices.Equal(plan.OrderedCandidates, []BoundPathRef{group, member, direct}) ||
+		plan.Secondary == nil || *plan.Secondary != member {
+		t.Fatalf("cold group order: %+v, %v", plan, err)
+	}
+	if err := ValidateRoutePlan(input, plan); err != nil {
+		t.Fatal(err)
 	}
 }
 

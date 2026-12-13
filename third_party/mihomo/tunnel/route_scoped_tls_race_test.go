@@ -45,18 +45,27 @@ func (p *helloTestTicket) Current() bool { return p.live.Load() }
 
 type helloTestPermit struct {
 	scopedTestPermit
-	delay    time.Duration
-	warm     bool
-	ticket   *helloTestTicket
-	receipts chan *RouteScopedTLSHelloReceipt
-	outcome  atomic.Pointer[RouteScopedTCPOutcome]
-	flows    chan *RouteScopedTCPFlow
-	ids      [2]string
-	wrap     func(context.Context, C.Conn) C.Conn
+	delay         time.Duration
+	warm          bool
+	ticket        *helloTestTicket
+	receipts      chan *RouteScopedTLSHelloReceipt
+	outcome       atomic.Pointer[RouteScopedTCPOutcome]
+	flows         chan *RouteScopedTCPFlow
+	ids           []string
+	wrap          func(context.Context, C.Conn) C.Conn
+	wrapCandidate func(C.Conn) C.Conn
 }
 
-func (p *helloTestPermit) ClaimRouteScopedTLSHelloRace(ctx context.Context, t RouteScopedTCPSelectionTicket, ids [2]string, handles [2]RouteScopedObservationCustody) (time.Duration, func(context.Context) bool) {
-	if p.warm || t != p.ticket || !p.ticket.Current() || ids != p.ids || handles[0] == handles[1] || !p.ticket.claimed.CompareAndSwap(false, true) {
+func (p *helloTestPermit) ClaimRouteScopedTLSHelloRace(ctx context.Context, t RouteScopedTCPSelectionTicket, candidates []RouteScopedTLSHelloCandidate) (time.Duration, func(context.Context) bool) {
+	if p.warm || t != p.ticket || !p.ticket.Current() || len(candidates) != len(p.ids) {
+		return 0, nil
+	}
+	for i, c := range candidates {
+		if c.Identity != p.ids[i] || c.Custody == nil || slices.ContainsFunc(candidates[:i], func(other RouteScopedTLSHelloCandidate) bool { return other.Custody == c.Custody }) {
+			return 0, nil
+		}
+	}
+	if !p.ticket.claimed.CompareAndSwap(false, true) {
 		return 0, nil
 	}
 	return p.delay, func(ctx context.Context) bool { return ctx.Err() == nil && p.ticket.Current() }
@@ -190,14 +199,16 @@ func installHelloPair(t *testing.T, peers []*helloTestProxy, hedge, automatic bo
 	SetRouteResolutionSelector(func(r RouteResolution) RouteResolutionSelection {
 		ctx := context.Background()
 		var selections []*RouteScopedSelection
+		p.ids = make([]string, len(candidates))
 		for i, e := range candidates {
 			s := e.Select(r)
 			if s == nil || !s.BindObservationCustody(s.NativeChain()) {
 				return RouteResolutionSelection{}
 			}
 			selections = append(selections, s)
-			if i < 2 {
-				p.ids[i] = s.CandidateIdentity()
+			p.ids[i] = s.CandidateIdentity()
+			if p.wrapCandidate != nil {
+				ScopedTLSRaceTestWrapLeaf(s, func(_ context.Context, c C.Conn) C.Conn { return p.wrapCandidate(c) })
 			}
 		}
 		first := PrepareRouteScopedTCPSequence(ctx, selections)
@@ -417,7 +428,11 @@ func TestScopedTLSHelloRaceVerifiedDownload(t *testing.T) {
 			}
 			first := testHelloProxyProtocol(t, protocol, forward(!v.fastPrimary))
 			second := testHelloProxy(t, forward(false))
-			p := installHelloPair(t, []*helloTestProxy{first, second}, true, v.name == "automatic_group")
+			peers := []*helloTestProxy{first, second}
+			if v.name == "TLS13" || v.fastPrimary {
+				peers = append(peers, testHelloProxy(t, func(net.Conn, *bufio.Reader) {}))
+			}
+			p := installHelloPair(t, peers, true, v.name == "automatic_group")
 			failures := make(chan RouteScopedTCPOutcomeFacts, 2)
 			p.observer = func(o *RouteScopedTCPOutcome) {
 				if facts := o.Facts(); facts.Kind == "adapter_error" {
@@ -494,7 +509,7 @@ func TestScopedTLSHelloRaceVerifiedDownload(t *testing.T) {
 			if v.fastPrimary {
 				index = 0
 			}
-			if r.WinnerIdentity() != p.ids[index] || r.CandidateIdentities() != p.ids || r.DialDuration() <= 0 || r.AttemptID() == "" ||
+			if r.WinnerIdentity() != p.ids[index] || r.CandidateIdentities() != [2]string{p.ids[0], p.ids[1]} || r.DialDuration() <= 0 || r.AttemptID() == "" ||
 				r.Hedged() != (!v.fastPrimary && !writeFailure) || ingress.metadata.RoutePlanHedged != r.Hedged() || ingress.metadata.RoutePlanWinnerAdapter != fmt.Sprintf("path-%d", index) {
 				t.Fatal("incorrect private winner or hedge attribution", r)
 			}
@@ -504,6 +519,9 @@ func TestScopedTLSHelloRaceVerifiedDownload(t *testing.T) {
 			}
 			if premature.Load() || r.CleanupAcknowledgedAt().After(ingress.inbound.first) || first.accepts.Load() != 1 || int(second.accepts.Load()) != index {
 				t.Fatal("cleanup/publication order or accepts", premature.Load(), first.accepts.Load(), second.accepts.Load())
+			}
+			if len(peers) == 3 && peers[2].accepts.Load() != 0 {
+				t.Fatal("third candidate dialed without a transport failure")
 			}
 			if !v.fastPrimary {
 				if err := awaitHelloTest(t, blockedEOF); err != nil {
@@ -541,6 +559,136 @@ func TestScopedTLSHelloRaceVerifiedDownload(t *testing.T) {
 			}
 			if _, err := json.Marshal(r); err == nil {
 				t.Fatal("private receipt serialized")
+			}
+		})
+	}
+}
+
+type helloSlotConn struct {
+	C.Conn
+	live *atomic.Int32
+	once sync.Once
+}
+
+func (c *helloSlotConn) Close() error {
+	err := c.Conn.Close()
+	c.once.Do(func() { c.live.Add(-1) })
+	return err
+}
+
+func TestScopedTLSHelloThirdReplacesOnlyClosedTransport(t *testing.T) {
+	for _, tc := range []struct {
+		name          string
+		failed        int
+		beforeStagger bool
+	}{
+		{"primary_refused_before_stagger", 0, true},
+		{"primary_failed_while_secondary_pending", 0, false},
+		{"secondary_failed_while_primary_pending", 1, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var live, peak, requests atomic.Int32
+			origin := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				requests.Add(1)
+				w.WriteHeader(http.StatusNoContent)
+			}))
+			t.Cleanup(origin.Close)
+			held := make(chan struct{})
+			loserEOF := make(chan error, 1)
+			var peers []*helloTestProxy
+			for i := 0; i < 2; i++ {
+				refuse := i == tc.failed
+				peers = append(peers, testHelloProxy(t, func(_ net.Conn, b *bufio.Reader) {
+					record, err := readHelloTestRecord(b)
+					if err != nil || record[0] != 22 || record[5] != 1 {
+						t.Errorf("expected a sealed ClientHello, got %x, %v", record, err)
+						return
+					}
+					if refuse {
+						if !tc.beforeStagger {
+							select {
+							case <-held:
+							case <-time.After(RouteScopedTCPOverallBudget):
+								t.Error("other peer did not start")
+							}
+						}
+						return // A confirmed transport EOF.
+					}
+					close(held)
+					n, err := io.Copy(io.Discard, b)
+					if n != 0 {
+						err = fmt.Errorf("loser received %d bytes after ClientHello", n)
+					}
+					loserEOF <- err
+				}))
+			}
+			peers = append(peers, testHelloProxy(t, func(c net.Conn, b *bufio.Reader) {
+				if tc.beforeStagger {
+					select {
+					case <-held:
+					case <-time.After(RouteScopedTCPOverallBudget):
+						t.Error("secondary never received a ClientHello")
+						return
+					}
+				}
+				up, err := net.DialTimeout("tcp", origin.Listener.Addr().String(), time.Second)
+				if err != nil {
+					t.Error(err)
+					return
+				}
+				defer up.Close()
+				sent := make(chan struct{})
+				go func() { defer close(sent); io.Copy(up, b); up.(*net.TCPConn).CloseWrite() }()
+				io.Copy(c, up)
+				c.Close()
+				<-sent
+			}))
+			p := installHelloPair(t, peers, true, false)
+			requestBudget := RouteScopedTCPOverallBudget
+			if tc.beforeStagger {
+				p.delay = 2 * time.Second
+				requestBudget = 1500 * time.Millisecond // The third must start before the stagger fires.
+			}
+			p.wrapCandidate = func(c C.Conn) C.Conn {
+				n := live.Add(1)
+				for old := peak.Load(); n > old && !peak.CompareAndSwap(old, n); old = peak.Load() {
+				}
+				return &helloSlotConn{Conn: c, live: &live}
+			}
+			failures := make(chan RouteScopedTCPOutcomeFacts, 3)
+			p.observer = func(o *RouteScopedTCPOutcome) {
+				if f := o.Facts(); f.Kind == "adapter_error" {
+					failures <- f
+				}
+			}
+			f := openHelloIngress(t, func() {
+				if live.Load() != 1 {
+					t.Errorf("published ServerHello with %d local sockets", live.Load())
+				}
+			})
+			tr := origin.Client().Transport.(*http.Transport).Clone()
+			tr.DisableKeepAlives = true
+			tr.DialContext = func(context.Context, string, string) (net.Conn, error) { return f.client, nil }
+			defer tr.CloseIdleConnections()
+			resp, err := (&http.Client{Transport: tr, Timeout: requestBudget}).Get("https://example.com/")
+			if err != nil {
+				t.Fatal(err)
+			}
+			resp.Body.Close()
+			awaitHelloTest(t, f.done)
+			r := awaitHelloTest(t, p.receipts)
+			if resp.StatusCode != http.StatusNoContent || len(resp.TLS.VerifiedChains) == 0 || requests.Load() != 1 ||
+				peak.Load() != 2 || live.Load() != 0 || len(p.flows) != 1 || !r.Hedged() || r.WinnerIdentity() != p.ids[2] ||
+				r.CandidateIdentities() != [2]string{p.ids[1-tc.failed], p.ids[2]} || f.metadata.RoutePlanWinnerAdapter != "path-2" {
+				t.Fatalf("HTTP %d, requests %d, peak/live %d/%d, winner %q, pair %v", resp.StatusCode, requests.Load(), peak.Load(), live.Load(), r.WinnerIdentity(), r.CandidateIdentities())
+			}
+			failure := awaitHelloTest(t, failures)
+			if failure.CandidateIdentity != p.ids[tc.failed] || failure.ErrorKind != "hello_transport_error" || len(failures) != 0 ||
+				failure.AttemptID == r.AttemptID() || failure.UploadBytes != 0 || failure.DownloadBytes != 0 {
+				t.Fatalf("incorrect pre-business transport failure: %+v", failure)
+			}
+			if err := awaitHelloTest(t, loserEOF); err != nil {
+				t.Fatal(err)
 			}
 		})
 	}
@@ -702,7 +850,14 @@ func TestScopedTLSHelloRaceTerminalFailures(t *testing.T) {
 			second := testHelloProxy(t, hold)
 			third := testHelloProxy(t, func(net.Conn, *bufio.Reader) {})
 			p := installHelloPair(t, []*helloTestProxy{first, second, third}, true, false)
-			failures := make(chan RouteScopedTCPOutcomeFacts, 2)
+			var live atomic.Int32
+			p.wrapCandidate = func(c C.Conn) C.Conn {
+				if n := live.Add(1); n > 2 {
+					t.Errorf("%d pre-business sockets open", n)
+				}
+				return &helloSlotConn{Conn: c, live: &live}
+			}
+			failures := make(chan RouteScopedTCPOutcomeFacts, 3)
 			p.observer = func(o *RouteScopedTCPOutcome) {
 				if f := o.Facts(); f.Kind == "adapter_error" {
 					failures <- f
@@ -735,7 +890,11 @@ func TestScopedTLSHelloRaceTerminalFailures(t *testing.T) {
 			var one [1]byte
 			n, err := f.client.Read(one[:])
 			awaitHelloTest(t, f.done)
-			if n != 0 || err == nil || len(p.receipts) != 0 || len(p.flows) != 0 || closed.Load() != 1 || third.accepts.Load() != 0 {
+			wantThird := int32(0)
+			if mode == "both_eof" || mode == "both_timeout" {
+				wantThird = 1
+			}
+			if n != 0 || err == nil || len(p.receipts) != 0 || len(p.flows) != 0 || live.Load() != 0 || closed.Load() != 1 || third.accepts.Load() != wantThird {
 				t.Fatal("terminal failure leaked bytes, sockets or evidence", n, err, len(p.flows), closed.Load(), third.accepts.Load())
 			}
 			if mode == "both_eof" || mode == "both_timeout" {
@@ -744,14 +903,18 @@ func TestScopedTLSHelloRaceTerminalFailures(t *testing.T) {
 					want = "dial_timeout"
 				}
 				seen := map[string]bool{}
-				for i := 0; i < 2; i++ {
+				for i := 0; i < 3; i++ {
 					f := awaitHelloTest(t, failures)
-					if f.ErrorKind != want {
+					expected := want
+					if f.CandidateIdentity == p.ids[2] {
+						expected = "hello_transport_error"
+					}
+					if f.ErrorKind != expected || f.DownloadBytes != 0 || f.UploadBytes != 0 {
 						t.Fatal(f)
 					}
 					seen[f.CandidateIdentity] = true
 				}
-				if !seen[p.ids[0]] || !seen[p.ids[1]] {
+				if !seen[p.ids[0]] || !seen[p.ids[1]] || !seen[p.ids[2]] {
 					t.Fatal("missing exact candidate", seen)
 				}
 			} else if len(failures) != 0 {

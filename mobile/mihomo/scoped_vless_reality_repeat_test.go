@@ -12,15 +12,19 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
+	"slices"
 	"strconv"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	N "github.com/metacubex/mihomo/common/net"
+	"github.com/metacubex/mihomo/component/resolver"
 	C "github.com/metacubex/mihomo/constant"
+	nativeDNS "github.com/metacubex/mihomo/dns"
 	"github.com/metacubex/mihomo/listener/inbound"
 	"github.com/metacubex/mihomo/tunnel"
+	D "github.com/miekg/dns"
 	"github.com/seanbao/netpilot/internal/appservice"
 )
 
@@ -47,6 +51,40 @@ func (o scopedRealityOrigin) HandleTCPConn(conn net.Conn, _ *C.Metadata) {
 }
 
 func TestScopedVLESSRealityBlackholeRepeatHTTPS(t *testing.T) {
+	t.Run("within_group_backup_before_DIRECT", func(t *testing.T) { testScopedVLESSRealityFallback(t, false) })
+	t.Run("DIRECT_refused_before_third", func(t *testing.T) { testScopedVLESSRealityFallback(t, true) })
+}
+
+// Only DIRECT needs local destination DNS. Both proxy endpoints use loopback
+// literals and the origin certificate is verified for the original hostname.
+func refusedScopedDirectDNS(t *testing.T) *atomic.Int32 {
+	t.Helper()
+	socket, err := net.ListenPacket("udp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var queries atomic.Int32
+	ready, done := make(chan struct{}), make(chan struct{})
+	server := &D.Server{PacketConn: socket, NotifyStartedFunc: func() { close(ready) }, Handler: D.HandlerFunc(func(w D.ResponseWriter, q *D.Msg) {
+		queries.Add(1)
+		_ = w.WriteMsg(new(D.Msg).SetRcode(q, D.RcodeRefused))
+	})}
+	go func() { defer close(done); _ = server.ActivateAndServe() }()
+	<-ready
+	dns := nativeDNS.NewResolver(nativeDNS.Config{Main: []nativeDNS.NameServer{{Net: "udp", Addr: socket.LocalAddr().String()}}})
+	prior := resolver.DirectHostResolver
+	resolver.DirectHostResolver = dns.Resolver
+	t.Cleanup(func() {
+		resolver.DirectHostResolver = prior
+		dns.ResetConnection()
+		_ = server.Shutdown()
+		<-done
+	})
+	return &queries
+}
+
+func testScopedVLESSRealityFallback(t *testing.T, crossGroup bool) {
+	t.Helper()
 	drainScopedTCPQueueForTest()
 	var requests atomic.Int32
 	origin := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -105,9 +143,14 @@ func TestScopedVLESSRealityBlackholeRepeatHTTPS(t *testing.T) {
 			name, port, uuid, base64.RawURLEncoding.EncodeToString(key.PublicKey().Bytes()))
 	}
 	blackholePort := strconv.Itoa(blackhole.Addr().(*net.TCPAddr).Port)
+	members, groups := "blackhole, healthy", []string{}
+	if crossGroup {
+		members, groups = "blackhole", []string{"Inner"}
+	}
 	yaml := "mode: rule\nproxies:\n" + node("blackhole", blackholePort) + node("healthy", healthyPort) +
-		"proxy-groups:\n  - {name: Inner, type: select, proxies: [blackhole]}\n  - {name: Review, type: select, proxies: [blackhole, healthy]}\nrules:\n  - DOMAIN,example.com,Review\n  - MATCH,REJECT\n"
-	f := newEnhancementGrantNativeFixtureWithYAMLStrategy(t, yaml, "RUNTIME_STRATEGY_BALANCED", map[string]string{"Review": "blackhole", "Inner": "blackhole"})
+		"proxy-groups:\n  - {name: Inner, type: select, proxies: [healthy]}\n  - {name: Review, type: select, proxies: [" + members + "]}\nrules:\n  - DOMAIN,example.com,Review\n  - MATCH,REJECT\n"
+	f := newEnhancementGrantNativeFixtureWithYAMLStrategy(t, yaml, "RUNTIME_STRATEGY_BALANCED", map[string]string{"Review": "blackhole", "Inner": "healthy"})
+	dnsQueries := refusedScopedDirectDNS(t)
 	planning := scopedEnhancementDNSPlanning(t, f)
 	scopedMigrationIngress(t)
 	config := enhancementGrantNativeConfig(t, f.service, f.profile.ID)
@@ -116,8 +159,8 @@ func TestScopedVLESSRealityBlackholeRepeatHTTPS(t *testing.T) {
 		ProfileID: f.profile.ID, ExpectedStateVersion: config.StateVersion, ExpectedConfigurationRevision: config.ConfigurationRevision,
 		CatalogIdentitySHA256: f.catalog.Catalog.IdentitySHA256, GroupName: "Review",
 		Permissions: appservice.EnhancementGrantPermissionIntent{
-			WithinOriginalGroup: &yes, OtherGroupNames: []string{}, DirectToProxy: &no,
-			ProxyToDirect: &no, ActiveProbe: &no, Hedge: &yes,
+			WithinOriginalGroup: &yes, OtherGroupNames: groups, DirectToProxy: &no,
+			ProxyToDirect: &yes, ActiveProbe: &no, Hedge: &yes,
 		},
 	})
 	if err != nil {
@@ -169,10 +212,22 @@ func TestScopedVLESSRealityBlackholeRepeatHTTPS(t *testing.T) {
 			if !receipt.Hedged() || receipt.WinnerIdentity() != healthyIdentity {
 				t.Fatal("cold secondary did not win")
 			}
+			var failed []string
 			for _, row := range rows {
-				if row.Facts().Kind == "adapter_error" {
-					t.Fatal("cancelled cold loser was recorded as a failed adapter")
+				facts := row.Facts()
+				if facts.Kind == "adapter_error" {
+					if facts.AttemptID == receipt.AttemptID() || facts.UploadBytes != 0 || facts.DownloadBytes != 0 {
+						t.Fatal("failed branch shared the business attempt", facts)
+					}
+					for _, c := range facts.Query.Candidates {
+						if c.Identity == facts.CandidateIdentity {
+							failed = append(failed, c.Direction)
+						}
+					}
 				}
+			}
+			if (dnsQueries.Load() > 0) != crossGroup || crossGroup && !slices.Equal(failed, []string{"direct"}) || !crossGroup && len(failed) != 0 {
+				t.Fatalf("first request: DIRECT DNS queries %d, failed branches %v", dnsQueries.Load(), failed)
 			}
 		} else if receipt.CandidateIdentities()[0] != healthyIdentity || receipt.WinnerIdentity() != healthyIdentity {
 			t.Fatalf("attempt %d selected %v, winner %s", attempt, receipt.CandidateIdentities(), receipt.WinnerIdentity())
@@ -180,6 +235,28 @@ func TestScopedVLESSRealityBlackholeRepeatHTTPS(t *testing.T) {
 		result, err := learner.Ingest(t.Context(), rows)
 		if err != nil || result.Accepted == 0 {
 			t.Fatal("persist actual transport outcomes", result, err)
+		}
+		if attempt == 1 {
+			target := rows[0].Facts().Query.Target.Identity
+			page, err := f.service.ReadRuntimeEnhancementTargetCache(t.Context(), appservice.RuntimeEnhancementTargetCacheRequest{
+				ProfileID: f.profile.ID, Target: &target, NowUnixMS: time.Now().UnixMilli(),
+			})
+			if err != nil || len(page.Entries) != 1 {
+				t.Fatalf("target details: %v, %v", page, err)
+			}
+			entry := page.Entries[0]
+			if entry.LastTLSHelloRace == nil || entry.LastTLSHelloRace.WinnerAttemptID != receipt.AttemptID() ||
+				entry.LastTLSHelloRace.WinnerCandidateIdentity != healthyIdentity || entry.Source.OriginalAdapter != "Review" ||
+				entry.Source.RuleFingerprint != meta.RouteRuleFingerprint || entry.Transfer == nil ||
+				!slices.ContainsFunc(entry.Transfer.Adoptions, func(a appservice.RuntimeEnhancementTargetTransferAdoption) bool {
+					return a.AttemptID == receipt.AttemptID() && a.CandidateIdentity == healthyIdentity && a.Selection.ActualAttemptLane == "tls_hello_race" &&
+						len(a.AdapterChain) > 0 && a.AdapterChain[0] == "healthy"
+				}) {
+				t.Fatalf("TLS winner, actual exit or original rule missing from target details: %+v", entry)
+			}
+			if crossGroup {
+				return
+			}
 		}
 	}
 }

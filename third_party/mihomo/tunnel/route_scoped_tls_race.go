@@ -14,7 +14,7 @@ import (
 )
 
 type scopedTLSRace struct {
-	actors  [2]*routeScopedProxy
+	actors  []*routeScopedProxy
 	stagger time.Duration
 	current func(context.Context) bool
 }
@@ -24,12 +24,14 @@ type scopedTLSAttemptKey struct{}
 var errScopedTLSHelloTransport = errors.New("scoped TLS hello stream failed")
 
 type scopedTLSAttempt struct {
-	primary  *scopedTLSAttempt // secondary only, to order its actual dial against primary completion
-	actor    *routeScopedProxy
-	metadata *C.Metadata
-	current  func(context.Context) bool
-	cancel   context.CancelFunc
-	done     chan struct{}
+	peer        *scopedTLSAttempt // the earlier candidate in the other slot, or the last failed candidate
+	replacement bool              // one of the first two transport failures already released a slot
+	actor       *routeScopedProxy
+	metadata    *C.Metadata
+	current     func(context.Context) bool
+	cancel      context.CancelFunc
+	dialing     chan struct{}
+	done        chan struct{}
 
 	// Cancellation may win before DialContext actually returns a socket.
 	mu                sync.Mutex
@@ -39,7 +41,7 @@ type scopedTLSAttempt struct {
 	closeErr          error
 
 	dialStarted, dialFinished, helloWritten time.Time
-	overlappedPrimary                       bool
+	overlappedPeer                          bool
 	response                                scopedServerHello
 }
 
@@ -52,13 +54,15 @@ func (a *scopedTLSAttempt) authorized(ctx context.Context) bool {
 	return ctx.Err() == nil && a.current(ctx) && a.actor.allocationCurrent(ctx, a.metadata) && ctx.Err() == nil
 }
 
-// A scheduled worker may reach the dial after the primary has finished.
-// Only a transport failure permits that fallback, and only overlap earns a hedge.
+// A scheduled worker may reach the dial after its peer has finished.
+// A completed hello (including HRR) wins before another dial starts. A
+// replacement may still proceed past an invalid reply from its surviving
+// peer because a different, confirmed transport failure released its slot.
 func (a *scopedTLSAttempt) beginDial(ctx context.Context) bool {
-	if a.primary != nil {
-		a.primary.mu.Lock()
-		defer a.primary.mu.Unlock()
-		if a.primary.finished && !a.primary.transportFailed {
+	if a.peer != nil {
+		a.peer.mu.Lock()
+		defer a.peer.mu.Unlock()
+		if a.peer.finished && !a.peer.transportFailed && (!a.replacement || len(a.peer.response.wire) != 0) {
 			return false
 		}
 	}
@@ -66,7 +70,8 @@ func (a *scopedTLSAttempt) beginDial(ctx context.Context) bool {
 		return false
 	}
 	a.dialStarted = time.Now()
-	a.overlappedPrimary = a.primary != nil && !a.primary.finished
+	a.overlappedPeer = a.peer != nil && !a.peer.finished
+	close(a.dialing)
 	return true
 }
 
@@ -169,14 +174,26 @@ type scopedTLSResult struct {
 	err     error
 }
 
-func (r *scopedTLSRace) start(parent context.Context, actor *routeScopedProxy, primary *scopedTLSAttempt, m *C.Metadata, hello *sealedClientHello, results chan<- scopedTLSResult) *scopedTLSAttempt {
+func (r *scopedTLSRace) start(parent context.Context, index int, peer *scopedTLSAttempt, m *C.Metadata, hello *sealedClientHello, results chan<- scopedTLSResult) *scopedTLSAttempt {
 	ctx, cancel := context.WithCancel(tlsC.WithoutRealityFallback(parent))
-	a := &scopedTLSAttempt{primary: primary, actor: actor, current: r.current, cancel: cancel, done: make(chan struct{})}
+	actor := r.actors[index]
+	a := &scopedTLSAttempt{peer: peer, replacement: index == 2, actor: actor, current: r.current, cancel: cancel,
+		dialing: make(chan struct{}), done: make(chan struct{})}
 	a.metadata = m.Clone()
 	a.metadata.RouteScopedExecution = actor
 	go func() {
 		defer close(a.done)
 		defer cancel()
+		// A failure can free a slot while the other worker is still checking
+		// its permit. Keep actual dial admission in order, then validate this
+		// worker's own authority against the remaining transaction deadline.
+		if peer != nil {
+			select {
+			case <-peer.dialing:
+			case <-peer.done:
+			case <-ctx.Done():
+			}
+		}
 		var err error
 		a.metadata, err = routeScopedFixedDialMetadata(actor, a.metadata)
 		if err == nil {
@@ -215,32 +232,50 @@ type scopedTLSHandoff struct {
 	upload, download int
 }
 
-// This transaction owns both sockets. After entry every failure is terminal.
-// Only the coordinator chooses a winner or publishes any bytes downstream.
+// The stagger admits the second actor while the primary is pending. A
+// transport failure releases its slot only after its worker and socket close.
 func (r *scopedTLSRace) run(parent context.Context, m *C.Metadata, inbound *N.BufferedConn, hello *sealedClientHello) *scopedTLSHandoff {
 	ctx, cancel := context.WithTimeout(parent, RouteScopedTCPOverallBudget)
 	defer cancel()
-	results := make(chan scopedTLSResult, 2)
-	primary := r.start(ctx, r.actors[0], nil, m, hello, results)
-	var secondary, winner, retry *scopedTLSAttempt
+	results := make(chan scopedTLSResult, len(r.actors))
+	var attempts []*scopedTLSAttempt
+	pending := 0
+	startNext := func(peer *scopedTLSAttempt) {
+		if len(attempts) < len(r.actors) && ctx.Err() == nil {
+			a := r.start(ctx, len(attempts), peer, m, hello, results)
+			attempts = append(attempts, a)
+			pending++
+		}
+	}
+	startNext(nil)
+	var winner, retry *scopedTLSAttempt
 	timer := time.NewTimer(r.stagger)
 	defer timer.Stop()
-	for pending := 1; pending > 0 && winner == nil && ctx.Err() == nil; {
+	for pending > 0 && winner == nil && ctx.Err() == nil {
 		select {
 		case <-ctx.Done():
 		case <-timer.C:
-			primary.mu.Lock()
-			if secondary == nil && !primary.finished && ctx.Err() == nil {
-				secondary = r.start(ctx, r.actors[1], primary, m, hello, results)
-				pending++
+			if len(attempts) == 1 {
+				startNext(attempts[0])
 			}
-			primary.mu.Unlock()
 		case result := <-results:
 			pending--
 			if result.err != nil {
-				if result.attempt == primary && primary.transportFailed && secondary == nil && ctx.Err() == nil {
-					secondary = r.start(ctx, r.actors[1], primary, m, hello, results)
-					pending++
+				if result.attempt.stopAndJoin() != nil {
+					cancel()
+				} else if result.attempt.transportFailed && retry == nil {
+					// An early primary refusal admits the second immediately.
+					// The freed slot can then race the third against it.
+					if len(attempts) == 1 {
+						startNext(result.attempt)
+					}
+					if len(attempts) == 2 {
+						peer := attempts[0]
+						if result.attempt == peer {
+							peer = attempts[1]
+						}
+						startNext(peer)
+					}
 				}
 				continue
 			}
@@ -256,16 +291,12 @@ func (r *scopedTLSRace) run(parent context.Context, m *C.Metadata, inbound *N.Bu
 	if winner == nil {
 		winner = retry
 	}
+	for _, a := range attempts {
+		if a != winner && a.stopAndJoin() != nil {
+			cancel()
+		}
+	}
 	if winner == nil || ctx.Err() != nil {
-		primary.stopAndJoin()
-		secondary.stopAndJoin()
-		return nil
-	}
-	loser := primary
-	if winner == primary {
-		loser = secondary
-	}
-	if err := loser.stopAndJoin(); err != nil {
 		winner.stopAndJoin()
 		return nil
 	}
@@ -275,8 +306,7 @@ func (r *scopedTLSRace) run(parent context.Context, m *C.Metadata, inbound *N.Bu
 		winner.stopAndJoin()
 		return nil
 	}
-	hedged := secondary != nil && secondary.overlappedPrimary
-	receipt := newScopedTLSHelloReceipt(r, winner, hedged, ack)
+	receipt := newScopedTLSHelloReceipt(r, attempts, winner, ack)
 	discarded, err := inbound.Discard(len(hello.wire))
 	if err != nil || discarded != len(hello.wire) {
 		winner.stopAndJoin()
@@ -290,7 +320,7 @@ func (r *scopedTLSRace) run(parent context.Context, m *C.Metadata, inbound *N.Bu
 	// Commit the sole remaining socket before publishing even an HRR.
 	// Transfer windows begin after this first client-facing write returns.
 	winner.actor.helloReceipt = receipt
-	winner.metadata.RoutePlanHedged = hedged
+	winner.metadata.RoutePlanHedged = receipt.Hedged()
 	winner.metadata.RoutePlanWinnerAdapter = winner.actor.branch[len(winner.actor.branch)-1].Name()
 	winner.metadata.RoutePlanApplied = !winner.actor.execution.original
 	n, err := inbound.Write(winner.response.wire)

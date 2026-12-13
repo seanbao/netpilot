@@ -55,6 +55,7 @@ type ScopedNativeRankInput struct {
 	Network                      NetworkContext
 	MatchKey                     RouteMatchKey
 	ColdOriginalIdentity         string
+	OriginalGroup                []string // Qualified branches rooted in the original group, including DIRECT if it is a member.
 	Health                       []ScopedNativeRankHealth
 	HealthObservedAtUnixMS       int64
 	HealthValidUntilUnixMS       int64
@@ -206,9 +207,17 @@ func (r *ScopedNativeRanker) Rank(input ScopedNativeRankInput) (ScopedNativeRank
 		previous = nil // Dedicated qualified transfer lanes retain precedence.
 	}
 	var speed speedPriorDecision
+	var members []BoundPathRef
+	for _, id := range input.OriginalGroup {
+		path, found := r.paths[id]
+		if !found {
+			return ScopedNativeRankResult{}, ErrRankFence
+		}
+		members = append(members, path)
+	}
 	plan, err := rank(RankInput{SpeedPriors: input.SpeedPriors, Prepared: r.prepared, Network: network, Flow: flow, Health: health, ColdOriginalPath: cold, PreviousRoutePlan: previous,
 		NowUnixMS: input.NowUnixMS, PlanGeneration: r.generation, TransferComparison: input.TransferComparison,
-		TransferTrialPreference: input.TransferTrialPreference, TransferCollectionPreference: input.TransferCollectionPreference}, &speed)
+		TransferTrialPreference: input.TransferTrialPreference, TransferCollectionPreference: input.TransferCollectionPreference}, &speed, members)
 	if err != nil {
 		return ScopedNativeRankResult{}, err
 	}

@@ -2,10 +2,30 @@ package routing
 
 import (
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"unicode/utf8"
 )
+
+// Preserve the positions of evidenced paths and unrelated proxy roots. Only
+// exchange tied, untried members with the untried DIRECT outside their group.
+func preferColdGroupBackups(candidates []rankCandidate, members []BoundPathRef, original *BoundPathRef) {
+	if len(members) == 0 {
+		return
+	}
+	direct := slices.IndexFunc(candidates, func(c rankCandidate) bool { return c.path.Type == PathTypeDirect })
+	if direct < 0 || !candidates[direct].untried || slices.Contains(members, candidates[direct].path) {
+		return
+	}
+	for i := direct + 1; i < len(candidates) && candidates[i].effectiveScore == candidates[direct].effectiveScore; i++ {
+		c := candidates[i]
+		if c.untried && c.rawScore == candidates[direct].rawScore && (original == nil || c.path != *original) && slices.Contains(members, c.path) {
+			candidates[direct], candidates[i] = candidates[i], candidates[direct]
+			direct = i
+		}
+	}
+}
 
 func weightedFeatureScore(weights PolicyWeights, features normalizedFeatures) uint16 {
 	total := uint64(weights.Availability)*uint64(features.availability) +

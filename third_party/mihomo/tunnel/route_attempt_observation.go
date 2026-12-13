@@ -575,11 +575,19 @@ type RouteScopedTLSHelloReceipt struct {
 	hedged, retry   bool
 }
 
-func newScopedTLSHelloReceipt(r *scopedTLSRace, winner *scopedTLSAttempt, hedged bool, ack time.Time) *RouteScopedTLSHelloReceipt {
+func newScopedTLSHelloReceipt(r *scopedTLSRace, attempts []*scopedTLSAttempt, winner *scopedTLSAttempt, ack time.Time) *RouteScopedTLSHelloReceipt {
 	v := &RouteScopedTLSHelloReceipt{source: winner.actor.execution.permit, ticket: winner.actor.selectionTicket,
 		ids:    [2]string{r.actors[0].execution.candidateIdentity, r.actors[1].execution.candidateIdentity},
 		winner: winner.actor.execution.candidateIdentity, attemptID: fmt.Sprintf("native-scoped-tcp-v1:%d", winner.actor.attemptID.Load()),
-		dial: winner.dialFinished.Sub(winner.dialStarted), cleanup: ack, hedged: hedged, retry: winner.response.retry}
+		dial: winner.dialFinished.Sub(winner.dialStarted), cleanup: ack, retry: winner.response.retry}
+	// Report the winner and its actual competitor, including a replacement
+	// after a failed socket. Purely serial fallback has no hedge timing.
+	for _, a := range attempts[1:] {
+		if a == winner || a.peer == winner && a.overlappedPeer {
+			v.ids = [2]string{a.peer.actor.execution.candidateIdentity, a.actor.execution.candidateIdentity}
+			v.hedged = a.overlappedPeer
+		}
+	}
 	if !v.retry {
 		v.helloWait = winner.response.complete.Sub(winner.helloWritten)
 	}

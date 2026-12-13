@@ -2,8 +2,60 @@ package routing
 
 import (
 	"reflect"
+	"slices"
 	"testing"
 )
+
+func TestScopedNativeRankColdGroupFallbacks(t *testing.T) {
+	graph, policy := rankFixture(t, "latency_first", 493)
+	paths := []ScopedNativeRankCandidate{{Identity: "direct", Direction: "direct"}, {Identity: "backup", Direction: "proxy"}, {Identity: "original", Direction: "proxy"}}
+	ranker, err := PrepareScopedNativeTLSHelloRank(graph.ProfileIdentity, graph.Generation, policy, paths)
+	if err != nil {
+		t.Fatal(err)
+	}
+	input := ScopedNativeRankInput{NowUnixMS: 1_000_000, ValidUntilUnixMS: 1_001_000, Network: rankNetwork(t, graph, policy),
+		MatchKey: RouteMatchKey{Kind: "DOMAIN", Value: "target.example"}, ColdOriginalIdentity: "original", OriginalGroup: []string{"original", "backup"}}
+	check := func(want ...string) {
+		t.Helper()
+		got, err := ranker.Rank(input)
+		if err != nil || !slices.Equal(got.OrderedCandidateIdentities, want) || got.Plan.Primary != ranker.paths[want[0]] ||
+			got.Plan.Secondary == nil || *got.Plan.Secondary != ranker.paths[want[1]] {
+			t.Fatalf("got %v, want %v: %v", got.OrderedCandidateIdentities, want, err)
+		}
+	}
+	check("original", "backup", "direct")
+	input.OriginalGroup = []string{"original"} // backup belongs to another root
+	check("original", "direct", "backup")
+	input.ColdOriginalIdentity = "backup"
+	input.OriginalGroup = []string{"backup"}
+	check("backup", "direct", "original")
+	input.ColdOriginalIdentity = "original"
+	input.OriginalGroup = []string{"original", "backup", "direct"}
+	check("original", "direct", "backup")
+	input.ColdOriginalIdentity = "direct"
+	got, err := ranker.Rank(input)
+	if err != nil || got.OrderedCandidateIdentities[0] != "direct" {
+		t.Fatal("cold DIRECT lost its original preference", got, err)
+	}
+	input.OriginalGroup = []string{"original", "backup"}
+	input.ColdOriginalIdentity = ""
+	input.HealthObservedAtUnixMS = input.NowUnixMS - 1
+	good := healthyPath(9900, 20, 25, 1000000)
+	good.ContextID, good.LastObservedUnixMS = input.Network.OpaqueID, input.HealthObservedAtUnixMS
+	bad := good
+	bad.State, bad.ConsecutiveFailures = PathHealthDegraded, 1
+	input.Health = []ScopedNativeRankHealth{{"original", good}}
+	check("original", "backup", "direct")
+	row := PathHealth{State: PathHealthUnknown, ContextID: good.ContextID, LastObservedUnixMS: good.LastObservedUnixMS}
+	input.Health = append(input.Health, ScopedNativeRankHealth{"direct", row})
+	check("original", "backup", "direct")
+	input.Health[1].Health.State = PathHealthWarming
+	check("original", "direct", "backup")
+	input.Health[1].Identity = "backup"
+	check("original", "direct", "backup")
+	input.Health = []ScopedNativeRankHealth{{"original", bad}, {"direct", good}}
+	check("direct", "backup", "original")
+}
 
 func scopedNativeRankFixture(t *testing.T) (*ScopedNativeRanker, ScopedNativeRankInput) {
 	t.Helper()

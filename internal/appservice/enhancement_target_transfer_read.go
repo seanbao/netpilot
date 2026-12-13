@@ -840,9 +840,12 @@ func retainTLSHelloRace(e runtimeEnhancementTargetLearningEntry, k runtimeEnhanc
 		return e
 	}
 	p := t.private
-	ids := p.ranked.OrderedCandidateIdentities
-	if p.lease != w.Lease() || p.key != k || !p.raceClaimed.Load() || len(ids) < 2 || ids[0] != r.PrimaryCandidateIdentity || ids[1] != r.SecondaryCandidateIdentity || ids[0] == ids[1] ||
-		r.WinnerCandidateIdentity != f.CandidateIdentity || r.WinnerCandidateIdentity != ids[0] && r.WinnerCandidateIdentity != ids[1] ||
+	// The wire receipt describes the two competing sockets, in rank order.
+	// A replacement can only participate within the prefix actually claimed.
+	ids := p.ranked.OrderedCandidateIdentities[:p.raceCandidates.Load()]
+	first, second := slices.Index(ids, r.PrimaryCandidateIdentity), slices.Index(ids, r.SecondaryCandidateIdentity)
+	if p.lease != w.Lease() || p.key != k || first < 0 || second <= first ||
+		r.WinnerCandidateIdentity != f.CandidateIdentity || r.WinnerCandidateIdentity != ids[first] && r.WinnerCandidateIdentity != ids[second] ||
 		r.WinnerAttemptID != f.AttemptID || r.ObservedAtUnixMS < f.StartedAtUnixMS || r.ObservedAtUnixMS < p.issued || r.ObservedAtUnixMS >= p.until || r.ObservedAtUnixMS > now ||
 		r.ClientHelloToServerHelloUS == 0 || r.ClientHelloToServerHelloUS > 6_000_000 || e.lastTLSHelloRace != nil && r.ObservedAtUnixMS <= e.lastTLSHelloRace.ObservedAtUnixMS {
 		return e

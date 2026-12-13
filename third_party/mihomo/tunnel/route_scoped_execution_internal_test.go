@@ -212,7 +212,7 @@ func (p *scopedTLSRaceTestLeaf) DialContext(ctx context.Context, m *C.Metadata) 
 
 func TestScopedTLSHelloSecondaryCountsOnlyAnActualPendingDial(t *testing.T) {
 	primary := &scopedTLSAttempt{}
-	secondary := &scopedTLSAttempt{primary: primary}
+	secondary := &scopedTLSAttempt{peer: primary, dialing: make(chan struct{})}
 	cancelled, cancel := context.WithCancel(context.Background())
 	cancel()
 	if secondary.beginDial(cancelled) || !secondary.dialStarted.IsZero() {
@@ -223,12 +223,22 @@ func TestScopedTLSHelloSecondaryCountsOnlyAnActualPendingDial(t *testing.T) {
 		t.Fatal("secondary started after primary completed")
 	}
 	primary.transportFailed = true
-	fallback := &scopedTLSAttempt{primary: primary}
-	if !fallback.beginDial(context.Background()) || fallback.dialStarted.IsZero() || fallback.overlappedPrimary {
+	fallback := &scopedTLSAttempt{peer: primary, dialing: make(chan struct{})}
+	if !fallback.beginDial(context.Background()) || fallback.dialStarted.IsZero() || fallback.overlappedPeer {
 		t.Fatal("scheduled dial after primary failure must be an ordered fallback")
 	}
 	primary.finished = false
-	if !secondary.beginDial(context.Background()) || secondary.dialStarted.IsZero() || !secondary.overlappedPrimary {
+	if !secondary.beginDial(context.Background()) || secondary.dialStarted.IsZero() || !secondary.overlappedPeer {
 		t.Fatal("actual secondary dial while primary pending was lost")
+	}
+	primary.finished, primary.transportFailed = true, false
+	third := &scopedTLSAttempt{peer: primary, replacement: true, dialing: make(chan struct{})}
+	primary.response.wire = []byte{22}
+	if third.beginDial(context.Background()) {
+		t.Fatal("replacement dialed after its surviving peer won")
+	}
+	primary.response = scopedServerHello{}
+	if !third.beginDial(context.Background()) || third.overlappedPeer {
+		t.Fatal("a failed peer and a malformed peer must leave the claimed fallback available")
 	}
 }

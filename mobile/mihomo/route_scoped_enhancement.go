@@ -63,9 +63,10 @@ type scopedEnhancementBranch struct {
 }
 
 type scopedEnhancementNetwork struct {
-	branches []scopedEnhancementBranch
-	ranker   *routing.ScopedNativeRanker
-	original string
+	branches      []scopedEnhancementBranch
+	ranker        *routing.ScopedNativeRanker
+	original      string
+	originalGroup []string
 }
 
 // Private retained references, not exported Binding metadata, are the join
@@ -313,6 +314,9 @@ func prepareScopedEnhancementExecution(ctx context.Context, lease *appservice.Ru
 				seenDirectLeaves[leaf] = true
 			}
 			identity := exec.CandidateIdentity()
+			if actual.IsGroup && branch.root.ObjectID == actual.ObjectID {
+				lane.originalGroup = append(lane.originalGroup, identity)
+			}
 			info := ScopedEnhancementCandidate{Identity: identity, Direction: direction, Original: exec.Original(), SemanticSHA256: exec.CandidateSemanticSHA256()}
 			if len(lane.branches) >= routing.MaxRoutePlanCandidates {
 				return nil, ErrScopedEnhancementUnavailable
@@ -836,7 +840,7 @@ func (s *ScopedEnhancementExecution) SelectContext(parent context.Context, resol
 			// MATCH here is a Rank-only control key. Actual occurrence, target,
 			// protocol and port are independently sealed by native Select; this key
 			// must never become a learning/cache identity or a match assertion.
-			MatchKey: routing.RouteMatchKey{Kind: "MATCH"}, ColdOriginalIdentity: original}
+			MatchKey: routing.RouteMatchKey{Kind: "MATCH"}, ColdOriginalIdentity: original, OriginalGroup: lane.originalGroup}
 	}
 	reader := s.context.health
 	if reader == nil && s.context.Health != nil {

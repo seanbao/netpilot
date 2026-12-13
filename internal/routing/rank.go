@@ -14,6 +14,7 @@ type rankCandidate struct {
 	preference     int
 	primaryP95MS   uint32
 	rawScore       uint16
+	untried        bool
 }
 
 type normalizedFeatures struct {
@@ -35,10 +36,19 @@ type rankValidation struct {
 // hard-filter -> health -> normalize -> score -> stable order -> hysteresis ->
 // fallback pipeline through CanonicalPolicySpec.
 func Rank(input RankInput) (RoutePlan, error) {
-	return rank(input, nil)
+	var members []BoundPathRef
+	if original := input.ColdOriginalPath; original != nil && original.Type == PathTypeProxyGroup {
+		for _, root := range input.Prepared.graph.Roots {
+			if root.Path == *original {
+				members = root.Members
+				break
+			}
+		}
+	}
+	return rank(input, nil, members)
 }
 
-func rank(input RankInput, receipt *speedPriorDecision) (RoutePlan, error) {
+func rank(input RankInput, receipt *speedPriorDecision, originalGroup []BoundPathRef) (RoutePlan, error) {
 	validated, err := validateRankInput(input)
 	if err != nil {
 		return RoutePlan{}, err
@@ -83,6 +93,7 @@ func rank(input RankInput, receipt *speedPriorDecision) (RoutePlan, error) {
 			preference:     prepared.preference[identity],
 			primaryP95MS:   health.ConnectLatencyP95MS,
 			rawScore:       raw,
+			untried:        health.EvidenceCount == 0 && health.ConsecutiveFailures == 0 && (health.State == "" || health.State == PathHealthUnknown),
 		}
 	}
 
@@ -108,6 +119,7 @@ func rank(input RankInput, receipt *speedPriorDecision) (RoutePlan, error) {
 		}
 	}
 	sortRankCandidates(candidates)
+	preferColdGroupBackups(candidates, originalGroup, input.ColdOriginalPath)
 	reason := RoutePlanReasonWeightedScore
 	if len(candidates) == 1 {
 		if len(policy.AllowedPaths) == 1 {

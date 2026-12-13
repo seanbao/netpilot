@@ -133,18 +133,18 @@ func scopedSpeedPriorDestination(r tunnel.RouteResolution, dnsContextID string) 
 }
 
 // Only this session can rejoin native handles with the original Core ticket.
-func (s *ScopedEnhancementExecution) ClaimRouteScopedTLSHelloRace(ctx context.Context, selected tunnel.RouteScopedTCPSelectionTicket, ids [2]string, handles [2]tunnel.RouteScopedObservationCustody) (time.Duration, func(context.Context) bool) {
+func (s *ScopedEnhancementExecution) ClaimRouteScopedTLSHelloRace(ctx context.Context, selected tunnel.RouteScopedTCPSelectionTicket, candidates []tunnel.RouteScopedTLSHelloCandidate) (time.Duration, func(context.Context) bool) {
 	ticket, ok := selected.(*appservice.RuntimeEnhancementTargetSelectionTicket)
-	if !ok || ticket == nil || s == nil || !s.facts.Hedge {
+	if !ok || ticket == nil || s == nil || !s.facts.Hedge || len(candidates) < 2 || len(candidates) > tunnel.MaxRouteScopedTCPAttempts {
 		return 0, nil
 	}
-	var chains [2]appservice.RuntimeEnhancementTargetNativeChainCustody
-	for i, handle := range handles {
-		chain, ok := handle.(*scopedEnhancementNativeChainCustody)
+	branches := make([]appservice.RuntimeEnhancementTargetSelectionCandidate, len(candidates))
+	for i, c := range candidates {
+		chain, ok := c.Custody.(*scopedEnhancementNativeChainCustody)
 		if !ok || chain == nil || chain.session != s {
 			return 0, nil
 		}
-		chains[i] = chain
+		branches[i] = appservice.RuntimeEnhancementTargetSelectionCandidate{CandidateIdentity: c.Identity, NativeChain: chain}
 	}
-	return ticket.ClaimTLSHelloRace(ctx, ids, chains)
+	return ticket.ClaimTLSHelloRace(ctx, branches)
 }
